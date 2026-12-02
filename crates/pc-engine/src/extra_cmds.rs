@@ -563,24 +563,21 @@ fn rasterize_one(s: &mut Session, id: LayerId, only: Option<&str>, key: &str) ->
             s.execute("layer.rasterize.shape", json!({"layer": id.0, "coalesce": key}))?;
         }
         "smart" => {
-            // Upstream 81f97450: rasterize the smart object's rendered pixels. Its cache can be
-            // unpopulated (rendering the layer then gave an empty surface and lost the content), so
-            // re-render it first when it is missing.
+            // Rasterize the smart object's rendered pixels, rendering them first when the cache is
+            // unpopulated. One that can't be rendered is refused, not replaced by an empty layer.
             s.coalesce_request = Some(key.to_string());
             let r = s.edit("Rasterize Smart Object", |doc, _| {
-                let snapshot = doc.clone();
                 let mut snap = doc.layer(id).cloned().ok_or(EngineError::NoLayer(id))?;
-                if matches!(snap.content, LayerContent::Smart(ref sm) if sm.cache.is_none()) {
-                    let _ = crate::smart_cmds::refresh_layer(&snapshot, &mut snap);
-                }
-                let fmt = snapshot.pixel_format();
-                let surface = match &mut snap.content {
-                    LayerContent::Smart(sm) => match sm.cache.take() {
-                        Some(c) => c,
-                        None => content_pixels(&snapshot, &snap),
-                    },
-                    _ => return Err(EngineError::Other(format!("layer {} is not a smart object", id.0))),
+                let LayerContent::Smart(sm) = &mut snap.content else {
+                    return Err(EngineError::Other(format!("layer {} is not a smart object", id.0)));
                 };
+                let surface = match sm.cache.take() {
+                    Some(c) => c,
+                    None => crate::smart_cmds::render(doc, sm)?.ok_or_else(|| {
+                        EngineError::Other("the smart object's contents are unavailable (missing linked file?), so it can't be rasterized".into())
+                    })?,
+                };
+                let fmt = doc.pixel_format();
                 let surface = if surface.format() == fmt { surface } else { surface.convert(fmt) };
                 let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                 l.content = LayerContent::Raster(surface);
@@ -1230,5 +1227,24 @@ mod tests {
         s4.execute("layer.rasterize.smartObject", json!({})).unwrap();
         assert!(matches!(active(&s4).content, LayerContent::Raster(_)));
         assert_eq!(pixel(&s4, 30, 30), vec![1.0, 1.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn rasterizing_an_unrenderable_smart_object_is_refused() {
+        let mut s = session(8);
+        s.execute("edit.fill", json!({"contents": "color", "color": "#ff0000"})).unwrap();
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        s.edit("lose the source", |doc, a| {
+            if let LayerContent::Smart(sm) = &mut doc.layer_mut(a.unwrap()).unwrap().content {
+                sm.source = photocraft_doc::SmartSource::Linked { path: "/nonexistent/missing.png".into() };
+                sm.cache = None;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let steps = s.active().unwrap().history.past_len();
+        assert!(s.execute("layer.rasterize.smartObject", json!({})).is_err());
+        assert!(matches!(active(&s).content, LayerContent::Smart(_)));
+        assert_eq!(s.active().unwrap().history.past_len(), steps);
     }
 }

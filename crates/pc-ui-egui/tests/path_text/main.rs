@@ -1,19 +1,10 @@
 //! Real pointer/keyboard events in an isolated host; app GPU gates are separate.
-#![expect(clippy::allow_attributes_without_reason, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
-
-macro_rules! tl {
-    ($s:expr) => {
-        li_i18n::t($s)
-    };
-}
-#[path = "../../src/vector_packages/path_text.rs"]
-#[deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod path_text_ui;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::{Harness, kittest::Queryable};
 use photocraft_doc::{ColorMode, Document, Layer, LayerContent, LayerId, SampleType, ShapeLayer, Size, text::CharStyle};
 use photocraft_engine::Session;
 use photocraft_geom::Point;
+use photocraft_ui_egui::vector_packages::path_text as path_text_ui;
 struct Host {
     session: Session,
     state: path_text_ui::State,

@@ -196,7 +196,7 @@ pub fn fidelity(a: &RgbImage, b: &RgbImage) -> Result<Fidelity, String> {
     Ok(Fidelity { fidelity: (score * ms_ssim * ms_ssim * patch).max(0.).powf(0.25), ms_ssim, rmse, psnr, patch, patch_mass })
 }
 pub fn iou(a: &[f32], b: &[f32], threshold: f32) -> Result<f64, String> {
-    if a.len() != b.len() || !threshold.is_finite() || a.iter().chain(b).any(|v| !v.is_finite()) {
+    if a.is_empty() || a.len() != b.len() || !threshold.is_finite() || a.iter().chain(b).any(|v| !v.is_finite()) {
         return Err("invalid IoU inputs".into());
     }
     let mut intersection = 0;
@@ -210,7 +210,7 @@ pub fn iou(a: &[f32], b: &[f32], threshold: f32) -> Result<f64, String> {
     Ok(if union == 0 { 1. } else { intersection as f64 / union as f64 })
 }
 pub fn max_abs_diff(a: &[f32], b: &[f32]) -> Result<f32, String> {
-    if a.len() != b.len() || a.iter().chain(b).any(|v| !v.is_finite()) {
+    if a.is_empty() || a.len() != b.len() || a.iter().chain(b).any(|v| !v.is_finite()) {
         return Err("invalid difference inputs".into());
     }
     Ok(a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0., f32::max))
@@ -254,9 +254,9 @@ pub fn hausdorff(a: &Path, b: &Path, samples: usize) -> Result<f64, String> {
 }
 /// Brute-force flattened cubic intersections; shares no tracing/region code.
 /// Adjacent endpoints and tangent contacts are excluded; proper crossings are returned.
-pub fn self_intersections(path: &Path) -> Vec<(usize, usize, f64, f64)> {
+pub fn self_intersections(path: &Path) -> Result<Vec<(usize, usize, f64, f64)>, String> {
     if !is_finite(path) {
-        return Vec::new();
+        return Err("non-finite path".into());
     }
     let original = curves(path);
     let mut lines = Vec::new();
@@ -314,7 +314,7 @@ pub fn self_intersections(path: &Path) -> Vec<(usize, usize, f64, f64)> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 mod geometry;

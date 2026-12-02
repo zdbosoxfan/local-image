@@ -30,7 +30,8 @@
 	Exported {} point curve preset{}	已导出 {0} 个点曲线预设{1:.0}
 	Exported {} preset{}	已导出 {0} 个预设{1:.0}
 	Exporting {} of {total}	正在导出 {total} 张中的第 {0} 张
-	Filter bar — {active} active filter{}	筛选栏 — 已启用 {active} 个筛选{0:.0}
+	Filter bar — {active} active filter	筛选栏 — 已启用 {active} 个筛选
+	Filter bar — {active} active filters	筛选栏 — 已启用 {active} 个筛选
 	Healed {n} dust spot{}	已修复 {n} 处尘点{0:.0}
 	Imported {n} point curve preset{}	已导入 {n} 个点曲线预设{0:.0}
 	Imported {n} preset{}	已导入 {n} 个预设{0:.0}
@@ -80,7 +81,8 @@
 	{name} Off	已关闭 {name}
 	{name} On	已开启 {name}
 	{name} — double-click to reset it	{name} — 双击可重置
-	{n} change{} saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose {}.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。{0:.0}{1:.0}
+	{n} change saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose it.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。
+	{n} changes saved in memory but not written to disk: {e}\nLocal Image retries automatically; quitting now would lose them.	{n} 项更改已保存在内存中，但尚未写入磁盘：{e}\nLocal Image 会自动重试；现在退出将丢失这些更改。
 	{n} found · {sel} selected	找到 {n} 张 · 已选 {sel} 张
 	{n} photos	{n} 张照片
 	{n} photos in {} are hidden by the filters above	{0} 中的 {n} 张照片被上方的过滤器隐藏
@@ -129,6 +131,7 @@
 	Analyse {n} Photos	分析{n}张照片
 	Analysing {done} of {total} — {file}	正在分析{done}/{total} — {file}
 	Learned from {n} corrections	已从{n}次修正中学习
+	Local Image can't decode this raw variant yet ({}). You're editing the camera's embedded JPEG preview, which already includes the camera's picture style (e.g. Monochrome) and white balance.	Local Image 暂时无法解码这种 RAW 变体（{}）。你正在编辑相机内嵌的 JPEG 预览，其中已包含相机的照片风格（如单色）和白平衡。
 	{files} files into {folders} folders ({photos} photos)	{files}个文件导出到{folders}个文件夹（{photos}张照片）
 	{n} already analysed	{n}张已分析
 	{n} photos from {source}	来自{source}的{n}张照片
@@ -161,3 +164,26 @@
 	{} HDR merges added	已添加 {} 个 HDR 合并
 	{} photos · exposures {} EV	{} 张照片 · 曝光 {} EV
 	{groups} bracket sets · {skipped} ungrouped photos	{groups} 组包围曝光 · {skipped} 张照片未分组
+	{task} cancelled	{task}已取消
+	{task} failed	{task}失败
+	Assisted Culling complete: {scored} scored, {failed} failed	辅助筛选完成：已评分 {scored} 张，{failed} 张失败
+	Couldn't open Compositing: {e}	无法打开合成：{e}
+	{count} photos have unsaved Compositing work, which this export leaves out. Save it in Compositing first.	{count} 张照片有未保存的合成工作，此次导出不包含这些内容。请先在合成中保存。
+	{count} files already exist in the destination. What should the export do?	目标位置已存在 {count} 个文件。导出应如何处理？
+	Moved; {n} photo(s) relinked	已移动；已重新链接 {n} 张照片
+	{op}{label} (inverted)	{op}{label}（反相）
+	{n} samples	{n} 个样本
+	Pet Eye {i} of {n}	宠物眼 {i}/{n}
+	Red Eye {i} of {n}	红眼 {i}/{n}
+	Virtual copy “{name}” of {of}	{of} 的虚拟副本“{name}”
+	Focus {score:.0}	对焦 {score:.0}
+	{percent:.0}% clipped	{percent:.0}% 溢出
+	{pid} (missing)	{pid}（缺失）
+	GPU: {name}	GPU：{name}
+	{path}  (library default)	{path}（图库默认）
+	Smart previews folder changed; moved {n}	智能预览文件夹已更改；已移动 {n} 个
+	Smart previews folder changed; deleted {n}	智能预览文件夹已更改；已删除 {n} 个
+	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	有 1 项更改无法写入磁盘：{e}\n如果现在退出，它将丢失。
+	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	有 {n} 项更改无法写入磁盘：{e}\n如果现在退出，它们将丢失。
+	{name} — show their photos	{name} — 显示其照片
+	Showing recent results; {n} older notices were removed from this session history.	显示最近的结果；已从本次会话历史中移除 {n} 条较早的通知。

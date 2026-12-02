@@ -478,6 +478,31 @@ fn edit_contents_updates_the_parent() {
     assert!(matches!(d.doc.layer(LayerId(id)).unwrap().content, LayerContent::Smart(_)));
 }
 
+/// Closing edited contents that can't update the smart object refuses the close: the edits stay
+/// open with their link instead of being lost. Don't Save still closes them.
+#[test]
+fn closing_contents_that_cannot_update_the_parent_keeps_them_open() {
+    let mut s = session(8);
+    paint(&mut s);
+    convert(&mut s);
+    let child = s.execute("layer.smartObjects.editContents", json!({})).unwrap()["document"].as_u64().unwrap() as usize;
+    // Two layers are composited; past the compositor's limit they can't re-render the parent's layer.
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.edit("grow", |doc, _| {
+        doc.size = Size::new(40_000, 40_000);
+        Ok(())
+    })
+    .unwrap();
+    assert!(s.execute("file.close", json!({})).is_err());
+    assert!(s.execute("file.closeAll", json!({})).is_err());
+    assert_eq!(s.documents().len(), 2);
+    assert!(s.documents()[child].is_dirty());
+    assert_eq!(s.smart_links.len(), 1);
+    let id = s.documents()[child].doc.id.0;
+    s.execute("file.closeAll", json!({"discardDocuments": [id]})).unwrap();
+    assert!(s.documents().is_empty() && s.smart_links.is_empty());
+}
+
 #[test]
 fn rasterize_and_via_copy() {
     let mut s = session(8);

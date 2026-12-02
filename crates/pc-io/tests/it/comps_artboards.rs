@@ -15,7 +15,7 @@ use photocraft_psd::PsdFile;
 #[cfg(feature = "corpus")]
 fn corpus(rel: &str) -> Vec<u8> {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/psd").join(rel);
-    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: run `cargo xtask corpus --all`", p.display()))
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)", p.display()))
 }
 
 fn to_psd(doc: &Document) -> Vec<u8> {

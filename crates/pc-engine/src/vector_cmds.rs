@@ -757,23 +757,7 @@ fn shape_rasterize(s: &mut Session, p: &Value) -> Result<Value> {
         let LayerContent::Shape(_) = &l.content else {
             return Err(EngineError::Other(format!("layer {} is not a shape layer", id.0)));
         };
-        let mut one = snapshot.clone();
-        let mut isolated = l.clone();
-        isolated.visible = true;
-        isolated.opacity = 1.;
-        isolated.fill_opacity = 1.;
-        isolated.clipped = false;
-        isolated.blend = photocraft_color::BlendMode::Normal;
-        isolated.mask = None;
-        isolated.vector_mask = None;
-        isolated.effects = Default::default();
-        isolated.blend_if = Default::default();
-        one.layers = vec![isolated];
-        let projected = crate::vector_integration::project_for_output(&one)?;
-        let surface = photocraft_compose::flatten_to_surface(&projected, snapshot.pixel_format(), None);
-        l.content = LayerContent::Raster(surface);
-        l.vector = Default::default();
-        l.psd_blocks.retain(|(k, _)| !SHAPE_BLOCKS.contains(&k));
+        *l = crate::vector_integration::bake_layer(&snapshot, l, crate::vector_integration::project_for_output)?;
         Ok(())
     })?;
     Ok(json!({ "layer": id.0 }))
@@ -1056,7 +1040,8 @@ fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit("Fill Path", |doc, _| {
         let area = doc.bounds();
         let r = vector::fill_rasterizer(&path, vector::DEFAULT_TOLERANCE);
-        let feather_pad = (feather.ceil() as i32).saturating_mul(2);
+        // The feather reaches 3σ = 3 × radius (σ = radius, as in Photoshop), plus a pixel.
+        let feather_pad = (feather.ceil() as i32).saturating_mul(3).saturating_add(1);
         let area = r.pixel_bounds().map_or(area, |b| b.inflate(feather_pad).intersect(&area));
         if area.is_empty() {
             return Ok(());

@@ -26,13 +26,13 @@ fn budget(layers: &[Layer], ex: &Expansion, doc: &Document, total: &mut u64) -> 
             && g.artboard.is_some()
             && a.m[1].abs().max(a.m[2].abs()) > 1e-12
         {
-            return Err(bad("repeat rotated artboard clip requires the shared scaled projection provider (09)"));
+            return Err(bad("repeat does not support rotated artboard clips"));
         }
         let area = if let LayerContent::Shape(s) = &l.content {
             // Legacy gradient/pattern frames cannot express an arbitrary reflected/rotated
             // paint affine. Refuse rather than return incorrectly painted art.
             if a != Affine::IDENTITY && s.fill.iter().chain(s.stroke.iter().map(|s| &s.paint)).any(|p| !matches!(p, Fill::Solid(_))) {
-                return Err(bad("repeat transformed paint requires the shared appearance provider (08)"));
+                return Err(bad("repeat does not support gradient or pattern paint on transformed copies"));
             }
             let mut sh = s.clone();
             sh.path = sh.path.transform(&a);

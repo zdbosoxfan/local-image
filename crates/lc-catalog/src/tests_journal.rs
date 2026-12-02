@@ -229,7 +229,7 @@ fn mid_log_damage_is_preserved_and_recovered() {
 #[test]
 fn record_codec() {
     let op = Op::RenameAlbum { id: AlbumId(3), name: "Line\nbreak \"quoted\" }".into() };
-    let line = encode_record(42, &op);
+    let line = encode_record(42, &op).unwrap();
     assert!(!line.contains('\n'));
     assert_eq!(decode_record(&line), Some((42, op)));
     assert_eq!(decode_record(&line.replace("Line", "Lime")), None, "crc mismatch");

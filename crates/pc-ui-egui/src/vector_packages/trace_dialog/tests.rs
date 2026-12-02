@@ -257,3 +257,15 @@ fn trace28_ui_black_white_work_path_click_and_stale_edit_blocks_apply() {
     assert!(h.get_by_role_and_label(egui::accesskit::Role::Button, "Trace").accesskit_node().is_disabled());
     assert!(h.state().state.error.as_ref().unwrap().contains("changed"));
 }
+#[test]
+fn preview_mailbox_is_dropped_once_its_sender_is_gone() {
+    // A preview worker that ended without sending, and whose job record the session no longer
+    // keeps, must not leave the dialog waiting (and repainting) forever.
+    let mut session = Session::new();
+    let mut state = State::default();
+    let (sender, mailbox) = std::sync::mpsc::channel();
+    drop(sender);
+    state.preview_rx = Some(mailbox);
+    state.poll(&mut session);
+    assert!(state.preview_rx.is_none());
+}

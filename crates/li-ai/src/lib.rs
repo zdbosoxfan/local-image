@@ -38,7 +38,6 @@ pub mod setup;
 pub mod stem;
 pub mod template;
 pub mod tls;
-pub mod trash;
 pub mod updates;
 pub mod workflows;
 

@@ -350,7 +350,8 @@ fn library_identity_save_scripts_cannot_retarget_generated_assets() {
             s.set_active(index);
             let layer = s.active().unwrap().active_layer.unwrap();
             s.execute("layer.renameLayer", json!({"layer":layer.0,"name":"image.png"})).unwrap();
-            s.execute("file.generate.imageAssets", json!({"enabled":true})).unwrap();
+            let r = s.execute("file.generate.imageAssets", json!({"on":true})).unwrap();
+            assert_eq!(r["enabled"], true, "image assets were not enabled for document {index}");
         }
         // Enabling may generate once; remove that setup output before the save event.
         for name in ["a-assets", "b-assets"] {

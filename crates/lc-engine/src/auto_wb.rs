@@ -116,7 +116,9 @@ impl Session {
     /// copied numbers meanwhile.
     fn measure_auto_wb(&mut self, id: PhotoId) -> Option<(f64, f64)> {
         let photo = self.catalog.photo(id)?.clone();
-        if let SourceRef::Loaded(src) = self.media.source_ref(&photo, SourceLevel::Thumb) {
+        // a source decoded at another white serves: they differ in little but clipped highlights,
+        // which the measurement weights little
+        if let SourceRef::Loaded(src) | SourceRef::RawFile { stand_in: Some(src), .. } = self.media.source_ref(&photo, SourceLevel::Thumb) {
             return Some(lightcraft_pipeline::auto::auto_wb(&src.image, &self.source_info(id)));
         }
         if self.defer_auto_wb {

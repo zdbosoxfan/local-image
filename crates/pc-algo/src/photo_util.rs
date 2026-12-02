@@ -82,17 +82,23 @@ pub(crate) fn par_rows2<A: Send, B: Send>(a: &mut [A], b: &mut [B], w: usize, f:
 
 pub(crate) use li_raster::par_map;
 
+/// Advances `state` one SplitMix64 step and returns the mixed output.
+pub(crate) fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// Deterministic 64-bit generator (SplitMix64).
 #[cfg(test)]
 pub(crate) struct Rng(pub u64);
 #[cfg(test)]
 impl Rng {
+    /// The next value of the SplitMix64 sequence.
     pub fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        splitmix64(&mut self.0)
     }
 }
 
@@ -133,6 +139,29 @@ pub(crate) fn catmull_rom(t: f32) -> [f32; 4] {
 mod tests {
     use super::*;
     use lightcraft_merge::editor::support::{Normal, solve_dense};
+
+    /// The shared step and [`Rng`] reproduce the inlined copies they replaced, bit for bit.
+    #[test]
+    fn splitmix64_output_is_unchanged() {
+        /// The SplitMix64 step as each generator inlined it before.
+        fn inlined(state: &mut u64) -> u64 {
+            *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = *state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+        let mut zero = 0;
+        assert_eq!([0; 3].map(|_| splitmix64(&mut zero)), [0xE220_A839_7B1D_CDAF, 0x6E78_9E6A_A1B9_65F4, 0x06C4_5D18_8009_454F]);
+        for seed in [0, 1, 42, 0x2545_F491_4F6C_DD1D, u64::MAX] {
+            let (mut shared, mut copy, mut rng) = (seed, seed, Rng(seed));
+            for _ in 0..10_000 {
+                let want = inlined(&mut copy);
+                assert_eq!(splitmix64(&mut shared), want);
+                assert_eq!(rng.next(), want);
+            }
+        }
+    }
 
     #[test]
     fn dense_and_sparse_solvers_agree() {

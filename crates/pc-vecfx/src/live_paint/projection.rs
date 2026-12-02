@@ -1,25 +1,17 @@
-//! Display/export and serde bridge to the additive live-paint data variant.
-//! The bridge fails explicitly rather than guessing. It never
-//! stores paint in names, caches, a global map or an unrelated live-group variant.
-use super::{Graph, LivePaintSpec, Result, error};
+//! Display/export projection of the live-paint group variant. It fails explicitly rather
+//! than guessing, and never stores paint in names, caches, a global map or another live-group variant.
+use super::{Graph, LivePaintSpec, Result, error, validate_spec};
+use photocraft_doc::vector_design::live::LiveGroup;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId};
 
 pub fn read_spec(layer: &Layer) -> Result<Option<LivePaintSpec>> {
-    let Some(live) = &layer.vector.live else { return Ok(None) };
-    let mut value = serde_json::to_value(live).map_err(error)?;
-    if value["kind"] != "live_paint" {
-        return Ok(None);
-    }
-    value.as_object_mut().ok_or_else(|| error("invalid live paint metadata"))?.remove("kind");
-    let spec: LivePaintSpec = serde_json::from_value(value).map_err(error)?;
-    spec.validate()?;
-    Ok(Some(spec))
+    let Some(LiveGroup::LivePaint(spec)) = &layer.vector.live else { return Ok(None) };
+    validate_spec(spec)?;
+    Ok(Some(spec.clone()))
 }
 pub fn write_spec(layer: &mut Layer, spec: &LivePaintSpec) -> Result<()> {
-    spec.validate()?;
-    let mut value = serde_json::to_value(spec).map_err(error)?;
-    value.as_object_mut().ok_or_else(|| error("invalid live paint metadata"))?.insert("kind".into(), "live_paint".into());
-    layer.vector.live = Some(serde_json::from_value(value).map_err(|e| error(format!("live paint data does not match the document schema: {e}")))?);
+    validate_spec(spec)?;
+    layer.vector.live = Some(LiveGroup::LivePaint(spec.clone()));
     Ok(())
 }
 pub fn project_document(source: &Document) -> Result<Document> {

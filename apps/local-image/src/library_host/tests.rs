@@ -18,14 +18,11 @@ fn raw_standin_uses_shared_container_orientation_before_development() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("synthetic.arw");
     std::fs::write(&path, &bytes).unwrap();
-    let old = photocraft_ui_egui::filmstrip_ui::thumbnail(&path).unwrap();
     let preview = lightcraft_engine::files::fs_preview_loader()(path.to_str().unwrap(), 128).unwrap();
-    assert_eq!(old.size, [48, 32], "legacy filmstrip ignores RAW container orientation");
     assert_eq!((preview.width, preview.height), (32, 48), "shared preview applies container orientation before sensor decode");
     let source = lightcraft_codecs::decode(&jpeg, Default::default()).unwrap().to_srgb8();
     // Clockwise rotation: first output pixel is the old bottom-left pixel.
     assert_eq!(preview.data[0], source.data[31 * 48]);
-    eprintln!("RAW orientation: old 48x32 landscape, shared 32x48 portrait, first oriented pixel exact");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -52,25 +49,6 @@ fn host_developed_thumbnail_is_library_texture_and_preserves_selection() {
     let golden = egui::ColorImage::from_rgba_unmultiplied(actual.size, &expected.as_bytes());
     assert_eq!(actual.pixels, golden.pixels, "0 differing channels against Library's developed and cropped render");
     assert!(actual.size[0] < actual.size[1]);
-    let legacy_start = std::time::Instant::now();
-    let legacy = filmstrip_ui::thumbnail(std::path::Path::new(&path)).unwrap();
-    let legacy_ms = legacy_start.elapsed().as_secs_f64() * 1000.0;
-    let bytes: Vec<_> = legacy.pixels.iter().flat_map(|p| p.to_array()).collect();
-    let old = image::RgbaImage::from_raw(legacy.size[0] as u32, legacy.size[1] as u32, bytes).unwrap();
-    let old = image::imageops::crop_imm(&old, 0, 0, old.width() / 2, old.height()).to_image();
-    let old = image::imageops::resize(&old, actual.size[0] as u32, actual.size[1] as u32, image::imageops::FilterType::Triangle);
-    let legacy_error = actual
-        .pixels
-        .iter()
-        .zip(old.pixels())
-        .map(|(p, old)| p.to_array().iter().zip(old.0).take(3).map(|(a, b)| a.abs_diff(b) as f64).sum::<f64>())
-        .sum::<f64>()
-        / (actual.pixels.len() * 3) as f64;
-    assert!(legacy_error > 5.0);
-    eprintln!(
-        "catalog golden: old dimensions {:?}, developed {:?}, old normalized-crop RGB MAE={legacy_error:.3}, new MAE=0, legacy decode {legacy_ms:.3} ms",
-        legacy.size, actual.size
-    );
     assert!(h.host.filmstrip_previews.folder.is_none(), "catalog thumbnails start no extra workers/cache");
     assert_eq!(h.host.library.as_ref().unwrap().session.selection, before_selection);
     assert_eq!(serde_json::to_value(&h.host.library.as_ref().unwrap().session.catalog).unwrap(), before_catalog);
@@ -1538,7 +1516,7 @@ fn overwrite_host(tag: &str, ext: &str) -> (PathBuf, String, lightcraft_catalog:
     let trash = dir.join("Trash");
     host.editor.services.overwrite_original = Some(Box::new(move |doc, path, quality| {
         let trash = trash.clone();
-        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_ai::trash::copy_to_trash_in(p, &trash))
+        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_fs::trash::copy_to_trash_in(p, &trash))
     }));
     host.editor.run("edit.fill", json!({"color": [1.0, 0.0, 0.0, 1.0]})).unwrap();
     (dir, path, photo, RoundTripUi::new(host))
@@ -1581,7 +1559,7 @@ fn overwrite_pixels(ext: &str, rs: Option<eframe::egui_wgpu::RenderState>) {
     assert_eq!(held_bytes, previous, "atomic rename leaves open old version intact");
     assert_eq!(std::fs::read(dir.join("Trash/files").join(format!("photo.{ext}"))).unwrap(), previous);
     let info = std::fs::read_to_string(dir.join("Trash/info").join(format!("photo.{ext}.trashinfo"))).unwrap();
-    assert!(info.contains(&format!("Path={}\n", li_ai::trash::encode_path(std::path::Path::new(&path)))));
+    assert!(info.contains(&format!("Path={}\n", li_fs::trash::encode_path(std::path::Path::new(&path)))));
     assert_eq!(catalog(&h.host).undo.len(), undo + 1, "one catalog reload step");
     assert_eq!(catalog(&h.host).catalog.len(), 1);
     assert_eq!(catalog(&h.host).catalog.photo(photo).unwrap().develop, develop);
@@ -1631,7 +1609,7 @@ fn overwrite_preservation_native_develop_derivative_mask_and_return() {
     let trash = dir.join("Trash");
     host.editor.services.overwrite_original = Some(Box::new(move |doc, path, quality| {
         let trash = trash.clone();
-        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_ai::trash::copy_to_trash_in(p, &trash))
+        crate::services::overwrite_original(doc, std::path::Path::new(path), quality, move |p| li_fs::trash::copy_to_trash_in(p, &trash))
     }));
     host.editor.run("edit.fill", json!({"color":"#804020"})).unwrap();
     let ctx = egui::Context::default();
@@ -1807,7 +1785,7 @@ fn overwrite_original_gpu_real_canvas_and_library_reload() {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
     let info = rs.adapter.get_info();
     assert_eq!(info.backend, if cfg!(target_os = "macos") { wgpu::Backend::Metal } else { wgpu::Backend::Vulkan });
     assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "hardware GPU required");
@@ -2151,25 +2129,6 @@ fn roundtrip_cpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     roundtrip_edited_pixels(None);
 }
 
-/// No new executor dependency: wake the polling thread for adapter/device creation.
-fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
-    struct WakeThread(std::thread::Thread);
-    impl std::task::Wake for WakeThread {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = std::task::Waker::from(Arc::new(WakeThread(std::thread::current())));
-    let mut cx = std::task::Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match future.as_mut().poll(&mut cx) {
-            std::task::Poll::Ready(value) => return value,
-            std::task::Poll::Pending => std::thread::park(),
-        }
-    }
-}
-
 #[test]
 fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     use eframe::{egui_wgpu, wgpu};
@@ -2184,13 +2143,13 @@ fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     let egui_wgpu::WgpuSetup::CreateNew(new) = &setup else { panic!("expected GPU setup") };
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
-    let adapters = block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
+    let adapters = crate::services::block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
     if !adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)) {
         eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
         return;
     }
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
     let info = rs.adapter.get_info();
     eprintln!("round-trip GPU test: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
     assert!(matches!(info.device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu));
@@ -2344,7 +2303,7 @@ fn roundtrip_single_layer_edits_are_previewed_and_closing_drops_the_preview() {
     assert_eq!(h.host.editor.session.active().unwrap().doc.layers.len(), 1);
     assert!(matches!(h.host.round_trip_notice, Some(RoundTripNotice::Unsaved { .. })));
     h.click("button:roundTripEdit");
-    h.host.editor.session.close(0);
+    h.host.editor.session.close(0).unwrap();
     h.key(egui::Key::Num1, egui::Modifiers::COMMAND | egui::Modifiers::ALT);
     assert!(h.host.library.as_ref().unwrap().host_composites.is_empty());
     assert!(h.host.round_trip_notice.is_none());
@@ -3517,7 +3476,7 @@ fn lrc_module_clicks_remain_interactive_with_the_real_gpu_canvas() {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
-    let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
+    let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).expect("real GPU required");
     let info = rs.adapter.get_info();
     assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "software adapters do not count");
     let (dir, mut host) = workflow_host("lrc-gpu-clicks");

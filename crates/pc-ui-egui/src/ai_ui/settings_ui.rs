@@ -196,7 +196,6 @@ fn tools(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, settings: &AiSe
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn enhance_tool_row(
     ui: &mut egui::Ui,
     t: &Tokens,

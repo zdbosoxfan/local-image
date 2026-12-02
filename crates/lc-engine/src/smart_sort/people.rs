@@ -254,8 +254,7 @@ impl PeopleEngine {
         self.store.ensure(&model)?;
         for person in &mut self.data.people {
             if person.centroid.is_empty() {
-                let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
-                person.centroid = centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, &self.store, &model);
+                person.centroid = person_centroid(person, &self.store, &model);
             }
         }
         self.data.model = model.clone();
@@ -325,10 +324,14 @@ fn centroid(keys: &[FaceKey], store: &FacesStore, model: &str) -> Vec<f32> {
     }
     super::store::normalized(sum, DIM).unwrap_or_default()
 }
+/// Seed and confirmed faces define a person; an unnamed cluster falls back to its prototype faces.
+fn person_centroid(person: &Person, store: &FacesStore, model: &str) -> Vec<f32> {
+    let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
+    centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, store, model)
+}
 fn refresh_centroids(data: &mut PeopleData, store: &FacesStore, model: &str) {
     for person in &mut data.people {
-        let keys: Vec<_> = person.seed_faces.iter().chain(&person.confirmed_faces).cloned().collect();
-        person.centroid = centroid(if keys.is_empty() { &person.cluster_faces } else { &keys }, store, model);
+        person.centroid = person_centroid(person, store, model);
     }
 }
 
@@ -717,7 +720,6 @@ pub fn detect_input(input: super::InputJob, size: (u32, u32), tagger: &dyn FaceT
 /// Face-only batches are also usable by UI workers without loading CLIP. Completed records are
 /// saved before progress/cancellation and virtual copies reuse one content-key record.
 pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<super::Analysis> {
-    use rayon::prelude::*;
     s.require_faces()?;
     let tagger = s.smart.people.tagger(s.quick_seg_dir.as_deref()).map_err(EngineError::Other)?;
     let model = s.smart.people.ready().map_err(EngineError::Other)?;
@@ -741,48 +743,21 @@ pub fn analyze(s: &mut Session, ids: &[PhotoId], cancel: &AtomicBool, progress: 
             todo.push(*id);
         }
     }
-    // Face indexing: the shared low-priority background pool.
-    for batch in todo.chunks(32) {
-        if !lightcraft_sysmem::power::wait_background(&|| cancel.load(Ordering::Relaxed)) {
-            break;
-        }
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let inputs = super::prepare_inputs(s, batch);
-        let prepared: BTreeSet<_> = inputs.iter().map(|j| j.id).collect();
-        for id in batch {
-            if !prepared.contains(id) {
-                result.failed.push((*id, "could not prepare photo".into()));
-            }
-        }
-        let sizes: BTreeMap<_, _> = batch.iter().filter_map(|id| s.catalog.photo(*id).map(|p| (*id, (p.width, p.height)))).collect();
-        let rows: Vec<_> = lightcraft_sysmem::in_background_pool(|| {
-            inputs
-                .into_par_iter()
-                .map(|input| {
-                    let (id, key) = (input.id, input.key.clone());
-                    let faces = if cancel.load(Ordering::Relaxed) {
-                        None
-                    } else {
-                        Some(detect_input(input, sizes.get(&id).copied().unwrap_or((1, 1)), tagger.as_ref()))
-                    };
-                    (id, key, faces)
-                })
-                .collect()
-        });
-        for (id, key, faces) in rows {
-            if let Some(faces) = faces {
-                match faces.and_then(|f| s.smart.people.store.insert(&model, key, f)) {
-                    Ok(()) => result.analysed += 1,
-                    Err(e) => result.failed.push((id, e)),
-                }
-            }
-        }
-        s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into()))?;
-        progress(result.analysed + result.skipped + result.failed.len(), ids.len());
-    }
-    s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into()))?;
+    let sizes: BTreeMap<_, _> = todo.iter().filter_map(|id| s.catalog.photo(*id).map(|p| (*id, (p.width, p.height)))).collect();
+    super::analyze_batches(
+        s,
+        &todo,
+        ids.len(),
+        &mut result,
+        cancel,
+        progress,
+        |input| {
+            let size = sizes.get(&input.id).copied().unwrap_or((1, 1));
+            detect_input(input, size, tagger.as_ref())
+        },
+        |s, key, faces| s.smart.people.store.insert(&model, key, faces),
+        |s| s.smart.people.store.save().map_err(|_| EngineError::Other("could not save face cache".into())),
+    )?;
     let mut data = s.smart.people.data.clone();
     refresh(&s.catalog, &s.smart.people, &mut data, false).map_err(EngineError::Other)?;
     s.commit_people("Smart Sort: analyse faces", data)?;
@@ -878,21 +853,3 @@ pub fn face_at<'a>(engine: &'a PeopleEngine, key: &FaceKey) -> Option<&'a Stored
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod bugfix_develop_tests {
-    use super::*;
-    #[test]
-    fn bugfix_develop_damaged_people_data_cannot_be_overwritten() {
-        let dir = std::env::temp_dir().join(format!("li-people-corrupt-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("AI")).unwrap();
-        let path = dir.join("AI/people.json");
-        let bytes = br#"{"version":999,"people":["future data"]}"#;
-        std::fs::write(&path, bytes).unwrap();
-        let mut engine = PeopleEngine::new(Some(&dir));
-        assert!(engine.ensure().is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert!(std::fs::read_dir(dir.join("AI")).unwrap().count() > 1);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}

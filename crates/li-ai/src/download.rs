@@ -57,16 +57,22 @@ pub fn allow_test_host(authority: &str) {
 }
 
 /// Whether a download may come from `url`: HTTPS to an allow-listed host, or plain HTTP to the
-/// exact `host:port` of a mock server (in-process, or named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST`
-/// for demos against `examples/mock_comfy`).
+/// exact `host:port` of a mock server (in-process, or, in debug builds only, named in
+/// `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` for demos against `examples/mock_comfy`).
 pub fn host_allowed(url: &str) -> bool {
     let Some(authority) = host_of(url) else { return false };
     if url.starts_with("http://") {
         return TEST_HOSTS.lock().is_ok_and(|v| v.contains(&authority))
-            || std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").is_ok_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(&authority));
+            || env_host_matches(&authority, std::env::var("LOCAL_IMAGE_TEST_DOWNLOAD_HOST").ok().as_deref(), cfg!(debug_assertions));
     }
     let host = authority.split(':').next().unwrap_or("");
     ALLOWED_HOSTS.contains(&host) || ALLOWED_SUFFIXES.iter().any(|s| host.ends_with(s))
+}
+
+/// Whether `authority` is the demo host named in `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`env`), which
+/// only `debug` builds honour.
+fn env_host_matches(authority: &str, env: Option<&str>, debug: bool) -> bool {
+    debug && env.is_some_and(|t| !t.is_empty() && t.eq_ignore_ascii_case(authority))
 }
 
 /// The whole-body time budget for a download of `bytes`: two minutes plus the time at 256 KiB/s.
@@ -339,7 +345,7 @@ pub fn download_preset(model_dir: &Path, preset: &Preset, ctl: &JobControl, on_p
             on_progress(DownloadProgress { file: spec.name.clone(), done_bytes: base + n, total_bytes: total })
         })
         .map_err(|e| match &preset.access_url {
-            Some(url) if e.to_string().contains("401") || e.to_string().contains("403") => {
+            Some(url) if access_refused(&e) => {
                 anyhow::anyhow!("The publisher requires you to accept its licence before downloading. Request access at {url}, then try again.")
             }
             _ => e,
@@ -528,6 +534,17 @@ mod tests {
     }
 
     #[test]
+    fn env_download_host_is_honoured_only_by_debug_builds() {
+        const HOST: &str = "192.0.2.7:8199";
+        assert!(env_host_matches(HOST, Some(HOST), true));
+        assert!(env_host_matches("mock.test:8199", Some("MOCK.test:8199"), true));
+        assert!(!env_host_matches(HOST, Some(HOST), false));
+        assert!(!env_host_matches(HOST, Some("192.0.2.7:8200"), true));
+        assert!(!env_host_matches(HOST, Some(""), true));
+        assert!(!env_host_matches(HOST, None, true));
+    }
+
+    #[test]
     fn existing_files_are_verified() {
         let dir = std::env::temp_dir().join(format!("li-dl-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -637,6 +654,21 @@ mod tests {
         assert_eq!(remove_listed_file(&dir, &["checkpoints", "loras"], "sub/style.safetensors", &|p| std::fs::remove_file(p)).unwrap(), 4);
         assert!(!dir.join("loras/sub/style.safetensors").exists() && dir.join("secret.txt").exists());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A gated preset's failure is reported as a licence problem only for a 401/403 answer, not
+    /// for any error whose text happens to contain those digits (here, in the URL).
+    #[test]
+    fn gated_preset_failure_is_a_licence_problem_only_on_refusal() {
+        let dir = std::env::temp_dir().join(format!("li-gated-{}", uuid::Uuid::new_v4()));
+        let mut spec = file(&dir, "diffusion_models", "model.safetensors", b"weights");
+        std::fs::remove_file(target_path(&dir, &spec)).unwrap();
+        spec.url = "https://example.invalid/rev-403/model.safetensors".into();
+        let mut gated = preset("flux2-klein", vec![spec]);
+        gated.access_url = Some("https://huggingface.co/x".into());
+        let err = download_preset(&dir, &gated, &JobControl::new(), &|_| {}).unwrap_err().to_string();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(err.contains("unexpected host"), "{err}");
     }
 
     #[test]

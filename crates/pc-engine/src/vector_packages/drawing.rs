@@ -207,7 +207,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
 #[path = "drawing/gpu_tests.rs"]
 mod gpu_tests;
 #[cfg(test)]
-#[path = "../../../pc-vector/tests/design_shapes/geometry.rs"]
+#[path = "drawing/shape_tests.rs"]
 mod shape_tests;
 #[cfg(test)]
 #[path = "drawing/tests.rs"]

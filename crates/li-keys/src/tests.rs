@@ -44,6 +44,32 @@ fn validate_refuses_a_custom_profile_named_after_any_built_in() {
 }
 
 #[test]
+fn built_in_profiles_belong_to_one_workspace_and_no_custom_profile_takes_their_names() {
+    let defaults = ShortcutProfiles::default();
+    let library = ["Lightroom", "Capture One"];
+    let editor = ["Photoshop", "Affinity Photo"];
+    for (is_library, own, other) in [(true, library, editor), (false, editor, library)] {
+        for name in own {
+            let mut profiles = defaults.clone();
+            profiles.workspace_mut(is_library).active = name.into();
+            profiles.validate(&defaults).unwrap();
+        }
+        for name in other {
+            let mut profiles = defaults.clone();
+            profiles.workspace_mut(is_library).active = name.into();
+            assert!(profiles.validate(&defaults).is_err(), "{name} is not a built-in of this workspace");
+        }
+        for name in own.into_iter().chain(other).chain([" "]) {
+            let mut profiles = defaults.clone();
+            let workspace = profiles.workspace_mut(is_library);
+            assert!(workspace.duplicate(name).is_err(), "duplicate as {name:?}");
+            workspace.duplicate("Mine").unwrap();
+            assert!(workspace.rename(name).is_err(), "rename to {name:?}");
+        }
+    }
+}
+
+#[test]
 fn profile_tables_golden() {
     assert_eq!(
         keymaps::CAPTURE_ONE,

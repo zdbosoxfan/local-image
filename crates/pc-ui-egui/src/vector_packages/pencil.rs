@@ -64,7 +64,7 @@ impl State {
     pub fn display_doc(&self, session: &Session) -> Option<(Arc<Document>, u64)> {
         let p = self.preview.as_ref()?;
         p.capture.validate(session).ok()?;
-        Some((p.document.clone(), self.generation | (1_u64 << 62)))
+        Some((p.document.clone(), crate::preview_key::Kind::Pencil.key(self.generation)))
     }
     pub fn pointer(&mut self, session: &mut Session, event: ToolEvent, modifiers: egui::Modifiers, zoom: f32) -> Result<()> {
         let result = self.pointer_inner(session, event, modifiers, zoom);

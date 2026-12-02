@@ -25,7 +25,14 @@ use photocraft_geom::{Rect, TILE_SIZE, TileCoord};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocationError {
     SizeOverflow,
-    NotEnoughMemory { bytes: usize },
+    NotEnoughMemory {
+        bytes: usize,
+    },
+    /// The pixels given don't fill the region they are written to.
+    LengthMismatch {
+        expected: usize,
+        got: usize,
+    },
 }
 
 impl fmt::Display for AllocationError {
@@ -33,6 +40,7 @@ impl fmt::Display for AllocationError {
         match self {
             Self::SizeOverflow => f.write_str("requested surface allocation is too large"),
             Self::NotEnoughMemory { bytes } => write!(f, "not enough memory to allocate {bytes} bytes"),
+            Self::LengthMismatch { expected, got } => write!(f, "{got} bytes of pixels given for a region that takes {expected}"),
         }
     }
 }
@@ -577,9 +585,10 @@ impl Surface {
         let n = self.channels();
         let sample = self.format.sample;
         let w = r.width() as usize;
-        let expected = w.checked_mul(r.height() as usize).and_then(|v| v.checked_mul(n)).ok_or(AllocationError::SizeOverflow)?;
-        if data.len() != expected {
-            return Err(AllocationError::SizeOverflow);
+        let expected = w.checked_mul(r.height() as usize).and_then(|v| v.checked_mul(n * std::mem::size_of::<f32>())).ok_or(AllocationError::SizeOverflow)?;
+        let got = std::mem::size_of_val(data);
+        if got != expected {
+            return Err(AllocationError::LengthMismatch { expected, got });
         }
         for tc in r.tiles() {
             let tr = tc.rect().intersect(&r);
@@ -717,15 +726,15 @@ impl Surface {
         }
     }
 
-    /// Fallible counterpart to [`Surface::write_interleaved`]: a tile that cannot be allocated,
-    /// or bytes that do not cover `r`, give an error instead of an abort. A failure can leave
-    /// earlier tiles written.
+    /// Fallible counterpart to [`Surface::write_interleaved`]: a tile that cannot be allocated is
+    /// an error instead of an abort, and bytes that do not cover `r` are
+    /// [`AllocationError::LengthMismatch`]. A failure can leave earlier tiles written.
     pub fn try_write_interleaved(&mut self, r: Rect, bytes: &[u8]) -> Result<(), AllocationError> {
         let bpp = self.format.bytes_per_pixel();
         let w = r.width() as usize;
         let expected = w.checked_mul(r.height() as usize).and_then(|v| v.checked_mul(bpp)).ok_or(AllocationError::SizeOverflow)?;
         if bytes.len() != expected {
-            return Err(AllocationError::SizeOverflow);
+            return Err(AllocationError::LengthMismatch { expected, got: bytes.len() });
         }
         for tc in r.tiles() {
             let tr = tc.rect().intersect(&r);
@@ -911,8 +920,16 @@ mod tests {
     fn fallible_region_write_rejects_bad_input_without_mutating_surface() {
         let mut surface = Surface::new(PixelFormat::RGBA8);
         let before = surface.clone();
-        assert_eq!(surface.try_write_region(Rect::new(0, 0, 2, 2), &[1.0]), Err(AllocationError::SizeOverflow));
+        assert_eq!(surface.try_write_region(Rect::new(0, 0, 2, 2), &[1.0]), Err(AllocationError::LengthMismatch { expected: 64, got: 4 }));
         assert_eq!(surface, before);
+    }
+
+    #[test]
+    fn a_wrong_pixel_length_is_a_length_mismatch_not_an_overflow() {
+        let mut surface = Surface::new(PixelFormat::RGBA8);
+        let r = Rect::new(0, 0, 2, 2);
+        assert_eq!(surface.try_write_interleaved(r, &[0; 15]), Err(AllocationError::LengthMismatch { expected: 16, got: 15 }));
+        assert_eq!(surface.try_write_region(r, &[0.0; 15]), Err(AllocationError::LengthMismatch { expected: 64, got: 60 }));
     }
 
     #[test]

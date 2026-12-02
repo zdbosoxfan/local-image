@@ -220,13 +220,14 @@ pub fn start(app: &mut PhotocraftApp, ctx: &egui::Context, action: Action, setti
         return Err("the layer is empty".into());
     }
     if !app.host_modes {
-        app.develop_filter.pending = Some((doc_id, action));
         let base = dev::filter_settings(&settings)?;
         let layer = match action {
             Action::Layer { layer, .. } | Action::SmartFilter { layer, .. } => layer,
             Action::Composite { .. } => st.active_layer.unwrap_or(LayerId(0)),
         };
-        return crate::camera_raw_ui::open_develop(app, ctx, layer, surf, base, profile, matches!(action, Action::SmartFilter { .. }));
+        crate::camera_raw_ui::open_develop(app, ctx, layer, surf, base, profile, matches!(action, Action::SmartFilter { .. }))?;
+        app.develop_filter.pending = Some((doc_id, action));
+        return Ok(());
     }
     let (w, h) = (area.width() as usize, area.height() as usize);
     if w.checked_mul(h).is_none_or(|n| n > 400_000_000) {
@@ -494,6 +495,16 @@ mod tests {
         assert!(finish(&mut app, None).is_err(), "no session left");
         // calls with settings go straight to the engine
         assert!(invoke(&mut app, &egui::Context::default(), &json!({"light": {"exposure": 1.0}})).is_none());
+    }
+
+    #[test]
+    fn a_dialog_that_fails_to_open_leaves_no_session() {
+        let mut app = app();
+        app.host_modes = false;
+        let layer = app.session.active().unwrap().active_layer.unwrap();
+        assert!(start(&mut app, &egui::Context::default(), Action::Layer { layer, convert: false }, json!("not settings")).is_err());
+        assert!(app.camera_raw.is_none());
+        assert!(!app.develop_filter.in_session(), "a failed open must not block the native menus");
     }
 
     #[test]

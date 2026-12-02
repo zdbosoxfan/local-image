@@ -78,7 +78,7 @@ pub(super) fn cache_key(doc: photocraft_doc::DocId, display: Option<u32>) -> (ph
 pub(crate) const GPU_OUTPUT: u32 = u32::MAX;
 
 /// The document to render: the committed one, or a clone with the live adjustment preview applied.
-pub(super) fn legacy_display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Arc<Document>, u64) {
+fn pixel_display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Arc<Document>, u64) {
     if let Some(shown) = crate::symbols::display_doc(&app.session, &app.ui.symbols, idx) {
         return shown;
     }
@@ -160,8 +160,9 @@ pub(super) fn legacy_display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::s
     (st.doc.clone(), 0)
 }
 
+/// The document to show: [`pixel_display_doc`] passed through the vector views.
 pub fn display_doc(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize) -> (std::sync::Arc<Document>, u64) {
-    let (source, key) = legacy_display_doc(app, idx);
+    let (source, key) = pixel_display_doc(app, idx);
     crate::vector_integration::display(app, ctx, idx, source, key)
 }
 
@@ -277,8 +278,6 @@ pub(super) fn navigator_in_background(
         if current {
             tex.set(image, TextureOptions::LINEAR);
             app.navigator_textures.insert(id, (snapshot, preview_key, tex.clone()));
-        }
-        if current {
             return tex.id();
         }
     }

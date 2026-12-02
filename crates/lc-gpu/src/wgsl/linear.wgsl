@@ -25,6 +25,51 @@ fn colour_cal(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups
     }
     rgb=lmatrix(22u,xyz);if(clip){rgb=max(rgb,vec3<f32>(0.0));}lput(i,rgb);
 }
+// DNG camera-profile tables (`local::ProfileStage`, `li_color::profile`). b: the tables' entries;
+// a table's descriptor at o: hue, saturation, value divisions, sRGB value axis, first entry.
+fn hsv_entry(o:u32,v:u32,h:u32,s:u32)->vec3<f32>{let j=3u*(pu(o+4u)+(v*pu(o)+h)*pu(o+1u)+s);return vec3<f32>(b[j],b[j+1u],b[j+2u]);}
+fn hsv_axis(x:f32,n:u32)->vec3<f32>{let f=clamp(x,0.0,1.0)*f32(n-1u);let i0=min(u32(f),max(n,2u)-2u);let i1=min(i0+1u,n-1u);return vec3<f32>(f32(i0),f32(i1),clamp(f-f32(i0),0.0,1.0));}
+fn hsv_lerp(a:vec3<f32>,b:vec3<f32>,t:f32)->vec3<f32>{return a+(b-a)*t;}
+fn hsv_plane(o:u32,v:u32,h0:u32,h1:u32,s:vec3<f32>,th:f32)->vec3<f32>{
+    let lo=hsv_lerp(hsv_entry(o,v,h0,u32(s.x)),hsv_entry(o,v,h0,u32(s.y)),s.z);
+    let hi=hsv_lerp(hsv_entry(o,v,h1,u32(s.x)),hsv_entry(o,v,h1,u32(s.y)),s.z);return hsv_lerp(lo,hi,th);
+}
+fn hsv_lookup(o:u32,h:f32,s:f32,v:f32)->vec3<f32>{
+    let hd=pu(o);let hf=clamp(rem_euclid(h,360.0)/360.0*f32(hd),0.0,f32(hd));let h0=min(u32(hf),hd-1u);let h1=(h0+1u)%hd;
+    let th=clamp(hf-f32(h0),0.0,1.0);let sa=hsv_axis(s,pu(o+1u));
+    if(pu(o+2u)<=1u){return hsv_plane(o,0u,h0,h1,sa,th);}
+    let va=hsv_axis(v,pu(o+2u));
+    return hsv_lerp(hsv_plane(o,u32(va.x),h0,h1,sa,th),hsv_plane(o,u32(va.y),h0,h1,sa,th),va.z);
+}
+fn hsv_limited(x:f32,k:f32)->f32{if(x<=1.0){return min(x*k,1.0);}return x*min(k,1.0);}
+// `HsvTable::apply` on linear ProPhoto.
+fn hsv_apply(o:u32,c:vec3<f32>)->vec3<f32>{
+    let mx=max(c.x,max(c.y,c.z));if(!(mx>0.0)||mx>3.4e38){return c;}
+    let d=mx-min(c.x,min(c.y,c.z));var sector=0.0;
+    if(d>0.0){if(mx==c.x){sector=rem_euclid((c.y-c.z)/d,6.0);}else if(mx==c.y){sector=(c.z-c.x)/d+2.0;}else{sector=(c.x-c.y)/d+4.0;}}
+    let hue=sector*60.0;let sat=d/mx;let srgb=pu(o+3u)!=0u;
+    var vi=mx;if(srgb){vi=linear_to_srgb(min(mx,1.0));}
+    let k=hsv_lookup(o,hue,sat,vi);let s2=hsv_limited(sat,k.y);
+    var v2=hsv_limited(mx,k.z);
+    if(srgb&&mx<=1.0){v2=srgb_to_linear(min(linear_to_srgb(mx)*k.z,1.0));}else if(srgb){v2=mx*min(srgb_to_linear(min(k.z,1.0)),1.0);}
+    // `perceptual::hsv_to_rgb_profile`
+    let hp=rem_euclid(hue+k.x,360.0)/60.0;let f=hp-f32(min(u32(hp),5u));
+    let hi=v2;let lo=v2*(1.0-s2);let rise=v2*(1.0-s2*(1.0-f));let fall=v2*(1.0-s2*f);
+    switch(u32(hp)){
+        case 0u:{return vec3<f32>(hi,rise,lo);}case 1u:{return vec3<f32>(fall,hi,lo);}case 2u:{return vec3<f32>(lo,hi,rise);}
+        case 3u:{return vec3<f32>(lo,fall,hi);}case 4u:{return vec3<f32>(rise,lo,hi);}default:{return vec3<f32>(hi,lo,fall);}
+    }
+}
+// P: n, baseline, exposure gain, to ProPhoto (3), from ProPhoto (12), map descriptor (21), look (26).
+@compute @workgroup_size(256)
+fn profile_tables(@builtin(global_invocation_id) g:vec3<u32>,@builtin(num_workgroups) nw:vec3<u32>){
+    let i=lin_index(g,nw);if(i>=pu(0u)){return;}let baseline=pf(1u);let ev=pf(2u);
+    var p=lmatrix(3u,lrgb(i)/baseline);
+    if(pu(21u)!=0u){p=hsv_apply(21u,p);}
+    p*=baseline*ev;
+    if(pu(26u)!=0u){p=hsv_apply(26u,p);}
+    lput(i,lmatrix(12u,p)/ev);
+}
 fn patch_at(x:i32,y:i32,w:u32,h:u32)->vec4<f32>{let j=4u*(u32(clamp(y,0,i32(h)-1))*w+u32(clamp(x,0,i32(w)-1)));return vec4<f32>(b[j],b[j+1u],b[j+2u],b[j+3u]);}
 // P:n,output w,patch w,h,opacity, output->patch affine6.
 @compute @workgroup_size(256)

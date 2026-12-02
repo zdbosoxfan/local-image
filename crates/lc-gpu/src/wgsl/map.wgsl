@@ -22,9 +22,6 @@ fn log_lum_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroup
     dst[i] = log_lum(rgb_a(i));
 }
 
-// `dark_of`: the dark channel (dehaze).
-
-
 // Guided filter input pair (p, p²).
 @compute @workgroup_size(256)
 fn guided_pre(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
@@ -125,9 +122,6 @@ fn wb_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
     put_rgb(i, c);
 }
 
-// Luminance NR: scale by 2^((f − l)·k) (a: image, b: log luminance l, c: filtered f). P[1] = k.
-
-
 // Chromaticity rgb / Y.
 @compute @workgroup_size(256)
 fn chroma_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
@@ -139,10 +133,6 @@ fn chroma_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     let y = max(lum2020(c0), 1e-6);
     put_rgb(i, vec3<f32>(c0.x / y, c0.y / y, c0.z / y));
 }
-
-// Colour NR: blend chromaticity towards its blur and re-apply luminance (a: image, b: chroma,
-// c: blurred chroma). P[1] = t.
-
 
 // Every P[1]-th value of `a` (airlight sampling). P[0] = output count.
 @compute @workgroup_size(256)

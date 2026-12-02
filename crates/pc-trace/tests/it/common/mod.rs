@@ -279,7 +279,7 @@ pub fn median(values: &[f64]) -> f64 {
     }
     if v.len().is_multiple_of(2) { (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2. } else { v[v.len() / 2] }
 }
-/// B.4 gates compare per-preset medians and per-image wins to the strongest baseline.
+/// The benchmark gates compare per-preset medians and per-image wins to the strongest baseline.
 pub fn gates(ours: &[Score], competitors: &[Vec<Score>], strict: bool) -> TestResult {
     if ours.is_empty() || competitors.is_empty() {
         return Err("empty benchmark gate".into());

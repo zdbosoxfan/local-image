@@ -422,43 +422,6 @@ fn live_pencil_matches_the_committed_pencil_and_auto_erases() {
     assert!(LiveStroke::begin_with(&s, "paint.pencil", &json!({"points": "none"})).is_err());
 }
 
-/// Pencil latency on a 24 MP document: the time to start a live stroke, per pointer move, and
-/// to commit. `cargo test -p photocraft-engine --release --lib pencil_latency -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn pencil_latency_24mp() {
-    let mut s = Session::new();
-    s.execute("file.new", json!({"width": 6000, "height": 4000, "background": "white"})).unwrap();
-    for size in [1.0f64, 9.0, 40.0] {
-        let p = json!({"points": [[100.0, 100.0]], "size": size, "smoothing": 0.0});
-        let t = std::time::Instant::now();
-        let mut live = LiveStroke::begin_with(&s, "paint.pencil", &p).unwrap();
-        let begin = t.elapsed().as_secs_f64() * 1000.0;
-        let mut steps = Vec::new();
-        let mut all = vec![[100.0, 100.0]];
-        for i in 1..=300 {
-            let q = [100.0 + i as f64 * 15.0, 100.0 + (i as f64 * 0.07).sin() * 900.0 + 1000.0];
-            all.push(q);
-            let t = std::time::Instant::now();
-            live.push(&[StrokePoint::new(q[0], q[1], 1.0)]).unwrap();
-            steps.push(t.elapsed().as_secs_f64() * 1000.0);
-        }
-        let mut commit = p.clone();
-        commit["points"] = json!(all);
-        commit["seed"] = json!(live.seed);
-        let t = std::time::Instant::now();
-        s.execute("paint.pencil", commit).unwrap();
-        let done = t.elapsed().as_secs_f64() * 1000.0;
-        steps.sort_by(f64::total_cmp);
-        println!(
-            "pencil {size:>4} px: begin {begin:.2} ms, per move p50 {:.3} ms p95 {:.3} ms max {:.3} ms, commit {done:.1} ms",
-            steps[steps.len() / 2],
-            steps[steps.len() * 95 / 100],
-            steps[steps.len() - 1]
-        );
-    }
-}
-
 #[test]
 fn live_stroke_equals_the_commit_at_every_zoom_with_smoothing() {
     // #189: the preview while dragging must be the committed stroke (within 1/255), with a soft

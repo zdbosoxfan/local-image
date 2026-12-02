@@ -8,21 +8,8 @@ use egui::{Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 fn harness() -> Harness<'static, PhotocraftApp> {
     let mut create = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
-    create.instance_descriptor.backends = if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN };
-    create.native_adapter_selector = Some(Arc::new(|adapters, _| {
-        adapters
-            .iter()
-            .find(|a| {
-                let i = a.get_info();
-                if cfg!(target_os = "macos") {
-                    i.backend == wgpu::Backend::Metal && i.device_type != wgpu::DeviceType::Cpu
-                } else {
-                    i.name.contains("RTX 5090") && i.backend == wgpu::Backend::Vulkan && i.device_type == wgpu::DeviceType::DiscreteGpu
-                }
-            })
-            .cloned()
-            .ok_or_else(|| "envelope gate requires RTX 5090 Vulkan discrete".into())
-    }));
+    create.instance_descriptor.backends = li_testkit::gpu::required_backend().into();
+    create.native_adapter_selector = Some(Arc::new(|adapters, _| li_testkit::gpu::select_adapter(adapters)));
     let mut setup = egui_wgpu::WgpuSetup::CreateNew(create);
     crate::gpu_canvas::use_adapter_limits_with(&mut setup, |a| {
         assert_eq!(photocraft_gpu::Compositor::preferred_acc_format(a), wgpu::TextureFormat::Rgba32Float);
@@ -63,13 +50,7 @@ fn harness() -> Harness<'static, PhotocraftApp> {
     h.run_steps(10);
     assert!(h.state().gpu_active());
     let info = &h.state().perf.gpu_info;
-    #[cfg(not(target_os = "macos"))]
-    assert!(info.adapter.contains("RTX 5090"));
     assert_eq!(info.backend, if cfg!(target_os = "macos") { "metal" } else { "vulkan" });
-    #[cfg(not(target_os = "macos"))]
-    assert_eq!(info.device_type, "discreteGpu");
-    #[cfg(target_os = "macos")]
-    assert_ne!(info.device_type, "cpu");
     h
 }
 fn pointer(h: &mut Harness<'_, PhotocraftApp>, pos: egui::Pos2, press: Option<bool>) {

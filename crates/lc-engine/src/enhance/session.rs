@@ -25,6 +25,14 @@ pub struct Polled {
     pub(crate) job_errors: Vec<(u64, String)>,
 }
 
+impl Polled {
+    fn fail(&mut self, job: u64, label: &str, e: impl std::fmt::Display) {
+        let error = format!("{label}: {e}");
+        self.job_errors.push((job, error.clone()));
+        self.errors.push(error);
+    }
+}
+
 impl Session {
     /// Apply finished AI jobs: each becomes one undo step on its photo ("AI Remove",
     /// "Regenerate"), on top of the photo's settings as they are now. Waits while a
@@ -39,9 +47,7 @@ impl Session {
                 Ok(o) => o,
                 Err(e) if e == CANCELLED => continue,
                 Err(e) => {
-                    let error = format!("{}: {e}", job.label);
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
+                    polled.fail(job.id, &job.label, e);
                     continue;
                 }
             };
@@ -53,15 +59,14 @@ impl Session {
                 let (changed, errors) = self.apply_mask_fills(photo, fills);
                 polled.changed |= changed;
                 for e in errors {
-                    let error = format!("{}: {e}", job.label);
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
+                    polled.fail(job.id, &job.label, e);
                 }
                 continue;
             }
+            // A reloaded/replaced photo must never receive the old worker's result.
             let source_matches = match &outcome {
                 Outcome::Remove(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
-                Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::denoise::source_hash(p) == r.source),
+                Outcome::Denoise(r) => self.catalog.photo(photo).is_some_and(|p| super::source_hash(p) == r.source),
                 Outcome::DenoiseExport(_) | Outcome::Masks(_) => true,
             };
             if !source_matches || job.ctl.is_cancelled() {
@@ -78,11 +83,7 @@ impl Session {
                     polled.done.push(label);
                 }
                 Ok(_) => {}
-                Err(e) => {
-                    let error = format!("{label}: {e}");
-                    polled.job_errors.push((job.id, error.clone()));
-                    polled.errors.push(error);
-                }
+                Err(e) => polled.fail(job.id, &label, e),
             }
         }
         polled
@@ -94,10 +95,6 @@ impl Session {
             Outcome::Denoise(r) => {
                 let key = lightcraft_develop::AiKey::parse(&r.key).ok_or_else(|| crate::EngineError::Other("invalid denoise key".into()))?;
                 let source = lightcraft_develop::AiKey::parse(&r.source).ok_or_else(|| crate::EngineError::Other("invalid denoise source".into()))?;
-                // A reloaded/replaced photo must never receive the old worker's result.
-                if self.catalog.photo(photo).is_none_or(|p| super::denoise::source_hash(p) != r.source) {
-                    return Ok(false);
-                }
                 let first_result = d.enhance.ai.is_none();
                 d.enhance.ai =
                     Some(lightcraft_develop::DenoiseRef { key, source, model: r.family, preview: r.preview, raw: r.raw, region: r.region });
@@ -108,9 +105,6 @@ impl Session {
             }
             Outcome::DenoiseExport(_) | Outcome::Masks(_) => return Ok(false),
             Outcome::Remove(r) => {
-                if self.catalog.photo(photo).is_none_or(|p| super::source_hash(p) != r.source) {
-                    return Ok(false);
-                }
                 if r.geometry != remove::geometry_tag(&d) {
                     return Err(crate::EngineError::Other("The photo geometry changed while AI Remove was running; try again.".into()));
                 }

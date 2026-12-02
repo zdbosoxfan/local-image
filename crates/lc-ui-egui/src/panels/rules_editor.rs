@@ -30,10 +30,12 @@ pub fn new_rule() -> Rule {
 }
 
 fn match_combo(ui: &mut egui::Ui, salt: &str, m: &mut Match) {
-    let label = |m: Match| match m {
-        Match::All => "all",
-        Match::Any => "any",
-        Match::None => "none",
+    let label = |m: Match| {
+        li_i18n::library::t(match m {
+            Match::All => "all",
+            Match::Any => "any",
+            Match::None => "none",
+        })
     };
     egui::ComboBox::from_id_salt(format!("{salt}-match")).width(64.0).selected_text(label(*m)).show_ui(ui, |ui| {
         for x in [Match::All, Match::Any, Match::None] {
@@ -130,9 +132,9 @@ fn value_editor(ui: &mut egui::Ui, field: &str, op: &str, v: &mut Value, salt: &
                 v["n"] = json!(n.round());
             }
             let unit = v["unit"].as_str().unwrap_or("days").to_string();
-            egui::ComboBox::from_id_salt(format!("{salt}-unit")).width(70.0).selected_text(&unit).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(format!("{salt}-unit")).width(70.0).selected_text(li_i18n::library::t(&unit)).show_ui(ui, |ui| {
                 for u in ["hours", "days", "weeks", "months", "years"] {
-                    if ui.selectable_label(unit == u, u).clicked() {
+                    if ui.selectable_label(unit == u, li_i18n::library::t(u)).clicked() {
                         v["unit"] = json!(u);
                     }
                 }
@@ -166,10 +168,13 @@ fn value_editor(ui: &mut egui::Ui, field: &str, op: &str, v: &mut Value, salt: &
         }
         (Some(Kind::Bool), _) => {
             let mut b = v.as_bool().unwrap_or(true);
-            egui::ComboBox::from_id_salt(format!("{salt}-bool")).width(60.0).selected_text(if b { "true" } else { "false" }).show_ui(ui, |ui| {
-                ui.selectable_value(&mut b, true, "true");
-                ui.selectable_value(&mut b, false, "false");
-            });
+            egui::ComboBox::from_id_salt(format!("{salt}-bool"))
+                .width(60.0)
+                .selected_text(li_i18n::library::t(if b { "true" } else { "false" }))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut b, true, li_i18n::library::t("true"));
+                    ui.selectable_value(&mut b, false, li_i18n::library::t("false"));
+                });
             *v = json!(b);
         }
         (Some(Kind::Date), _) => text_value(ui, v, 120.0, "2026-04 or 2026-04-12", salt),
@@ -207,10 +212,10 @@ pub fn edit(ui: &mut egui::Ui, rs: &mut RuleSet, salt: &str, depth: usize, peopl
             }
             Rule::Field { field, op, value } => {
                 ui.horizontal(|ui| {
-                    let label = FIELDS.iter().find(|f| f.0 == field.as_str()).map_or(field.as_str(), |f| f.1).to_string();
+                    let label = FIELDS.iter().find(|f| f.0 == field.as_str()).map_or(field.as_str(), |f| li_i18n::library::t(f.1)).to_string();
                     egui::ComboBox::from_id_salt(format!("{rsalt}-field")).width(150.0).height(400.0).selected_text(label).show_ui(ui, |ui| {
                         for (id, l, _) in FIELDS {
-                            if ui.selectable_label(field == id, *l).clicked() && field != id {
+                            if ui.selectable_label(field == id, li_i18n::library::t(l)).clicked() && field != id {
                                 *field = id.to_string();
                                 if !ops_for_field(field).iter().any(|o| o.0 == op.as_str()) {
                                     *op = ops_for_field(field)[0].0.to_string();
@@ -269,12 +274,12 @@ pub fn edit(ui: &mut egui::Ui, rs: &mut RuleSet, salt: &str, depth: usize, peopl
     }
     if rs.rules.is_empty() || depth == 0 {
         ui.horizontal(|ui| {
-            let add = ui.small_button("+ Rule");
+            let add = ui.small_button(li_i18n::library::t("+ Rule"));
             register(ui.ctx(), format!("button:ruleAddEnd-{salt}"), add.rect);
             if add.clicked() {
                 rs.rules.push(new_rule());
             }
-            if depth < 3 && ui.small_button("+ Group").clicked() {
+            if depth < 3 && ui.small_button(li_i18n::library::t("+ Group")).clicked() {
                 rs.rules.push(Rule::Group { group: RuleSet { mode: Match::Any, rules: vec![new_rule()] } });
             }
         });
@@ -296,7 +301,7 @@ pub fn people_choices(app: &crate::LightcraftApp) -> Vec<(u64, String)> {
 
 #[cfg(test)]
 #[test]
-fn ds2_person_picker_can_remove_selected_missing_identity() {
+fn person_picker_can_remove_selected_missing_identity() {
     let mut view = crate::headless::HeadlessView::new();
     let mut value = json!([1, 99]);
     let size = egui::vec2(500., 400.);

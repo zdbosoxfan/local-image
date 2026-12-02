@@ -336,22 +336,4 @@ mod tests {
         assert_eq!(alt_variant("layer.mergeDown"), Some("layer.stampDown"));
         assert_eq!(alt_variant("layer.flattenImage"), None);
     }
-
-    /// Release timing and peak memory of a 24 MP Stamp Visible:
-    /// `cargo test --release -p photocraft-engine --lib stamp_visible_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn stamp_visible_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-        for k in 0..3 {
-            s.execute("layer.new.layer", json!({})).unwrap();
-            s.execute("select.rect", json!({"x": 500 * k, "y": 400 * k, "width": 3000, "height": 2000})).unwrap();
-            s.execute("edit.fill", json!({"color": [0.2 * k as f32, 0.5, 0.8, 1.0]})).unwrap();
-        }
-        s.execute("select.deselect", json!({})).unwrap();
-        let t = std::time::Instant::now();
-        s.execute("layer.stampVisible", json!({})).unwrap();
-        println!("stampVisible 6000x4000, 4 layers: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
-    }
 }

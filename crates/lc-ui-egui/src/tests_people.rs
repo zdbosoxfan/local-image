@@ -107,7 +107,7 @@ fn list(s: &mut Session) -> Value {
     s.execute("smartSort.people", &json!({"showEveryone":true})).unwrap()
 }
 #[test]
-fn ds_finding_large_people_query_keeps_ui_cancellable() {
+fn large_people_query_keeps_ui_cancellable() {
     let mut s = session();
     for _ in 0..5000 {
         add(&mut s, &[[255, 0, 0]], true);
@@ -433,37 +433,6 @@ fn people_ui_analysis_worker_cache_cancel_and_opt_out() {
 }
 
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
-#[ignore = "requires the owner's real Vulkan GPU; exercises the complete app without opening windows"]
-fn people_ui_real_gpu_interactions() {
-    use std::time::Instant;
-    assert!(lightcraft_engine::gpu::available(), "{}", lightcraft_engine::gpu::unavailable_reason().unwrap_or_default());
-    let adapter = lightcraft_engine::gpu::adapter_name().unwrap();
-    assert!(!adapter.to_lowercase().contains("llvmpipe"));
-    let mut s = session();
-    let first = add(&mut s, &[[255, 0, 0]], true);
-    for _ in 0..1999 {
-        add(&mut s, &[[255, 0, 0]], true);
-    }
-    let person = named(&mut s, first, "Jane");
-    let mut h = harness(s);
-    assert!(h.settle(T));
-    let start = Instant::now();
-    for _ in 0..30 {
-        h.step();
-    }
-    let frame_ms = start.elapsed().as_secs_f64() * 1000. / 30.;
-    let start = Instant::now();
-    click(&mut h, &format!("smartSort:review:{person}"));
-    let queue_ms = start.elapsed().as_secs_f64() * 1000.;
-    let start = Instant::now();
-    key(&mut h, "y", false);
-    let confirm_ms = start.elapsed().as_secs_f64() * 1000.;
-    println!("{adapter}: 2,000-photo People view {frame_ms:.2} ms/frame; open queue {queue_ms:.2} ms; Yes and live re-ranking {confirm_ms:.2} ms");
-    assert_eq!(h.app.session.smart.people.data.person(person).unwrap().confirmed_faces.len(), 2);
-}
-
-#[test]
 fn people_ui_missing_model_download_progress_cancel_without_network() {
     use std::sync::{
         Mutex,
@@ -661,30 +630,8 @@ fn people_ui_minimum_range_and_top_sixty_show_all() {
     assert_eq!(h.app.ui.people.list["people"].as_array().unwrap().len(), 62);
 }
 
-fn ds2_painted_text(h: &Headless) -> String {
-    fn text(shape: &egui::Shape, out: &mut String) {
-        match shape {
-            egui::Shape::Text(t) => {
-                out.push_str(t.galley.text());
-                out.push('\n');
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    text(s, out)
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut result = String::new();
-    for shape in h.view.shapes() {
-        text(&shape.shape, &mut result)
-    }
-    result
-}
-
 #[test]
-fn ds2_finder_retains_download_error_and_settings_owns_input() {
+fn finder_retains_download_error_and_settings_owns_input() {
     let mut s = Session::new();
     let id = add(&mut s, &[], false);
     let mut h = harness(s);
@@ -694,7 +641,7 @@ fn ds2_finder_retains_download_error_and_settings_owns_input() {
     h.step();
     click(&mut h, "smartSort:facesDownload");
     assert_eq!(h.app.ui.people.error, "DS download failed");
-    assert!(ds2_painted_text(&h).contains("DS download failed"));
+    assert!(super::tests_develop_c::texts(&h).contains("DS download failed"));
     h.app.ui.dialog = Some(Dialog::Settings { tab: "general".into() });
     h.step();
     h.step();
@@ -705,8 +652,8 @@ fn ds2_finder_retains_download_error_and_settings_owns_input() {
 }
 
 #[test]
-fn ds2_clear_face_data_failure_is_displayed_in_settings() {
-    let dir = std::env::temp_dir().join(format!("ds2-face-clear-{}", std::process::id()));
+fn clear_face_data_failure_is_displayed_in_settings() {
+    let dir = std::env::temp_dir().join(format!("face-clear-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("AI/faces-blocked.bin")).unwrap();
     let mut s = Session::new();
     s.smart.people = lightcraft_engine::smart_sort::PeopleEngine::new(Some(&dir));
@@ -720,12 +667,12 @@ fn ds2_clear_face_data_failure_is_displayed_in_settings() {
     click(&mut h, "button:settingsClearFaces");
     click(&mut h, "smartSort:clearFaceData");
     assert!(h.app.ui.people.error.contains("could not delete face cache"));
-    assert!(ds2_painted_text(&h).contains(&h.app.ui.people.error));
+    assert!(super::tests_develop_c::texts(&h).contains(&h.app.ui.people.error));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
+fn imported_people_cache_shares_snapshots_and_empty_filter_remains_actionable() {
     let mut s = session();
     add(&mut s, &[], false);
     let id = s.smart.people.data.add("Jane".into()).unwrap();
@@ -740,8 +687,42 @@ fn ds2_imported_people_cache_shares_snapshots_and_empty_filter_remains_actionabl
     h.app.session.execute("library.filter", &json!({"personIds":[id]})).unwrap();
     h.step();
     h.step();
-    assert!(ds2_painted_text(&h).contains("No named people in these photos"));
+    assert!(super::tests_develop_c::texts(&h).contains("No named people in these photos"));
     assert!(h.app.widgets.iter().any(|(name, _)| name.starts_with("chip:")), "active filter must still offer a removable chip");
+}
+
+/// A person's name is shown as typed even when it matches a catalog entry ("Wedding" is
+/// "Hochzeit" in German).
+#[test]
+fn person_filter_shows_names_untranslated() {
+    let mut s = session();
+    let photo = add(&mut s, &[[255, 0, 0]], true);
+    named(&mut s, photo, "Wedding");
+    let mut h = harness(s);
+    h.app.ui.language = li_i18n::Lang::De;
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.step();
+    h.step();
+    click(&mut h, "filter:person");
+    let painted = super::tests_develop_c::texts(&h);
+    assert!(painted.contains("Wedding"), "{painted}");
+    assert!(!painted.contains("Hochzeit"), "{painted}");
+}
+
+/// The names in a person's "Merge with…" menu keep the `button:` automation ids of the panel's
+/// other buttons.
+#[test]
+fn merge_menu_names_keep_button_ids() {
+    let mut s = session();
+    let red = add(&mut s, &[[255, 0, 0]], true);
+    let green = add(&mut s, &[[0, 255, 0]], true);
+    let ann = named(&mut s, red, "Ann");
+    let bob = named(&mut s, green, "Bob");
+    let mut h = harness(s);
+    click(&mut h, "smartSort:showEveryone");
+    click(&mut h, &format!("smartSort:mergeMenu:{ann}"));
+    click(&mut h, &format!("button:smartSort:merge:{ann}:{bob}"));
+    assert_eq!(h.app.ui.people.merge, Some((ann, bob)));
 }
 
 #[test]

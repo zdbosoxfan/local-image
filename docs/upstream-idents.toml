@@ -1,0 +1,19 @@
+# Crate paths an upstream spells differently from us, for `cargo xtask port`.
+#
+# One table per upstream (its repository name): upstream text -> ours. Before merging an upstream
+# change into one of our files, `port` rewrites the upstream's file before and after the change
+# with this table (plain text replacement, longest key first), so a renamed crate path is no
+# difference between the two sides.
+#
+# An entry belongs here only if it brings more of our files closer to the upstream's than it moves
+# away. Measured 2026-12-01 on the .rs files that share a path but differ between the mapped
+# directories at the review cutoffs (LightCraft d7191e78, 228 files; PhotoCraft eea58595, 381):
+#   lightcraft_color:: -> li_color::      30 files closer, none farther
+#   lightcraft_raster:: -> li_raster::    22 files closer, none farther
+# Left out: lightcraft_testkit:: (our lc-* crates do not use what LightCraft takes from it) and
+# every PhotoCraft crate, whose own crates we keep (photocraft_color:: -> li_color:: brings 4
+# files closer and moves 150 away).
+
+[lightcraft]
+"lightcraft_color::" = "li_color::"
+"lightcraft_raster::" = "li_raster::"

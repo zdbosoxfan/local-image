@@ -97,7 +97,7 @@ impl Loop {
 }
 
 /// Mean value interpolation at `x` of the sampled loops (each a closed polygon, already in loop
-/// order). Returns `None` when `x` coincides with a sample (callers never evaluate there).
+/// order), written to `out[..ch]`. `x` never coincides with a sample.
 fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &mut [f64]) {
     out[..ch].fill(0.0);
     let mut wsum = 0.0;
@@ -125,7 +125,7 @@ fn mvc_eval(x: [f64; 2], loops: &[Vec<([f64; 2], [f64; 8])>], ch: usize, out: &m
 }
 
 /// 4-connected components of `mask`: labels (0 = outside) and the count.
-fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
+pub(crate) fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
     let mut lab = vec![0u32; w * h];
     let mut next = 0u32;
     let mut stack = Vec::new();
@@ -148,6 +148,20 @@ fn components4(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, u32) {
         }
     }
     (lab, next)
+}
+
+/// Bounding box `(x0, y0, x1, y1)` (end-exclusive) of each component `1..=count` of a label image
+/// from [`components4`], in one pass; entry `k` is component `k + 1`.
+fn component_boxes(lab: &[u32], count: u32, w: usize) -> Vec<(usize, usize, usize, usize)> {
+    let mut boxes = vec![(usize::MAX, usize::MAX, 0, 0); count as usize];
+    for (i, &l) in lab.iter().enumerate() {
+        if l != 0 {
+            let (x, y) = (i % w, i / w);
+            let b = &mut boxes[l as usize - 1];
+            *b = (b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1));
+        }
+    }
+    boxes
 }
 
 /// Marching-squares contours of `inside` (pixel-centre lattice, 4-connected inside): loops of
@@ -298,11 +312,11 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
     if len == 0 {
         return Vec::new();
     }
+    let mut out = vec![0.0f32; len];
+    if mask.len() < pixels || diff.len() < len {
+        return out;
+    }
     if ch > 8 {
-        let mut out = vec![0.0f32; len];
-        if mask.len() < pixels || diff.len() < len {
-            return out;
-        }
         for c0 in (0..ch).step_by(8) {
             let n = (ch - c0).min(8);
             let part: Vec<f32> = (0..w * h).flat_map(|i| diff[i * ch + c0..i * ch + c0 + n].iter().copied()).collect();
@@ -313,24 +327,9 @@ pub fn mvc_membrane(w: usize, h: usize, mask: &[bool], diff: &[f32], ch: usize) 
         }
         return out;
     }
-    let mut out = vec![0.0f32; len];
-    if mask.len() < pixels || diff.len() < len {
-        return out;
-    }
     let (lab, count) = components4(mask, w, h);
     let dist = inside_distance(mask, w, h);
-    for comp in 1..=count {
-        // Bounding box of the component.
-        let (mut bx0, mut by0, mut bx1, mut by1) = (usize::MAX, usize::MAX, 0, 0);
-        for (i, l) in lab.iter().enumerate() {
-            if *l == comp {
-                let (x, y) = (i % w, i / w);
-                bx0 = bx0.min(x);
-                by0 = by0.min(y);
-                bx1 = bx1.max(x + 1);
-                by1 = by1.max(y + 1);
-            }
-        }
+    for (comp, (bx0, by0, bx1, by1)) in (1..=count).zip(component_boxes(&lab, count, w)) {
         let inside = |x: i64, y: i64| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && lab[y as usize * w + x as usize] == comp;
         let raw = contours(&inside, bx0 as i64, by0 as i64, bx1 as i64, by1 as i64, w);
         let loops: Vec<Loop> = raw
@@ -531,6 +530,25 @@ mod tests {
         let diff: Vec<f32> = (0..w * h).map(|i| if i % w < 40 { 1.0 } else { -1.0 }).collect();
         let m = mvc_membrane(w, h, &mask, &diff, 1);
         assert!((m[20 * w + 17] - 1.0).abs() < 1e-5 && (m[20 * w + 60] + 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn component_boxes_bound_every_component_of_a_speckled_mask() {
+        let (w, h) = (37, 23);
+        let mask: Vec<bool> = (0..w * h).map(|i| (i as u64).wrapping_mul(2_654_435_761) >> 7 & 7 < 3).collect();
+        let (lab, count) = components4(&mask, w, h);
+        assert!(count > 50, "{count} components");
+        let boxes = component_boxes(&lab, count, w);
+        assert_eq!(boxes.len(), count as usize);
+        for (k, b) in boxes.iter().enumerate() {
+            let comp = k as u32 + 1;
+            let px = (0..w * h).filter(|i| lab[*i] == comp).map(|i| (i % w, i / w));
+            let x0 = px.clone().map(|p| p.0).min().unwrap();
+            let y0 = px.clone().map(|p| p.1).min().unwrap();
+            let x1 = px.clone().map(|p| p.0 + 1).max().unwrap();
+            let y1 = px.map(|p| p.1 + 1).max().unwrap();
+            assert_eq!(*b, (x0, y0, x1, y1), "component {comp}");
+        }
     }
 
     #[test]

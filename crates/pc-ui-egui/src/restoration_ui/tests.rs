@@ -1,6 +1,9 @@
 use super::*;
 use egui::{Event, Modifiers, PointerButton};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use image::Rgba;
 use serde_json::json;
 
@@ -22,8 +25,34 @@ fn harness_at(size: egui::Vec2, ppp: f32) -> Harness<'static, PhotocraftApp> {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
         PhotocraftApp::new(session, crate::Services::default())
     });
+    let mut settings = li_ai::AiSettings::default();
+    settings.model_directory = installed_models().to_string_lossy().into();
+    let backend = &mut h.state_mut().restoration.backend;
+    backend.settings = Some(settings);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    backend.ack_file = Some(std::env::temp_dir().join(format!("li-restoration-acks-{}-{stamp}.json", std::process::id())));
     h.run_steps(4);
     h
+}
+
+/// A model folder where both local Restore pins count as installed: sparse files of the
+/// pinned size, so the dialog's readiness check is the real one and nothing is downloaded.
+fn installed_models() -> std::path::PathBuf {
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/restoration-ui-models");
+        for pin in [li_seg::restoration::DD_COLOR, li_seg::restoration::SCRATCHES] {
+            if !pin.installed(&dir) {
+                let path = pin.path(&dir);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let staged = path.with_extension(format!("{}.part", std::process::id()));
+                std::fs::File::create(&staged).unwrap().set_len(pin.bytes).unwrap();
+                std::fs::rename(staged, path).unwrap();
+            }
+        }
+        dir
+    })
+    .clone()
 }
 
 /// The model file the next Import Restore model… dialog picks.
@@ -45,11 +74,23 @@ fn open_menu(h: &mut Harness<'_, PhotocraftApp>) {
     assert!(h.state().restoration.open);
 }
 
-fn inject(h: &mut Harness<'_, PhotocraftApp>) {
-    TEST_RESULT.with(|r| *r.borrow_mut() = Some(Ok(RgbaImage::from_pixel(64, 48, Rgba([180, 100, 70, 128])))));
+/// Clicks Preview with `make` answering on the worker in place of the models, and waits.
+fn run_preview(h: &mut Harness<'_, PhotocraftApp>, make: impl Fn() -> Preview + Send + Sync + 'static) {
+    h.state_mut().restoration.backend.preview = Some(Arc::new(move || Ok(make())));
     h.run_steps(1);
     h.get_by_label("Preview restoration").click();
-    h.run_steps(3);
+    h.run_steps(1);
+    let start = Instant::now();
+    while h.state().restoration.pending.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10), "preview worker finishes");
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+fn inject(h: &mut Harness<'_, PhotocraftApp>) {
+    run_preview(h, || Preview::Image(RgbaImage::from_pixel(64, 48, Rgba([180, 100, 70, 128]))));
     assert!(h.state().restoration.result.is_some(), "preview button must run");
 }
 
@@ -165,10 +206,7 @@ fn restoration_ui_detected_mask_review_requires_remove_confirmation() {
     h.get_by_label("Colourise after repair").click();
     h.run_steps(2);
     let before = h.state().session.active().unwrap().doc.clone();
-    TEST_MASK.with(|r| *r.borrow_mut() = Some(GrayImage::from_fn(64, 48, |x, y| image::Luma([if x == 25 && y > 10 && y < 40 { 255 } else { 0 }]))));
-    h.run_steps(1);
-    h.get_by_label("Preview restoration").click();
-    h.run_steps(3);
+    run_preview(&mut h, || Preview::Mask(GrayImage::from_fn(64, 48, |x, y| image::Luma([if x == 25 && y > 10 && y < 40 { 255 } else { 0 }]))));
     assert!(h.state().restoration.mask.is_some());
     h.get_by_label("Review scratches in AI Remove").click();
     h.run_steps(3);
@@ -206,13 +244,14 @@ fn restoration_ui_discards_preview_when_document_or_task_changes() {
 #[test]
 fn restoration_ui_byo_selection_requires_persisted_acknowledgement() {
     let mut h = harness();
-    struct AckCleanup;
+    let ack_path = h.state().restoration.backend.ack_path();
+    struct AckCleanup(std::path::PathBuf);
     impl Drop for AckCleanup {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(ack_path());
+            let _ = std::fs::remove_file(&self.0);
         }
     }
-    let _cleanup = AckCleanup;
+    let _cleanup = AckCleanup(ack_path.clone());
     open_menu(&mut h);
     let mut info = li_ai::comfy::ObjectInfo(li_ai::mock::object_info());
     info.0["UpscaleModelLoader"]["input"]["required"]["model_name"] = json!([["LED_model.pth", "SUPIR_LED.pth", "HYPIR.pth"]]);
@@ -229,14 +268,14 @@ fn restoration_ui_byo_selection_requires_persisted_acknowledgement() {
     assert!(h.query_by_label(byo::NOTICE).is_some());
     h.get_by_label("I have read the licence and understand the commercial-use restrictions").click();
     h.run_steps(3);
-    assert!(byo::Acknowledgements::load(&ack_path()).contains(&model, "test-host"));
+    assert!(byo::Acknowledgements::load(&ack_path).contains(&model, "test-host"));
     h.get_by_label("Bring your own model").click();
     h.run_steps(3);
     inject(&mut h);
     h.get_by_label("Apply as new layer").click();
     h.run_steps(3);
     assert_eq!(h.state().session.active().unwrap().doc.layers.last().unwrap().name, "Restoration: LED");
-    std::fs::remove_file(ack_path()).unwrap();
+    std::fs::remove_file(ack_path).unwrap();
 }
 
 /// Opt-in real GPU and ComfyUI UI-path timing. No desktop window is created.
@@ -251,11 +290,9 @@ fn restoration_ui_real_5090_preview_apply_speed() {
     settings.model_directory = model_dir;
     settings.comfy_port = host.rsplit(':').next().unwrap().parse().unwrap();
     settings.comfy_host = "127.0.0.1".into();
-    TEST_SETTINGS.with(|s| *s.borrow_mut() = Some(settings));
     let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), eframe::egui_wgpu::RendererOptions::PREDICTABLE);
     let gpu = rs.adapter.get_info();
-    assert_ne!(gpu.device_type, eframe::wgpu::DeviceType::Cpu, "real GPU required");
-    assert!(gpu.name.contains("5090"), "RTX 5090 required: {gpu:?}");
+    li_testkit::gpu::assert_adapter(&gpu);
     eprintln!("Restoration preview GPU: {gpu:?}");
     let mut session = photocraft_engine::Session::new();
     session.execute("file.new", json!({"width": 256, "height": 192})).unwrap();
@@ -268,6 +305,7 @@ fn restoration_ui_real_5090_preview_apply_speed() {
             PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
             PhotocraftApp::new(session, crate::Services::default())
         });
+    h.state_mut().restoration.backend.settings = Some(settings);
     h.run_steps(4);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/restoration-ui");
     std::fs::create_dir_all(&dir).unwrap();
@@ -309,7 +347,6 @@ fn restoration_ui_real_5090_preview_apply_speed() {
         h.state_mut().run("edit.undo", json!({})).unwrap();
         h.run_steps(2);
     }
-    TEST_SETTINGS.with(|s| *s.borrow_mut() = None);
     li_ai::set_service_override(None);
 }
 
@@ -327,7 +364,6 @@ fn restoration_ui_local_real_5090_colourise_and_repair() {
     impl Drop for Reset {
         fn drop(&mut self) {
             li_ai::set_service_override(None);
-            TEST_SETTINGS.with(|s| *s.borrow_mut() = None);
             crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
         }
     }
@@ -337,11 +373,9 @@ fn restoration_ui_local_real_5090_colourise_and_repair() {
     assert!(li_ai::service().client.queue_state().unwrap()["queue_running"].as_array().unwrap().is_empty());
     let mut config = li_ai::AiSettings::load();
     config.model_directory = dir.to_string_lossy().into();
-    TEST_SETTINGS.with(|s| *s.borrow_mut() = Some(config));
     let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), eframe::egui_wgpu::RendererOptions::PREDICTABLE);
     let gpu = rs.adapter.get_info();
-    assert_ne!(gpu.device_type, eframe::wgpu::DeviceType::Cpu);
-    assert!(gpu.name.contains("5090"), "{gpu:?}");
+    li_testkit::gpu::assert_adapter(&gpu);
     eprintln!("RESTORE_UI_GPU {gpu:?}");
     let input = image::open(exports.join("astronaut.png")).unwrap().to_rgba8();
     let mut input = image::imageops::resize(&input, 257, 193, image::imageops::FilterType::CatmullRom);
@@ -372,6 +406,7 @@ fn restoration_ui_local_real_5090_colourise_and_repair() {
                 PhotocraftApp::new(session, crate::Services::default())
             },
         );
+    h.state_mut().restoration.backend.settings = Some(config);
     h.run_steps(4);
     let before = h.state().session.active().unwrap().doc.clone();
     for task in [Task::Colourise, Task::OldPhoto] {
@@ -602,7 +637,7 @@ fn restoration_modal_actions_stay_reachable_at_compact_fractional_scales() {
         open(h.state_mut());
         h.run_steps(4);
         inject(&mut h);
-        let modal: egui::Rect = h.ctx.data(|d| d.get_temp(egui::Id::new("restoration-modal-rect"))).unwrap();
+        let modal = h.ctx.memory(|m| m.area_rect(egui::Id::new("restoration-dialog"))).unwrap();
         assert!(h.ctx.content_rect().contains_rect(modal), "{ppp}: {modal:?}");
         if ppp == 1.25 {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/restoration-ux");
@@ -747,12 +782,16 @@ fn restoration_checkpoint_popup_owns_escape_without_cancelling_vector_brush_prev
             adapter: Some(byo::Adapter::StableSr),
             reason: String::new(),
         };
+        let acks = h.state().restoration.backend.ack_path();
+        let host = h.state().restoration.byo_host.clone();
+        h.state_mut().restoration.acks.acknowledge(&model, &host, &acks).unwrap();
         h.state_mut().restoration.byo_models = vec![model.clone()];
         h.state_mut().restoration.selected_byo = Some(model);
         h.state_mut().restoration.checkpoints = vec!["fixture-a.safetensors".into(), "fixture-b.safetensors".into()];
         h.state_mut().restoration.checkpoint = "fixture-a.safetensors".into();
         h.run_steps(3);
         inject(&mut h);
+        std::fs::remove_file(acks).unwrap();
         h.get_by_label("Bring your own model").click();
         h.run_steps(3);
         let combo = By::new().role(egui::accesskit::Role::ComboBox).value("fixture-a.safetensors");
@@ -879,4 +918,17 @@ fn gpu_resources_shared_widgets_theme_width_screenshots() {
             }
         }
     }
+}
+
+#[test]
+fn restoration_preview_stays_disabled_until_the_task_model_is_installed() {
+    let mut h = harness();
+    let mut settings = li_ai::AiSettings::default();
+    settings.model_directory = std::env::temp_dir().join(format!("li-restoration-no-models-{}", std::process::id())).to_string_lossy().into();
+    h.state_mut().restoration.backend.settings = Some(settings);
+    h.state_mut().restoration.backend.preview = Some(Arc::new(|| Ok(Preview::Image(RgbaImage::new(64, 48)))));
+    open_menu(&mut h);
+    h.get_by_label("Colourise").click();
+    h.run_steps(2);
+    assert!(h.get_by_label("Preview restoration").accesskit_node().is_disabled(), "Colourise cannot preview before its model is installed");
 }

@@ -1,6 +1,6 @@
 //! Document-palette Swatches tab hook. Original GPL-3.0-or-later egui UI following
-//! Affinity Global Colors and Illustrator Swatches. The host routes returned events through
-//! Session::execute and its existing file dialogs. Previews never mutate Session.
+//! Affinity Global Colors and Illustrator Swatches. `app_tab` routes returned events through
+//! Session::execute and the app's file dialogs. Previews never mutate Session.
 use egui::{Color32, Sense};
 use photocraft_doc::{Color, Fill, GradientStyle};
 use photocraft_engine::vector_packages::colours::{self, Access, Action, Capture, PaintTarget, Preview, Request, Swatch, SwatchBook, SwatchGroup, SwatchId};
@@ -41,6 +41,10 @@ impl Default for State {
 impl State {
     pub fn cancel(&mut self) {
         self.editor = None;
+        self.clear_preview();
+    }
+    /// Drops the current preview and bumps the generation so the canvas re-keys it.
+    fn clear_preview(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.preview = None;
     }
@@ -90,6 +94,60 @@ fn edit_color(ui: &mut egui::Ui, c: &mut Color) -> bool {
         false
     }
 }
+/// Red, green and blue rows for an RGB colour; other colour modes show none.
+fn rgb_rows(ui: &mut egui::Ui, c: &mut Color) -> bool {
+    let mut changed = false;
+    if c.mode == photocraft_doc::ColorMode::Rgb {
+        for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
+                changed |= r.changed();
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
+            });
+        }
+    }
+    changed
+}
+/// A local (non-global, ungrouped) swatch with the next free id and a unique name.
+fn new_swatch(book: &SwatchBook, name: &str, paint: Fill) -> std::result::Result<Action, String> {
+    let id = book.next_id()?;
+    Ok(Action::Add { swatch: Swatch { id: SwatchId(id), name: book.free_name(name), paint, global: false, spot: false, group: None, stops: Vec::new() } })
+}
+/// The Document Palette tab: the active document's swatch book, with live canvas preview;
+/// Apply commits one undoable `swatch.document.edit`.
+pub(crate) fn app_tab(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) -> std::result::Result<(), String> {
+    use crate::panels::swatches_panel;
+    let Some(st) = app.session.active() else {
+        ui.label(tl!("Open a photo first."));
+        return Ok(());
+    };
+    let stroke = app.ui.fill_stroke_proxy.active == crate::fill_stroke_proxy::ActivePaint::Stroke;
+    let targets = swatches_panel::targets(app, stroke);
+    let paint = targets
+        .first()
+        .and_then(|t| colours::layer(&st.doc, t).and_then(|l| colours::paint(l, &t.paint)).ok())
+        .map_or(Fill::Solid(Color::BLACK), |p| p.into_owned());
+    let event = colours::access().and_then(|access| panel(ui, &app.session, access, &paint, &targets, &mut app.vector_runtime.swatches));
+    match event.map_err(|e| e.to_string())? {
+        Some(Event::Commit(request)) => {
+            app.vector_runtime.swatches.cancel();
+            let result = app.session.execute("swatch.document.edit", serde_json::json!(request)).map(|_| ()).map_err(|e| e.to_string());
+            app.vector_runtime.swatches.error = result.as_ref().err().cloned();
+            result
+        }
+        Some(Event::Recolor) => {
+            crate::vector_integration::menu(app, ui.ctx(), "ui.vector.recolor", &serde_json::Value::Null).unwrap_or(Ok(serde_json::Value::Null)).map(|_| ())
+        }
+        Some(Event::ImportAse(capture)) => {
+            crate::vector_integration::begin_ase(app, capture);
+            Ok(())
+        }
+        Some(Event::ExportAse(book)) => photocraft_doc::vector_design::swatches::export_ase(&book)
+            .and_then(|out| swatches_panel::export_palette(app, "ase", out.bytes, out.warnings.into_iter().map(|w| w.message).collect())),
+        None => Ok(()),
+    }
+}
 /// Call only for the Document palette tab in a vector document. `paint` is the current
 /// fill/stroke proxy; `targets` captures its exact paint locations (including gradient stops).
 pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targets: &[PaintTarget], state: &mut State) -> Result<Option<Event>> {
@@ -105,38 +163,15 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
     ui.label(tl!("Document Palette"));
     ui.horizontal_wrapped(|ui| {
         if ui.button(tl!("Add Swatch")).clicked() {
-            match book.next_id() {
-                Ok(id) => {
-                    action = Some(Action::Add {
-                        swatch: Swatch {
-                            id: SwatchId(id),
-                            name: book.free_name(tl!("Swatch")),
-                            paint: paint.clone(),
-                            global: false,
-                            spot: false,
-                            group: None,
-                            stops: Vec::new(),
-                        },
-                    })
-                }
+            match new_swatch(&book, tl!("Swatch"), paint.clone()) {
+                Ok(add) => action = Some(add),
                 Err(e) => state.error = Some(e),
             }
         }
         if ui.button(tl!("Add Gradient")).clicked() {
-            match book.next_id() {
-                Ok(id) => {
-                    action = Some(Action::Add {
-                        swatch: Swatch {
-                            id: SwatchId(id),
-                            name: book.free_name(tl!("Gradient")),
-                            paint: Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 0., 100., GradientStyle::Linear, false),
-                            global: false,
-                            spot: false,
-                            group: None,
-                            stops: Vec::new(),
-                        },
-                    })
-                }
+            let gradient = Fill::gradient(vec![(0., Color::BLACK), (1., Color::WHITE)], 0., 100., GradientStyle::Linear, false);
+            match new_swatch(&book, tl!("Gradient"), gradient) {
+                Ok(add) => action = Some(add),
                 Err(e) => state.error = Some(e),
             }
         }
@@ -224,8 +259,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                         if r.double_clicked() || label.double_clicked() {
                             state.editor = Some(Request { capture, action: Action::Edit { swatch: (*w).clone() } });
                             state.preview_enabled = true;
-                            state.generation = state.generation.wrapping_add(1);
-                            state.preview = None;
+                            state.clear_preview();
                         }
                     });
                 });
@@ -245,16 +279,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                 match &mut swatch.paint {
                     Fill::Solid(c) => {
                         changed |= edit_color(ui, c);
-                        if c.mode == photocraft_doc::ColorMode::Rgb {
-                            for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
-                                ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
-                                    changed |= r.changed();
-                                    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
-                                });
-                            }
-                        }
+                        changed |= rgb_rows(ui, c);
                         changed |= ui.checkbox(&mut swatch.global, tl!("Global Colour")).changed();
                         if ui.checkbox(&mut swatch.spot, tl!("Spot Colour")).changed() {
                             changed = true;
@@ -273,16 +298,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                                 ui.horizontal(|ui| {
                                     changed |= ui.add(egui::DragValue::new(at).range(0.0..=1.0)).changed();
                                     changed |= edit_color(ui, c);
-                                    if c.mode == photocraft_doc::ColorMode::Rgb {
-                                        for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
-                                            ui.horizontal(|ui| {
-                                                ui.label(label);
-                                                let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
-                                                changed |= r.changed();
-                                                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
-                                            });
-                                        }
-                                    }
+                                    changed |= rgb_rows(ui, c);
                                 });
                             });
                         }
@@ -316,22 +332,15 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
     if close {
         state.cancel();
     } else if changed && let Some(r) = &state.editor {
-        if state.preview_enabled {
-            match colours::prepare(s, access, r) {
-                Ok(p) => {
-                    state.generation = state.generation.wrapping_add(1);
-                    state.preview = Some(p);
-                    state.error = None;
-                }
-                Err(e) => {
-                    state.generation = state.generation.wrapping_add(1);
-                    state.preview = None;
-                    state.error = Some(e.to_string());
-                }
+        let prepared = state.preview_enabled.then(|| colours::prepare(s, access, r));
+        state.clear_preview();
+        match prepared {
+            Some(Ok(p)) => {
+                state.preview = Some(p);
+                state.error = None;
             }
-        } else {
-            state.generation = state.generation.wrapping_add(1);
-            state.preview = None;
+            Some(Err(e)) => state.error = Some(e.to_string()),
+            None => {}
         }
     }
     if let Some(e) = &state.error {

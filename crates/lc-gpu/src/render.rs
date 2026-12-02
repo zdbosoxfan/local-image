@@ -730,7 +730,6 @@ pub(crate) fn profiling() -> bool {
 
 /// Render on `gpu`, reusing `stages` (if given). `None` (or a result the caller discards) when the
 /// render failed: the reason is recorded with [`crate::ctx::fail`].
-#[allow(clippy::too_many_arguments)]
 pub fn render(
     gpu: &Gpu,
     src: &Arc<RgbFrame>,
@@ -739,7 +738,6 @@ pub fn render(
     req: &RenderRequest,
     stages: Option<&GpuStages>,
     fault: Option<crate::Fault>,
-    method: lightcraft_pipeline::primary::HsMethod,
 ) -> Option<Rendered> {
     let mut t = profiling().then(std::time::Instant::now);
     // Each stage is submitted on its own; under `LIGHTCRAFT_PROFILE` also waited for, so the
@@ -783,7 +781,7 @@ pub fn render(
     if stack_settings.is_some() {
         plan.settings = std::borrow::Cow::Owned(lightcraft_pipeline::layers::background(&plan.settings));
     }
-    let stack_base_key = cache_key((lightcraft_pipeline::layers::background_key(&plan, info, req.quality, method), cx.precise_nr));
+    let stack_base_key = cache_key((lightcraft_pipeline::layers::background_key(&plan, info, req.quality), cx.precise_nr));
     if cx.precise_nr {
         plan.lin_key = cache_key((plan.lin_key, "deep NR"));
     }
@@ -834,7 +832,7 @@ pub fn render(
 
     // Native primary compute passes, with independent caches for fields and slider parameters.
     let mut native_primary = cached.as_ref().map(|e| e.native_primary.clone()).unwrap_or_default();
-    let primary_key = lightcraft_pipeline::primary::key_for(&plan, info, method);
+    let primary_key = lightcraft_pipeline::primary::key(&plan, info);
     let primary = if lightcraft_pipeline::primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|p| p.0 == primary_key) {
             Some(p) => Some(p),
@@ -864,13 +862,7 @@ pub fn render(
                 let clip = info
                     .clip_confidence
                     .as_ref()
-                    .filter(|c| {
-                        lightcraft_pipeline::primary::needs_clip(&plan.settings)
-                            && c.width > 0
-                            && c.height > 0
-                            && c.data.len() == c.width * c.height
-                            && c.data.iter().any(|v| *v > 0.66)
-                    })
+                    .filter(|c| lightcraft_pipeline::primary::needs_clip(&plan.settings) && c.is_valid() && c.data.iter().any(|v| *v > 0.66))
                     .map(|c| {
                         native_primary.clip(plan.geo, Arc::as_ptr(c) as usize, || {
                             let metadata = Arc::new(RgbFrame { width: c.width, height: c.height, data: c.data.iter().map(|v| [*v; 3]).collect() });
@@ -900,8 +892,7 @@ pub fn render(
                 } else {
                     None
                 };
-                let image =
-                    crate::primary::process(&mut cx, lin.clone(), proxy, clip.as_deref(), alpha.as_ref(), info, &plan, method, &mut native_primary);
+                let image = crate::primary::process(&mut cx, lin.clone(), proxy, clip.as_deref(), alpha.as_ref(), info, &plan, &mut native_primary);
                 host.lin = None;
                 host.log_l = None;
                 Some((primary_key, image))
@@ -942,8 +933,7 @@ pub fn render(
     lap("planes", &mut t, &mut cx);
     let (stacked, stack, counts) = match &stack_settings {
         Some(original) => {
-            let (result, stack, counts) =
-                render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, method, stack_base_key, stack_cache, fault);
+            let (result, stack, counts) = render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault);
             cx.flush(); // Publish cached buffers only after their commands have been submitted.
             (Some(result), stack, counts)
         }
@@ -1080,7 +1070,7 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
-    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.camera_profile.is_some() || info.source_hue_sat.is_some() {
+    let img = if lightcraft_pipeline::lin_needs_cpu(s) || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
         // film negative conversion / defringe / spot removal: CPU
         let mut img = match host.sampled.take() {
@@ -1097,6 +1087,16 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
         p.extend(m.unwrap_or_default().iter().flatten().map(|v| v.to_bits()));
         let out = cx.gpu.buffer(n * 3);
         map(cx, "wb_k", n, &p, [Some(sampled), None, None], &out);
+        let out = match local::ProfileStage::of(info, s) {
+            Some(stage) => {
+                let (p, entries) = stage.gpu_words();
+                let tables = cx.gpu.upload(&entries);
+                let profiled = cx.gpu.buffer(n * 3);
+                map(cx, "profile_tables", n, &p, [Some(&out), Some(&tables), None], &profiled);
+                profiled
+            }
+            None => out,
+        };
         let out = if let Some(cal) = lightcraft_pipeline::colorcal::of(info, s).filter(|c| !c.is_linear()) {
             let calibrated = cx.gpu.buffer(n * 3);
             map(cx, "colour_cal", n, &cal.gpu_words(), [Some(&out), None, None], &calibrated);
@@ -1899,42 +1899,6 @@ mod gamut_tests;
 #[path = "render_tests.rs"]
 mod tests;
 
-#[cfg(test)]
-mod benchmarks {
-    use super::*;
-
-    /// Kernel timings on a 24 MP plane: `cargo test --release -p lightcraft-gpu -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_kernels() {
-        let Some(gpu_device) = crate::test_device() else { return };
-        let gpu = &*gpu_device;
-        let _scope = crate::ctx::RenderScope::new(gpu);
-        let (w, h) = (6000, 4000);
-        let src = gpu.upload(&vec![0.5f32; w * h * 3]);
-        let time = |name: &str, f: &mut dyn FnMut(&mut Cx<'_>)| {
-            let mut best = f64::MAX;
-            for _ in 0..5 {
-                let mut cx = Cx::new(gpu);
-                cx.sync();
-                let t = std::time::Instant::now();
-                f(&mut cx);
-                cx.sync();
-                best = best.min(t.elapsed().as_secs_f64() * 1e3);
-            }
-            eprintln!("{name:<40} {best:.1} ms");
-        };
-        for nc in [1, 2, 3] {
-            time(&format!("gaussian nc={nc} sigma=2"), &mut |cx| drop(gaussian(cx, &src, w, h, nc, 2.0)));
-        }
-        time("map log_lum", &mut |cx| {
-            let o = cx.gpu.buffer(w * h);
-            map(cx, "log_lum_k", w * h, &[], [Some(&src), None, None], &o);
-        });
-        time("guided sigma=1.75", &mut |cx| drop(guided(cx, &src, w, h, 1.75, 0.01)));
-    }
-}
-
 fn cache_key(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2314,7 +2278,6 @@ fn render_stack(
     original: &DevelopSettings,
     info: &SourceInfo,
     req: &RenderRequest,
-    method: lightcraft_pipeline::primary::HsMethod,
     base_key: u64,
     cache: Vec<StackLayer>,
     fault: Option<crate::Fault>,
@@ -2453,7 +2416,7 @@ fn render_stack(
                     } else {
                         None
                     };
-                    q = crate::primary::process(cx, q, proxy, None, None, &li, &lp, method, &mut native);
+                    q = crate::primary::process(cx, q, proxy, None, None, &li, &lp, &mut native);
                     d = lightcraft_pipeline::primary::remaining(&d);
                     lp.settings = std::borrow::Cow::Owned(d);
                 }

@@ -373,7 +373,7 @@ mod tests {
     #[cfg(feature = "corpus")]
     #[test]
     fn parses_and_rewrites_the_sample_byte_exact() {
-        let file = std::fs::read(SAMPLE).unwrap_or_else(|e| panic!("{SAMPLE}: {e}: run `cargo xtask corpus --all`"));
+        let file = std::fs::read(SAMPLE).unwrap_or_else(|e| panic!("{SAMPLE}: {e}: copy it in by hand (licenses/photocraft-ATTRIBUTION.md)"));
         let raw = anno_of(&file).unwrap();
         let notes = parse_anno(&raw).unwrap();
         assert_eq!(notes.len(), 2);

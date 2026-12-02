@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Stroke};
 use photocraft_doc::{Document, LayerContent, LayerId, TextLayer};
 use photocraft_geom::{Affine, Point};
-use photocraft_text::TextLayout;
+use photocraft_text::{TextLayout, on_path::PathLayout};
 use serde_json::json;
 
 use crate::PhotocraftApp;
@@ -800,7 +800,7 @@ pub fn styles(family: &str) -> Vec<String> {
     v.sort();
     v.dedup_by(|a, b| a.2 == b.2);
     let v: Vec<String> = v.into_iter().map(|x| x.2).collect();
-    if v.is_empty() { vec![tl!("Regular").into()] } else { v }
+    if v.is_empty() { vec!["Regular".into()] } else { v }
 }
 
 /// Searchable font-family combo box.
@@ -1252,7 +1252,7 @@ fn type_sections(app: &mut PhotocraftApp, ui: &mut egui::Ui, character: bool, pa
             if font_picker(ui, &mut fam, full) {
                 app.ui.tool_options.type_font = fam.clone();
                 let st = styles(&fam);
-                let style = if st.contains(&c.font_style) { c.font_style.clone() } else { st.first().cloned().unwrap_or_else(|| tl!("Regular").into()) };
+                let style = if st.contains(&c.font_style) { c.font_style.clone() } else { st.first().cloned().unwrap_or_else(|| "Regular".into()) };
                 apply(app, ui.ctx(), json!({"font": fam, "fontStyle": style}));
             }
         });
@@ -1507,23 +1507,27 @@ pub fn cancel(app: &mut PhotocraftApp) {
     }
 }
 
-fn path_layout(app: &PhotocraftApp, id: LayerId) -> Option<(photocraft_text::on_path::PathLayout, Affine, String)> {
+/// Text-on-path layout of a type layer (cached per document revision) and its text → document
+/// transform.
+fn path_layout(app: &mut PhotocraftApp, id: LayerId) -> Option<(Arc<PathLayout>, Affine, String)> {
     let st = app.session.active()?;
     let layer = st.doc.layer(id)?;
     let path = layer.vector.on_path.as_ref()?;
     let LayerContent::Text(text) = &layer.content else { return None };
+    let key = (st.doc.id.0, st.revision, id.0);
+    if let Some((k, l)) = &app.type_path_layout
+        && *k == key
+    {
+        return Some((l.clone(), text.transform, text.text.clone()));
+    }
     let mut engine = photocraft_text::shared().lock().ok()?;
-    let layout = photocraft_engine::vector_packages::path_text::project(&mut engine, &st.doc, text, path).ok()?;
-    Some((layout, text.transform, text.text.clone()))
+    let l = Arc::new(photocraft_engine::vector_packages::path_text::project(&mut engine, &st.doc, text, path).ok()?);
+    let found = (l.clone(), text.transform, text.text.clone());
+    app.type_path_layout = Some((key, l));
+    Some(found)
 }
-fn draw_path_edit(
-    painter: &egui::Painter,
-    xf: &ViewXform,
-    ed: &crate::state::TextEdit,
-    layout: &photocraft_text::on_path::PathLayout,
-    aff: Affine,
-    text: &str,
-) {
+
+fn draw_path_edit(painter: &egui::Painter, xf: &ViewXform, ed: &crate::state::TextEdit, layout: &PathLayout, aff: Affine, text: &str) {
     let tokens = crate::theme::Tokens::get(painter.ctx());
     let screen = |p: Point| {
         let p = aff.apply(p);
