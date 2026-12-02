@@ -226,32 +226,6 @@ impl GpuStages {
         *self.view.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    /// The texture of the last view draft rendered for display ([`RenderRequest::to_texture`]).
-    pub fn view_texture(&self) -> Option<wgpu::Texture> {
-        self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    /// The view texture for a `w × h` draft: the last one when it has that size.
-    fn view_target(&self, gpu: &Gpu, w: usize, h: usize) -> wgpu::Texture {
-        let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(t) = view.as_ref().filter(|t| (t.width() as usize, t.height() as usize) == (w, h)) {
-            return t.clone();
-        }
-        let t = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("develop view"),
-            size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            // the bytes an uploaded egui image holds: sRGB-encoded, sampled as linear light
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        *view = Some(t.clone());
-        t
-    }
-
     pub(crate) fn try_clear(&self) -> bool {
         let Ok(mut entries) = self.entries.try_lock() else {
             return false;
@@ -370,19 +344,6 @@ impl<'a> Cx<'a> {
     pub fn copy_into(&mut self, src: &Buf, dst: &Buf, offset: usize) {
         let enc = self.enc.get_or_insert_with(|| self.gpu.encoder());
         enc.copy_buffer_to_buffer(src.raw(), 0, dst.raw(), (offset * 4) as u64, (src.len * 4) as u64);
-    }
-
-    /// Copy `b`, rows of `stride` RGBA8 pixels, into all of `tex` (recorded).
-    pub fn copy_to_texture(&mut self, b: &Buf, stride: usize, tex: &wgpu::Texture) {
-        let enc = self.enc.get_or_insert_with(|| self.gpu.encoder());
-        enc.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo {
-                buffer: b.raw(),
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32 * 4), rows_per_image: None },
-            },
-            tex.as_image_copy(),
-            tex.size(),
-        );
     }
 
     pub fn read_rgb(&mut self, b: &Buf, w: usize, h: usize) -> RgbFrame {
@@ -1071,40 +1032,6 @@ pub fn render(
     });
     lightcraft_pipeline::visualize::apply(&mut image, req.overlay, &plan, overlay_mask.as_ref());
     Some(Rendered { image, histogram, vectorscope, deep })
-}
-
-/// Put the view draft `out` (`w × h` RGBA8, then the scope grid) into the view texture of
-/// `stages`. Only the unwritten-pixel count and the scope grid are read back, with the checks the
-/// readback path makes.
-fn present(cx: &mut Cx<'_>, out: &Buf, w: usize, h: usize, req: &RenderRequest, stages: &GpuStages) -> Option<Rendered> {
-    let n = w * h;
-    let stride = w.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize / 4);
-    let rows = cx.gpu.buffer(stride * h);
-    let grid = 3 * ScopeGrid::new(w, h).len();
-    // the unwritten count, then the scope grid's encoded RGB floats
-    let counts = cx.zeroed(1 + grid);
-    cx.run("present_view", &[w as u32, h as u32, stride as u32], &[Some(out), Some(&counts), Some(&rows)], groups2(w, h, [16, 16]));
-    let scope = cx.slice(out, n, grid);
-    cx.copy_into(&scope, &counts, 1);
-    let words: Vec<u32> = cx.read(&counts, 1 + grid);
-    if crate::ctx::failed() {
-        return None;
-    }
-    let unwritten = words[0];
-    if unwritten > 0 {
-        fail(FailKind::Fatal, format!("the GPU returned an incomplete image ({unwritten} of {n} pixels unwritten)"));
-        return None;
-    }
-    let (histogram, vectorscope) = li_raster::scope::scopes(&scope_samples(&words[1..]), req.space);
-    if n >= 4096 && [&histogram.r, &histogram.g, &histogram.b].iter().all(|c| c.first() == Some(&histogram.total)) {
-        fail(FailKind::Blank, "the GPU result is entirely black; rendering it on the CPU to be sure".into());
-        return None;
-    }
-    // copied only once checked: the texture may be the one on screen
-    let target = stages.view_target(cx.gpu, w, h);
-    cx.copy_to_texture(&rows, stride, &target);
-    cx.flush();
-    Some(Rendered { image: Rgba8 { width: w, height: h, data: Vec::new() }, histogram, vectorscope, deep: None })
 }
 
 fn source_buffer(cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, stages: Option<&GpuStages>, info: &SourceInfo) -> Arc<Buf> {
@@ -2014,6 +1941,10 @@ mod gamut_tests;
 #[path = "render_tests.rs"]
 mod tests;
 
+#[path = "present.rs"]
+mod present;
+use present::present;
+
 fn cache_key(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2693,35 +2624,4 @@ fn skin_range(cx: &mut Cx<'_>, input: &Buf, skin: &lightcraft_develop::SkinTone,
     let out = cx.gpu.buffer(n);
     cx.run("p_skin_range", &p, &[Some(input), None, None, None, None, Some(&out)], groups1(n));
     out
-}
-
-#[cfg(test)]
-#[test]
-fn final_gpu_gaussian_host_taps_match_cpu_policy() {
-    // Check the existing conv_h/conv_v shader's centre/pair host layout without a device run.
-    // Device acceptance is intentionally deferred to the owner's merged run.
-    for sigma in [0.3, 0.5, 1.0, 2.0, 4.0] {
-        let taps = sampled_gaussian_taps(sigma);
-        let kernel = li_raster::blur::gaussian_kernel(sigma);
-        assert_eq!(taps, &kernel[kernel.len() / 2..]);
-        let mass = taps[0] + 2.0 * taps.iter().skip(1).sum::<f32>();
-        assert!((mass - 1.0).abs() < 1e-6);
-    }
-    assert!(sampled_gaussian_taps(0.5)[0] < 0.8);
-    assert_eq!(li_raster::blur::FINE_SIGMA, 2.0);
-}
-
-#[cfg(test)]
-#[test]
-fn develop_gaussian_host_plan_matches_cpu_policy() {
-    use li_raster::blur::{GaussianPlan, GaussianPolicy};
-    use lightcraft_pipeline::blur::plan;
-    assert_eq!(plan(0.3), GaussianPlan::Identity);
-    assert_eq!(plan(0.5), GaussianPlan::Boxes([1, 0, 0]));
-    assert_eq!(plan(0.8), GaussianPlan::Boxes([0, 0, 1]));
-    assert_eq!(plan(2.0), GaussianPlan::Boxes([1, 1, 2]));
-    for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 12.0] {
-        assert_eq!(plan(sigma), GaussianPolicy::Boxes.plan(sigma));
-    }
-    assert_eq!(GaussianPolicy::Sampled.plan(0.5), GaussianPlan::Sampled, "Library/editor default remains sampled");
 }

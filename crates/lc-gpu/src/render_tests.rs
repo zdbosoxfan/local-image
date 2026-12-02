@@ -190,3 +190,32 @@ fn view_draft_texture_matches_readback() {
     assert!(errors.pop().is_none());
     assert!(!crate::ctx::failed());
 }
+
+#[test]
+fn final_gpu_gaussian_host_taps_match_cpu_policy() {
+    // Check the existing conv_h/conv_v shader's centre/pair host layout without a device run.
+    // Device acceptance is intentionally deferred to the owner's merged run.
+    for sigma in [0.3, 0.5, 1.0, 2.0, 4.0] {
+        let taps = sampled_gaussian_taps(sigma);
+        let kernel = li_raster::blur::gaussian_kernel(sigma);
+        assert_eq!(taps, &kernel[kernel.len() / 2..]);
+        let mass = taps[0] + 2.0 * taps.iter().skip(1).sum::<f32>();
+        assert!((mass - 1.0).abs() < 1e-6);
+    }
+    assert!(sampled_gaussian_taps(0.5)[0] < 0.8);
+    assert_eq!(li_raster::blur::FINE_SIGMA, 2.0);
+}
+
+#[test]
+fn develop_gaussian_host_plan_matches_cpu_policy() {
+    use li_raster::blur::{GaussianPlan, GaussianPolicy};
+    use lightcraft_pipeline::blur::plan;
+    assert_eq!(plan(0.3), GaussianPlan::Identity);
+    assert_eq!(plan(0.5), GaussianPlan::Boxes([1, 0, 0]));
+    assert_eq!(plan(0.8), GaussianPlan::Boxes([0, 0, 1]));
+    assert_eq!(plan(2.0), GaussianPlan::Boxes([1, 1, 2]));
+    for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 12.0] {
+        assert_eq!(plan(sigma), GaussianPolicy::Boxes.plan(sigma));
+    }
+    assert_eq!(GaussianPolicy::Sampled.plan(0.5), GaussianPlan::Sampled, "Library/editor default remains sampled");
+}
