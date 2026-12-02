@@ -103,6 +103,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/6f94c3e31abee990831ba40de2bc52461f562a38/crates/greycard-render/src/gamut.rs"
@@ -116,6 +117,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/a7092dd47e41ef69c24967d9297ecba963260da9/crates/greycard-render/src/gamut/tests.rs"
@@ -129,6 +131,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
@@ -142,6 +145,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/greycard-ai/src/runtime/dylib.rs"
@@ -155,6 +159,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b/crates/greycard-core/src/color.rs"
@@ -168,6 +173,7 @@
           "licence": "GPL-3.0-or-later (its Shadows, from OpenColorIO's shadows grade: BSD-3-Clause)",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/361d42077f959e8a623fd27e553599010c47e73f/crates/greycard-render/src/agx.rs"
@@ -181,6 +187,7 @@
           "licence": "GPL-3.0-or-later (OpenColorIO renders: BSD-3-Clause notice kept)",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/7ea647ab71382d82f671b9b993e2d2b5b4bf4b1f/crates/greycard-render/tests/fixtures/agx-oracle.txt"
@@ -194,6 +201,7 @@
           "licence": "GPL-3.0-or-later (agx_shadows: BSD-3-Clause)",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
@@ -207,6 +215,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
@@ -220,6 +229,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
@@ -233,6 +243,7 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
@@ -246,9 +257,80 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
             "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The learned raw denoise's wrapper: phase-keeping tiles and mirrors, the Bayer packing, the X-Trans canonical phase and the plausibility check. Local deviation: ONNX Runtime through src/ort.rs with one tiling on every provider; the samples come before white balance with the gains beside them and the answer goes back before it; no fp16 Core ML files and no result cache.",
+          "upstream": "crates/greycard-ai/src/denoise.rs",
+          "commit": "9099a154516e3a81d3bf9f1c107277eee4a43702",
+          "ours": "crates/li-seg/src/denoise/greycard.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9099a154516e3a81d3bf9f1c107277eee4a43702/crates/greycard-ai/src/denoise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The variance-stabilising transform the denoise networks see (Vst: the forward transform and its algebraic inverse).",
+          "upstream": "crates/greycard-core/src/develop/denoise.rs",
+          "commit": "ab60066105426a123405b8f0c64d27c77da11c3c",
+          "ours": "crates/li-seg/src/denoise/greycard.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/ab60066105426a123405b8f0c64d27c77da11c3c/crates/greycard-core/src/develop/denoise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The frame noise estimator for Bayer and X-Trans mosaics and its mosaic line fit (estimate_noise). Local deviation: the picture estimators and grain shape are left out.",
+          "upstream": "crates/greycard-core/src/develop/noise.rs",
+          "commit": "63b6dd87da66b19e7bb0d5fec1a75c07d5a2ff16",
+          "ours": "crates/li-seg/src/denoise/greycard/noise.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/63b6dd87da66b19e7bb0d5fec1a75c07d5a2ff16/crates/greycard-core/src/develop/noise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "X-Trans same-colour sites and their plane-exact weights (of_color, planar_weights).",
+          "upstream": "crates/greycard-core/src/develop/sites.rs",
+          "commit": "85584e6dd7eb636feefb1f807d1d147e31bf3b2b",
+          "ours": "crates/li-seg/src/denoise/greycard/noise.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/85584e6dd7eb636feefb1f807d1d147e31bf3b2b/crates/greycard-core/src/develop/sites.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The learned denoise tiers' pinned files (DENOISE_FAST, DENOISE_BALANCED, DENOISE_BEST and their X-Trans twins): the URL at a fixed revision, size and SHA-256 of each.",
+          "upstream": "crates/greycard-ai/src/registry.rs",
+          "commit": "55434ff1b22ab872396debf201755597ae3eeb53",
+          "ours": "crates/li-seg/src/lib.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
         },
         {
           "name": "darktable-ai",
@@ -20979,6 +21061,36 @@
             "licenses/darktable-ai-NOTICE.md"
           ],
           "url": "https://github.com/darktable-org/darktable-ai"
+        },
+        {
+          "name": "Greycard Fast",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
+        },
+        {
+          "name": "Greycard Balanced",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
+        },
+        {
+          "name": "Greycard Best",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
         },
         {
           "name": "SAM 3 (Segment Anything 3)",
