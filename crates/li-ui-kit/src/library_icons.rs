@@ -81,6 +81,8 @@ pub enum Icon {
     Chat,
     /// Face boxes on/off: four corner brackets round a small face.
     FaceBox,
+    /// Something failed and can be tried again: a triangle with an exclamation mark.
+    Warning,
 }
 
 /// Every icon, for coverage tests and the review sheet.
@@ -158,6 +160,7 @@ pub const ALL: &[Icon] = &[
     Icon::Target,
     Icon::Chat,
     Icon::FaceBox,
+    Icon::Warning,
 ];
 
 /// The line SVG that draws `icon`: Lucide 0.468.0 (ISC) in `assets/icons`, or the matching tool
@@ -197,6 +200,7 @@ pub fn svg(icon: Icon) -> &'static [u8] {
         Compare => file!("columns-2.svg"),
         Survey => file!("layout-dashboard.svg"),
         Sort => file!("arrow-down-wide-narrow.svg"),
+        Warning => file!("triangle-alert.svg"),
         Star => file!("star.svg"),
         StarFilled => file!("star-filled.svg"),
         Circle => file!("circle.svg"),
