@@ -313,3 +313,115 @@ fn small_parts_land_as_zoomed_in_patches() {
     assert_eq!(detail[0].bounds(), Some([0.45, 0.45, 0.55, 0.55]));
     assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
 }
+
+/// The test masker's people on every photo from now on.
+fn people_are(s: &Session, people: &[([f32; 4], [u8; 3])]) {
+    let masker = s.test_masker.as_ref().unwrap();
+    *masker.people.lock().unwrap() = people.iter().map(|&(face, clothes)| crate::quickseg::TestPerson { face, clothes }).collect();
+}
+
+/// Whether `seg` selects the point (x, y) of the photo.
+fn selects(seg: &SegMask, x: f64, y: f64) -> bool {
+    let (l, n) = (seg.logits().unwrap(), seg.side as usize);
+    l[((y * n as f64) as usize).min(n - 1) * n + ((x * n as f64) as usize).min(n - 1)] > 0.0
+}
+
+fn people_shape(s: &Session, id: lightcraft_catalog::PhotoId) -> MaskShape {
+    s.develop_of(id).unwrap().masks[0].components[0].shape.clone()
+}
+
+const LEFT: ([f32; 4], [u8; 3]) = ([0.2, 0.2, 0.3, 0.3], [200, 30, 40]);
+const RIGHT: ([f32; 4], [u8; 3]) = ([0.7, 0.2, 0.8, 0.3], [40, 160, 60]);
+
+/// The people on a photo are found once and outlined; a part picked on one of them is theirs
+/// alone (the engine fills their signature and the photo's hash), on all people without a pick;
+/// changing the person is one step and runs again.
+#[test]
+fn a_people_part_is_of_the_person_picked() {
+    let mut s = Session::with_test_masker();
+    let id = s.active().unwrap();
+    people_are(&s, &[LEFT, RIGHT]);
+    let out = s.execute("mask.people.find", &json!({})).unwrap();
+    let faces = out["faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 2);
+    assert_eq!((faces[1]["box"][0].as_f64(), faces[1]["at"][0].as_f64()), (Some(0.7f32 as f64), Some(0.75)));
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.6]})).unwrap();
+    let MaskShape::People { seg: Some(seg), pick: Some(pick), .. } = people_shape(&s, id) else { panic!("found") };
+    assert!(selects(&seg, 0.75, 0.25) && !selects(&seg, 0.25, 0.25), "the right person alone");
+    assert!((pick.at.x - 0.75).abs() < 1e-6 && (pick.at.y - 0.25).abs() < 1e-6, "the click on the body takes their face: {:?}", pick.at);
+    assert!(pick.signature.is_some());
+    assert_eq!(pick.picture, Some(crate::enhance::source_hash(s.catalog.photo(id).unwrap())));
+    assert!(s.execute("mask.addComponent", &json!({"kind": "people", "phrase": "hair", "at": [0.5, 0.1]})).unwrap_err().to_string().contains("no one there"));
+
+    s.execute("mask.people.set", &json!({"component": 0, "at": [0.25, 0.25]})).unwrap();
+    assert_eq!(s.undo_entry().unwrap().label, "Change Person");
+    let MaskShape::People { seg: Some(seg), parts, .. } = people_shape(&s, id) else { panic!("found") };
+    assert!(selects(&seg, 0.25, 0.25) && !selects(&seg, 0.75, 0.25) && parts == ["hair"]);
+    s.execute("mask.people.set", &json!({"component": 0, "all": true})).unwrap();
+    let MaskShape::People { seg: Some(seg), pick: None, .. } = people_shape(&s, id) else { panic!("everyone") };
+    assert!(selects(&seg, 0.25, 0.25) && selects(&seg, 0.75, 0.25), "All people");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(matches!(people_shape(&s, id), MaskShape::People { pick: Some(_), .. }), "one step back is the left person");
+}
+
+/// Pasted onto photos of someone else, a People part selects nothing and asks, as made for
+/// someone else; a person picked on one of them is offered for the others, which take them as one
+/// step each. Pasted onto a photo of the same people, it finds its person again.
+#[test]
+fn a_pasted_people_part_asks_for_someone_else_and_uses_the_person_on_all() {
+    let mut s = Session::with_test_masker();
+    let a = s.active().unwrap();
+    let ids: Vec<_> = s.catalog.photos().map(|p| p.id).filter(|&p| p != a).take(3).collect();
+    let (same, b, c) = (ids[0], ids[1], ids[2]);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.execute("develop.paste", &json!({"ids": [same.0]})).unwrap();
+    let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, same) else { panic!("found again") };
+    assert!(selects(&seg, 0.75, 0.25) && !selects(&seg, 0.25, 0.25));
+
+    let blue = ([0.45, 0.2, 0.55, 0.3], [30, 50, 160]);
+    people_are(&s, &[blue]);
+    s.execute("develop.paste", &json!({"ids": [b.0, c.0]})).unwrap();
+    let carried = people_shape(&s, b);
+    assert!(matches!(&carried, MaskShape::People { seg: None, pick: Some(_), .. }), "selects nothing, so exports nothing");
+    s.selection = crate::Selection::single(b);
+    let asks = s.execute("mask.people.asks", &json!({})).unwrap()["asks"].clone();
+    assert_eq!((asks[0]["someoneElse"].as_bool(), asks[0]["faces"].as_array().map(Vec::len), &asks[0]["guess"]), (Some(true), Some(1), &json!(null)));
+
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.5, 0.25]})).unwrap();
+    assert_eq!(out["useOnAll"], json!({"photos": [c.0], "count": 2}));
+    assert!(s.execute("mask.people.asks", &json!({})).unwrap()["asks"].as_array().unwrap().is_empty());
+    let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
+    assert!(selects(&seg, 0.5, 0.25));
+    assert_eq!(s.execute("mask.people.useOnAll", &json!({"component": 0})).unwrap()["photos"], json!([c.0]));
+    let MaskShape::People { seg: Some(seg), pick: Some(pick), .. } = people_shape(&s, c) else { panic!("found on c") };
+    assert!(selects(&seg, 0.5, 0.25));
+    assert_eq!(pick.picture, Some(crate::enhance::source_hash(s.catalog.photo(b).unwrap())), "the person picked on b");
+    assert_eq!(s.catalog.photo(c).unwrap().history.last().map(|h| h.label.as_str()), Some("Use Person on All"));
+    assert!(s.execute("mask.people.useOnAll", &json!({"component": 0})).is_err(), "the offer is taken");
+}
+
+/// In the app the people are found in the background and reported by the poll, and an asking
+/// shape lands with its ask.
+#[test]
+fn people_are_found_and_asked_for_in_the_background() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    s.segmenter.background = true;
+    people_are(&s, &[LEFT, RIGHT]);
+    assert_eq!(s.execute("mask.people.find", &json!({})).unwrap(), json!({"pending": true}));
+    let polled = settle(&mut s);
+    assert_eq!(polled.people.len(), 1);
+    assert_eq!(polled.people[0].1.len(), 2);
+    assert_eq!(s.execute("mask.people.find", &json!({})).unwrap()["faces"].as_array().map(Vec::len), Some(2), "kept for the photo");
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.25, 0.25]})).unwrap();
+    settle(&mut s);
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    let polled = settle(&mut s);
+    let asked = polled.landed.iter().find(|l| l.photo == b).expect("landed");
+    assert!(asked.empty && asked.ask.as_ref().is_some_and(|a| a.someone_else && a.faces.len() == 1), "{asked:?}");
+    assert_eq!(s.people_asks(b).len(), 1);
+}

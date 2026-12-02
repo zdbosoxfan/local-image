@@ -94,6 +94,26 @@ fn people_phrase(p: &Value, c: &str) -> Result<&'static str> {
     })
 }
 
+/// The person a People shape is of, from a click `at: [x, y]` (normalized) on the active photo;
+/// none (everyone) without it.
+fn people_pick(s: &Session, p: &Value, c: &str) -> Result<Option<lightcraft_develop::PersonPick>> {
+    let Some(at) = p.get("at") else { return Ok(None) };
+    let at = at.as_array().and_then(|a| Some(Point::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?))).ok_or_else(|| bad(c, "`at` must be [x, y]"))?;
+    if !(0.0..=1.0).contains(&at.x) || !(0.0..=1.0).contains(&at.y) {
+        return Err(bad(c, "the point is outside the photo"));
+    }
+    let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+    crate::quickseg::people::pick_at(s, id, at).map(Some).map_err(ai_err)
+}
+
+/// Gives a new People shape the person a click `at` picks.
+fn with_pick(s: &Session, shape: &mut MaskShape, p: &Value, c: &str) -> Result<()> {
+    if let MaskShape::People { pick, .. } = shape {
+        *pick = people_pick(s, p, c)?;
+    }
+    Ok(())
+}
+
 /// What a new mask of `kind` is called before its number ("Subject" → "Subject 1").
 fn name_prefix(kind: &str, shape: &MaskShape) -> &'static str {
     match kind {
@@ -319,11 +339,12 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create New Mask",
             [],
             None,
-            "{kind: full|empty|brush|linear|radial|sky|landscape|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|people|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…], boxes [[[x,y],[x,y]],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs SAM 2.1 (Object Selection), people (phrase: a part of people, face, hair, upper body clothing…) and prompt the SAM 3 people model on ONNX Runtime; in the app they return {aiPending} and are filled when found. A sky with none in the photo is not added ({empty: true}). A new model-made mask gets Refine Edges 30",
+            "{kind: full|empty|brush|linear|radial|sky|landscape|water|foliage|mountain|building|subject|background|depth|luminanceRange|colorRange|object|people|prompt, ...shape params (start/end, center/rx/ry/angle/feather, lo/hi…; object: points/exclude [[x,y],…], boxes [[[x,y],[x,y]],…]; prompt: text, parts of people (person, face, skin, hair, top, all clothing…, comma-separated); sky/water/foliage/mountain/building/subject/background/depth/object/prompt: seg? a stored segmentation, no model needed), name?} — object needs SAM 2.1 (Object Selection), people (phrase: a part of people, face, hair, upper body clothing…; at?: [x, y] a click on the person it is of, from mask.people.find, else everyone) and prompt the SAM 3 people model on ONNX Runtime; in the app they return {aiPending} and are filled when found; a People shape whose person is not settled returns {ask: {faces, guess, someoneElse}} and selects nothing. A sky with none in the photo is not added ({empty: true}). A new model-made mask gets Refine Edges 30",
             has_active,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("radial").to_string();
                 let mut shape = shape_from(&kind, p, "mask.add")?;
+                with_pick(s, &mut shape, p, "mask.add")?;
                 let later = resolve_ai(s, &mut shape, "mask.add")?;
                 // local-image: Subject / Background / Sky / Depth / People / Describe from the quick models when installed.
                 let quick = s.active().map(|id| s.quick_start(id, &mut shape));
@@ -356,9 +377,10 @@ pub fn specs() -> Vec<CommandSpec> {
                     *active = Some(next);
                     Ok(())
                 })?;
-                if let Some(quick) = quick {
+                if let (Some(quick), Some(id)) = (quick, s.active()) {
                     quick.report(&mut out);
-                    if let (crate::quickseg::QuickStart::Later(run), Some(id)) = (quick, s.active()) {
+                    s.note_ask(id, (next, 0), &quick);
+                    if let crate::quickseg::QuickStart::Later(run) = quick {
                         s.quick_segment_later(id, vec![(next, 0, *run)], true);
                     }
                 }
@@ -383,6 +405,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     return Err(bad("mask.addComponent", format!("no mask {mid}")));
                 }
                 let mut shape = shape_from(&kind, p, "mask.addComponent")?;
+                with_pick(s, &mut shape, p, "mask.addComponent")?;
                 let later = resolve_ai(s, &mut shape, "mask.addComponent")?;
                 let quick = s.quick_start(id, &mut shape);
                 if crate::quickseg::no_sky(&shape) {
@@ -408,6 +431,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     Ok(())
                 })?;
                 quick.report(&mut out);
+                s.note_ask(id, (mid, comp), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
                     s.quick_segment_later(id, vec![(mid, comp, *run)], true);
                 }
@@ -902,35 +926,98 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
-            "mask.people.set",
-            "Change Part",
+            "mask.people.find",
+            "Find People",
             [],
             None,
-            "{id?, component: index, phrase} — the part of people a People component selects (a phrase or label of the people model's table: face, hair, upper body clothing…); found again by the model → {pending?}",
+            "{} — the people on the active photo, found by the people model once for the photo as it is rendered → {faces: [{box: [x0, y0, x1, y1], at: [x, y]}] normalized, best first} or, in the app, {pending: true} and the faces in the poll",
+            has_active,
+            |s, _| {
+                let id = s.active().ok_or_else(|| bad("mask.people.find", "no active photo"))?;
+                match s.people_find(id).map_err(ai_err)? {
+                    Some(faces) => Ok(json!({"faces": faces})),
+                    None => Ok(json!({"pending": true})),
+                }
+            }
+        ),
+        cmd!(
+            "mask.people.asks",
+            "People Masks Asking",
+            [],
+            None,
+            "{} — the People components on the active photo whose person is not settled there (pasted or synced onto someone else, or a group): they select nothing until a person is picked → {asks: [{id, component, faces, guess, someoneElse}]}",
+            has_active,
+            |s, _| {
+                let id = s.active().ok_or_else(|| bad("mask.people.asks", "no active photo"))?;
+                let asks: Vec<Value> = s
+                    .people_asks(id)
+                    .into_iter()
+                    .map(|(mask, comp, ask)| {
+                        let mut a = json!(ask);
+                        a["id"] = json!(mask);
+                        a["component"] = json!(comp);
+                        a
+                    })
+                    .collect();
+                Ok(json!({"asks": asks}))
+            }
+        ),
+        cmd!(
+            "mask.people.set",
+            "Change Part or Person",
+            [],
+            None,
+            "{id?, component: index, phrase?, at?: [x, y] | all?: true} — the part a People component selects (a phrase or label of the people model's table: face, hair, upper body clothing…), and the person it is of (a click `at` on them, or `all` for everyone); one step, found again by the model → {pending?, ask?, useOnAll?: {photos, count}} (useOnAll: a person picked for a shape pasted or synced here, offered for the other photos that hold it as it came)",
             has_active,
             |s, p| {
                 let c = "mask.people.set";
                 let mid = mask_id(p, s.active_mask, c)?;
                 let k = optional_index(p, "component", c)?.ok_or_else(|| bad(c, "missing component"))?;
-                let phrase = people_phrase(p, c)?;
                 let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
                 let d = s.develop_of(id).unwrap_or_default();
                 let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(k)).ok_or_else(|| bad(c, "no such component"))?;
-                let MaskShape::People { person, pick, .. } = &old.shape else { return Err(bad(c, "not a People component")) };
-                let mut shape = MaskShape::People { person: *person, parts: vec![phrase.into()], seg: None, pick: pick.clone(), detail: vec![] };
+                let MaskShape::People { person, parts, pick, .. } = &old.shape else { return Err(bad(c, "not a People component")) };
+                let parts = match p.get("phrase") {
+                    Some(_) => vec![people_phrase(p, c)?.into()],
+                    None => parts.clone(),
+                };
+                let repicked = p.get("at").is_some() || bool_or(p, "all", false);
+                let pick = if repicked { people_pick(s, p, c)? } else { pick.clone() };
+                let carried = old.shape.clone();
+                let mut shape = MaskShape::People { person: *person, parts, seg: None, pick, detail: vec![] };
                 resolve_ai(s, &mut shape, c)?;
                 let quick = s.quick_start(id, &mut shape);
-                let mut out = masks_edit(s, c, "Change Part", |masks, _| {
+                let label = if repicked { "Change Person" } else { "Change Part" };
+                let mut out = masks_edit(s, c, label, |masks, _| {
                     let i = find(masks, mid, c)?;
                     masks[i].components[k].shape = shape;
                     Ok(())
                 })?;
                 quick.report(&mut out);
+                s.note_ask(id, (mid, k), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
                     s.quick_segment_later(id, vec![(mid, k, *run)], true);
                     out["pending"] = json!(true);
                 }
+                if p.get("at").is_some() && let Some(offer) = s.offer_use_on_all(id, (mid, k), &carried) {
+                    out["useOnAll"] = json!({"photos": offer.others.iter().map(|p| p.0).collect::<Vec<_>>(), "count": offer.others.len() + 1});
+                }
                 Ok(out)
+            }
+        ),
+        cmd!(
+            "mask.people.useOnAll",
+            "Use Person on All",
+            [],
+            None,
+            "{id?, component: index} — after mask.people.set offered useOnAll: each other photo that still holds the shape as it came takes the person picked here (one step on each) and is run again; on a photo where they cannot be told apart it asks → {photos: [ids]}",
+            has_active,
+            |s, p| {
+                let c = "mask.people.useOnAll";
+                let mid = mask_id(p, s.active_mask, c)?;
+                let k = optional_index(p, "component", c)?.ok_or_else(|| bad(c, "missing component"))?;
+                let photos = s.use_person_on_all((mid, k)).map_err(ai_err)?;
+                Ok(json!({"photos": photos.iter().map(|p| p.0).collect::<Vec<_>>()}))
             }
         ),
         cmd!(
@@ -979,6 +1066,11 @@ pub fn specs() -> Vec<CommandSpec> {
                             Ok(())
                         })?;
                         Ok(json!({"pending": false}))
+                    }
+                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Asks(ask)) => {
+                        let out = json!({"pending": false, "ask": ask});
+                        s.mask_people.asks.insert((id, mid, k), ask);
+                        Ok(out)
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => Err(ai_err(why)),
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) => {

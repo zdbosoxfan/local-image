@@ -119,6 +119,8 @@ pub enum Outcome {
     Remove(RemoveDone),
     /// Quick-model masks made in the background ([`crate::quickseg`]).
     Masks(Vec<MaskFill>),
+    /// The people found on a photo (`mask.people.find`).
+    People(crate::quickseg::people::Seen),
 }
 
 /// A quick model's segmentation for component `comp` of mask `mask` (`Ok(None)`: no model serves
@@ -137,6 +139,8 @@ pub struct MaskFill {
     pub seg: Result<Option<lightcraft_develop::SegMask>, String>,
     /// Zoomed-in patches over small parts (the iris, the lips, the teeth) that go with `seg`.
     pub detail: Vec<lightcraft_develop::SegMask>,
+    /// What a People run made of the shape's person.
+    pub person: Option<crate::quickseg::PersonRan>,
     /// The execution provider the model ran on ("WebGPU", "CPU"…), when it ran on ONNX Runtime.
     pub provider: Option<String>,
     /// How long the run took, rendering the photo included.
