@@ -28,6 +28,14 @@ pub(crate) enum AddTo {
 }
 
 impl AddTo {
+    /// The `AddTo` an op name stands for (new|add|subtract|intersect).
+    pub(crate) fn named(op: &str) -> Result<AddTo, String> {
+        if op == "new" {
+            return Ok(AddTo::NewMask);
+        }
+        serde_json::from_value(json!(op)).map(AddTo::Mask).map_err(|e| e.to_string())
+    }
+
     /// The op name the model download dialog continues with.
     fn op_name(self) -> &'static str {
         match self {
@@ -69,7 +77,7 @@ pub(super) fn block(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_d
             ui.add_space(4.0);
         }
         let shape = dropdown(ui, "maskAddShape", li_i18n::library::t("Add Shape"), t.font(12.5), t.text_label);
-        // a find Continue started in the model dialog: its offers open here
+        // a find Continue started in the model dialog: its offers open here, for where it was asked
         if app.ui.mask.landscape.as_ref().is_some_and(|f| f.seen.is_none() && f.offers.as_ref().is_some_and(|o| !o.is_empty())) {
             egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&shape));
         }
@@ -144,7 +152,7 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
     let finding = find.as_ref().is_some_and(|f| f.offers.is_none());
     let offers = find.and_then(|f| {
         f.seen = Some(pass);
-        f.offers.clone().filter(|o| !o.is_empty()).map(|o| (o, std::mem::take(&mut f.open)))
+        f.offers.clone().filter(|o| !o.is_empty()).map(|o| (o, std::mem::take(&mut f.open), f.to))
     });
     let label = li_i18n::library::t(kind.label);
     let button = li_commands::widgets::menu_row_button(ui, label).right_text(if finding { "" } else { SubMenuButton::RIGHT_ARROW });
@@ -168,7 +176,8 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
         MenuState::mark_shown(ui.ctx(), sub);
         MenuState::from_ui(ui, |s, _| s.open_item = Some(sub));
     };
-    let Some((offers, open)) = offers else {
+    // (the class goes where Landscape was chosen: this menu's, or the one before a download)
+    let Some((offers, open, to)) = offers else {
         if r.clicked() && !finding && press_landscape(app, &ctx, kind, to, pass) {
             open_sub(ui);
         }
@@ -196,6 +205,13 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
         }
         chose
     });
+    // (a menu opened this frame shows its submenu from the next one)
+    if open
+        && shown.is_none()
+        && let Some(f) = app.ui.mask.landscape.as_mut()
+    {
+        f.open = true;
+    }
     shown.is_some_and(|s| s.inner)
 }
 
@@ -211,7 +227,7 @@ fn press_landscape(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind
     if app.model_gate(kind.id, to.op_name()) {
         return false;
     }
-    match app.find_landscape(Some(pass)) {
+    match app.find_landscape(to, Some(pass)) {
         Ok(()) => true,
         Err(e) => {
             app.toast_error(ctx, e);

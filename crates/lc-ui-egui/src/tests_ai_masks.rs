@@ -309,6 +309,74 @@ fn a_failed_shape_is_retried_three_times_then_marked() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn click(h: &mut crate::headless::Headless, id: &str) {
+    let r = h.request("ui.clickWidget", json!({"id": id}), T);
+    assert_eq!(r["ok"], true, "{id}: {r}");
+    h.step();
+}
+
+/// Landscape from the Edit panel's "+" without its model: Continue runs the find and, with no
+/// menu open there, says what it found and how to add it; "+" › Landscape then offers it at once,
+/// and the class chosen makes a new mask.
+#[test]
+fn continue_from_the_layer_bar_says_what_landscape_found() {
+    use crate::state::{Dialog, RightPanel};
+    let (mut h, dir) = masked("landscape-edit");
+    h.app.ui.right = RightPanel::Edit;
+    h.step();
+    let masker = h.app.session.test_masker.take();
+    click(&mut h, "button:layerNew");
+    click(&mut h, "maskNew:landscape");
+    let Some(Dialog::ModelDownload { then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
+    assert_eq!(then, Some(("landscape".into(), "new".into())));
+    h.app.session.test_masker = masker;
+    install(&dir, li_seg::Group::Sky.official());
+    h.step();
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    let said = "Landscape found foliage, sky, building: choose Landscape again to add one.";
+    assert!(h.step_until(SETTLE, |h| h.app.ui.toast.as_ref().is_some_and(|(text, _)| text == said)), "{:?}", h.app.ui.toast);
+    assert!(develop(&h).masks.is_empty());
+    click(&mut h, "button:layerNew");
+    click(&mut h, "maskNew:landscape");
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "offered at once");
+    click(&mut h, "maskLandscape:foliage");
+    assert!(h.settle(SETTLE));
+    let masks = develop(&h).masks;
+    assert_eq!(masks.len(), 1, "a new mask");
+    assert!(matches!(&masks[0].components[0].shape, lightcraft_develop::MaskShape::Landscape { class, .. } if class == "foliage"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Continue on Landscape's download in the Masking panel offers what it found in the Add Shape
+/// menu, and the class chosen goes where Landscape was asked for: a new mask, or the chosen mask
+/// by the op asked.
+#[test]
+fn continue_puts_the_landscape_class_where_it_was_asked_for() {
+    let (mut h, dir) = masked("landscape-to");
+    h.app.run("mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1})).unwrap();
+    let first = develop(&h).masks[0].id;
+    h.step();
+    h.app.make_held_shape("landscape", "new", None).unwrap();
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the offers open");
+    // (the submenu's first frame only sizes it)
+    h.step();
+    click(&mut h, "maskLandscape:foliage");
+    assert!(h.settle(SETTLE));
+    assert_eq!(develop(&h).masks.len(), 2, "a new mask");
+    h.app.run("mask.select", json!({"id": first})).unwrap();
+    h.step();
+    h.app.make_held_shape("landscape", "subtract", None).unwrap();
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the offers open again");
+    h.step();
+    click(&mut h, "maskLandscape:foliage");
+    assert!(h.settle(SETTLE));
+    let comps = develop(&h).masks[0].components.clone();
+    assert_eq!(comps.len(), 2, "{comps:?}");
+    assert_eq!(comps[1].op, lightcraft_develop::MaskOp::Subtract);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A shape added without its model waits for the model, not for a run: while another run is under
 /// way the status line does not name it as being found.
 #[test]

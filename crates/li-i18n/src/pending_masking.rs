@@ -73,6 +73,7 @@ pub const PENDING_MASKING_UI_TRANSLATIONS: &[&str] = &[
     "The other pictures no longer have this mask",
     "Looking for this person on 1 more picture",
     "Looking for this person on {n} more pictures",
+    "Landscape found {found}: choose Landscape again to add one.",
     // the engine's refusals the person chooser shows
     "no one there: click a person, or All people",
     "no person to use on other photos",

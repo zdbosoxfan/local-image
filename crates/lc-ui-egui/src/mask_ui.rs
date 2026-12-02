@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::LightcraftApp;
+use crate::panels::masking::add::AddTo;
 
 /// Automatic retries of a model-made shape before its row shows it failed for good.
 pub const MASK_TRIES: u8 = 3;
@@ -134,13 +135,14 @@ pub struct UseOnAll {
 #[derive(Clone, Debug)]
 pub struct LandscapeFind {
     pub photo: PhotoId,
+    /// Where the class chosen goes: where Landscape was chosen, in a menu or before the download.
+    pub(crate) to: AddTo,
     /// What it found: (class, share of the frame), the largest first; `None` while it runs.
     pub offers: Option<Vec<(String, f32)>>,
     /// The offers' submenu opens by itself the first time it is drawn.
     pub open: bool,
-    /// The last pass an Add Shape menu drew the Landscape row on (`None`: started from the model
-    /// dialog, so the Masking panel's menu opens for the offers): a find whose menu closed is let
-    /// go.
+    /// The last pass an Add Shape menu drew the Landscape row on (`None`: started by Continue in
+    /// the model dialog, and no menu has shown it yet): a find whose menu closed is let go.
     pub seen: Option<u64>,
 }
 
@@ -354,22 +356,24 @@ impl LightcraftApp {
         }
     }
 
-    /// Find what the Landscape menu offers on the active photo (`seen`: the pass the menu that
-    /// asked was drawn on): at once when this look was found before, else when
+    /// Find what the Landscape menu offers on the active photo, for a class to go `to` (`seen`: the
+    /// pass the menu that asked was drawn on): at once when this look was found before, else when
     /// [`LightcraftApp::landscape_poll`] has the offer.
-    pub fn find_landscape(&mut self, seen: Option<u64>) -> Result<(), String> {
+    pub(crate) fn find_landscape(&mut self, to: AddTo, seen: Option<u64>) -> Result<(), String> {
         let photo = self.session.active().ok_or("no active photo")?;
         let r = self.run("mask.landscape.find", serde_json::json!({}))?;
         let offers = r["offers"]
             .as_array()
             .map(|list| list.iter().filter_map(|o| Some((o["class"].as_str()?.to_string(), o["share"].as_f64()? as f32))).collect());
-        self.ui.mask.landscape = Some(LandscapeFind { photo, offers, open: true, seen });
+        self.ui.mask.landscape = Some(LandscapeFind { photo, to, offers, open: true, seen });
         Ok(())
     }
 
     /// Each frame, after the AI jobs were polled: the find's offer lands (`offers`); a find whose
     /// menu closed, that ended without an offer (it failed or was stopped) or is of another photo
-    /// is let go; and when nothing was found the status line says so and no menu opens.
+    /// is let go; when nothing was found the status line says so and no menu opens. What a find
+    /// Continue started found opens in the Masking panel's Add Shape menu; with that menu not
+    /// shown, a toast says what was found and how to add it.
     pub fn landscape_poll(&mut self, ctx: &egui::Context, offers: Option<lightcraft_engine::quickseg::Offers>) {
         let Some(f) = self.ui.mask.landscape.as_mut() else { return };
         if f.offers.is_none()
@@ -378,10 +382,7 @@ impl LightcraftApp {
             f.offers = Some(o.offers.iter().map(|o| (o.class.key().to_string(), o.share)).collect());
         }
         let f = f.clone();
-        let closed = match f.seen {
-            Some(seen) => seen + 1 < ctx.cumulative_pass_nr(),
-            None => self.ui.right != crate::state::RightPanel::Masking,
-        };
+        let closed = f.seen.is_some_and(|seen| seen + 1 < ctx.cumulative_pass_nr());
         // (a job that ended keeps its result until it is taken, which a slider drag holds back)
         let ended = f.offers.is_none()
             && !self.session.enhance.jobs().iter().any(|j| j.photo == f.photo && j.kind == lightcraft_engine::enhance::JobKind::Masks);
@@ -392,7 +393,18 @@ impl LightcraftApp {
             egui::Popup::close_all(ctx);
             let text = li_i18n::library::t("No water, foliage, mountain, building or sky found in this photo.");
             crate::panels::ai_status::say(self, ctx, text, 6.0);
+        } else if let Some(offers) = f.offers.filter(|_| f.seen.is_none() && !self.add_shape_shown()) {
+            self.ui.mask.landscape = None;
+            let found: Vec<String> =
+                offers.iter().map(|(class, _)| li_i18n::library::t(li_seg::landscape::label_of(class).unwrap_or(class)).to_lowercase()).collect();
+            let text = li_i18n::library::t("Landscape found {found}: choose Landscape again to add one.").replace("{found}", &found.join(", "));
+            self.toast_for(ctx, text, 6.0);
         }
+    }
+
+    /// Whether the Masking panel's Add Shape menu is drawn: the panel is open on a chosen mask.
+    fn add_shape_shown(&self) -> bool {
+        self.ui.right == crate::state::RightPanel::Masking && self.session.active_mask.is_some()
     }
 
     /// What `ai.model.status` says of on-device model `model` (`Null` when it is unknown).
@@ -442,13 +454,14 @@ impl LightcraftApp {
         if kind == "object" {
             return crate::panels::masking::begin_object(self, op);
         }
+        let to = AddTo::named(op)?;
         if kind == "landscape" {
-            return self.find_landscape(None).map(|()| Value::Null);
+            return self.find_landscape(to, None).map(|()| Value::Null);
         }
         if let Some(phrase) = part.filter(|_| kind == "people") {
-            let (mask, op) = match op {
-                "new" => (None, MaskOp::Add),
-                op => (self.session.active_mask, serde_json::from_value(serde_json::json!(op)).map_err(|e| e.to_string())?),
+            let (mask, op) = match to {
+                AddTo::NewMask => (None, MaskOp::Add),
+                AddTo::Mask(op) => (self.session.active_mask, op),
             };
             return crate::panels::masking::people::part(self, phrase, mask, op).map(|()| Value::Null);
         }
