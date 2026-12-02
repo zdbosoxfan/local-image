@@ -15,7 +15,7 @@ env:
   CARGO_BUILD_JOBS: 4
   # rustup runs every cargo call on this toolchain, whatever the runner's default is.
   RUSTUP_TOOLCHAIN: 1.98.1
-  MACOSX_DEPLOYMENT_TARGET: '13.0'
+  MACOSX_DEPLOYMENT_TARGET: '13.4'
   CRAFT_FONTS_REQUIRED: 1
   CRAFT_FONTS_DIR: ${{ github.workspace }}/.cache/craft-fonts
 jobs:

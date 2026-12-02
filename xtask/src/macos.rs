@@ -27,7 +27,7 @@ pub fn package(skip_build: bool) -> Result<()> {
         let mut cmd = cargo();
         cmd.current_dir(root())
             .args(["build", "--offline", "--release", "--locked", "-p", "local-image", "--features", "local-image/heif"])
-            .env("MACOSX_DEPLOYMENT_TARGET", "13.0");
+            .env("MACOSX_DEPLOYMENT_TARGET", "13.4");
         build_env(&mut cmd);
         run("build Apple Silicon binary", &mut cmd)?;
     }
@@ -121,7 +121,7 @@ pub fn package(skip_build: bool) -> Result<()> {
 <installer-gui-script minSpecVersion="2">
 <title>Local Image</title>
 <options customize="never" require-scripts="false" hostArchitectures="arm64" rootVolumeOnly="true"/>
-<volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
+<volume-check><allowed-os-versions><os-version min="13.4"/></allowed-os-versions></volume-check>
 <choices-outline><line choice="app"/></choices-outline>
 <choice id="app" visible="false"><pkg-ref id="{ID}"/></choice>
 <pkg-ref id="{ID}" version="{numeric}" onConclusion="none">LocalImage-component.pkg</pkg-ref>
@@ -221,7 +221,7 @@ fn info_plist(version: &str) -> String {
 <key>CFBundleShortVersionString</key><string>{numeric}</string>
 <key>CFBundleGetInfoString</key><string>Local Image {version}</string>
 <key>CFBundleIconFile</key><string>LocalImage</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSMinimumSystemVersion</key><string>13.4</string>
 <key>LSArchitecturePriority</key><array><string>arm64</string></array>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn metadata_identifies_native_app_and_document_handler() {
         let plist = super::info_plist("2.0.0-alpha.1");
-        for field in [super::ID, "local-image", "13.0", "arm64", "CFBundleDocumentTypes", "NSLocalNetworkUsageDescription", "heic", "2.0.0-alpha.1"] {
+        for field in [super::ID, "local-image", "13.4", "arm64", "CFBundleDocumentTypes", "NSLocalNetworkUsageDescription", "heic", "2.0.0-alpha.1"] {
             assert!(plist.contains(field), "missing {field}");
         }
     }
