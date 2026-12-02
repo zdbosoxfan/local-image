@@ -196,7 +196,9 @@ pub fn compensate_low_side(c: [f32; 3], weights: [f32; 3]) -> [f32; 3] {
     offset.map(|v| v * ratio)
 }
 
-/// HSV's hue in turns (0 to 1), saturation and value.
+/// HSV's hue in turns (0 to 1), saturation and value. darktable's operation order, which
+/// `finish.wgsl` mirrors and the oracle bounds were measured with; `li_color`'s turn-valued pair
+/// orders the sector arithmetic differently.
 #[inline]
 fn hsv(c: [f32; 3]) -> (f32, f32, f32) {
     let hi = c[0].max(c[1]).max(c[2]);
@@ -397,6 +399,7 @@ fn sigmoid_grey() -> f32 {
 mod tests {
     use super::*;
     use li_color::transfer::linear_to_srgb;
+    use std::collections::BTreeMap;
 
     const FIXTURE: &str = include_str!("../tests/fixtures/agx-oracle.txt");
     const MID: f32 = 0.18;
@@ -449,44 +452,76 @@ mod tests {
         assert!(worst < 2e-6, "{worst}");
     }
 
-    /// AgX Punchy against OpenColorIO's render of Blender's config over the fixture's sweep, in
-    /// 8-bit levels: the sRGB display with and without the look, and the Rec. 2020 display with
-    /// it. On sRGB the display's own lower rail, in sRGB with Rec. 2020's luminance weights
-    /// folded through the matrix, stands in for the output stage. Between its nodes OCIO
-    /// interpolates a 57-cubed LUT, and where the formation has a corner (the clip after the
-    /// outset on a saturated colour, the sRGB rail) that lifts a channel at zero by whole levels;
-    /// the bounds are that interpolation's measured error, as Greycard states them.
-    #[test]
-    fn agx_punchy_is_opencolorios() {
-        let agx = blender();
-        let to_srgb = crate::OutputSpace::Srgb.from_working();
-        let from_srgb = li_color::Mat3(to_srgb.map(|r| r.map(f64::from))).inverse().unwrap().to_f32();
-        let srgb_weights: [f32; 3] = std::array::from_fn(|k| (0..3).map(|j| LUMA_2020[j] * from_srgb[j][k]).sum());
-        let srgb = |d: [f32; 3]| compensate_low_side(mat3_mul(&to_srgb, d), srgb_weights).map(|x| 255.0 * linear_to_srgb(x.clamp(0.0, 1.0)));
-        let mut by_sweep: std::collections::BTreeMap<(&str, &str), f32> = Default::default();
+    /// The worst 8-bit difference from OpenColorIO's render over the fixture's sweep, per view and
+    /// sweep: each view names its column (0 sRGB base, 1 sRGB Punchy, 2 Rec. 2020 Punchy) and
+    /// renders a scene colour to 8-bit levels.
+    fn against_the_oracle(views: &[(&'static str, usize, &dyn Fn([f32; 3]) -> [f32; 3])]) -> BTreeMap<(&'static str, &'static str), f32> {
+        let mut by_sweep = BTreeMap::new();
         for line in FIXTURE.lines().filter(|l| l.starts_with("view ")) {
             let f: Vec<&str> = line.split_whitespace().collect();
             let stops: f32 = f[2].parse().unwrap();
             let v: Vec<f32> = f[3..].iter().map(|s| s.parse().unwrap()).collect();
             let input = colour(f[1]).map(|c| c * MID * stops.exp2());
-            let ours = [
-                ("sRGB base", srgb(agx.form(input))),
-                ("sRGB Punchy", srgb(agx.apply(input))),
-                ("Rec.2020 Punchy", agx.apply(input).map(|x| 255.0 * x.powf(1.0 / 2.4))),
-            ];
-            for (k0, (view, ours)) in ours.into_iter().enumerate() {
-                let d = (0..3).map(|k| (ours[k] - 255.0 * v[3 * k0 + k]).abs()).fold(0.0, f32::max);
-                let worst = by_sweep.entry((view, sweep(f[1]))).or_default();
+            for (view, column, render) in views {
+                let ours = render(input);
+                let d = (0..3).map(|k| (ours[k] - 255.0 * v[3 * column + k]).abs()).fold(0.0, f32::max);
+                let worst: &mut f32 = by_sweep.entry((*view, sweep(f[1]))).or_default();
                 *worst = worst.max(d);
             }
         }
-        assert_eq!(by_sweep.len(), 12);
-        for ((view, sweep), worst) in by_sweep {
+        by_sweep
+    }
+
+    /// Blender's formation (the fixture's) through the output stage a raw render takes: the
+    /// finish's output gamut roll (`gamut::Op`, ADR 0006) into each display's cube, then the
+    /// encode. Between its nodes OCIO interpolates a 57-cubed LUT, which lifts a channel at zero by
+    /// whole levels where the formation has a corner. On sRGB a colour outside sRGB is also brought
+    /// in by a different method from Blender's display rail, so those sweeps' bounds are the two
+    /// methods' measured difference (2026-12-01: 48 levels on the primaries, 45 on the ring), not
+    /// only the LUT's.
+    #[test]
+    fn the_rendered_output_is_opencolorios() {
+        let agx = blender();
+        let srgb = crate::gamut::Op::of(crate::OutputSpace::Srgb);
+        let rec2020 = crate::gamut::Op::of(crate::OutputSpace::Rec2020);
+        let worst = against_the_oracle(&[
+            ("sRGB Punchy", 1, &|c| srgb.apply(agx.apply(c)).map(|x| 255.0 * linear_to_srgb(x))),
+            ("Rec.2020 Punchy", 2, &|c| rec2020.apply(agx.apply(c)).map(|x| 255.0 * x.powf(1.0 / 2.4))),
+        ]);
+        assert_eq!(worst.len(), 8);
+        for ((view, sweep), worst) in worst {
             let bound = match (view, sweep) {
                 (_, "neutral") => 1.0,
                 ("Rec.2020 Punchy", "skin, sky, foliage") => 4.0,
+                ("Rec.2020 Punchy", "ring outside sRGB") => 15.0,
+                ("Rec.2020 Punchy", _) => 60.0,
                 (_, "skin, sky, foliage") => 13.0,
-                (_, "ring outside sRGB") => 15.0,
+                (_, "ring outside sRGB") => 46.0,
+                _ => 49.0,
+            };
+            assert!(worst < bound, "{view}, {sweep}: {worst} levels");
+        }
+    }
+
+    /// The formation alone against OpenColorIO's sRGB renders, with and without the look, with
+    /// Greycard's output rail standing in for Blender's display: the sRGB display's own lower
+    /// rail, in sRGB with Rec. 2020's luminance weights folded through the matrix. Local Image
+    /// does not run this rail (see [`the_rendered_output_is_opencolorios`]); the test holds the
+    /// formation's port to Greycard's, with the bounds Greycard measured for its LUT error.
+    #[test]
+    fn the_formation_through_greycards_rail_is_opencolorios() {
+        let agx = blender();
+        let to_srgb = crate::OutputSpace::Srgb.from_working();
+        let from_srgb = li_color::Mat3(to_srgb.map(|r| r.map(f64::from))).inverse().unwrap().to_f32();
+        let srgb_weights: [f32; 3] = std::array::from_fn(|k| (0..3).map(|j| LUMA_2020[j] * from_srgb[j][k]).sum());
+        let srgb = |d: [f32; 3]| compensate_low_side(mat3_mul(&to_srgb, d), srgb_weights).map(|x| 255.0 * linear_to_srgb(x.clamp(0.0, 1.0)));
+        let worst = against_the_oracle(&[("sRGB base", 0, &|c| srgb(agx.form(c))), ("sRGB Punchy", 1, &|c| srgb(agx.apply(c)))]);
+        assert_eq!(worst.len(), 8);
+        for ((view, sweep), worst) in worst {
+            let bound = match sweep {
+                "neutral" => 1.0,
+                "skin, sky, foliage" => 13.0,
+                "ring outside sRGB" => 15.0,
                 _ => 60.0,
             };
             assert!(worst < bound, "{view}, {sweep}: {worst} levels");
