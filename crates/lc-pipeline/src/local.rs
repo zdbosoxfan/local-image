@@ -52,7 +52,9 @@ pub fn wb_matrix_for(info: &SourceInfo, s: &DevelopSettings) -> Option<[[f32; 3]
     Some(if cc.is_linear() {
         keep_neutral_luminance(li_color::Mat3(cc.matrix.map(|r| r.map(f64::from))).mul(&base))
     } else {
-        keep_neutral_luminance(base).map(|r| r.map(|v| v * cc.white_gain()))
+        let m = keep_neutral_luminance(base);
+        let gain = cc.white_gain(m.map(|r| r.iter().sum()));
+        m.map(|r| r.map(|v| v * gain))
     })
 }
 

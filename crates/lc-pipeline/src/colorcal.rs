@@ -1,8 +1,8 @@
-//! Colour calibration: chromatic adaptation of a picture already white balanced (in camera space,
-//! see [`crate::local::wb_matrix_for`]) for one white, as if its scene were lit by another
-//! illuminant, with a choice of adaptation space (CAT16, Bradford — linear or the original
-//! non-linear one — or plain XYZ scaling), and a gamut compression that pulls colours the
-//! adaptation pushed outside the spectral locus back towards white. The adaptation un-adapts from
+//! Colour calibration: chromatic adaptation of a picture already white balanced for one white, as
+//! if its scene were lit by another illuminant, with a choice of adaptation space (CAT16, Bradford
+//! — linear or the original non-linear one — or plain XYZ scaling), and a gamut compression that
+//! pulls colours the adaptation pushed outside the spectral locus back towards white. The balance
+//! is made in camera space (see [`crate::local::wb_matrix_for`]). The adaptation un-adapts from
 //! the balanced white with the same transform it adapts from the illuminant with, so at the
 //! balanced white it is the identity whatever the space.
 //!
@@ -166,10 +166,11 @@ impl ColorCal {
         self.full.is_none() && self.compression == 0.0 && !self.clip
     }
 
-    /// The gain that brings white back to its luminance after the adaptation.
-    pub fn white_gain(&self) -> f32 {
+    /// The gain that brings `white` (where white balance puts the source's neutral) back to
+    /// luminance 1 after the adaptation.
+    pub fn white_gain(&self, white: [f32; 3]) -> f32 {
         let plain = ColorCal { compression: 0.0, clip: false, ..*self };
-        1.0 / li_color::luminance_2020(plain.apply([1.0; 3])).max(1e-6)
+        1.0 / li_color::luminance_2020(plain.apply(white)).max(1e-6)
     }
 
     /// Calibrate one scene-linear Rec.2020 pixel.
@@ -492,6 +493,25 @@ mod balance_tests {
         for adaptation in ADAPTATIONS {
             let out = balanced(&info, &calibrated(adaptation, Illuminant::WhiteBalance, wb), &COLOURS);
             assert_close(&out, &plain, 1e-4, &format!("{adaptation:?}"));
+        }
+    }
+
+    #[test]
+    fn calibration_at_its_default_gamut_and_clip_keeps_grey_luminance() {
+        let (info, _) = raw(camera(true), (3200.0, 6.0));
+        let as_shot = WhiteBalance { mode: WbMode::AsShot, ..WhiteBalance::default() };
+        let custom = WhiteBalance { mode: WbMode::Custom, temp: 5200.0, tint: -8.0 };
+        let defaults = lightcraft_develop::ColorCal::default();
+        let grey = [[0.18f32; 3]];
+        for wb in [as_shot, custom] {
+            let plain = balanced(&info, &DevelopSettings { wb, ..DevelopSettings::default() }, &grey)[0];
+            for adaptation in ADAPTATIONS {
+                let mut s = calibrated(adaptation, Illuminant::A, wb);
+                (s.color_cal.gamut, s.color_cal.clip) = (defaults.gamut, defaults.clip);
+                let out = balanced(&info, &s, &grey)[0];
+                let (y, want) = (li_color::luminance_2020(out), li_color::luminance_2020(plain));
+                assert!((y - want).abs() <= 1e-4, "{adaptation:?} {:?}: {y} vs {want}", wb.mode);
+            }
         }
     }
 

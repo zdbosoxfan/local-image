@@ -45,34 +45,37 @@ pub fn reference(img: &RgbFrame, half: f32) -> Vec<[f32; 2]> {
             [lab[1], lab[2]]
         })
         .collect();
-    let mean = |src: &[[f32; 2]], at: &dyn Fn(isize) -> usize| {
-        let mut acc = [0f32; 2];
-        for (d, k) in (-r..=r).zip(&taps) {
-            let v = src[at(d)];
-            acc[0] += k * v[0];
-            acc[1] += k * v[1];
-        }
-        acc.map(|v| v / (2. * half))
-    };
+    let norm = 1. / (2. * half);
     let mut rows = vec![[0f32; 2]; w * h];
     crate::for_rows(&mut rows, w, |y, row| {
         for (x, o) in row.iter_mut().enumerate() {
-            *o = mean(&ab, &|d| y * w + (x as isize + d).clamp(0, w as isize - 1) as usize);
+            *o = box_mean(&ab, &taps, r, norm, |d| y * w + (x as isize + d).clamp(0, w as isize - 1) as usize);
         }
     });
     let mut out = vec![[0f32; 2]; w * h];
     crate::for_rows(&mut out, w, |y, row| {
         for (x, o) in row.iter_mut().enumerate() {
-            *o = mean(&rows, &|d| (y as isize + d).clamp(0, h as isize - 1) as usize * w + x);
+            *o = box_mean(&rows, &taps, r, norm, |d| (y as isize + d).clamp(0, h as isize - 1) as usize * w + x);
         }
     });
     out
 }
 
+/// One pass of [`reference`]: the weighted taps of `src` at offsets `-r..=r`, located by `at`.
+fn box_mean(src: &[[f32; 2]], taps: &[f32], r: isize, norm: f32, at: impl Fn(isize) -> usize) -> [f32; 2] {
+    let mut acc = [0f32; 2];
+    for (d, k) in (-r..=r).zip(taps) {
+        let v = src[at(d)];
+        acc[0] += k * v[0];
+        acc[1] += k * v[1];
+    }
+    acc.map(|v| v * norm)
+}
+
 /// A periodic, shape-preserving hue curve through the band nodes, sampled at 512 hues from −π:
 /// a monotone cubic (PCHIP slopes) between neighbouring nodes, so it never leaves the range of
 /// the two nodes around a hue. Upstream's cosine RBF assumes evenly spaced nodes; on the uneven
-/// Lightroom bands it overshoots well past a node, beyond the slider's range.
+/// band centres it overshoots well past a node, beyond the slider's range.
 pub fn hue_curve(nodes: [f32; 8], positions: [f32; 8]) -> Vec<f32> {
     let mut order: [usize; 8] = std::array::from_fn(|i| i);
     order.sort_by(|&a, &b| positions[a].total_cmp(&positions[b]));

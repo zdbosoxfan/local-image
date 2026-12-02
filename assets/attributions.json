@@ -131,6 +131,42 @@
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
         {
+          "name": "Greycard",
+          "used_for": "The colour mixer's eight band centres at OkLab hues (CENTERS).",
+          "upstream": "crates/greycard-edit/src/mixer.rs",
+          "commit": "d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa",
+          "ours": "crates/lc-pipeline/src/colorops.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The mixer's chroma confidence (confidence, CHROMA_FULL): bands fade out toward grey.",
+          "upstream": "crates/greycard-edit/src/mixer.rs",
+          "commit": "d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa",
+          "ours": "crates/lc-pipeline/src/colorequal.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The mixer's band and confidence read from the mean OkLab a, b over a 5×5 full-size box (mix_with, local_ab_at).",
+          "upstream": "crates/greycard-render/src/finish.rs",
+          "commit": "d8ea4d03b107e0dbfcfb515d4e2829fa0309c695",
+          "ours": "crates/lc-pipeline/src/colorequal.rs, crates/lc-gpu/src/wgsl/primary_colour.wgsl",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
+        },
+        {
           "name": "darktable-ai",
           "used_for": "AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.",
           "upstream": "models/rawdenoise-nind/demo.py (local deviation: no CPU whole-image tiler; the tiling and gain matching are in run_tiled_channels, axis_weight, match_gain and match_variant_gain)",
@@ -526,7 +562,7 @@
         },
         {
           "name": "darktable",
-          "used_for": "Colour calibration: chromatic adaptation of the scene from its illuminant to the working space's white (D65), with a choice of adaptation space (CAT16, Bradford — linear or the original non-linear one — or plain XYZ scaling), and a gamut compression that pulls colours the adaptation pushed outside the spectral locus back towards white.",
+          "used_for": "Colour calibration: chromatic adaptation of a picture already white balanced for one white, as if its scene were lit by another illuminant, with a choice of adaptation space (CAT16, Bradford — linear or the original non-linear one — or plain XYZ scaling), and a gamut compression that pulls colours the adaptation pushed outside the spectral locus back towards white.",
           "upstream": "src/iop/channelmixerrgb.c, src/common/chromatic_adaptation.h (local deviation: removed unused local helpers (Standard::ALL, Standard::label, daylight_xy, ColorCal::cat) and the identity-fallback ColorCal::new; only try_new remains. Ported adaptation and gamut mapping code unchanged)",
           "commit": "733bd69f32cac7ff5e41025115942772add1f088",
           "ours": "crates/lc-pipeline/src/colorcal.rs",
