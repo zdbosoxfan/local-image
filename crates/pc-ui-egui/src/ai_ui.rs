@@ -45,13 +45,12 @@ use crate::widgets;
 pub struct AiOptions {
     /// Expanded model families in AI Preferences.
     pub settings_families: std::collections::BTreeSet<String>,
-    /// AI Remove engine: `auto`, `lama` or `klein`.
+    /// AI Remove engine: `greycard`, `greycard-fast` or `klein`; the retired `auto` and `lama` run
+    /// as `greycard` ([`effective_remove_key`]).
     pub remove_engine: String,
     /// Apply a painted removal stroke on release. Off by default (owner decision): the user brushes,
     /// adjusts the mask, then confirms with Remove.
     pub remove_immediately: bool,
-    /// Shared single/batch cutout tier: `fast` or `better`.
-    pub cutout_engine: String,
     pub cutout_refine: bool,
     pub cutout_decontaminate: bool,
     /// Shared output for Properties, the AI Cutout options bar and the contextual task bar.
@@ -76,9 +75,8 @@ impl Default for AiOptions {
     fn default() -> Self {
         Self {
             settings_families: Default::default(),
-            remove_engine: "auto".into(),
+            remove_engine: li_ai::RemoveEngine::GREYCARD.into(),
             remove_immediately: false,
-            cutout_engine: "fast".into(),
             cutout_refine: true,
             cutout_decontaminate: false,
             cutout_output: "mask".into(),
@@ -138,19 +136,12 @@ static CHILD: owned_engine::OwnedEngine = owned_engine::OwnedEngine::new();
 struct Shared {
     status: Mutex<EngineStatus>,
     refresh: std::sync::atomic::AtomicBool,
-    downloads: Mutex<BTreeMap<String, Download>>,
+    /// The downloads every surface shares ([`jobs`]).
+    downloads: &'static Mutex<BTreeMap<String, Download>>,
     ctx: Mutex<Option<egui::Context>>,
 }
 
-#[derive(Clone, Default)]
-pub struct Download {
-    pub done: u64,
-    pub total: u64,
-    pub file: String,
-    pub error: Option<String>,
-    pub finished: bool,
-    pub ctl: JobControl,
-}
+pub use li_ai::download::jobs::{self, Download};
 
 fn shared() -> &'static Arc<Shared> {
     static S: OnceLock<Arc<Shared>> = OnceLock::new();
@@ -158,7 +149,7 @@ fn shared() -> &'static Arc<Shared> {
         let s = Arc::new(Shared {
             status: Mutex::new(EngineStatus::default()),
             refresh: std::sync::atomic::AtomicBool::new(true),
-            downloads: Mutex::new(BTreeMap::new()),
+            downloads: jobs::jobs(),
             ctx: Mutex::new(None),
         });
         let w = s.clone();
@@ -217,7 +208,6 @@ pub(crate) fn watch_resources(ctx: &egui::Context) {
 
 /// Ask the poller to check again now.
 pub fn refresh() {
-    dialogs_mut(|d| d.subject_quality = None);
     shared().refresh.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -380,66 +370,23 @@ pub fn start_download(preset_id: &str) {
         return;
     }
     let Some(preset) = catalog::presets().iter().find(|p| p.id() == preset_id) else { return };
-    let ctl = JobControl::new();
-    if let Ok(mut d) = shared().downloads.lock() {
-        if d.get(preset_id).is_some_and(|x| !x.finished) {
-            return;
-        }
-        d.insert(preset_id.to_owned(), Download { total: preset.total_bytes(), ctl: ctl.clone(), ..Default::default() });
-    }
     let id = preset_id.to_owned();
-    let _ = std::thread::Builder::new().name("model-download".into()).spawn(move || {
-        lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Background);
-        let dir = AiSettings::load().model_dir();
-        let id2 = id.clone();
-        let r = li_ai::download::download_preset(&dir, preset, &ctl, &|p| {
-            if let Ok(mut d) = shared().downloads.lock()
-                && let Some(x) = d.get_mut(&id2)
-            {
+    let work = move |ctl: &JobControl| {
+        li_ai::download::download_preset(&AiSettings::load().model_dir(), preset, ctl, &|p| {
+            jobs::update(&id, |x| {
                 x.done = p.done_bytes;
                 x.total = p.total_bytes;
                 x.file = p.file;
-            }
-        });
-        if let Ok(mut d) = shared().downloads.lock()
-            && let Some(x) = d.get_mut(&id)
-        {
-            x.finished = true;
-            x.error = r.err().map(|e| format!("{e:#}"));
-        }
-        refresh();
-    });
+            });
+        })
+    };
+    jobs::spawn(preset_id.to_owned(), Download { total: preset.total_bytes(), ..Default::default() }, "model-download", work, refresh);
 }
 
 /// Downloads an official on-device model or bundle into `<model folder>/segmentation/`; keyed
 /// `seg:<id>` in [`downloads`].
 pub fn start_seg_download(spec: &'static li_seg::ModelSpec) {
-    let key = format!("seg:{}", spec.id);
-    let ctl = JobControl::new();
-    if let Ok(mut d) = shared().downloads.lock() {
-        if d.get(&key).is_some_and(|x| !x.finished) {
-            return;
-        }
-        d.insert(key.clone(), Download { total: spec.download_bytes(), file: spec.file.to_owned(), ctl: ctl.clone(), ..Default::default() });
-    }
-    let models_dir = photocraft_engine::seg::models_dir();
-    let _ = std::thread::Builder::new().name("seg-download".into()).spawn(move || {
-        lightcraft_sysmem::set_current_thread_class(lightcraft_sysmem::ThreadClass::Background);
-        let r = download_seg_files(spec, &models_dir, &ctl, &|done| {
-            if let Ok(mut d) = shared().downloads.lock()
-                && let Some(x) = d.get_mut(&key)
-            {
-                x.done = done;
-            }
-        });
-        if let Ok(mut d) = shared().downloads.lock()
-            && let Some(x) = d.get_mut(&key)
-        {
-            x.finished = true;
-            x.error = r.err().map(|e| format!("{e:#}"));
-        }
-        refresh();
-    });
+    jobs::start_on_device(spec, photocraft_engine::seg::models_dir(), refresh);
 }
 
 /// Compatibility adapter: bundle verification, progress and installation live in the registry.
@@ -653,13 +600,12 @@ fn seg_rows(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download>, dir
     for method in li_ai::enhance::Method::ALL {
         enhance_settings::row(ui, t, dls, dir, method);
     }
-    model_function_row(ui, t, dls, dir, li_seg::Group::Subject, li_seg::tier_spec(true), false);
 }
 
 /// One function: its name and what it does, the model in use, and the custom-model controls.
 #[cfg(test)]
 fn function_row(ui: &mut egui::Ui, t: &Tokens, dls: &BTreeMap<String, Download>, dir: &std::path::Path, group: li_seg::Group) {
-    model_function_row(ui, t, dls, dir, group, group.official(), true);
+    model_function_row(ui, t, dls, dir, group, group.official());
 }
 
 fn model_function_row(
@@ -669,24 +615,20 @@ fn model_function_row(
     dir: &std::path::Path,
     group: li_seg::Group,
     spec: &'static li_seg::ModelSpec,
-    custom_controls_enabled: bool,
 ) {
     let key = format!("seg:{}", spec.id);
     let dl = dls.get(&key);
     let installed = li_seg::installed_bytes(dir, spec);
-    let custom = if custom_controls_enabled { li_seg::custom(dir, group) } else { None };
+    let custom = li_seg::custom(dir, group);
     let official_in_use = matches!(group.in_use(dir), Some(li_seg::InUse::Official(active)) if active.id == spec.id);
     let frame = egui::Frame::NONE.fill(t.field).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 8));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let title = if custom_controls_enabled { group.label() } else { crate::background_ui::MODELS[1].1 };
-        ui.label(RichText::new(tl!(title)).size(13.0).strong().color(t.text));
+        ui.label(RichText::new(tl!(group.label())).size(13.0).strong().color(t.text));
         if !matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) {
             widgets::cpu_estimate(ui, li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64));
         }
-        if custom_controls_enabled {
-            ui.label(RichText::new(tl!(group.about())).color(t.text_dim).size(11.5));
-        }
+        ui.label(RichText::new(tl!(group.about())).color(t.text_dim).size(11.5));
         ui.add_space(4.0);
         if let Some(c) = &custom {
             ui.horizontal(|ui| {
@@ -755,7 +697,7 @@ fn model_function_row(
         ui.label(RichText::new(tl!(spec.about)).color(t.text_dim).size(11.5));
         ui.label(
             RichText::new(li_i18n::fmt(
-                if matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) {
+                if matches!(group, li_seg::Group::RawDenoise | li_seg::Group::RgbDenoise) || spec.id == li_seg::remove::MODEL.id {
                     tl!("{name} · {size} download · GPU required · {licence}")
                 } else {
                     tl!("{name} · {size} download · runs on the CPU · {licence}")
@@ -772,7 +714,7 @@ fn model_function_row(
         if let Some(err) = dl.and_then(|d| d.error.as_ref()) {
             ui.label(RichText::new(err).color(t.danger).size(11.5));
         }
-        if custom_controls_enabled && group.supports_custom() {
+        if group.supports_custom() {
             ui.add_space(4.0);
             custom_controls(ui, t, dir, group);
         }
@@ -853,7 +795,7 @@ fn custom_controls(ui: &mut egui::Ui, t: &Tokens, dir: &std::path::Path, group: 
             li_seg::Group::RawDenoise => {
                 ui.label(tl!("Custom Raw Denoise models use three-channel linear Rec.2020 input and output."));
             }
-            li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove => {}
+            li_seg::Group::Objects | li_seg::Group::Tagging | li_seg::Group::Faces | li_seg::Group::Remove | li_seg::Group::People => {}
         }
         if job == Some(CustomJob::Testing) {
             ui.horizontal(|ui| {
@@ -900,6 +842,9 @@ pub enum RemoveTarget {
     Presets(Vec<String>),
     /// One file ComfyUI lists (an installed model or LoRA), from the model folder.
     Listed { folders: Vec<&'static str>, name: String },
+    /// The model files of earlier versions that nothing reads now ([`li_seg::retired`]), in this
+    /// model folder.
+    Retired(std::path::PathBuf),
 }
 
 impl RemoveTarget {
@@ -908,6 +853,7 @@ impl RemoveTarget {
             RemoveTarget::Seg(s) => format!("seg:{}", s.id),
             RemoveTarget::Presets(ids) => ids.join("+"),
             RemoveTarget::Listed { name, .. } => format!("file:{name}"),
+            RemoveTarget::Retired(_) => "retired".into(),
         }
     }
 }
@@ -972,6 +918,7 @@ pub fn plan_removal(mut what: String, target: RemoveTarget) -> RemoveAsk {
         RemoveTarget::Listed { folders, name } => {
             (li_ai::download::listed_file(&model_dir, folders, name).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()), Vec::new())
         }
+        RemoveTarget::Retired(dir) => (li_seg::retired::found(dir).iter().map(|(_, bytes)| bytes).sum(), Vec::new()),
     };
     RemoveAsk { what, bytes, kept, target }
 }
@@ -1010,6 +957,7 @@ fn remove_now(ask: RemoveAsk) {
                 })
             }
             RemoveTarget::Listed { folders, name } => li_ai::download::remove_listed_file(&model_dir, folders, name, &dispose).map(|b| (b, Vec::new())),
+            RemoveTarget::Retired(dir) => li_seg::retired::remove(dir, &dispose).map(|b| (b, Vec::new())),
         };
         let note = match r {
             Ok((freed, kept)) => {
@@ -1132,50 +1080,60 @@ fn opt(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).color(t.text_dim));
 }
 
-/// The AI Remove engines besides Automatic and on-device LaMa: key, label, model and variant.
-/// Develop offers the same list.
-pub const REMOVE_ENGINES: [(&str, &str, ModelId, &str); 1] = [("klein", "FLUX.2 Klein", ModelId::KleinRemove, "bf16")];
+/// The AI Remove engines run through ComfyUI: key, label, model and variant. Develop offers the
+/// same list after the on-device ones ([`on_device_remove_engines`]).
+pub const REMOVE_ENGINES: [(&str, &str, ModelId, &str); 1] = [(li_ai::RemoveEngine::KLEIN, "FLUX.2 Klein", ModelId::KleinRemove, "bf16")];
 #[cfg(any(test, feature = "snapshot-fixtures"))]
 thread_local! { pub(crate) static TEST_LAMA_READY: std::cell::RefCell<Option<bool>> = const { std::cell::RefCell::new(None) }; }
 
-/// Resolve Automatic, and a saved key this build no longer offers, from the background connection
-/// status. Explicit choices persist.
-pub fn effective_remove_key(key: &str) -> &str {
-    let offered = key == "lama" || REMOVE_ENGINES.iter().any(|e| e.0 == key);
-    if offered {
-        key
-    } else if status().connected {
-        "klein"
-    } else {
-        "lama"
+/// The on-device AI Remove engines offered here, key and label: Greycard Remove, and its four-step
+/// version where WebGPU runs it, as Greycard offers Fast.
+pub fn on_device_remove_engines() -> Vec<(&'static str, &'static str)> {
+    let mut engines = vec![(li_ai::RemoveEngine::GREYCARD, li_seg::remove::MODEL.label)];
+    if li_seg::remove::webgpu() {
+        engines.push((li_ai::RemoveEngine::FAST, li_seg::remove::FAST.label));
     }
+    engines
 }
 
-/// Shared readiness for Remove, selection actions and the Develop host.
+/// The engine a saved key runs as: `auto`, `lama` and keys this build no longer offer run as
+/// Greycard Remove. Explicit choices persist.
+pub fn effective_remove_key(key: &str) -> &'static str {
+    li_ai::RemoveEngine::key_of(key)
+}
+
+/// Shared readiness for Remove, selection actions and the Develop host. Greycard Remove is ready
+/// when the model it runs here is downloaded: RORem where WebGPU runs it, else LaMa.
 pub fn remove_ready(key: &str) -> Result<(), String> {
-    let key = effective_remove_key(key);
-    if key == "lama" {
-        #[cfg(test)]
-        if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
-            return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
+    match li_ai::RemoveEngine::from_key(key, photocraft_engine::seg::models_dir()) {
+        li_ai::RemoveEngine::Greycard { models_dir, steps } => {
+            #[cfg(test)]
+            if let Some(ready) = TEST_LAMA_READY.with(|r| *r.borrow()) {
+                return if ready { Ok(()) } else { Err("Download AI Remove in Preferences › AI › On-device Tools first.".into()) };
+            }
+            if let Some(why) = li_seg::onnx_runtime_missing() {
+                Err(why)
+            } else if li_seg::remove::choice(&models_dir, steps).is_some()
+                || li_seg::installed_bytes(&models_dir, catalog::on_device_default(li_seg::Group::Remove)).is_some()
+            {
+                Ok(())
+            } else {
+                Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
+            }
         }
-        if li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), catalog::on_device_default(li_seg::Group::Remove)).is_some() {
-            Ok(())
-        } else {
-            Err(tl!("Download AI Remove in Preferences › AI › On-device Tools first.").into())
+        li_ai::RemoveEngine::Klein => {
+            let (model, variant) = remove_engine(li_ai::RemoveEngine::KLEIN);
+            status().ready(model, variant)
         }
-    } else {
-        let (model, variant) = remove_engine(key);
-        status().ready(model, variant)
     }
 }
 
 pub(crate) fn remove_readiness(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Err(why) = remove_ready(&app.ui.ai.remove_engine) {
-        if effective_remove_key(&app.ui.ai.remove_engine) == "lama" {
-            readiness_warning_to(app, ui, &why, tl!("On-device Tools…"), "ai.tools");
-        } else {
+        if effective_remove_key(&app.ui.ai.remove_engine) == li_ai::RemoveEngine::KLEIN {
             readiness_warning(app, ui, &why, status().connected);
+        } else {
+            readiness_warning_to(app, ui, &why, tl!("On-device Tools…"), "ai.tools");
         }
     }
 }
@@ -1228,7 +1186,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
         }
         Tool::AiCutout => {
             crate::background_ui::remove_button(app, ui, None, 0.0);
-            crate::background_ui::readiness(app, ui);
+            crate::background_ui::readiness(ui);
             crate::background_ui::settings(app, ui, true);
             widgets::vline(ui, 22.0);
             opt(ui, tl!("Refine:"));
@@ -1269,7 +1227,6 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
 
 #[derive(Default)]
 struct Dialogs {
-    subject_quality: Option<String>,
     background: bool,
     fill: bool,
     fill_target: Option<crate::command_feedback::SelectionTarget>,
@@ -1300,14 +1257,6 @@ pub fn open_local_ai(app: &mut PhotocraftApp) {
 /// Floating windows: Local AI, Generate Background, Generative Fill, AI Enhance, batch.
 pub fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     li_seg::init_executor();
-    // the saved on-device subject tier, until one is picked in this session
-    if dialogs_mut(|d| d.subject_quality.is_none()) && app.ui.ai.cutout_engine == "fast" && li_seg::subject_quality(&photocraft_engine::seg::models_dir()) {
-        app.ui.ai.cutout_engine = "better".into();
-    }
-    let changed = dialogs_mut(|d| subject_quality_changed(&mut d.subject_quality, &app.ui.ai.cutout_engine));
-    if changed && matches!(app.ui.ai.cutout_engine.as_str(), "fast" | "better") {
-        li_seg::set_subject_quality(&photocraft_engine::seg::models_dir(), app.ui.ai.cutout_engine == "better");
-    }
     if dialogs_mut(|d| d.background) {
         prompt_dialog(app, ctx, tl!("Generate Background"), tl!("Describe the empty scene behind your subject"), true);
     }
@@ -1805,22 +1754,14 @@ mod tests {
         for title in ["Subject & Background", "Sky", "Depth", "Smart Sort (scenes)", "Faces", "Raw Denoise", "RGB Denoise", "AI Remove"] {
             h.get_by_label(title);
         }
-        for model in [
-            "Fast · InSPyReNet SwinB Plus-Ultra",
-            "Better Quality · BiRefNet lite",
-            "PP-MobileSeg",
-            "Depth Anything V2 Small",
-            "CLIP ViT-B-32 LAION",
-            "YuNet + SFace",
-            "LaMa · On-device",
-        ] {
+        for model in ["BiRefNet lite", "EoMT-S", "Depth Anything V2 Small", "CLIP ViT-B-32 LAION", "YuNet + SFace", "LaMa · On-device"] {
             h.get_by_label(model);
         }
         for gone in ["IS-Net general", "U²-Net small", "U²-Net", "TinySkyNet", "MiDaS v2.1 small"] {
             assert!(h.query_by_label(gone).is_none(), "{gone} is still listed");
         }
         assert_eq!(h.get_all_by_label("Custom model…").count(), 3);
-        assert_eq!(h.get_all_by_label("Download").count(), 9);
+        assert_eq!(h.get_all_by_label("Download").count(), 10);
         for title in ["Upscale Faithful", "Upscale Rescue", "Generative"] {
             h.get_by_label(title);
         }
@@ -2351,27 +2292,6 @@ fn reasons_ux_generative_fill_real_click_submits_captured_selection_to_existing_
     assert_eq!(result.generation.as_ref().unwrap()["bounds"], json!([8, 10, 20, 16]));
 }
 
-fn subject_quality_changed(previous: &mut Option<String>, engine: &str) -> bool {
-    if previous.as_deref() == Some(engine) {
-        return false;
-    }
-    *previous = Some(engine.to_owned());
-    true
-}
-
-#[test]
-fn dsfix_subject_quality_refresh_is_change_driven() {
-    let mut previous = None;
-    assert!(subject_quality_changed(&mut previous, "fast"));
-    for _ in 0..120 {
-        assert!(!subject_quality_changed(&mut previous, "fast"));
-    }
-    assert!(subject_quality_changed(&mut previous, "better"));
-    assert!(!subject_quality_changed(&mut previous, "better"));
-    previous = None; // Local AI settings refresh invalidates the cache.
-    assert!(subject_quality_changed(&mut previous, "better"));
-}
-
 #[cfg(test)]
 mod lama_screens {
     use super::*;
@@ -2402,7 +2322,6 @@ mod lama_screens {
                                 std::path::Path::new("/nonexistent-lama-screens"),
                                 li_seg::Group::Remove,
                                 &li_seg::lama::MODEL,
-                                true,
                             );
                         });
                     h.run_steps(6);

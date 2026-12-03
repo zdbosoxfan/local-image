@@ -13,6 +13,8 @@ use crate::{
 use egui::{Align2, Color32, Rect, Sense, pos2, vec2};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::{ControlSpec, Mask, MaskOp, MaskShape, Section, Track};
+
+use super::masking::add::AddTo;
 use serde_json::json;
 
 pub const OPACITY: ControlSpec = ControlSpec {
@@ -121,49 +123,22 @@ fn background_link(ui: &mut egui::Ui) -> egui::Response {
     ui.link(egui::RichText::new(li_i18n::library::t("Select Background")).size(12.0).color(c))
 }
 
+/// The "+" menu: a Filled or Empty Layer, or a new mask made of any kind (the Masking panel's
+/// Add Shape rows).
 pub fn new_menu(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    for (kind, label) in [
-        ("full", "New Filled Layer"),
-        ("empty", "New Empty Layer"),
-        ("brush", "Brush"),
-        ("linear", "Linear Gradient"),
-        ("radial", "Radial Gradient"),
-        ("colorRange", "Color Range"),
-        ("luminanceRange", "Luminance Range"),
-        ("object", "AI Object"),
-        ("prompt", "Describe…"),
-        ("subject", "AI Subject"),
-        ("sky", "AI Sky"),
-        ("background", "AI Background"),
-        ("depth", "Depth Range"),
-    ] {
-        if !super::masking::offered(kind) {
-            continue;
-        }
-        if text_button(ui, &format!("maskNew:{kind}"), label, false).clicked() {
+    for (kind, label) in [("full", "New Filled Layer"), ("empty", "New Empty Layer")] {
+        if text_button(ui, &format!("maskNew:{kind}"), label, false).clicked() && app.run("mask.add", json!({"kind": kind})).is_ok() {
+            app.ui.tool.clear();
+            app.ui.layer_components_open = kind == "empty";
             app.ui.layer_bar_collapsed = false;
             app.ui.mask_overlay = true;
-            if matches!(kind, "linear" | "radial") {
-                let _ = app.run("develop.beginInteraction", json!({"label":label}));
-            }
-            app.ui.tool.clear();
-            if kind == "object" {
-                super::masking::start_object(app, ui.ctx(), "new");
-            } else if kind == "prompt" {
-                super::masking::start_describe(app, "new");
-            } else if app.run("mask.add", json!({"kind":kind})).is_ok() {
-                if matches!(kind, "brush" | "linear" | "radial" | "colorRange") {
-                    app.ui.tool = kind.into();
-                }
-                if matches!(kind, "linear" | "radial") {
-                    app.ui.pending_mask_shape = app.session.active_mask.map(|id| (id, 0));
-                }
-                app.ui.layer_components_open = kind == "empty";
-                app.ui.layer_bar_collapsed = false;
-                app.ui.mask_overlay = true;
-            }
             ui.close();
         }
+    }
+    ui.separator();
+    if super::masking::add::menu(app, ui, AddTo::NewMask, "maskNew:") {
+        app.ui.layer_bar_collapsed = false;
+        app.ui.mask_overlay = true;
     }
 }
 
@@ -180,26 +155,6 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_develop::Mask
     }
 }
 
-/// What a mask is, for the thumbnail tooltip.
-fn kind(shape: &MaskShape) -> &'static str {
-    match shape {
-        MaskShape::Full => "Filled",
-        MaskShape::Brush { .. } => "Brush",
-        MaskShape::Linear { .. } => "Linear Gradient",
-        MaskShape::Radial { .. } => "Radial Gradient",
-        MaskShape::ColorRange { .. } => "Color Range",
-        MaskShape::LuminanceRange { .. } => "Luminance Range",
-        MaskShape::DepthRange { .. } => "Depth Range",
-        MaskShape::Subject { .. } => "AI Subject",
-        MaskShape::Sky { .. } => "AI Sky",
-        MaskShape::Background { .. } => "AI Background",
-        MaskShape::Object { .. } => "AI Object",
-        MaskShape::Prompt { .. } => "Describe",
-        MaskShape::People { .. } => "People",
-        MaskShape::Landscape { .. } => "Landscape",
-    }
-}
-
 fn smooth(e0: f64, e1: f64, x: f64) -> f64 {
     let t = ((x - e0) / (e1 - e0).max(1e-9)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -212,8 +167,13 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
     let long = |q: lightcraft_geom::Point| (q.x * sx, q.y * sy);
     let (px, py) = long(p);
     let mut alpha = 0.0;
-    let mut first = true;
-    for c in &m.components {
+    // the pipeline's join (`lightcraft_pipeline::masks::evaluate_one`): live components only, a
+    // first live one that subtracts or intersects after components that are off cuts nothing
+    for (rank, (i, c)) in m.live().enumerate() {
+        let taken = rank == 0 && (i == 0 || c.op == MaskOp::Add);
+        if rank == 0 && !taken {
+            continue;
+        }
         let mut a = match &c.shape {
             MaskShape::Full => 1.0,
             MaskShape::Linear { start, end } => {
@@ -252,7 +212,7 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
         if c.invert {
             a = 1.0 - a;
         }
-        alpha = if first {
+        alpha = if taken {
             a
         } else {
             match c.op {
@@ -261,7 +221,6 @@ fn coverage(m: &Mask, p: lightcraft_geom::Point, aspect: f64) -> Option<f64> {
                 MaskOp::Intersect => alpha * a,
             }
         };
-        first = false;
     }
     Some(if m.invert { 1.0 - alpha } else { alpha })
 }
@@ -282,7 +241,7 @@ fn mask_thumb(ui: &egui::Ui, r: Rect, m: Option<&Mask>, aspect: f64, visible: bo
         return;
     };
     let fade = if visible { 1.0 } else { 0.45 };
-    if m.components.is_empty() {
+    if m.is_empty_live() {
         p.rect_filled(r, 2.0, Color32::BLACK.gamma_multiply(fade));
         p.rect_stroke(r, 2.0, frame_stroke, egui::StrokeKind::Inside);
         return;
@@ -356,6 +315,21 @@ fn background_row(app: &mut LightcraftApp, ui: &mut egui::Ui, aspect: f64, trail
     });
 }
 
+/// A layer row clicked: the mask tool in hand goes down as Esc puts it down (a gradient never
+/// drawn is taken back), and layer `id` is chosen. The chosen layer's own row keeps the tool in
+/// hand, as the Masking panel's rows do, so a mask just made for it can be renamed.
+fn choose_layer(app: &mut LightcraftApp, ctx: &egui::Context, id: u32) {
+    app.ui.layer_bar_focus = true;
+    if app.session.active_mask == Some(id) {
+        return;
+    }
+    super::masking::tool_down_if_held(app, ctx);
+    app.ui.tool.clear();
+    if let Err(e) = app.run("mask.select", json!({"id": id})) {
+        app.toast_error(ctx, e);
+    }
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     app.session.resolve_active_mask();
     if app.ui.pending_mask_shape.is_some_and(|(mid, _)| app.session.active_mask != Some(mid)) {
@@ -418,18 +392,19 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                             let (tr, tresp) = ui.allocate_exact_size(THUMB + vec2(2.0, 4.0), Sense::click());
                             register(ui.ctx(), format!("layerThumb:{}", m.id), tr);
                             mask_thumb(ui, Rect::from_center_size(tr.center(), THUMB), Some(m), aspect, m.visible);
-                            let what = m.components.iter().map(|c| kind(&c.shape)).collect::<Vec<_>>().join(" + ");
+                            let what = m
+                                .components
+                                .iter()
+                                .map(|c| li_i18n::library::t(lightcraft_develop::kind_of(&c.shape).label))
+                                .collect::<Vec<_>>()
+                                .join(" + ");
                             let tip = if what.is_empty() {
                                 "No mask yet: add one with Mask ▾".to_string()
                             } else {
                                 format!("Mask: {what}{}", if m.invert { " (inverted)" } else { "" })
                             };
                             if tresp.on_hover_text(tip).clicked() {
-                                app.ui.layer_bar_focus = true;
-                                let _ = app.session.end_interaction();
-                                let _ = app.run("mask.select", json!({"id":m.id}));
-                                app.ui.tool.clear();
-                                app.ui.pending_mask_shape = None;
+                                choose_layer(app, ui.ctx(), m.id);
                             }
                             let room = (ui.available_width() - 72.0).max(30.0);
                             if let Some((_, name)) = app.ui.renaming_mask.as_mut().filter(|(id, _)| *id == m.id) {
@@ -464,11 +439,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                                 let r = r.on_hover_text(&m.name);
                                 register(ui.ctx(), format!("mask:{}", m.id), nr);
                                 if r.clicked() {
-                                    app.ui.layer_bar_focus = true;
-                                    let _ = app.session.end_interaction();
-                                    let _ = app.run("mask.select", json!({"id":m.id}));
-                                    app.ui.tool.clear();
-                                    app.ui.pending_mask_shape = None;
+                                    choose_layer(app, ui.ctx(), m.id);
                                     r.request_focus();
                                 }
                                 if r.double_clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
@@ -542,7 +513,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 }
             });
         }
-        super::masking::describe_field(app, ui, true);
         // the selected layer's controls, under the list: opacity, then Mask ▾ · Overlay · filter
         if let Some(m) = d.masks.iter().find(|m| Some(m.id) == app.session.active_mask) {
             ui.add_space(2.0);
@@ -558,16 +528,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                     app.ui.layer_components_open = false;
                 }
                 egui::Popup::menu(&plus).show(|ui| {
-                    for op in ["add", "subtract", "intersect"] {
-                        let response = ui.menu_button(
-                            match op {
-                                "add" => "Add",
-                                "subtract" => "Subtract",
-                                _ => "Intersect",
-                            },
-                            |ui| super::masking::component_menu(app, ui, op),
-                        );
-                        register(ui.ctx(), format!("layerOp:{op}"), response.response.rect);
+                    for (op, name, label) in
+                        [(MaskOp::Add, "add", "Add"), (MaskOp::Subtract, "subtract", "Subtract"), (MaskOp::Intersect, "intersect", "Intersect")]
+                    {
+                        let response = ui.menu_button(li_i18n::library::t(label), |ui| {
+                            super::masking::add::menu(app, ui, AddTo::Mask(op), &format!("maskComp:{name}:"))
+                        });
+                        register(ui.ctx(), format!("layerOp:{name}"), response.response.rect);
                     }
                     if text_button(ui, "layerIntersectLuma", "Intersect with Luminance Range", false).clicked() {
                         let _ = app.run("mask.addComponent", json!({"kind":"luminanceRange","op":"intersect"}));
@@ -588,7 +555,6 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
                 register(ui.ctx(), "layerUsedOnly", r.rect);
                 r.on_hover_text("Show only tools this layer uses");
             });
-            super::masking::describe_field(app, ui, false);
         }
         if ui.input(|i| i.pointer.any_released()) {
             app.ui.dragging_layer = None;
@@ -662,7 +628,7 @@ mod thumb_tests {
 
     fn mask(shapes: Vec<(MaskOp, MaskShape)>) -> Mask {
         Mask {
-            components: shapes.into_iter().map(|(op, shape)| MaskComponent { name: None, op, invert: false, shape }).collect(),
+            components: shapes.into_iter().map(|(op, shape)| MaskComponent { enabled: true, name: None, op, invert: false, shape }).collect(),
             ..Default::default()
         }
     }
@@ -690,14 +656,28 @@ mod thumb_tests {
         hole.invert = true;
         assert_eq!(coverage(&hole, p(0.5, 0.5), 1.5), Some(1.0));
         // image-dependent masks don't pretend: the row shows their kind icon instead
-        assert_eq!(coverage(&mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None })]), p(0.5, 0.5), 1.5), None);
+        assert_eq!(coverage(&mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] })]), p(0.5, 0.5), 1.5), None);
+    }
+
+    /// Components that are off are left out: a switched-off image-dependent shape leaves the
+    /// geometry drawn, and a subtraction after a switched-off first shape cuts nothing.
+    #[test]
+    fn thumbnail_coverage_leaves_out_components_that_are_off() {
+        let p = Point::new;
+        let radial = MaskShape::Radial { center: p(0.5, 0.5), rx: 0.2, ry: 0.2, angle: 0.0, feather: 10.0, invert: false };
+        let mut m = mask(vec![(MaskOp::Add, MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] }), (MaskOp::Add, radial.clone())]);
+        m.components[0].enabled = false;
+        assert_eq!(coverage(&m, p(0.5, 0.5), 1.5), Some(1.0));
+        let mut m = mask(vec![(MaskOp::Add, MaskShape::Full), (MaskOp::Subtract, radial)]);
+        m.components[0].enabled = false;
+        assert_eq!(coverage(&m, p(0.05, 0.05), 1.5), Some(0.0));
+        assert_eq!(coverage(&m, p(0.5, 0.5), 1.5), Some(0.0));
     }
 }
 
 fn image_dependent_shape(mask: &Mask) -> Option<&MaskShape> {
-    mask.components
-        .iter()
-        .map(|c| &c.shape)
+    mask.live()
+        .map(|(_, c)| &c.shape)
         .find(|shape| !matches!(shape, MaskShape::Full | MaskShape::Linear { .. } | MaskShape::Radial { .. } | MaskShape::Brush { .. }))
 }
 
@@ -706,8 +686,14 @@ fn mixed_mask_badge_uses_image_dependent_component() {
     use lightcraft_develop::MaskComponent;
     let mask = Mask {
         components: vec![
-            MaskComponent { shape: MaskShape::Full, name: None, op: Default::default(), invert: false },
-            MaskComponent { shape: MaskShape::Sky { seg: None }, name: None, op: Default::default(), invert: false },
+            MaskComponent { enabled: true, shape: MaskShape::Full, name: None, op: Default::default(), invert: false },
+            MaskComponent {
+                enabled: true,
+                shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
+                name: None,
+                op: Default::default(),
+                invert: false,
+            },
         ],
         ..Default::default()
     };

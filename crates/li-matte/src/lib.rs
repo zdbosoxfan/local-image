@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 pub mod cf_matting;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod color_line;
 pub mod distance;
 pub mod matting;
 pub mod refine;

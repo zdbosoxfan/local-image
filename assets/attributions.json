@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_by": "cargo xtask attributions (from assets/attributions-curated.json, docs/PORTS.md, li-seg, lc-engine, li-ai families and Cargo.lock)",
+  "generated_by": "cargo xtask attributions (from assets/attributions-curated.json, docs/PORTS.md, li-seg, li-ai families and Cargo.lock)",
   "app": {
     "name": "Local Image",
     "used_for": "A layered raster editor, photo library and raw developer with local AI, written in Rust.",
@@ -103,7 +103,9 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/6f94c3e31abee990831ba40de2bc52461f562a38/crates/greycard-render/src/gamut.rs"
         },
@@ -116,7 +118,9 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/a7092dd47e41ef69c24967d9297ecba963260da9/crates/greycard-render/src/gamut/tests.rs"
         },
@@ -129,22 +133,161 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
         {
           "name": "Greycard",
-          "used_for": "Where the ONNX Runtime library is looked for (named by LOCAL_IMAGE_ORT_DYLIB and taken on its word, beside the executable, above a test binary) and the tests of that order.",
+          "used_for": "Where the ONNX Runtime library is looked for (named by LOCAL_IMAGE_ORT_DYLIB and taken on its word, beside the executable, above a test binary), the x86-64-v3 processor check that leaves the shipped library alone (missing_instructions), and the tests of both.",
           "upstream": "crates/greycard-ai/src/runtime/dylib.rs",
           "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
           "ours": "crates/li-seg/src/ort.rs",
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/greycard-ai/src/runtime/dylib.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The ONNX Runtime library the packages ship: pyke's pinned archives, the raw LZMA2 tar unpacking, and the per-platform link that exports OrtGetApiBase alone, with its tests. Local deviation: Python on pinned_fetch.py, files copied rather than linked, and the Visual C++ runtime copied beside it on Windows.",
+          "upstream": "crates/ort-dylib/src/main.rs",
+          "commit": "cb140e96970dd7dfbc49be5824ccb0f8d38df6df",
+          "ours": "scripts/ort_runtime.py, scripts/tests/test_ort_runtime.py",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/cb140e96970dd7dfbc49be5824ccb0f8d38df6df/crates/ort-dylib/src/main.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Which BiRefNet lite file Subject uses (what is installed first; the GPU rewrite where a GPU provider runs it), that it is never offered Core ML, and the tests of that choice.",
+          "upstream": "crates/greycard-ai/src/subject.rs",
+          "commit": "f6d2ca2089c1a67ec7ffa932d1722b8a11e91638",
+          "ours": "crates/li-seg/src/subject.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/f6d2ca2089c1a67ec7ffa932d1722b8a11e91638/crates/greycard-ai/src/subject.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The LaMa fill: the window round a hole, its chamfer depth and the scale that brings it to 64, the overlapped tiles and their ramps, the mirror padding to multiples of 8 and the check that the picture outside the hole came back unchanged. Local deviation: the separate holes of a mask are found as before (regions), the picture is shrunk with our box filter and taken back up bilinearly, and the run is on our ONNX Runtime session.",
+          "upstream": "crates/greycard-ai/src/fill.rs",
+          "commit": "9bc87e271289944dd2cceae77ac08200dbe5e585",
+          "ours": "crates/li-seg/src/lama.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The window, depth, scale, tile, ramp, mirror and outside-check tests of the LaMa fill.",
+          "upstream": "crates/greycard-ai/src/fill.rs",
+          "commit": "9bc87e271289944dd2cceae77ac08200dbe5e585",
+          "ours": "crates/li-seg/src/lama/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/fill.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Greycard Remove on RORem: the size each window runs at, the mirrored square and its hole on the latents' grid, the Euler and LCM samplers over RORem's schedule, the seeded noise, the UNet's inputs and the empty prompt's constants, the decoder's overlapped tiles, the drift and correlation check outside the hole, the level matched in the ring round it, and the composite under the hole. Local deviation: one graph open at a time on our ONNX Runtime session, the decoder always in tiles at 1024, no memory policy, held UNet or opening ahead, no seam gains, middle evening or chroma smoothing, no regrain, and LaMa fills a window past four times 1024.",
+          "upstream": "crates/greycard-ai/src/remove.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The sampler's start under the hole: the window filled by push-pull interpolation from round the hole.",
+          "upstream": "crates/greycard-ai/src/remove/start.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove/start.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove/start.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "A window past 1024 a side taken down to it for the remove, at most by four, and its fill brought back up under the hole alone, both in linear light. Local deviation: our box and Lanczos 3 resamplers over the whole window.",
+          "upstream": "crates/greycard-ai/src/remove/scale.rs",
+          "commit": "7a46045b7af2a443ac8c79336ceaf279557b54d7",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/7a46045b7af2a443ac8c79336ceaf279557b54d7/crates/greycard-ai/src/remove/scale.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The size, schedule, LCM step, sampler, noise, thin-stroke, mirror, composite, drift, correlation, tile and start tests of the remove, with diffusers' expected values.",
+          "upstream": "crates/greycard-ai/src/remove.rs",
+          "commit": "0e1993861cd25291982418b6cc86e9db4c427050",
+          "ours": "crates/li-seg/src/remove/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/0e1993861cd25291982418b6cc86e9db4c427050/crates/greycard-ai/src/remove.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Greycard Remove's pinned files (REMOVE, REMOVE_FAST): the URL at a fixed revision, size and SHA-256 of each.",
+          "upstream": "crates/greycard-ai/src/registry.rs",
+          "commit": "55434ff1b22ab872396debf201755597ae3eeb53",
+          "ours": "crates/li-seg/src/remove.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
         },
         {
           "name": "Greycard",
@@ -155,7 +298,9 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/34a8c5e2f6ab123245cc0ba3e5ff72cccf08542b/crates/greycard-core/src/color.rs"
         },
@@ -168,7 +313,9 @@
           "licence": "GPL-3.0-or-later (its Shadows, from OpenColorIO's shadows grade: BSD-3-Clause)",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/361d42077f959e8a623fd27e553599010c47e73f/crates/greycard-render/src/agx.rs"
         },
@@ -181,7 +328,9 @@
           "licence": "GPL-3.0-or-later (OpenColorIO renders: BSD-3-Clause notice kept)",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/7ea647ab71382d82f671b9b993e2d2b5b4bf4b1f/crates/greycard-render/tests/fixtures/agx-oracle.txt"
         },
@@ -194,7 +343,9 @@
           "licence": "GPL-3.0-or-later (agx_shadows: BSD-3-Clause)",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-viewport/src/viewport.wgsl"
         },
@@ -207,7 +358,9 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
         },
@@ -220,9 +373,131 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The colour-line matte for the Sky and Landscape masks: the trimap from the scene prior, the sure sky's unlabelled pockets, negative picks, the local colours grown into a canopy, each pixel's share from its place on the line held by the prior, and the guided filter at the frame's resolution; and its tests. Local deviation: the frame is linear sRGB, so luminance takes Rec.709's weights; the erosion and dilation of Greycard's sky.rs run on our running max/min; no working-set estimate.",
+          "upstream": "crates/greycard-ai/src/matte.rs",
+          "commit": "331207bff3ec8bc35e5dcf96892a58fb60a34600",
+          "ours": "crates/li-matte/src/color_line.rs, crates/li-matte/src/color_line/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/331207bff3ec8bc35e5dcf96892a58fb60a34600/crates/greycard-ai/src/matte.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Layout, order, flow and wording only, no code: the mask list pinned at the top with its fold and on/off dots, New Mask then shapes (a mask's first shape adds and names it), the MASK card, component rows with sign, on/off dot, retry triangle, invert and delete, the chosen shape's settings, the brush's Add/Subtract/Erase, and the People menu's groups. Local deviation: our widgets, tokens and Lightroom labels; one Add Shape menu in place of Greycard's shape buttons; Add stays max; a Subtract brush is its own component.",
+          "upstream": "crates/greycard-slint/ui/panel/mask.slint, crates/greycard-ui/src/panel/mask.rs",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/lc-ui-egui/src/panels/masking/ (list.rs, card.rs, components.rs, add.rs, brush.rs)",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-slint/ui/panel/mask.slint"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Flow and wording only, no code: the person chooser (a People part on a photo of two or more people waits for a click on a face, or All people; of one person it is theirs, of none everyone's, made at once), the faces outlined with the guess heavier, the ask of a shape pasted or synced onto someone else (\"made for someone else\") and \"Use this person on all N pictures\" with its Not now. Local deviation: our widgets and tokens; the ask shows as a face marker on the component row and a Person row with Change… on the chosen shape's card, and is armed on its own only when it lands on the photo shown with nothing in hand.",
+          "upstream": "crates/greycard-ui/src/panel/parts.rs, crates/greycard-ui/src/panel/parts_all.rs, crates/greycard-slint/ui/panel/viewport.slint, crates/greycard-slint/ui/panel/mask.slint",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/lc-ui-egui/src/panels/masking/people.rs, crates/lc-ui-egui/src/panels/detail/mask_tools.rs (person)",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-ui/src/panel/parts.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The Sky mask from EoMT-S: the letterbox and antialiased resize, the COCO panoptic labelling (kept and sure queries, the doubt label), the gate, SAM 2.1's seeds and the clipped outline, the edge from the colour-line matte or the feathered outline; and its tests. A person's own picks (2026-12-02, Greycard 808317f71bdd): each positive one decodes unclipped, each negative joins every decode and holds in the matte. Local deviation: no stage timings; the preview is the photo at most 2048 px on its long side; a custom sky model ignores picks.",
+          "upstream": "crates/greycard-ai/src/sky.rs",
+          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
+          "ours": "crates/li-seg/src/sky.rs, crates/li-seg/src/sky/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sky.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The Landscape masks (Water, Foliage, Mountain, Building) from the Sky's labelling: the class groups, each part's bar and core gate, the part read as the matte's sky, the feathered edge for Mountain and Building, Foliage cut by the found sky; and its tests. The offer (Greycard 808317f71bdd): the sky and the parts whose gates pass, largest first, from one labelling kept for the photo (Labels) that the shapes are then made from. Local deviation: the labelling keeps the photo's linear picture with it.",
+          "upstream": "crates/greycard-ai/src/landscape.rs",
+          "commit": "af794d4710dfacbc67bf7a6c899552ca5ce79929",
+          "ours": "crates/li-seg/src/landscape.rs, crates/li-seg/src/landscape/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/af794d4710dfacbc67bf7a6c899552ca5ce79929/crates/greycard-ai/src/landscape.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Flow and wording only, no code: Landscape pressed runs the scene model once, a menu of only what was found opens with each share, the largest first, the chosen class is made as the Sky button makes a sky, nothing found is said and opens nothing, and Escape lets the press go. Local deviation: a row of the one Add Shape menu with a spinner while the find runs; the find is an engine command whose labelling is kept for the photo's look and fills the chosen shape.",
+          "upstream": "crates/greycard-ui/src/panel/landscape.rs",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/lc-engine/src/quickseg/landscape.rs, crates/lc-ui-egui/src/panels/masking/add.rs (the Landscape row), crates/lc-ui-egui/src/mask_ui.rs (LandscapeFind)",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-ui/src/panel/landscape.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "SAM 2.1 click and box selection: the decoder's inputs, one object a call (a box with the clicks inside it, or the loose clicks), the best of three candidates, no Core ML and the basic graph optimisation; and its object tests. Local deviation: our own ONNX Runtime calls, pixel-to-square transforms and a cache of the last image's embedding.",
+          "upstream": "crates/greycard-ai/src/sam.rs",
+          "commit": "9bc87e271289944dd2cceae77ac08200dbe5e585",
+          "ours": "crates/li-seg/src/sam.rs, crates/li-seg/src/sam/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9bc87e271289944dd2cceae77ac08200dbe5e585/crates/greycard-ai/src/sam.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "Per-shape on/off (MaskComponent::enabled) and the join over the live shapes (Mask::live): a first live shape that subtracts or intersects starts from nothing; and the stored person of a People shape (PersonPick, its signature kept as it came). Local deviation: LI's own Add (max) stays, and the first shape is taken as it is when it is the first component.",
+          "upstream": "crates/greycard-edit/src/mask.rs",
+          "commit": "c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73",
+          "ours": "crates/lc-develop/src/settings.rs, crates/lc-pipeline/src/masks.rs, crates/lc-gpu/src/render.rs, crates/lc-ui-egui/src/panels/layer_bar.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/c3dc1f7289eeafdd0c5bc92eb197508a3cc8ac73/crates/greycard-edit/src/mask.rs"
         },
         {
           "name": "Greycard",
@@ -233,7 +508,9 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d20cb6c489b8abd8cf1bfbdd7d49d9e9a64794aa/crates/greycard-edit/src/mixer.rs"
         },
@@ -246,9 +523,161 @@
           "licence": "GPL-3.0-or-later",
           "licence_files": [
             "licenses/greycard-LICENSE",
-            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt"
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
           ],
           "url": "https://github.com/jessolmstead/greycard/blob/d8ea4d03b107e0dbfcfb515d4e2829fa0309c695/crates/greycard-render/src/finish.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The learned raw denoise's wrapper: phase-keeping tiles and mirrors, the Bayer packing, the X-Trans canonical phase and the plausibility check. Local deviation: ONNX Runtime through src/ort.rs with one tiling on every provider but Core ML; the samples come before white balance with the gains beside them and the answer goes back before it; no fp16 Core ML files and no result cache.",
+          "upstream": "crates/greycard-ai/src/denoise.rs",
+          "commit": "9099a154516e3a81d3bf9f1c107277eee4a43702",
+          "ours": "crates/li-seg/src/denoise/greycard.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/9099a154516e3a81d3bf9f1c107277eee4a43702/crates/greycard-ai/src/denoise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The variance-stabilising transform the denoise networks see (Vst: the forward transform and its algebraic inverse).",
+          "upstream": "crates/greycard-core/src/develop/denoise.rs",
+          "commit": "ab60066105426a123405b8f0c64d27c77da11c3c",
+          "ours": "crates/li-seg/src/denoise/greycard.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/ab60066105426a123405b8f0c64d27c77da11c3c/crates/greycard-core/src/develop/denoise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The frame noise estimator for Bayer and X-Trans mosaics and its mosaic line fit (estimate_noise). Local deviation: the picture estimators and grain shape are left out.",
+          "upstream": "crates/greycard-core/src/develop/noise.rs",
+          "commit": "63b6dd87da66b19e7bb0d5fec1a75c07d5a2ff16",
+          "ours": "crates/li-seg/src/denoise/greycard/noise.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/63b6dd87da66b19e7bb0d5fec1a75c07d5a2ff16/crates/greycard-core/src/develop/noise.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "X-Trans same-colour sites and their plane-exact weights (of_color, planar_weights).",
+          "upstream": "crates/greycard-core/src/develop/sites.rs",
+          "commit": "85584e6dd7eb636feefb1f807d1d147e31bf3b2b",
+          "ours": "crates/li-seg/src/denoise/greycard/noise.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/85584e6dd7eb636feefb1f807d1d147e31bf3b2b/crates/greycard-core/src/develop/sites.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The learned denoise tiers' pinned files (DENOISE_FAST, DENOISE_BALANCED, DENOISE_BEST and their X-Trans twins): the URL at a fixed revision, size and SHA-256 of each.",
+          "upstream": "crates/greycard-ai/src/registry.rs",
+          "commit": "55434ff1b22ab872396debf201755597ae3eeb53",
+          "ours": "crates/li-seg/src/lib.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/55434ff1b22ab872396debf201755597ae3eeb53/crates/greycard-ai/src/registry.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "SAM 3 by a phrase from a fixed table on ONNX Runtime: the phrase table format, the encoder and decoder contract, the union over the cut, and Pillow's bilinear squash to the model's square. The decoder's boxes (2026-12-02, Greycard 808317f71bdd). Local deviation: a picture is encoded once a call (see) and its encoding is not kept between calls.",
+          "upstream": "crates/greycard-ai/src/sam3.rs",
+          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
+          "ours": "crates/li-seg/src/sam3.rs",
+          "licence": "GPL-3.0-or-later (its resample, from Pillow: MIT-CMU, notice kept)",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The resample test's expected bytes (Pillow 12.3's bilinear resize).",
+          "upstream": "crates/greycard-ai/src/sam3.rs",
+          "commit": "dd99695d0fc9d3a91f73db1bffd293205f0a858b",
+          "ours": "crates/li-seg/src/sam3/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/dd99695d0fc9d3a91f73db1bffd293205f0a858b/crates/greycard-ai/src/sam3.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The crop cascade for the iris, the lips and the teeth: the routes, the crop rule (square), the eyes split into their parts (components), faces found twice kept once (distinct), each crop refined against its own luma, and draw; and the tests of square, components and draw. Local deviation: crops come from one rendering the caller makes, not full-resolution regions; no encodings kept between calls; the route test uses our own stand-in model.",
+          "upstream": "crates/greycard-ai/src/sam3.rs",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/li-seg/src/sam3/crops.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-ai/src/sam3.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "People told apart: faces paired with bodies (people, pair), a part kept to one person (person_mask, split, near_face, the whole route's person), the colours signature and its match (lab, signature, distance, same_render, choose), and the engine's settling of a shape's person (at_face, picked, settle, decided); and their tests. Local deviation: masks stay on SAM 3's own grid; a Whole person keeps SAM 3's edge (no fill of unsure holes, no hardening, no Subject edge, so others is not ported); no turns, as the photo is never turned under the model.",
+          "upstream": "crates/greycard-ai/src/sam3.rs, crates/greycard-engine/src/ai/parts.rs",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/li-seg/src/sam3/people.rs, crates/li-seg/src/sam3/people/tests.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-ai/src/sam3.rs"
+        },
+        {
+          "name": "Greycard",
+          "used_for": "The person a People shape is of: the people found on a photo and kept for it, the pick a click makes (its signature and the photo's content hash, filled by the engine), the shape's person settled on the photo it runs on, the ask (unsure, or made for someone else) with the shape selecting nothing until a person is picked, and \"use this person on all\" for the other photos a paste or a sync took the shape to. Local deviation: use on all writes the person to each photo and settles it there as a pasted shape is (a photo still without a selection only; on a group it asks rather than taking the guess where the place agrees); no export message for a shape left asking; mask.people.find returns the faces alone ({faces: [{box, at}]}, no guess), as Greycard's new-part chooser has none, and Change… finds the guess from the part's pick.",
+          "upstream": "crates/greycard-engine/src/ai/parts.rs, crates/greycard-ui/src/panel/parts.rs, crates/greycard-ui/src/panel/parts_all.rs",
+          "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
+          "ours": "crates/lc-engine/src/quickseg/people.rs",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-LICENSE",
+            "licenses/greycard-NOTICE.md",
+            "licenses/greycard-OpenColorIO-BSD-3-Clause.txt",
+            "licenses/greycard-Pillow-MIT-CMU.txt"
+          ],
+          "url": "https://github.com/jessolmstead/greycard/blob/808317f71bddd083f616bd37f927b874401f7a7a/crates/greycard-engine/src/ai/parts.rs"
         },
         {
           "name": "darktable-ai",
@@ -1662,8 +2091,8 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "AI masks without the SAM 3 model (it is never required): every request is a clear error that comes back at once, nothing waits on the network or the model, a damaged model is an error (not a crash or a stuck \"busy\"), and the download command needs consent and fails cleanly.",
-          "upstream": "crates/engine/src/tests_segment.rs (local deviation: tests that need the SAM model are ignored without the sam feature; background_requests_without_the_model_fail_at_once is a separate test; the download check expects the no-mirrors error)",
+          "used_for": "Object masks (SAM 2.1, here the test masker) and Pick Sky: clicks and boxes select, a dragged box is one undo step, the app never waits for the model, and without the model every request is a clear error at once.",
+          "upstream": "crates/engine/src/tests_segment.rs (local deviation: rewritten for SAM 2.1 on ONNX Runtime and the test masker: clicks, boxes, Pick Sky and the missing model; upstream's SAM 3 download and model tests went with candle)",
           "commit": "d379e780cc75fea7c31af0dcf6abab38e95ab7de",
           "ours": "crates/lc-engine/src/tests_segment.rs",
           "licence": "MIT OR Apache-2.0",
@@ -2315,62 +2744,6 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "Text prompts (SAM 3's concept detector): the prompt's CLIP features fused into the image features by a DETR encoder, 200 object queries refined by a DETR decoder (with box relative-position bias and a presence token), per-query masks from a pixel decoder.",
-          "upstream": "crates/segment/src/detector.rs (local deviation: merge passes on a tensor error from reading a kept instance's mask)",
-          "commit": "b52f43d1d50f156f262d61356d50d3010f4acaf7",
-          "ours": "crates/lc-segment/src/detector.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/b52f43d1d50f156f262d61356d50d3010f4acaf7/crates/segment/src/detector.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Downloading the SAM 3 model, only when the user asked for it.",
-          "upstream": "crates/segment/src/fetch/mod.rs (local deviation: the no-mirror message names model.safetensors, vocab.json and merges.txt)",
-          "commit": "7fa7506db46d69d609e85e39b338f33786ed0293",
-          "ours": "crates/lc-segment/src/fetch/mod.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/7fa7506db46d69d609e85e39b338f33786ed0293/crates/segment/src/fetch/mod.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "SAM 3 (Segment Anything with Concepts, Meta, 2025) inference in pure Rust on candle.",
-          "upstream": "crates/segment/src/lib.rs (local deviation: Sam3::segment_text passes on the error from detector::merge)",
-          "commit": "b52f43d1d50f156f262d61356d50d3010f4acaf7",
-          "ours": "crates/lc-segment/src/lib.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/b52f43d1d50f156f262d61356d50d3010f4acaf7/crates/segment/src/lib.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Safetensors weights read on demand.",
-          "upstream": "crates/segment/src/weights.rs (local deviation: Weights::open refuses a tensor whose shape is missing or has a non-integer or oversized entry, or whose byte count overflows)",
-          "commit": "b52f43d1d50f156f262d61356d50d3010f4acaf7",
-          "ours": "crates/lc-segment/src/weights.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/b52f43d1d50f156f262d61356d50d3010f4acaf7/crates/segment/src/weights.rs"
-        },
-        {
-          "name": "LightCraft",
           "used_for": "The platform helper crate: the compute profile (cores, RAM, the one compute budget and rayon's global pool, [profile]), heavy-job permits by memory ([permits]), thread priority classes ([priority]), the one cancel + progress primitive for long jobs ([jobs]: [JobCtl], [Interrupt], [Cancelled]), the per-user data directory ([app_dirs]), shared GPU memory pressure ([gpu]), battery policy ([power]) and giving memory the system allocator keeps after frees back to the operating system ([release_free_memory]).",
           "upstream": "crates/sysmem/src/lib.rs (local deviation: the crate doc also lists app_dirs, gpu and power)",
           "commit": "1ef74a787d77a13eac777cecd10b72c9ee548952",
@@ -2524,7 +2897,6 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "The Masking panel: create masks, list them, edit components and local adjustments.",
           "upstream": "crates/ui-egui/src/panels/masking.rs (local deviation: mask and component menu labels, the Only while drawing checkbox, the colour-range and object toasts, the sample count and the (inverted) suffix go through li-i18n's Library catalog; English text unchanged)",
           "commit": "d379e780cc75fea7c31af0dcf6abab38e95ab7de",
           "ours": "crates/lc-ui-egui/src/panels/masking.rs",
@@ -9850,8 +10222,8 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "AI masks: Object (clicks) and Describe (text) selections computed with SAM 3 (lightcraft-segment, cargo feature sam; off by owner decision: no default build enables it).",
-          "upstream": "crates/engine/src/segment/mod.rs",
+          "used_for": "AI masks: Object selections from clicks and boxes, made by SAM 2.1 (li_seg::sam, Hiera small, the onnx-community export) on ONNX Runtime, in every build.",
+          "upstream": "crates/engine/src/segment/mod.rs (local deviation: Object masks run SAM 2.1 from li-seg on ONNX Runtime in every build, from clicks and boxes; no detail pass and no model download of its own)",
           "commit": "4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f",
           "ours": "crates/lc-engine/src/segment/mod.rs",
           "licence": "MIT OR Apache-2.0",
@@ -9861,62 +10233,6 @@
             "licenses/lightcraft-NOTICE"
           ],
           "url": "https://github.com/storytold/lightcraft/blob/4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f/crates/engine/src/segment/mod.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Downloading a model's files from an ordered list of mirrors, only when the user asked for it, through the app's one verified downloader.",
-          "upstream": "crates/fetch/src/lib.rs",
-          "commit": "4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f",
-          "ours": "crates/lc-segment/src/fetch/mirror.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f/crates/fetch/src/lib.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "The mirror adapter over li-ai::download against a local HTTP server (std TcpListener; never the internet): mirror fallback, redirects, chunked bodies, hash mismatches, size caps, unpinned files, damaged files, cancel.",
-          "upstream": "crates/fetch/src/tests.rs",
-          "commit": "4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f",
-          "ours": "crates/lc-segment/src/fetch/mirror/tests.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/4b57d5dc5a111f761e5a7abf0e1ae6cf6baebe3f/crates/fetch/src/tests.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "Downloading a model's files from an ordered list of mirrors, only when the user asked for it, through the app's one verified downloader.",
-          "upstream": "crates/fetch/src/lib.rs (local deviation: warns once per distinct message when the mirrors file is unusable)",
-          "commit": "8dd3afce51d27d2625f8e094e6dd11b713cede01",
-          "ours": "crates/lc-segment/src/fetch/mirror.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/8dd3afce51d27d2625f8e094e6dd11b713cede01/crates/fetch/src/lib.rs"
-        },
-        {
-          "name": "LightCraft",
-          "used_for": "The mirror adapter over li-ai::download against a local HTTP server (std TcpListener; never the internet): mirror fallback, redirects, chunked bodies, hash mismatches, size caps, unpinned files, damaged files, cancel.",
-          "upstream": "crates/fetch/src/tests.rs (local deviation: local test for the once-only unusable-mirrors warning)",
-          "commit": "8dd3afce51d27d2625f8e094e6dd11b713cede01",
-          "ours": "crates/lc-segment/src/fetch/mirror/tests.rs",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-LICENSE-APACHE",
-            "licenses/lightcraft-LICENSE-MIT",
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/storytold/lightcraft/blob/8dd3afce51d27d2625f8e094e6dd11b713cede01/crates/fetch/src/tests.rs"
         },
         {
           "name": "PhotoCraft",
@@ -20740,18 +21056,6 @@
           "url": "https://github.com/hanatos/vkdt"
         },
         {
-          "name": "Hugging Face Transformers (SAM 3)",
-          "author": "The HuggingFace Team and Meta Platforms, Inc.",
-          "used_for": "The SAM 3 model code behind Develop's object masks, ported from Python/PyTorch to Rust on candle (crates/lc-segment).",
-          "upstream": "src/transformers/models/sam3, sam3_tracker",
-          "ours": "crates/lc-segment",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/huggingface/transformers"
-        },
-        {
           "name": "Krita AI Diffusion",
           "author": "Acly and the Krita AI Diffusion contributors",
           "used_for": "Per-architecture ComfyUI workflow construction, inpaint geometry, prompt conventions and style presets of the AI tools.",
@@ -20859,25 +21163,32 @@
       "intro": "Downloaded only when you ask for them, never shipped with Local Image. Each model keeps its own licence.",
       "entries": [
         {
-          "name": "Fast · InSPyReNet SwinB Plus-Ultra",
-          "author": "InSPyReNet, plemeri; community ONNX conversion by OS-Software",
-          "used_for": "Subject masks: Select Subject and Remove Background.",
-          "licence": "MIT",
-          "url": "https://huggingface.co/OS-Software/InSPyReNet-SwinB-Plus-Ultra-ONNX"
-        },
-        {
-          "name": "Better Quality · BiRefNet lite",
-          "author": "BiRefNet, ZhengPeng7; ONNX conversion by onnx-community",
+          "name": "BiRefNet lite",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community",
           "used_for": "Subject masks: Select Subject and Remove Background.",
           "licence": "MIT",
           "url": "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX"
         },
         {
-          "name": "PP-MobileSeg",
-          "author": "PaddleSeg PP-MobileSeg; trained on ADE20K",
-          "used_for": "Sky masks: Select Sky.",
+          "name": "BiRefNet lite · GPU",
+          "author": "BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard",
+          "used_for": "Subject masks: Select Subject and Remove Background.",
+          "licence": "MIT",
+          "url": "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu"
+        },
+        {
+          "name": "EoMT-S",
+          "author": "EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard",
+          "used_for": "Sky and Landscape masks: Select Sky and the Library's Sky and Landscape masks.",
+          "licence": "MIT",
+          "url": "https://huggingface.co/jessolmstead/greycard-sky"
+        },
+        {
+          "name": "SAM 2.1 Hiera small",
+          "author": "SAM 2.1, Meta; ONNX export by onnx-community",
+          "used_for": "Object selection: click an object or drag a box around it; it also traces the sky's outline.",
           "licence": "Apache-2.0",
-          "url": "https://github.com/kisakutanaka/SkySegmentation"
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX"
         },
         {
           "name": "Depth Anything V2 Small",
@@ -20981,11 +21292,34 @@
           "url": "https://github.com/darktable-org/darktable-ai"
         },
         {
-          "name": "SAM 3 (Segment Anything 3)",
-          "author": "Meta AI (facebook/sam3)",
-          "used_for": "Object masks in Develop: click an object to select it.",
-          "licence": "SAM License (Meta)",
-          "url": "https://github.com/facebookresearch/sam3"
+          "name": "Greycard Fast",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
+        },
+        {
+          "name": "Greycard Balanced",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
+        },
+        {
+          "name": "Greycard Best",
+          "author": "Greycard denoise, Jess Olmstead",
+          "used_for": "AI Denoise in Develop.",
+          "licence": "GPL-3.0-or-later",
+          "licence_files": [
+            "licenses/greycard-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-denoise"
         },
         {
           "name": "Rescue · BSRGAN",
@@ -21149,15 +21483,80 @@
         },
         {
           "name": "LaMa · On-device",
-          "author": "Samsung Research; Carve-Photos ONNX export",
-          "used_for": "On-device AI Remove in Compositing and Develop: unmodified FP32 big-LaMa ONNX through tract, with brush → adjust → confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
+          "author": "Samsung Research (big-LaMa, Suvorov et al.); ONNX export by Greycard",
+          "used_for": "On-device AI Remove in Compositing and Develop: FP32 big-LaMa at any size that is a multiple of 8, on ONNX Runtime, with brush → adjust → confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs",
           "licence": "Apache-2.0",
           "licence_files": [
             "licenses/lama-Apache-2.0.txt",
             "licenses/lama-NOTICE.md"
           ],
-          "url": "https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444"
+          "url": "https://huggingface.co/jessolmstead/greycard-lama"
+        },
+        {
+          "name": "Greycard Remove (RORem)",
+          "author": "RORem, Li et al. (CVPR 2025), a fine-tune of Stability AI's SDXL inpainting; ONNX export and four-step LCM LoRA by Greycard",
+          "used_for": "AI Remove's default in Compositing and Develop: RORem makes up what was behind a brushed object, in 25 steps or Greycard's four, on a GPU through ONNX Runtime's WebGPU provider; LaMa fills where WebGPU is missing. Downloaded separately with its licence; no weights bundled.",
+          "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs",
+          "licence": "CreativeML Open RAIL++-M (use restrictions)",
+          "licence_files": [
+            "licenses/rorem-LICENSE.txt",
+            "licenses/rorem-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-rorem"
+        },
+        {
+          "name": "SAM 3 · People",
+          "author": "Meta AI (facebook/sam3); ONNX export and phrase table by Greycard",
+          "used_for": "Describe masks in Develop: people and parts of them (face, skin, hair, clothing) by name, on ONNX Runtime. Downloaded separately; no weights bundled.",
+          "ours": "crates/li-seg/src/sam3.rs; crates/lc-engine/src/quickseg.rs",
+          "licence": "SAM License (Meta)",
+          "url": "https://huggingface.co/jessolmstead/greycard-sam3/tree/1e8b05a723c0dfa07b932c6748c75dd77b7cbaa3"
+        }
+      ]
+    },
+    {
+      "id": "native",
+      "title": "Native libraries",
+      "intro": "Shipped beside the executable and loaded when an on-device AI model first runs; not compiled into the app.",
+      "entries": [
+        {
+          "name": "ONNX Runtime",
+          "version": "1.28.0",
+          "author": "Microsoft Corporation",
+          "used_for": "Runs the on-device AI models (the masking models on it alone) on CUDA, Core ML, WebGPU or the CPU. Linked by scripts/ort_runtime.py from pyke's static build (https://github.com/pykeio/ort): with WebGPU on Linux x86-64, Windows x64 and Apple silicon (with Core ML there), the CPU alone on ARM64 Linux.",
+          "licence": "MIT",
+          "licence_files": [
+            "licenses/onnxruntime-LICENSE",
+            "licenses/onnxruntime-ThirdPartyNotices.txt"
+          ],
+          "url": "https://github.com/microsoft/onnxruntime"
+        },
+        {
+          "name": "Dawn",
+          "author": "The Dawn & Tint Authors",
+          "used_for": "WebGPU for ONNX Runtime on Vulkan, Metal or Direct3D 12 (Linux x86-64, Windows x64, macOS on Apple silicon), from the same pyke build.",
+          "licence": "BSD-3-Clause",
+          "licence_files": [
+            "licenses/dawn-LICENSE"
+          ],
+          "url": "https://dawn.googlesource.com/dawn"
+        },
+        {
+          "name": "DirectX Shader Compiler",
+          "author": "Microsoft Corporation",
+          "used_for": "dxcompiler.dll and dxil.dll, which Dawn loads to compile shaders for Direct3D 12 (Windows x64), from the same pyke build.",
+          "licence": "NCSA",
+          "licence_files": [
+            "licenses/directx-shader-compiler-LICENSE.txt"
+          ],
+          "url": "https://github.com/microsoft/DirectXShaderCompiler"
+        },
+        {
+          "name": "Microsoft Visual C++ runtime",
+          "author": "Microsoft Corporation",
+          "used_for": "msvcp140.dll, msvcp140_1.dll, msvcp140_atomic_wait.dll, vcruntime140.dll and vcruntime140_1.dll, which ONNX Runtime and Dawn need on Windows x64: redistributable files of Visual Studio, shipped beside the app as their licence terms allow.",
+          "licence": "Microsoft Visual C++ redistributable licence (not open source)"
         }
       ]
     },
@@ -24368,7 +24767,7 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.18",
           "used_for": "A lightweight version of pin-project written with declarative macros.",
           "licence": "Apache-2.0 OR MIT",
           "url": "https://github.com/taiki-e/pin-project-lite"
@@ -24624,13 +25023,6 @@
           "used_for": "Core random number generator traits and tools for implementation.",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/rust-random/rand"
-        },
-        {
-          "name": "rand_distr",
-          "version": "0.5.1",
-          "used_for": "Sampling from random number distributions",
-          "licence": "MIT OR Apache-2.0",
-          "url": "https://github.com/rust-random/rand_distr"
         },
         {
           "name": "rand_distr",

@@ -8,11 +8,14 @@ const SCALE: f32 = 8.0;
 /// Largest grid a stored segmentation may claim (hostile input caps the allocation).
 pub const MAX_SIDE: usize = 1024;
 
-/// A segmentation computed by a model (SAM 3 in `lightcraft-segment`): `side × side` logits
+/// A segmentation computed by a model (`li-seg`, run by `lightcraft-engine`): `side × side` logits
 /// over the uncropped, oriented image stretched to a square (row `y`, column `x` covers
 /// normalized `((x + 0.5) / side, (y + 0.5) / side)`), quantized to `i8`, deflated and base64
 /// encoded. Coverage at a point is the sigmoid of the bilinearly sampled logit, so edges stay
 /// smooth at any output size.
+///
+/// The model reads the photo as developed without masks and before Remove (its spots), so a
+/// selection does not change when a spot is added or removed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SegMask {
     pub side: u32,
@@ -30,6 +33,13 @@ impl SegMask {
         let q: Vec<u8> = logits.iter().take(side * side).map(|l| ((l * SCALE).round().clamp(-127.0, 127.0) as i8) as u8).collect();
         let z = miniz_oxide::deflate::compress_to_vec(&q, 8);
         SegMask { side: side as u32, data: base64_encode(&z), rect: None }
+    }
+
+    /// A selection of nothing, with no grid: what a model-made shape holds when its model was
+    /// declined, so it masks nothing (as in Greycard) instead of the classical estimate a shape
+    /// without a segmentation renders. No model result looks like it.
+    pub fn nothing() -> SegMask {
+        SegMask { side: 0, data: String::new(), rect: None }
     }
 
     /// From `side × side` logits over the part `rect` of the image.
@@ -158,6 +168,7 @@ mod tests {
         d.masks.push(crate::Mask {
             id: 1,
             components: vec![crate::MaskComponent {
+                enabled: true,
                 name: None,
                 op: crate::MaskOp::Add,
                 invert: false,

@@ -72,16 +72,24 @@ started under that name), kept as a symlink in the tarball and the AppDir.
 desktop entry and icon layout. The external packaging tool and AppImage container runtime are not Rust build dependencies.
 The workflow verifies the published tool and type-2 runtime SHA-256 values before use; the `continuous` URL
 moves, so tool refreshes must deliberately update that hash after review (a change fails closed).
-The AppImage runtime still requires the host's Linux display/graphics drivers; Ubuntu 22.04
-sets the glibc baseline. Check distribution compatibility on real supported hosts before a
+The AppImage runtime still requires the host's Linux display/graphics drivers; the release job's
+Ubuntu 24.04 (glibc 2.39) sets the glibc baseline. Check distribution compatibility on real supported hosts before a
 public release. AppImage's launcher forwards files/arguments to the app; the CLI symlink is in the
 AppDir's `usr/bin`. The tarball remains available for direct CLI use. Windows (experimental)
 still ships two executables: the app is a GUI-subsystem program, so it cannot also be the
 console CLI.
 
+ONNX Runtime: every `xtask package` runs `scripts/ort_runtime.py` for the release build, which
+fetches pyke's pinned ONNX Runtime 1.28.0 archive (once, into `target/ort-runtime/`) and links the
+shared library with the host's C++ toolchain; the package carries it with Dawn beside the
+executable (`Contents/Frameworks` on macOS). Windows x64 needs a Visual Studio x64 developer prompt
+(toolset 14.51.36231 or newer), which also supplies the Visual C++ runtime DLLs shipped beside it;
+the x86 and ARM64 packages carry no runtime and have no masking tools. The Linux x86-64 archive
+needs glibc 2.38 or newer to link and to load, so the Linux release job runs on Ubuntu 24.04.
+
 macOS: `packaging/macos/release.sh` invokes the existing `cargo +1.98.1 xtask package macos`.
 It packages the native app, a drag-to-Applications `.dmg`, the existing `.pkg`, and a bundle ZIP.
-SAM stays off; models are separate downloads. Without credentials it creates an ad-hoc test
+ONNX Runtime ships in `Contents/Frameworks`; models are separate downloads. Without credentials it creates an ad-hoc test
 bundle and reports that signing/notarization was skipped. Such a build is not a notarized public
 release and can trigger Gatekeeper. Secrets are read only by the manual release job:
 

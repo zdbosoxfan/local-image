@@ -1,243 +1,209 @@
-//! AI masks without the SAM 3 model (it is never required): every request is a clear error that
-//! comes back at once, nothing waits on the network or the model, a damaged model is an error
-//! (not a crash or a stuck "busy"), and the download command needs consent and fails cleanly.
-//! No test touches the internet: downloads go to a local server. Tests that need the model code
-//! run with the `sam` feature and are reported as ignored without it.
+//! Object masks (SAM 2.1, here the test masker) and Pick Sky: clicks and boxes select, a dragged
+//! box is one undo step, the app never waits for the model, and without the model every request
+//! is a clear error at once. Describe (SAM 3 people) says why it cannot run.
 
 use std::time::{Duration, Instant};
 
+use lightcraft_develop::MaskShape;
+use lightcraft_geom::Point;
 use serde_json::json;
 
 use crate::Session;
-use crate::segment::{NOT_INSTALLED, Segmenter};
+use crate::segment::NOT_INSTALLED;
 
 fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("lc-sam3-engine-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("lc-sam2-engine-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }
 
-/// A folder that looks installed but holds no usable model.
-fn damaged_model(name: &str) -> std::path::PathBuf {
-    let d = tmp(name);
-    std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("model.safetensors"), b"\x10\x00\x00\x00\x00\x00\x00\x00{not json at all}").unwrap();
-    std::fs::write(d.join("vocab.json"), b"{}").unwrap();
-    std::fs::write(d.join("merges.txt"), b"#version: 0.2\n").unwrap();
-    d
-}
-
-/// Poll until the worker is idle (or `limit` passes), collecting messages.
+/// Poll until the worker and the quick models are idle (or `limit` passes), collecting messages.
 fn settle(s: &mut Session, limit: Duration) -> Vec<String> {
     let t = Instant::now();
     let mut messages = Vec::new();
     loop {
-        let p = s.segment_poll();
-        messages.extend(p.messages);
-        if !s.segmenter.busy() && !s.segmenter.detail_busy() {
-            messages.extend(s.segment_poll().messages);
+        messages.extend(s.segment_poll().messages);
+        messages.extend(s.enhance_poll().errors);
+        if !s.segmenter.busy() && s.segmenter.pending_clicks().is_none() && s.enhance.jobs().iter().all(|j| j.finished()) {
+            messages.extend(s.enhance_poll().errors);
             return messages;
         }
         assert!(t.elapsed() < limit, "the worker never finished");
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-#[test]
-fn status_and_model_commands_without_the_model() {
-    let mut s = Session::with_demo();
-    let st = s.execute("segment.model.status", &json!({})).unwrap();
-    assert_eq!(st["available"], Segmenter::AVAILABLE);
-    assert_eq!(st["installed"], false);
-    assert_eq!(st["download"]["running"], false);
-    assert!(st["license"].as_str().unwrap().contains("SAM License"));
-    // downloading needs the user's consent, and names the size and the licence
-    let e = s.execute("segment.model.download", &json!({})).unwrap_err().to_string();
-    assert!(e.contains("acknowledged") && e.contains("SAM License") && e.contains("GB"), "{e}");
-    let e = s.execute("segment.model.download", &json!({"acknowledged": "yes"})).unwrap_err().to_string();
-    assert!(e.contains("acknowledged"), "{e}");
-    assert_eq!(s.execute("segment.model.cancel", &json!({})).unwrap()["cancelled"], false);
-    // no download location: a clear error, nothing started
-    let dir = tmp("nomirrors");
-    s.segmenter.dir = Some(dir.clone());
-    s.segmenter.mirrors_file = Some(dir.join("none.txt"));
-    if s.segmenter.mirrors().is_empty() {
-        let e = s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap_err().to_string();
-        let why = if Segmenter::AVAILABLE { "LIGHTCRAFT_SAM3_MIRRORS" } else { "not available" };
-        assert!(e.contains(why), "{e}");
-    }
-    assert!(!s.segmenter.download_status().running);
-}
-
-#[test]
-#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
-fn a_failing_download_ends_with_an_error_and_never_blocks() {
-    use std::io::{BufRead, BufReader, Write};
-    // a local mirror that has nothing
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}/sam3", l.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for mut c in l.incoming().flatten() {
-            let mut r = BufReader::new(c.try_clone().unwrap());
-            let mut line = String::new();
-            while r.read_line(&mut line).unwrap_or(0) > 2 {
-                line.clear();
-            }
-            let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<h1>404</h1>\n");
-        }
-    });
-    let dir = tmp("download404");
-    let mirrors = dir.with_extension("mirrors.txt");
-    std::fs::write(&mirrors, format!("# test mirror\n{base}\n")).unwrap();
-    let mut s = Session::with_demo();
-    s.segmenter.dir = Some(dir.clone());
-    s.segmenter.mirrors_file = Some(mirrors.clone());
-    let t = Instant::now();
-    let r = s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap();
-    assert_eq!(r["started"], true);
-    assert!(t.elapsed() < Duration::from_secs(1), "starting a download returns at once");
-    // a second request while it runs starts nothing
-    let again = s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap();
-    assert!(again["started"] == false || again["downloading"] == false);
-    let wait = |s: &mut Session| {
-        let t = Instant::now();
-        while s.segmenter.download_status().running {
-            assert!(t.elapsed() < Duration::from_secs(30), "the download never ended");
-            // AI mask requests meanwhile: an error at once, never a wait
-            let q = Instant::now();
-            let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "sky"})).unwrap_err().to_string();
-            assert!(e.contains(NOT_INSTALLED), "{e}");
-            assert!(q.elapsed() < Duration::from_millis(500));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        s.segmenter.download_status()
-    };
-    // The shared downloader (li-ai) never fetches the unpinned tokenizer files…
-    let st = wait(&mut s);
-    assert!(!st.finished);
-    let e = st.error.unwrap();
-    assert!(e.contains("vocab.json") && e.contains("model folder"), "{e}");
-    // …and with them in place, the weights only come from an allow-listed host (this local
-    // plain-http mirror is not one), with nothing left behind
-    std::fs::write(dir.join("vocab.json"), b"{}").unwrap();
-    std::fs::write(dir.join("merges.txt"), b"#version: 0.2\n").unwrap();
-    assert_eq!(s.execute("segment.model.download", &json!({"acknowledged": true})).unwrap()["started"], true);
-    let st = wait(&mut s);
-    assert!(!st.finished);
-    let e = st.error.unwrap();
-    assert!(e.contains("unexpected host"), "{e}");
-    assert!(!s.segmenter.installed());
-    // nothing was left behind under a real name, and no error page was saved
-    for f in std::fs::read_dir(&dir).unwrap() {
-        let name = f.unwrap().file_name().to_string_lossy().into_owned();
-        assert!(name == "vocab.json" || name == "merges.txt", "{name}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_file(&mirrors);
-}
-
-/// The app (background mode) never waits: with the model missing every request fails at once.
-#[test]
-fn background_requests_without_the_model_fail_at_once() {
-    let mut s = Session::with_demo();
-    s.segmenter.background = true;
+fn object(s: &Session) -> MaskShape {
     let id = s.active().unwrap();
-    s.segmenter.dir = Some(tmp("missing"));
-    for (cmd, p) in [("mask.add", json!({"kind": "object"})), ("mask.add", json!({"kind": "prompt", "text": "sky"})), ("segment.prepare", json!({}))]
-    {
-        let t = Instant::now();
-        let e = s.execute(cmd, &p).unwrap_err().to_string();
-        assert!(t.elapsed() < Duration::from_millis(500), "{cmd}");
-        if Segmenter::AVAILABLE {
-            assert!(e.starts_with(NOT_INSTALLED), "{cmd}: {e}");
-        } else {
-            assert!(e.contains("not available"), "{cmd}: {e}");
-        }
+    s.develop_of(id).unwrap().masks.last().unwrap().components.last().unwrap().shape.clone()
+}
+
+/// Whether `shape`'s selection covers the normalized point (`x`, `y`).
+fn covers(shape: &MaskShape, x: f64, y: f64) -> bool {
+    let (MaskShape::Object { seg: Some(seg), .. } | MaskShape::Sky { seg: Some(seg), .. }) = shape else { return false };
+    let side = seg.side as usize;
+    let logits = seg.logits().unwrap();
+    let cell = |v: f64| ((v * side as f64) as usize).min(side - 1);
+    logits[cell(y) * side + cell(x)] > 0.0
+}
+
+#[test]
+fn object_clicks_and_boxes_select_and_a_dragged_box_is_one_step() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "object", "points": [[0.3, 0.3]]})).unwrap();
+    assert!(covers(&object(&s), 0.3, 0.3) && !covers(&object(&s), 0.7, 0.7));
+    let r = s.execute("mask.objectPoint", &json!({"x": 0.7, "y": 0.7})).unwrap();
+    assert_eq!((r["include"].as_u64(), r["exclude"].as_u64()), (Some(2), Some(0)));
+    assert!(covers(&object(&s), 0.7, 0.7));
+    s.execute("mask.objectPoint", &json!({"x": 0.7, "y": 0.7, "exclude": true})).unwrap();
+    assert!(!covers(&object(&s), 0.7, 0.7), "an excluding click takes it out");
+    assert_eq!(s.undo_entry().unwrap().label, "Object Mask");
+
+    let steps = s.undo.len();
+    for (to, live) in [([0.55, 0.2], true), ([0.6, 0.25], true), ([0.62, 0.3], false)] {
+        let r = s.execute("mask.objectBox", &json!({"from": [0.5, 0.1], "to": to, "live": live})).unwrap();
+        assert_eq!(r["boxes"], 1, "a live box replaces the last one");
     }
-    assert!(s.develop_of(id).unwrap().masks.is_empty());
+    assert_eq!(s.undo.len(), steps + 1, "the dragged box is one undo step");
+    let MaskShape::Object { boxes, hint, exclude, .. } = object(&s) else { panic!("object") };
+    assert_eq!((boxes, hint.len(), exclude.len()), (vec![[Point::new(0.5, 0.1), Point::new(0.62, 0.3)]], 2, 1));
+    assert!(covers(&object(&s), 0.56, 0.2), "the box selects what is inside it");
+    let r = s.execute("mask.objectBox", &json!({"from": [0.1, 0.8], "to": [0.2, 0.9], "live": false})).unwrap();
+    assert_eq!(r["boxes"], 2, "a committed box is kept");
+    assert!(s.execute("mask.objectBox", &json!({"from": [0.1, 0.8], "to": [1.2, 0.9]})).is_err());
 }
 
-/// With a damaged model, background requests are queued, fail on the worker, and come back as
-/// messages; nothing waits for the model.
 #[test]
-#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
-fn background_requests_never_wait_and_failures_come_back_as_messages() {
-    let mut s = Session::with_demo();
-    s.segmenter.background = true;
-    let id = s.active().unwrap();
-    let dir = damaged_model("damaged");
-    s.segmenter.dir = Some(dir.clone());
-    assert!(s.segmenter.installed());
-    let t = Instant::now();
-    s.execute("mask.add", &json!({"kind": "object"})).unwrap();
-    let r = s.execute("mask.objectPoint", &json!({"x": 0.5, "y": 0.5})).unwrap();
-    assert_eq!(r["pending"], true);
-    assert!(s.segmenter.pending_clicks().is_some_and(|p| p.hint.len() == 1));
-    // a second click while the first is on its way builds on it
-    let r = s.execute("mask.objectPoint", &json!({"x": 0.6, "y": 0.5, "exclude": true})).unwrap();
-    assert_eq!((r["include"].as_u64(), r["exclude"].as_u64()), (Some(1), Some(1)));
-    let r = s.execute("mask.add", &json!({"kind": "prompt", "text": "the sky"})).unwrap();
-    assert_eq!(r["pending"], true);
-    assert!(t.elapsed() < Duration::from_secs(1), "nothing waited for the model: {:?}", t.elapsed());
-    let messages = settle(&mut s, Duration::from_secs(60));
-    assert!(!messages.is_empty() && messages.iter().all(|m| !m.is_empty()), "{messages:?}");
-    assert!(messages.iter().any(|m| m.contains("model.safetensors") || m.contains("SAM 3")), "{messages:?}");
-    assert!(s.segmenter.pending_clicks().is_none());
-    // the Object mask is there, without a selection; no Describe mask was made from nothing
-    let d = s.develop_of(id).unwrap();
-    assert_eq!(d.masks.len(), 1);
-    assert!(matches!(&d.masks[0].components[0].shape, lightcraft_develop::MaskShape::Object { seg: None, .. }));
-    assert!(!s.segmenter.busy() && !s.segmenter.loaded());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// CLI / MCP (waiting mode): a damaged model is an error from the command, quickly.
-#[test]
-#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
-fn waiting_requests_with_a_damaged_model_are_errors() {
-    let mut s = Session::with_demo();
-    let id = s.active().unwrap();
-    let dir = damaged_model("damaged-wait");
-    s.segmenter.dir = Some(dir.clone());
-    let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "sky"})).unwrap_err().to_string();
-    assert!(e.contains("model.safetensors") || e.contains("SAM 3"), "{e}");
-    let e = s.execute("mask.add", &json!({"kind": "object", "points": [[0.5, 0.5]]})).unwrap_err().to_string();
-    assert!(!e.is_empty());
-    assert!(s.develop_of(id).unwrap().masks.is_empty());
+fn an_object_takes_at_most_its_clicks_and_boxes() {
+    let mut s = Session::with_test_masker();
+    let many: Vec<[f64; 2]> = vec![[0.5, 0.5]; crate::segment::MAX_CLICKS];
+    s.execute("mask.add", &json!({"kind": "object", "points": many})).unwrap();
+    let e = s.execute("mask.objectBox", &json!({"from": [0.1, 0.1], "to": [0.2, 0.2]})).unwrap_err().to_string();
+    assert!(e.contains("at most"), "a box counts too: {e}");
     assert!(!s.segmenter.busy());
-    // a stored segmentation needs no model at all (replayed or pasted masks)
+}
+
+/// In the app (background mode) clicks return at once, build on the ones still on their way, and
+/// land as one step.
+#[test]
+fn background_clicks_build_on_each_other_and_land() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.execute("mask.add", &json!({"kind": "object"})).unwrap();
+    let r = s.execute("mask.objectPoint", &json!({"x": 0.3, "y": 0.3})).unwrap();
+    assert_eq!(r["pending"], true);
+    let r = s.execute("mask.objectPoint", &json!({"x": 0.6, "y": 0.6})).unwrap();
+    assert_eq!(r["include"], 2, "builds on the click still on its way");
+    let messages = settle(&mut s, Duration::from_secs(30));
+    assert!(messages.is_empty(), "{messages:?}");
+    assert!(covers(&object(&s), 0.3, 0.3) && covers(&object(&s), 0.6, 0.6));
+    assert_eq!(s.undo_entry().unwrap().label, "Object Mask");
+}
+
+/// Without the model, every request fails at once with the error the app offers the download on;
+/// a stored selection needs no model.
+#[test]
+fn object_requests_without_the_model_fail_at_once() {
+    let mut s = Session::with_demo();
+    let id = s.active().unwrap();
+    let dir = tmp("missing");
+    std::fs::create_dir_all(&dir).unwrap();
+    s.quick_seg_dir = Some(dir.clone());
+    for background in [false, true] {
+        s.segmenter.background = background;
+        for (cmd, p) in [
+            ("mask.add", json!({"kind": "object"})),
+            ("mask.add", json!({"kind": "object", "boxes": [[[0.1, 0.1], [0.4, 0.4]]]})),
+            ("segment.prepare", json!({})),
+        ] {
+            let t = Instant::now();
+            let e = s.execute(cmd, &p).unwrap_err().to_string();
+            assert!(t.elapsed() < Duration::from_millis(500), "{cmd}");
+            assert!(e.starts_with(NOT_INSTALLED), "{cmd}: {e}");
+        }
+    }
+    assert!(s.develop_of(id).unwrap().masks.is_empty());
     let seg = serde_json::to_value(lightcraft_develop::SegMask::from_logits(4, &[5.0; 16])).unwrap();
-    s.segmenter.dir = None;
-    s.execute("mask.add", &json!({"kind": "prompt", "text": "sky", "seg": seg})).unwrap();
+    s.execute("mask.add", &json!({"kind": "object", "points": [[0.5, 0.5]], "seg": seg})).unwrap();
     assert_eq!(s.develop_of(id).unwrap().masks.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Too many clicks on one Object selection are refused, not sent to the model.
+/// The photo's embedding is kept for its pixels: a mask edit keeps the key, an edit that
+/// changes the pixels the model sees does not.
 #[test]
-#[cfg_attr(not(feature = "sam"), ignore = "needs the sam feature: cargo test -p lightcraft-engine --features sam")]
-fn object_clicks_are_capped() {
-    let mut s = Session::with_demo();
-    s.segmenter.background = true;
-    let dir = damaged_model("clicks");
-    s.segmenter.dir = Some(dir.clone());
+fn the_embedding_key_follows_the_pixels_the_model_sees() {
+    let mut s = Session::with_test_masker();
     let id = s.active().unwrap();
+    let key = |s: &Session| s.segment_key(id).unwrap().0;
+    let before = key(&s);
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    assert_eq!(key(&s), before, "masks are not in the model's view");
     let mut d = (*s.develop_of(id).unwrap()).clone();
-    let many = vec![lightcraft_geom::Point::new(0.5, 0.5); crate::segment::MAX_CLICKS];
-    d.masks.push(lightcraft_develop::Mask {
-        id: 1,
-        components: vec![lightcraft_develop::MaskComponent {
-            name: None,
-            op: lightcraft_develop::MaskOp::Add,
-            invert: false,
-            shape: lightcraft_develop::MaskShape::Object { hint: many, exclude: vec![], seg: None, detail: vec![], edge: 0.0 },
-        }],
-        ..Default::default()
-    });
-    s.set_develop(id, d, "test").unwrap();
-    s.active_mask = Some(1);
-    let e = s.execute("mask.objectPoint", &json!({"x": 0.5, "y": 0.5})).unwrap_err().to_string();
-    assert!(e.contains("at most"), "{e}");
-    assert!(!s.segmenter.busy());
+    d.light.exposure = 1.0;
+    s.set_develop(id, d, "Exposure").unwrap();
+    assert_ne!(key(&s), before);
+}
+
+/// Pick Sky: a click adds sky the model missed, a right-click takes out what is not sky, each one
+/// undo step, the sky found again with them.
+#[test]
+fn sky_picks_correct_the_sky() {
+    let mut s = Session::with_test_masker();
+    s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
+    let sky = |s: &Session| object(s);
+    assert!(covers(&sky(&s), 0.5, 0.1) && !covers(&sky(&s), 0.8, 0.8));
+    let r = s.execute("mask.skyPoint", &json!({"x": 0.8, "y": 0.8})).unwrap();
+    assert_eq!((r["hint"].as_u64(), r["exclude"].as_u64()), (Some(1), Some(0)));
+    assert!(covers(&sky(&s), 0.8, 0.8), "sky it missed is added");
+    assert_eq!(s.undo_entry().unwrap().label, "Pick Sky");
+    s.execute("mask.skyPoint", &json!({"x": 0.5, "y": 0.1, "exclude": true})).unwrap();
+    assert!(!covers(&sky(&s), 0.5, 0.1), "what is not sky is taken out");
+    let MaskShape::Sky { hint, exclude, .. } = sky(&s) else { panic!("sky") };
+    assert_eq!((hint, exclude), (vec![Point::new(0.8, 0.8)], vec![Point::new(0.5, 0.1)]));
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    assert!(s.execute("mask.skyPoint", &json!({"x": 0.5, "y": 0.5})).unwrap_err().to_string().contains("no Sky"));
+}
+
+/// A pasted Object is selected again on the target photo from its clicks and boxes.
+#[test]
+fn a_pasted_object_is_selected_again() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    s.execute("mask.add", &json!({"kind": "object", "boxes": [[[0.1, 0.1], [0.3, 0.3]]]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("develop.paste", &json!({})).unwrap();
+    let pasted = &s.develop_of(b).unwrap().masks[0].components[0].shape;
+    assert!(matches!(pasted, MaskShape::Object { boxes, seg: Some(_), .. } if boxes.len() == 1), "{pasted:?}");
+    assert!(covers(pasted, 0.2, 0.2));
+}
+
+/// Describe runs Greycard's SAM 3 people model in every build: a description names parts, and
+/// without the model (or ONNX Runtime) the command says why at once and adds no mask. A stored
+/// selection needs no model.
+#[test]
+fn describe_names_parts_and_says_why_it_cannot_run() {
+    let mut s = Session::with_demo();
+    let id = s.active().unwrap();
+    let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "hair"})).unwrap_err().to_string();
+    assert!(e.contains("no model folder"), "{e}");
+    let dir = tmp("describe");
+    std::fs::create_dir_all(&dir).unwrap();
+    s.quick_seg_dir = Some(dir.clone());
+    for background in [false, true] {
+        s.segmenter.background = background;
+        let t = Instant::now();
+        let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "The Hair"})).unwrap_err().to_string();
+        assert!(e.contains("not installed") && e.contains("Settings"), "{e}");
+        let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "the red car"})).unwrap_err().to_string();
+        assert!(e.contains("not a part") && e.contains("All clothing"), "{e}");
+        assert!(t.elapsed() < Duration::from_millis(500), "nothing waited for a model");
+    }
+    assert!(s.develop_of(id).unwrap().masks.is_empty());
+    let seg = serde_json::to_value(lightcraft_develop::SegMask::from_logits(4, &[5.0; 16])).unwrap();
+    s.execute("mask.add", &json!({"kind": "prompt", "text": "hair", "seg": seg})).unwrap();
+    let d = s.develop_of(id).unwrap();
+    assert!(d.masks.len() == 1 && crate::quickseg::is_model_mask(&d.masks[0].components[0].shape));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -541,7 +541,7 @@ pub fn library_command_allowed(id: &str) -> bool {
         "keyword.merge",
         "skinTone.pick",
         "segment.prepare",
-        "segment.model.status",
+        "ai.model.status",
         "enhance.status",
         "enhance.jobs",
         "enhance.cancel",

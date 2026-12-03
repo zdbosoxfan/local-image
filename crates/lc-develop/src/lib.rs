@@ -7,6 +7,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod controls;
+pub mod mask_kind;
 pub mod presets;
 mod rotation;
 pub mod segmask;
@@ -14,6 +15,7 @@ pub mod settings;
 pub mod tools;
 
 pub use controls::{CONTROLS, ControlSpec, Section, Track};
+pub use mask_kind::{KINDS, MaskKind, kind_of};
 pub use presets::{Preset, SettingsGroup, apply_partial, extract_groups};
 pub use segmask::SegMask;
 pub use settings::*;
@@ -39,7 +41,7 @@ impl DevelopSettings {
 
     /// [`Self::to_json`] plus the fields it leaves out while at their defaults (the camera and
     /// lens profiles, `negative`, `raw`, `lens_db`, `tone_eq`, `color_cal`, `skin_tone`, the
-    /// Enhance denoise strength and model, the Effects structure and clarity mode, `look`,
+    /// Enhance denoise strength, model and raw denoiser, the Effects structure and clarity mode, `look`,
     /// `look_options` and the curve mode), for code that compares or copies settings key by key
     /// (copy/paste groups, preset amounts, Auto Sync deltas).
     pub fn to_json_full(&self) -> Value {
@@ -56,6 +58,7 @@ impl DevelopSettings {
             if let Some(Value::Object(e)) = o.get_mut("enhance") {
                 e.entry("denoise").or_insert_with(|| serde_json::json!(self.enhance.denoise));
                 e.entry("denoise_model").or_insert_with(|| serde_json::json!(self.enhance.denoise_model));
+                e.entry("raw_denoiser").or_insert_with(|| serde_json::json!(self.enhance.raw_denoiser));
             }
             if let Some(Value::Object(e)) = o.get_mut("effects") {
                 e.entry("structure").or_insert_with(|| serde_json::json!(self.effects.structure));
@@ -209,7 +212,13 @@ mod tests {
         let mut s = DevelopSettings::default();
         s.masks.push(Mask {
             id: 1,
-            components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::ColorRange { samples, refine: 50.0 } }],
+            components: vec![MaskComponent {
+                enabled: true,
+                name: None,
+                op: MaskOp::Add,
+                invert: false,
+                shape: MaskShape::ColorRange { samples, refine: 50.0 },
+            }],
             ..Default::default()
         });
         s
@@ -326,6 +335,7 @@ mod tests {
         s.masks.push(Mask {
             id: 1,
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: MaskOp::Add,
                 invert: false,

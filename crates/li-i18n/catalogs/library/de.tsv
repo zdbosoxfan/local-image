@@ -1424,7 +1424,7 @@
 	Theme	Design
 	They can be restored from Recently Deleted until it is emptied.	Sie können aus 'Zuletzt gelöscht' wiederhergestellt werden, bis dieses geleert wird.
 	Thirds	Drittel
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Diese Version kann das Modell noch nicht herunterladen. Zum Installieren von Hand legen Sie model.safetensors, vocab.json und merges.txt aus Metas facebook/sam3 in den obigen Ordner: Objekt und Beschreiben funktionieren, sobald sie dort liegen.
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	Diese Version kann das Modell noch nicht herunterladen. Zum Installieren von Hand legen Sie model.safetensors aus Metas facebook/sam3 in den obigen Ordner: Objekt-Masken funktionieren, sobald die Datei dort liegt.
 	This can't be undone: the backup is the way back.	Dies kann nicht rückgängig gemacht werden: Das Backup ist der Weg zurück.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Dieser Ordner ist nicht verfügbar (Laufwerk getrennt?). Smart-Vorschauen werden erst erstellt oder verwendet, wenn er wieder verfügbar ist oder Sie einen anderen Ordner auswählen.
 	This photo can't be opened	Dieses Foto kann nicht geöffnet werden

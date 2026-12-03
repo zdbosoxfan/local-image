@@ -56,24 +56,9 @@ pub fn tool_name(tool: &str) -> Option<&'static str> {
         .map(|(_, icon)| *icon)
 }
 
+/// The tool icon of a mask shape's kind.
 pub fn mask_name(shape: &lightcraft_develop::MaskShape) -> &'static str {
-    use lightcraft_develop::MaskShape::*;
-    match shape {
-        Full => "mask",
-        Brush { .. } => "brush",
-        Linear { .. } => "linear-mask",
-        Radial { .. } => "radial-mask",
-        ColorRange { .. } => "color-range",
-        LuminanceRange { .. } => "luminance-range",
-        DepthRange { .. } => "depth-range",
-        Subject { .. } => "subject-mask",
-        Sky { .. } => "sky-mask",
-        Background { .. } => "background-mask",
-        Object { .. } => "object-mask",
-        Prompt { .. } => "prompt-mask",
-        People { .. } => "people-mask",
-        Landscape { .. } => "landscape-mask",
-    }
+    lightcraft_develop::kind_of(shape).icon
 }
 
 #[cfg(test)]

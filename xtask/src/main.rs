@@ -231,6 +231,23 @@ fn build_env(cmd: &mut Command) {
     cmd.env("PHOTOCRAFT_BUILD_DATE", date::utc_date());
 }
 
+/// The ONNX Runtime the packages ship, built or reused by `scripts/ort_runtime.py` and put in
+/// `dir` beside the executable: the paths of the files it put there.
+fn onnx_runtime(dir: &Path) -> Result<Vec<PathBuf>> {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    println!("==> ONNX Runtime");
+    let out = Command::new(python)
+        .arg(root().join("scripts").join("ort_runtime.py"))
+        .arg(dir)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .with_context(|| format!("ONNX Runtime: could not start {python}"))?;
+    if !out.status.success() {
+        bail!("scripts/ort_runtime.py failed ({})", out.status);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(|name| dir.join(name)).collect())
+}
+
 /// README, licence and every notice an unpacked release must carry, at their repository paths.
 fn stage_notices(dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)?;
@@ -291,6 +308,9 @@ fn package_linux(skip_build: bool) -> Result<()> {
     std::fs::create_dir_all(&stage)?;
     let from = target_dir().join("release").join("local-image");
     std::fs::copy(&from, stage.join("local-image")).with_context(|| format!("{} (build first, or drop --skip-build)", from.display()))?;
+    for lib in onnx_runtime(&target_dir().join("release"))? {
+        std::fs::copy(&lib, stage.join(lib.file_name().context("a library file name")?))?;
+    }
     let debug_name = format!("{name}.debug");
     let debug = dist()?.join(&debug_name);
     split_debug_info(&stage.join("local-image"), &debug)?;
@@ -397,7 +417,19 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     for e in &exes {
         std::fs::copy(bin.join(e.file_name().expect("file name")), e)?;
     }
-    sign(&exes)?;
+    // Only an x64 archive of ONNX Runtime exists: the x86 and ARM64 packages have no masking tools.
+    let mut files = exes.clone();
+    if arch == "x64" {
+        for lib in onnx_runtime(&bin)? {
+            let to = stage.join(lib.file_name().context("a library file name")?);
+            std::fs::copy(&lib, &to)?;
+            files.push(to);
+        }
+    }
+    // onnxruntime.dll is linked here, so it is signed with the executables; the other libraries
+    // come signed by their vendors, or as pyke ships them.
+    let ours: Vec<PathBuf> = files.iter().filter(|f| exes.contains(f) || f.file_name().is_some_and(|n| n == "onnxruntime.dll")).cloned().collect();
+    sign(&ours)?;
     let notices = stage.join("notices");
     stage_notices(&notices)?;
 
@@ -428,7 +460,7 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
 
     let name = format!("local-image-{v}-windows-{arch}-portable");
     let zip_path = dist()?.join(format!("{name}.zip"));
-    write_portable_zip(&zip_path, &name, &exes, &notices)?;
+    write_portable_zip(&zip_path, &name, &files, &notices)?;
 
     let host_arm = std::env::consts::ARCH == "aarch64";
     if arch != "arm64" || host_arm {
@@ -440,9 +472,9 @@ fn package_windows(arch: &str, skip_build: bool) -> Result<()> {
     Ok(())
 }
 
-/// Portable zip: the executables, portable.txt (settings beside the exe) and every file under
-/// `notices`, all inside `name/`.
-fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) -> Result<()> {
+/// Portable zip: the executables and the libraries beside them, portable.txt (settings beside the
+/// exe) and every file under `notices`, all inside `name/`.
+fn write_portable_zip(out: &Path, name: &str, files: &[PathBuf], notices: &Path) -> Result<()> {
     let mut z = zip::ZipWriter::new(std::fs::File::create(out)?);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut add = |rel: &str, path: &Path| -> Result<()> {
@@ -450,8 +482,8 @@ fn write_portable_zip(out: &Path, name: &str, exes: &[PathBuf], notices: &Path) 
         std::io::copy(&mut std::fs::File::open(path)?, &mut z)?;
         Ok(())
     };
-    for e in exes {
-        add(&e.file_name().expect("file name").to_string_lossy(), e)?;
+    for f in files {
+        add(&f.file_name().expect("file name").to_string_lossy(), f)?;
     }
     add("portable.txt", &root().join("packaging").join("windows").join("portable.txt"))?;
     let mut dirs = vec![notices.to_path_buf()];
@@ -949,24 +981,6 @@ fallback = "f"
         assert!(args.windows(2).any(|a| a == ["--color", "never"]));
     }
 
-    /// SAM 3 stays out of every default build: neither the app nor the engine
-    /// pulls in lightcraft-segment or the candle runtime unless `--features sam` asks for it.
-    #[test]
-    fn the_default_build_has_no_sam_3() {
-        for package in ["local-image", "lightcraft-engine"] {
-            let out = cargo()
-                .args(["tree", "--offline", "--color", "never", "--target", "all", "-e", "normal"])
-                .args(["-p", package, "--prefix", "none", "--format", "{p}"])
-                .current_dir(root())
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let tree = String::from_utf8_lossy(&out.stdout);
-            let sam: Vec<&str> = tree.lines().filter(|l| l.starts_with("lightcraft-segment ") || l.starts_with("candle")).collect();
-            assert!(sam.is_empty(), "{package} builds SAM 3 by default: {sam:?}");
-        }
-    }
-
     /// Every download goes through li-ai (host allow-list, mandatory size and SHA-256): no other
     /// crate of the app reaches an HTTP, TLS or WebSocket client directly. xtask's own release
     /// tooling is not part of the app.
@@ -1038,6 +1052,15 @@ fallback = "f"
         let err =
             parse_native_deps("[[native]]\ncrate = \"x\"\nreason = \"r\"\nlicence = \" \"\nplatforms = \"p\"\nshipping = \"s\"\n").err().expect("refused");
         assert!(err.to_string().contains("x lacks licence, fallback"), "{err}");
+    }
+
+    /// The committed list parses, and ONNX Runtime's entry is the shipped runtime's.
+    #[test]
+    fn the_list_records_onnx_runtime_as_shipped() {
+        let ort = approved_native_deps().unwrap().into_iter().find(|d| d.name == "li-seg").expect("ONNX Runtime's entry");
+        assert_eq!(ort.licence.as_deref(), Some("MIT"));
+        assert!(ort.shipping.as_deref().is_some_and(|s| s.contains("scripts/ort_runtime.py") && s.contains("beside the executable")), "{:?}", ort.shipping);
+        assert!(ort.fallback.as_deref().is_some_and(|f| f.contains("masking tools are unavailable")), "{:?}", ort.fallback);
     }
 }
 

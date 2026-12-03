@@ -34,9 +34,66 @@ All notable changes to Local Image are recorded here. The format follows
   the layer's own pixels) so colours the default mix turns into the same grey are told apart, with
   the mildest change that does it. It is one undo step; automation can ask for the weights with
   `image.adjustments.blackWhite.auto`, which changes nothing.
+- The Object Selection tool runs SAM 2.1 (Hiera small, 183 MB, the Object Selection download in
+  Local AI) when it is installed: a click selects the object under it and a dragged box the object
+  inside it, a fraction of a second after the first click on a photo. Without it a click uses the
+  subject model and a box runs GrabCut, as before. It also traces the sky's outline for Select >
+  Sky and the Library's Sky masks.
+- The Library's masks add Water, Foliage, Mountain and Building, found by the new sky model, which
+  makes no mask where a photo has none of them.
+- AI Denoise has a Raw model choice for raw photos: RawNIND, still the default, or Greycard's
+  learned raw denoise in Fast, Balanced and Best tiers, for Bayer and X-Trans sensors, each a
+  separate download. The Greycard tiers run on ONNX Runtime; a raw with no mosaic is refused with
+  the reason.
 
 ### Changed
 
+- Select Subject, Remove Background, the Object Selection tool's click mode without SAM 2.1, and
+  the Library's Subject and Background masks use one model, BiRefNet lite in half precision
+  (115 MB), run on ONNX Runtime, on the GPU where ONNX Runtime has one. The Fast and Better Quality choice is gone,
+  and the old InSPyReNet and BiRefNet lite downloads are no longer used: download the new model
+  in Local AI. Without ONNX Runtime the subject tools say so instead of running.
+- On-device AI Remove uses Greycard's export of LaMa, which fills each brushed area at the photo's
+  own pixels instead of squeezing it into 512 × 512, so large photos keep their detail; a deep
+  hole is filled at a smaller scale and a very wide one in blended tiles. It runs on ONNX
+  Runtime. Download AI Remove again in Local AI: the old file is no longer used.
+- Select > Sky and the Library's Sky and Landscape masks use EoMT-S (96 MB), which labels the whole
+  photo, refined at the photo's own pixels, with the outline traced by SAM 2.1 when it is
+  installed. The PP-MobileSeg download is no longer used: download Sky Selection again in Local AI.
+  Without ONNX Runtime the sky tools say so instead of running. Landscape in the Masking panel
+  looks first, then offers only the water, foliage, mountain, building or sky it found, largest
+  share first, and makes the chosen one without a second run.
+- The Masking panel follows Greycard's: the mask list stays at the top, then the chosen mask, its
+  shapes (each with an on/off dot, and a retry when its model run failed) and one Add Shape menu
+  with drawn shapes, AI shapes (People and Landscape as submenus) and ranges, under Add, Subtract
+  and Intersect for the next shape. The layer bar's + and Mask menus list the same shapes.
+- People in the Masking panel is in every build and selects a person or their parts: the whole
+  person, face, facial skin, eyebrows, eyes, iris, lips, teeth, skin, hair, hands, top, bottoms,
+  shoes or all clothing, with Greycard's export of SAM 3 (about 1 GB, the People download) on ONNX
+  Runtime. On a photo with two or more people the faces are outlined: click the person, or All
+  people; the shape's Person › Change… picks again. A People shape pasted or synced onto a photo
+  where its person is unsure asks again, and the person picked there can be used on all of those
+  pictures. Iris, lips and teeth land as zoomed-in patches. Free-text Describe is gone; older
+  Describe masks keep their stored selection.
+- Object masks run SAM 2.1 in every build: clicks and dragged boxes, a dragged box one undo step.
+  Pick Sky corrects a Sky with clicks. The SAM 3 download for Object masks and its
+  `segment.model.*` commands are gone; Preferences › AI › On-device Tools offers to remove the
+  model files the new models replaced, and downloads every masking model at once.
+- A masking model that is missing is offered in one download sheet that gives its size, licence
+  (with a link to its terms), folder and speed on the CPU. Not Now adds the shape selecting
+  nothing. The status line under Add Shape says what is being found, where it ran and how long it
+  took, and a run that fails is retried quietly up to three times. AI masks read the photo before
+  Remove.
+- K, M and Shift+M start a new mask in the Masking panel with the brush or a gradient in hand;
+  Esc or Enter puts it down, and a mask nothing was placed in goes again. Capture One's E erases on
+  the chosen mask.
+- Local Image ships ONNX Runtime 1.28 beside the app and runs its masking models and AI Remove on
+  it, on the GPU where it can (Core ML or WebGPU on a Mac, CUDA or WebGPU on Linux, WebGPU on
+  Windows). The Windows x86 and ARM64 packages, Intel Macs and x86-64 processors without AVX2,
+  FMA and BMI have no shipped library: there Subject, Sky, Landscape, Object Selection's SAM 2.1,
+  People and AI Remove are unavailable and say why, unless `LOCAL_IMAGE_ORT_DYLIB` or a system
+  package supplies one. Depth, Restore and custom models still run without it. The Linux packages
+  need glibc 2.38 or newer (Ubuntu 24.04).
 - Photos developed with a DNG camera profile (.dcp) that carries a hue/saturation map or look
   table stay on the GPU while you edit: white balance and the profile tables no longer copy the
   image back to the CPU, so dragging Exposure on such a photo is faster.
@@ -72,11 +129,11 @@ All notable changes to Local Image are recorded here. The format follows
   Reconstruct. A raw's existing AI Denoise and AI mask results go stale once, because the source
   they were made from now decodes differently; run them again. AI Denoise and AI mask results of
   JPEGs and other rendered photos no longer depend on their unused Raw section.
-- Develop: a new Look, Profile Curve, is the default for raw photos. When you pick a camera
+- Develop: a new Look, DCP Curve, is the default for raw photos. When you pick a camera
   profile that carries its own tone curve (Adobe Standard and most other DCPs), that curve is the
   base curve, read through the profile's own samples. With no picked profile, or one whose curve
   is missing or the identity, it renders as Soft Film. Soft Film, the old default, was never
-  written to a photo's edit, so photos on it move to Profile Curve and change only where a DCP with
+  written to a photo's edit, so photos on it move to DCP Curve and change only where a DCP with
   a curve is picked; photos set to Sigmoid or Camera keep them. Soft Film chosen from now on is
   kept. The Settings > Import default look keeps the value it is set to.
 - Raw photos rebuild clipped highlights at the white balance you set instead of the camera's

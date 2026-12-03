@@ -21,13 +21,12 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveEngine {
-    /// Stable key (`auto`, `lama`, `klein`).
+    /// Stable key (`greycard`, `greycard-fast`, `klein`).
     pub key: String,
     pub label: String,
     /// Why it can't run now (the AI engine isn't running, a model is missing…); `None`: ready.
     pub problem: Option<String>,
-    /// Runs on this computer with a downloaded model rather than through the AI engine; for an
-    /// engine that picks one (Automatic), the one it picks now.
+    /// Runs on this computer with a downloaded model rather than through the AI engine.
     pub on_device: bool,
 }
 
@@ -120,6 +119,14 @@ pub enum Outcome {
     Remove(RemoveDone),
     /// Quick-model masks made in the background ([`crate::quickseg`]).
     Masks(Vec<MaskFill>),
+    /// The people found on a photo (`mask.people.find`).
+    People(crate::quickseg::people::Seen),
+    /// A Landscape find, and where and how fast its model ran.
+    Landscape {
+        found: crate::quickseg::Found,
+        provider: Option<String>,
+        secs: Option<f32>,
+    },
 }
 
 /// A quick model's segmentation for component `comp` of mask `mask` (`Ok(None)`: no model serves
@@ -136,6 +143,14 @@ pub struct MaskFill {
     pub mask: u32,
     pub comp: usize,
     pub seg: Result<Option<lightcraft_develop::SegMask>, String>,
+    /// Zoomed-in patches over small parts (the iris, the lips, the teeth) that go with `seg`.
+    pub detail: Vec<lightcraft_develop::SegMask>,
+    /// What a People run made of the shape's person.
+    pub person: Option<crate::quickseg::PersonRan>,
+    /// The execution provider the model ran on ("WebGPU", "CPU"…), when it ran on ONNX Runtime.
+    pub provider: Option<String>,
+    /// How long the run took, rendering the photo included.
+    pub secs: Option<f32>,
     /// The mask was just added (not pasted, synced or applied from a preset): it takes the
     /// default Refine Edges of a model mask.
     pub new_mask: bool,

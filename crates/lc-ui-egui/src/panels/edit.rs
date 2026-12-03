@@ -458,42 +458,56 @@ pub fn head(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     divider(ui);
 }
 
-pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
-    let t = Tokens::get(ui.ctx());
-    super::layer_bar::show(app, ui, id);
-    let d = app.session.develop_of(id).unwrap_or_default();
-    let target = app.session.active_mask.map(Target::Layer).unwrap_or(Target::Global);
-    // a raw shown from its embedded JPEG (preview only) gets the rendered-file white balance scale
+/// The photo's settings as the sections show them, and whether it develops as a raw: a raw shown
+/// from its embedded JPEG (preview only) gets the rendered-file white balance scale.
+fn shown_develop(app: &LightcraftApp, id: PhotoId) -> (std::sync::Arc<lightcraft_develop::DevelopSettings>, bool) {
     let raw = app.session.catalog.photo(id).is_some_and(|p| p.develops_raw() && !p.relative_wb());
-    let mut d = d;
+    let mut d = app.session.develop_of(id).unwrap_or_default();
     if d.wb.mode == WbMode::AsShot && app.session.catalog.photo(id).is_some_and(|p| p.relative_wb()) {
         let wb = &mut std::sync::Arc::make_mut(&mut d).wb;
         wb.temp = 6500.0;
         wb.tint = 0.0;
     }
+    (d, raw)
+}
+
+/// A layer's own sections (the Edit panel's, editing mask `m`), its Lightroom local sliders and
+/// the one line of whole-image tools. The Edit panel shows them for the chosen layer, the
+/// Masking panel under the chosen mask.
+pub(crate) fn layer_sections(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, m: &lightcraft_develop::Mask) {
+    let (d, raw) = shown_develop(app, id);
+    let info = app.session.source_info(id);
+    let view = m.tools.view(lightcraft_engine::pipeline::local::effective_wb(&info, &d));
+    tool_sections(app, ui, id, &view, raw, Target::Layer(m.id), app.ui.layer_used_only);
+    super::masking::local_section(app, ui, m);
+    // one collapsed line instead of five repeated "whole image" blocks
+    super::layer_bar::global_group(
+        app,
+        ui,
+        &[
+            ("rendering", "Rendering & Raw"),
+            ("negative", "Negative"),
+            ("toneEq", "Tone Equalizer"),
+            ("optics", "Optics"),
+            ("calibration", "Calibration"),
+        ],
+    );
+}
+
+pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    let t = Tokens::get(ui.ctx());
+    super::layer_bar::show(app, ui, id);
+    let target = app.session.active_mask.map(Target::Layer).unwrap_or(Target::Global);
+    let (d, raw) = shown_develop(app, id);
     let preview_only = app.session.catalog.photo(id).and_then(|p| p.preview_only.clone());
 
     if app.ui.soft_proof {
         soft_proofing(app, ui, id);
     }
     if let Target::Layer(mid) = target {
-        let Some(m) = d.masks.iter().find(|m| m.id == mid) else { return };
-        let info = app.session.source_info(id);
-        let view = m.tools.view(lightcraft_engine::pipeline::local::effective_wb(&info, &d));
-        tool_sections(app, ui, id, &view, raw, target, app.ui.layer_used_only);
-        super::masking::local_section(app, ui, m);
-        // one collapsed line instead of five repeated "whole image" blocks
-        super::layer_bar::global_group(
-            app,
-            ui,
-            &[
-                ("rendering", "Rendering & Raw"),
-                ("negative", "Negative"),
-                ("toneEq", "Tone Equalizer"),
-                ("optics", "Optics"),
-                ("calibration", "Calibration"),
-            ],
-        );
+        if let Some(m) = d.masks.iter().find(|m| m.id == mid) {
+            layer_sections(app, ui, id, m);
+        }
         return;
     }
     // header: Edit + Auto / B&W / HDR

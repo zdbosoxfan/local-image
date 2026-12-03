@@ -33,7 +33,7 @@ mod tests {
         for (key, tool, erase) in [("b", "brush", false), ("e", "brush", true), ("b", "brush", false), ("g", "linear", false)] {
             h.request("ui.key", json!({"key":key}), time);
             assert_eq!(h.app.ui.tool, tool, "{key}");
-            assert_eq!(h.app.ui.brush_erase, erase, "{key}");
+            assert_eq!(h.app.ui.mask.brush_mode == crate::mask_ui::BrushMode::Erase, erase, "{key}");
         }
         let before = h.app.ui.mask_overlay;
         h.request("ui.key", json!({"key":"m"}), time);
@@ -82,5 +82,29 @@ mod tests {
         h.request("ui.key", json!({"key":"q","cmd":true}), time);
         assert!(h.quit_requested(), "Global Quit receives the real event over a conflicting C1 brush binding");
         assert!(h.app.ui.tool.is_empty());
+    }
+
+    /// K, M and Shift+M start a new mask with the tool in hand in the Masking panel, even with a
+    /// mask chosen; the next one puts the last down. No key changes the brush flow.
+    #[test]
+    fn mask_keys_start_a_new_mask_in_the_masking_panel() {
+        let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default()), [1200., 800.], 1.);
+        let time = Duration::from_secs(20);
+        h.request("ui.key", json!({"key":"d"}), time);
+        assert_eq!(h.request("engine.execute", json!({"command":"mask.add","params":{"kind":"radial"}}), time)["ok"], true);
+        let masks = |h: &Headless| h.app.session.active().and_then(|id| h.app.session.develop_of(id)).map_or(0, |d| d.masks.len());
+        for (key, shift, tool) in [("k", false, "brush"), ("m", false, "linear"), ("m", true, "radial")] {
+            h.request("ui.key", json!({"key":key,"shift":shift}), time);
+            assert_eq!((h.app.ui.right, h.app.ui.tool.as_str(), masks(&h)), (RightPanel::Masking, tool, 2), "{key} {shift}");
+            assert_eq!(h.app.session.active_mask, Some(2), "the new mask is chosen");
+            assert_eq!(h.app.ui.mask.placing.as_ref().map(|p| p.mask), Some(2));
+        }
+        h.request("ui.key", json!({"key":"Escape"}), time);
+        assert_eq!((h.app.ui.tool.as_str(), masks(&h)), ("", 1));
+        let flow = h.app.ui.brush_flow;
+        for cmd in [true, false] {
+            h.request("ui.key", json!({"key":"]","cmd":cmd,"shift":true}), time);
+        }
+        assert_eq!(h.app.ui.brush_flow, flow);
     }
 }

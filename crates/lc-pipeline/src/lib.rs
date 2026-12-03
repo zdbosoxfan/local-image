@@ -211,7 +211,7 @@ pub struct SourceInfo {
     /// profile tone curve under Automatic, else the maker's base curve). Set by raw decodes.
     pub look_curve: Option<tone::CameraTone>,
     /// A DNG profile's tone curve (`ProfileToneCurve`), available as a Camera fallback.
-    /// Soft Film always keeps its own curve; Profile Curve reads `camera_profile`'s at its own
+    /// Soft Film always keeps its own curve; DCP Curve reads `camera_profile`'s at its own
     /// samples. Set by raw decodes.
     pub profile_curve: Option<tone::CameraTone>,
 }
@@ -310,14 +310,13 @@ pub fn check_output_size(max_w: usize, max_h: usize) -> Result<(), String> {
 /// this render's output size: the render would otherwise skip its later strokes and show a wrong
 /// mask.
 pub fn check_brush_budget(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest) -> Result<(), String> {
-    let brush =
-        |m: &lightcraft_develop::Mask| m.visible && m.components.iter().any(|c| matches!(c.shape, lightcraft_develop::MaskShape::Brush { .. }));
+    let brush = |m: &lightcraft_develop::Mask| m.visible && m.live().any(|(_, c)| matches!(c.shape, lightcraft_develop::MaskShape::Brush { .. }));
     if !s.masks.iter().any(brush) {
         return Ok(());
     }
     let p = plan(src, info, s, req);
     for m in s.masks.iter().filter(|m| brush(m)) {
-        for c in &m.components {
+        for (_, c) in m.live() {
             if let lightcraft_develop::MaskShape::Brush { strokes } = &c.shape
                 && masks::brush_over_budget(strokes, &p.frame, p.w, p.h)
             {
@@ -1205,7 +1204,7 @@ fn develop_c_full_overlay_keeps_scalar_alpha_even_when_hidden() {
         masks: vec![Mask {
             id: 1,
             opacity: 50.0,
-            components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+            components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
             ..Default::default()
         }],
         ..Default::default()

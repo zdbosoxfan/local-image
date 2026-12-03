@@ -15,7 +15,7 @@ env:
   CARGO_BUILD_JOBS: 4
   # rustup runs every cargo call on this toolchain, whatever the runner's default is.
   RUSTUP_TOOLCHAIN: 1.98.1
-  MACOSX_DEPLOYMENT_TARGET: '13.0'
+  MACOSX_DEPLOYMENT_TARGET: '13.4'
   CRAFT_FONTS_REQUIRED: 1
   CRAFT_FONTS_DIR: ${{ github.workspace }}/.cache/craft-fonts
 jobs:
@@ -24,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15]
+        # 24.04: the shipped ONNX Runtime links and loads against glibc 2.38 or newer.
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

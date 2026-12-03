@@ -986,7 +986,7 @@ pub fn render(
         Some(Ok(plane))
     } else {
         req.overlay.mask(s).filter(|m| lightcraft_pipeline::masks::scalar_alpha(m).is_none()).map(|m| {
-            let list = s.masks.iter().filter(|m| m.visible && !m.components.is_empty());
+            let list = s.masks.iter().filter(|m| m.visible && !m.is_empty_live());
             match (list.map(|m| m.id).position(|id| id == m.id), masks.as_ref()) {
                 (Some(mi), Some(all)) => {
                     let (offset, _) = alpha_layout(s, n)[mi];
@@ -1456,7 +1456,7 @@ pub(crate) fn alpha_layout(s: &DevelopSettings, n: usize) -> Vec<(u32, f32)> {
     let mut offset = 0;
     s.masks
         .iter()
-        .filter(|m| m.visible && !m.components.is_empty())
+        .filter(|m| m.visible && !m.is_empty_live())
         .map(|m| {
             if let Some(a) = lightcraft_pipeline::masks::scalar_alpha(m) {
                 (u32::MAX, a)
@@ -1491,7 +1491,7 @@ fn masks_impl(
     use lightcraft_develop::{MaskOp, MaskShape};
     let s = &*plan.settings;
     let (lin, log_l) = prep.selection.as_ref().map_or((lin, &*prep.log_l), |(img, log)| (&**img, &**log));
-    let list: Vec<_> = s.masks.iter().filter(|m| m.visible && !m.components.is_empty()).collect();
+    let list: Vec<_> = s.masks.iter().filter(|m| m.visible && !m.is_empty_live()).collect();
     if list.is_empty() {
         return (None, Vec::new());
     }
@@ -1536,15 +1536,17 @@ fn masks_impl(
             cx.copy_into(&cx.gpu.upload(&v.data), &alpha, offset as usize);
             continue;
         }
-        let mut first = true;
-        for comp in &m.components {
+        // the join of `lightcraft_pipeline::masks::evaluate_one_tone`: the first live component
+        // is copied in (op 0) when it is the first or adds; one that subtracts or intersects
+        // after components that are off has nothing to cut, and the plane stays zero
+        for (rank, (i, comp)) in m.live().enumerate() {
             let op = match comp.op {
-                _ if first => 0u32,
+                _ if rank == 0 && (i == 0 || comp.op == MaskOp::Add) => 0u32,
+                _ if rank == 0 => continue,
                 MaskOp::Add => 1,
                 MaskOp::Subtract => 2,
                 MaskOp::Intersect => 3,
             };
-            first = false;
             let mut p = vec![w as u32, h as u32, 0, comp.invert as u32];
             p.extend_from_slice(&aff);
             let f32s = |v: &[f64]| v.iter().map(|x| (*x as f32).to_bits()).collect::<Vec<u32>>();
@@ -2006,7 +2008,7 @@ fn layer_buffers(
 ) -> Option<Buf> {
     let (w, h) = (plan.w, plan.h);
     let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
-    let list: Vec<_> = plan.settings.masks.iter().filter(|m| m.visible && !m.components.is_empty()).collect();
+    let list: Vec<_> = plan.settings.masks.iter().filter(|m| m.visible && !m.is_empty_live()).collect();
     let mut layers = layers.into_iter().peekable();
     let mut planes = Vec::new();
     let mut offset = masks.as_ref().map_or(0, |m| m.len);
@@ -2372,14 +2374,14 @@ fn render_stack(
     {
         let (all, _) = masks(cx, prepared_lin, prep, plan, &mut Host::default(), info);
         if let Some(all) = all {
-            let list = plan.settings.masks.iter().filter(|m| m.visible && !m.components.is_empty());
+            let list = plan.settings.masks.iter().filter(|m| m.visible && !m.is_empty_live());
             if let Some(index) = list.map(|m| m.id).position(|id| id == m.id) {
                 let (offset, _) = alpha_layout(&plan.settings, n)[index];
                 overlay = Some(Arc::new(cx.slice(&all, offset as usize, n)));
             }
         }
     }
-    for m in original.masks.iter().filter(|m| m.visible && !m.components.is_empty() && !m.tools.is_empty()) {
+    for m in original.masks.iter().filter(|m| m.visible && !m.is_empty_live() && !m.tools.is_empty()) {
         let prev = &keep[keep.len() - 1];
         let ik = prev.key;
         let Some(input) = prev.image.clone() else {

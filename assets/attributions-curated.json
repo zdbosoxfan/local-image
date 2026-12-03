@@ -1,5 +1,5 @@
 {
-  "_comment": "Hand-written input of `cargo xtask attributions`, which merges it with docs/PORTS.md, li-seg's MODELS, SAM 3, the li-ai family profiles and Cargo.lock into assets/attributions.json (the file the app shows in Settings / Preferences / About \u203a Attributions). Edit this file for assets, data and projects that have no machine-readable source; never edit assets/attributions.json by hand. Sections appear in this order; generated entries come before the ones listed here. licence_files are paths from the repository root and are built into the app.",
+  "_comment": "Hand-written input of `cargo xtask attributions`, which merges it with docs/PORTS.md, li-seg's MODELS, the li-ai family profiles and Cargo.lock into assets/attributions.json (the file the app shows in Settings / Preferences / About \u203a Attributions). Edit this file for assets, data and projects that have no machine-readable source; never edit assets/attributions.json by hand. Sections appear in this order; generated entries come before the ones listed here. licence_files are paths from the repository root and are built into the app.",
   "app": {
     "name": "Local Image",
     "used_for": "A layered raster editor, photo library and raw developer with local AI, written in Rust.",
@@ -27,18 +27,6 @@
             "licenses/vkdt-NOTICE.md"
           ],
           "url": "https://github.com/hanatos/vkdt"
-        },
-        {
-          "name": "Hugging Face Transformers (SAM 3)",
-          "author": "The HuggingFace Team and Meta Platforms, Inc.",
-          "used_for": "The SAM 3 model code behind Develop's object masks, ported from Python/PyTorch to Rust on candle (crates/lc-segment).",
-          "upstream": "src/transformers/models/sam3, sam3_tracker",
-          "ours": "crates/lc-segment",
-          "licence": "Apache-2.0",
-          "licence_files": [
-            "licenses/lightcraft-NOTICE"
-          ],
-          "url": "https://github.com/huggingface/transformers"
         },
         {
           "name": "Krita AI Diffusion",
@@ -200,15 +188,80 @@
         },
         {
           "name": "LaMa \u00b7 On-device",
-          "author": "Samsung Research; Carve-Photos ONNX export",
-          "used_for": "On-device AI Remove in Compositing and Develop: unmodified FP32 big-LaMa ONNX through tract, with brush \u2192 adjust \u2192 confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
+          "author": "Samsung Research (big-LaMa, Suvorov et al.); ONNX export by Greycard",
+          "used_for": "On-device AI Remove in Compositing and Develop: FP32 big-LaMa at any size that is a multiple of 8, on ONNX Runtime, with brush \u2192 adjust \u2192 confirm and the existing undo/patch store. Downloaded separately; no weights bundled.",
           "licence": "Apache-2.0",
           "licence_files": [
             "licenses/lama-Apache-2.0.txt",
             "licenses/lama-NOTICE.md"
           ],
-          "url": "https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444",
+          "url": "https://huggingface.co/jessolmstead/greycard-lama",
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs"
+        },
+        {
+          "name": "Greycard Remove (RORem)",
+          "author": "RORem, Li et al. (CVPR 2025), a fine-tune of Stability AI's SDXL inpainting; ONNX export and four-step LCM LoRA by Greycard",
+          "used_for": "AI Remove's default in Compositing and Develop: RORem makes up what was behind a brushed object, in 25 steps or Greycard's four, on a GPU through ONNX Runtime's WebGPU provider; LaMa fills where WebGPU is missing. Downloaded separately with its licence; no weights bundled.",
+          "licence": "CreativeML Open RAIL++-M (use restrictions)",
+          "licence_files": [
+            "licenses/rorem-LICENSE.txt",
+            "licenses/rorem-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-rorem",
+          "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs"
+        },
+        {
+          "name": "SAM 3 \u00b7 People",
+          "author": "Meta AI (facebook/sam3); ONNX export and phrase table by Greycard",
+          "used_for": "Describe masks in Develop: people and parts of them (face, skin, hair, clothing) by name, on ONNX Runtime. Downloaded separately; no weights bundled.",
+          "licence": "SAM License (Meta)",
+          "url": "https://huggingface.co/jessolmstead/greycard-sam3/tree/1e8b05a723c0dfa07b932c6748c75dd77b7cbaa3",
+          "ours": "crates/li-seg/src/sam3.rs; crates/lc-engine/src/quickseg.rs"
+        }
+      ]
+    },
+    {
+      "id": "native",
+      "title": "Native libraries",
+      "intro": "Shipped beside the executable and loaded when an on-device AI model first runs; not compiled into the app.",
+      "entries": [
+        {
+          "name": "ONNX Runtime",
+          "version": "1.28.0",
+          "author": "Microsoft Corporation",
+          "used_for": "Runs the on-device AI models (the masking models on it alone) on CUDA, Core ML, WebGPU or the CPU. Linked by scripts/ort_runtime.py from pyke's static build (https://github.com/pykeio/ort): with WebGPU on Linux x86-64, Windows x64 and Apple silicon (with Core ML there), the CPU alone on ARM64 Linux.",
+          "licence": "MIT",
+          "licence_files": [
+            "licenses/onnxruntime-LICENSE",
+            "licenses/onnxruntime-ThirdPartyNotices.txt"
+          ],
+          "url": "https://github.com/microsoft/onnxruntime"
+        },
+        {
+          "name": "Dawn",
+          "author": "The Dawn & Tint Authors",
+          "used_for": "WebGPU for ONNX Runtime on Vulkan, Metal or Direct3D 12 (Linux x86-64, Windows x64, macOS on Apple silicon), from the same pyke build.",
+          "licence": "BSD-3-Clause",
+          "licence_files": [
+            "licenses/dawn-LICENSE"
+          ],
+          "url": "https://dawn.googlesource.com/dawn"
+        },
+        {
+          "name": "DirectX Shader Compiler",
+          "author": "Microsoft Corporation",
+          "used_for": "dxcompiler.dll and dxil.dll, which Dawn loads to compile shaders for Direct3D 12 (Windows x64), from the same pyke build.",
+          "licence": "NCSA",
+          "licence_files": [
+            "licenses/directx-shader-compiler-LICENSE.txt"
+          ],
+          "url": "https://github.com/microsoft/DirectXShaderCompiler"
+        },
+        {
+          "name": "Microsoft Visual C++ runtime",
+          "author": "Microsoft Corporation",
+          "used_for": "msvcp140.dll, msvcp140_1.dll, msvcp140_atomic_wait.dll, vcruntime140.dll and vcruntime140_1.dll, which ONNX Runtime and Dawn need on Windows x64: redistributable files of Visual Studio, shipped beside the app as their licence terms allow.",
+          "licence": "Microsoft Visual C++ redistributable licence (not open source)"
         }
       ]
     },

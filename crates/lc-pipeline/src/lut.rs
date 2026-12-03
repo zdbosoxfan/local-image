@@ -280,6 +280,7 @@ mod render_tests {
             layered.masks.push(Mask {
                 id: 1,
                 components: vec![MaskComponent {
+                    enabled: true,
                     name: None,
                     op: Default::default(),
                     invert: false,

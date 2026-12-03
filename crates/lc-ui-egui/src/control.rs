@@ -239,6 +239,11 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
             let Some(img) = app.image_rect else { return err("no image on screen (switch to Loupe view)") };
             let Some(events) = p.get("events").and_then(Value::as_array) else { return err("missing `events`") };
             let m = modifiers(p);
+            let button = match s("button") {
+                Some("right") => egui::PointerButton::Secondary,
+                Some("middle") => egui::PointerButton::Middle,
+                _ => egui::PointerButton::Primary,
+            };
             for e in events {
                 let x = e.get("x").and_then(Value::as_f64).unwrap_or(0.5) as f32;
                 let y = e.get("y").and_then(Value::as_f64).unwrap_or(0.5) as f32;
@@ -246,11 +251,9 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                 match e.get("kind").and_then(Value::as_str).unwrap_or("move") {
                     "down" => {
                         app.synthetic.push(egui::Event::PointerMoved(pos));
-                        app.synthetic.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
+                        app.synthetic.push(egui::Event::PointerButton { pos, button, pressed: true, modifiers: m });
                     }
-                    "up" => {
-                        app.synthetic.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: m })
-                    }
+                    "up" => app.synthetic.push(egui::Event::PointerButton { pos, button, pressed: false, modifiers: m }),
                     _ => app.synthetic.push(egui::Event::PointerMoved(pos)),
                 }
             }
@@ -323,7 +326,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                             | crate::state::Dialog::Import { .. }
                             | crate::state::Dialog::Export { .. }
                             | crate::state::Dialog::SaveOverOriginal { .. }
-                            | crate::state::Dialog::SamModel { .. }
+                            | crate::state::Dialog::ModelDownload { .. }
                     ))
                     || (r.is_ok() && crate::panels::dialogs::keeps_open(app, &d))
                 {

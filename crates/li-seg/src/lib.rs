@@ -1,19 +1,20 @@
-//! Local segmentation on the CPU: InSPyReNet (Fast) or BiRefNet lite (Better Quality) for the subject,
-//! PP-MobileSeg for the sky, Depth Anything V2 Small for depth, run with `tract` (pure Rust), or a
-//! custom `.onnx` file the user picks for a function. Where an ONNX Runtime library is installed,
-//! these models, LaMa and Restore run on it instead (on the GPU when it can), with
-//! tract as the fallback (`src/ort.rs`). Powers
-//! Select › Subject and Sky, Remove Background (Fast / Better Quality), the Object Selection tool's click mode,
-//! and the Library's Subject / Sky / Background / Depth masks — small, quick models that need no
-//! AI server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
+//! Local segmentation: BiRefNet lite for the subject ([`subject`]), EoMT-S for the sky and the
+//! landscape's parts ([`landscape`]), SAM 2.1 for clicked and boxed objects ([`sam`]), LaMa
+//! ([`lama`]), Depth Anything V2 Small for depth, or a custom `.onnx` file the user picks for a
+//! function. ONNX Runtime, which the packages ship, runs them (on the GPU when it can,
+//! `src/ort.rs`). The masking models and LaMa run on it alone and are unavailable, with the
+//! reason, when it does not load; depth, Restore and custom models then run on `tract` (pure
+//! Rust). Powers Select › Subject and Sky, Remove Background, the Object Selection tool, and the
+//! Library's Subject / Sky / Landscape / Background / Depth masks — models that need no AI
+//! server. Smart Sort uses a paired CLIP image/text bundle through [`Clip`].
 //!
-//! Pre-processing uses premultiplied square resize and the model's RGB mean/std. The new
-//! subject tiers use x/255 and clamped probabilities (after a sigmoid for BiRefNet's logits); custom IS-Net and U²-Net style
+//! Pre-processing uses premultiplied square resize and the model's RGB mean/std. BiRefNet
+//! uses x/255 and its logits through a sigmoid; custom IS-Net and U²-Net style
 //! models use peak scaling and min–max output, after a sigmoid when they output logits (found
 //! when the model is added). Maps are bilinearly resized to the photo.
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
-pub mod bpe;
+mod bpe;
 pub mod clip;
 pub use clip::{Clip, Crops, shared_clip};
 mod custom;
@@ -34,10 +35,22 @@ pub mod denoise;
 pub mod estimate;
 mod external_data;
 pub mod faces;
+mod installed;
+use installed::{bundle_bytes, forget_group};
+pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;
+pub mod landscape;
 mod ort;
+pub use ort::take_provider;
+pub mod remove;
 pub mod restoration;
 pub mod restoration_graph;
+pub mod retired;
+pub mod sam;
+pub mod sam3;
+mod scene;
+mod sky;
+pub mod subject;
 
 /// Another file required by a multi-file model (weights or tokenizer data).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,30 +85,52 @@ pub struct ModelSpec {
 /// A function the on-device models serve (Settings › Local AI lists one row per function).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Group {
-    /// The salient subject: Select Subject, Remove Background (Fast / Better Quality), Object Selection.
+    /// The salient subject: Select Subject, Remove Background, Object Selection.
     Subject,
+    /// The sky and the landscape's parts (water, foliage, mountains, buildings).
     Sky,
+    /// Click-and-box selection of objects; it also seeds the sky's outline.
+    Objects,
     Depth,
     Tagging,
     Faces,
     RawDenoise,
     RgbDenoise,
     Remove,
+    /// People and parts of them, by name (the Masking panel's People).
+    People,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [Group::Subject, Group::Sky, Group::Depth, Group::Tagging, Group::Faces, Group::RawDenoise, Group::RgbDenoise, Group::Remove];
+    pub const ALL: [Group; 10] = [
+        Group::Subject,
+        Group::Sky,
+        Group::Objects,
+        Group::Depth,
+        Group::Tagging,
+        Group::Faces,
+        Group::RawDenoise,
+        Group::RgbDenoise,
+        Group::Remove,
+        Group::People,
+    ];
+
+    /// The functions behind the Masking panel's AI shapes, which Settings offers to download
+    /// together.
+    pub const MASKING: [Group; 5] = [Group::Subject, Group::Sky, Group::Objects, Group::Depth, Group::People];
 
     pub fn label(self) -> &'static str {
         match self {
             Group::Subject => "Subject & Background",
             Group::Sky => "Sky",
+            Group::Objects => "Objects",
             Group::Depth => "Depth",
             Group::Tagging => "Smart Sort (scenes)",
             Group::Faces => "Faces",
             Group::RawDenoise => "Raw Denoise",
             Group::RgbDenoise => "RGB Denoise",
             Group::Remove => "AI Remove",
+            Group::People => "People",
         }
     }
 
@@ -104,12 +139,14 @@ impl Group {
         match self {
             Group::Subject => "subject",
             Group::Sky => "sky",
+            Group::Objects => "objects",
             Group::Depth => "depth",
             Group::Tagging => "tagging",
             Group::Faces => "faces",
             Group::RawDenoise => "raw-denoise",
             Group::RgbDenoise => "rgb-denoise",
             Group::Remove => "remove",
+            Group::People => "people",
         }
     }
 
@@ -122,16 +159,23 @@ impl Group {
     pub fn about(self) -> &'static str {
         match self {
             Group::Subject => {
-                "Finds the main subject of a photo. Used by Select › Subject, Remove Background (Fast / Better Quality), the Object Selection tool's click mode, and the Library's Subject and Background masks."
+                "Finds the main subject of a photo. Used by Select › Subject, Remove Background, the Object Selection tool's click mode, and the Library's Subject and Background masks."
             }
-            Group::Sky => "Finds the sky. Used by Select › Sky and the Library's sky masks.",
+            Group::Sky => {
+                "Finds the sky. Also finds water, foliage, mountains and buildings, and nothing where a photo has none. Used by Select › Sky and the Library's Sky and Landscape masks. Needs ONNX Runtime."
+            }
+            Group::Objects => {
+                "Selects the object you click or drag a box around with the Object Selection tool, and traces the sky's outline for Select › Sky and the Library's Sky masks. Needs ONNX Runtime."
+            }
             Group::Tagging => {
                 "Recognises what a photo shows (speakers, audience, details…) so Smart Sort can put it in the right folder. Runs on the CPU; photos never leave this computer."
             }
             Group::RawDenoise => {
                 "Removes noise from raw photos locally, using RawNIND UtNet2. Includes Bayer demosaic and linear Rec.2020 models. Requires a GPU."
             }
-            Group::Remove => "Repairs brushed areas with LaMa on this computer. No AI server needed; photos stay on this device.",
+            Group::Remove => {
+                "Repairs brushed areas on this computer with Greycard Remove: RORem on a GPU through WebGPU, LaMa elsewhere. No AI server needed; photos stay on this device."
+            }
             Group::RgbDenoise => "Removes noise from JPEG, TIFF and edited RGB images locally with NIND UNet.",
             Group::Faces => {
                 "Finds faces and recognises the same person across photos. Off until you turn it on in Smart Sort. Face data stays in your library."
@@ -139,20 +183,25 @@ impl Group {
             Group::Depth => {
                 "Estimates how far away each part of a photo is. Used by the Library's depth masks (e.g. to darken or blur the background, or pick the foreground by distance)."
             }
+            Group::People => {
+                "Finds people and parts of them, such as skin, hair or clothing, by name. Used by People in the Masking panel. Runs on ONNX Runtime."
+            }
         }
     }
 
     /// The official model of this function.
     pub fn official(self) -> &'static ModelSpec {
         let id = match self {
-            Group::Subject => FAST_TIER,
-            Group::Sky => "sky-mobileseg",
+            Group::Subject => subject::CPU_ID,
+            Group::Sky => SCENE_ID,
+            Group::Objects => SAM_ID,
             Group::Depth => "depth-anything-v2-small",
             Group::Tagging => "clip-b32-laion",
             Group::Faces => "sface",
             Group::RawDenoise => denoise::DENOISE_ID,
             Group::RgbDenoise => "denoise-nind",
             Group::Remove => lama::MODEL_ID,
+            Group::People => sam3::MODEL.id,
         };
         MODELS.iter().find(|m| m.id == id).expect("the official model is in MODELS")
     }
@@ -291,8 +340,17 @@ pub enum Task {
     FaceEmbed,
     /// RGB restoration and enlargement models; `li_ai::enhance` runs them through ComfyUI.
     Upscale,
-    /// Masked RGB reconstruction, through the dedicated LaMa API.
+    /// Masked RGB reconstruction, through the dedicated LaMa and Greycard Remove APIs.
     Inpaint,
+    /// Greycard's learned raw denoise and demosaic, one tier: the Bayer network, and its X-Trans
+    /// twin as the companion ([`denoise::greycard`]).
+    MosaicDenoise,
+    /// EoMT's COCO panoptic scene labels: the sky and the landscape's parts ([`sky`]).
+    Scene,
+    /// SAM 2.1's encoder and decoder, through [`sam`].
+    Objects,
+    /// What a phrase from a fixed table names, through the dedicated SAM 3 API.
+    Phrase,
     /// A verified ONNX inside an official darktable-ai ZIP package.
     Denoise {
         companion_inners: &'static [&'static str],
@@ -302,63 +360,100 @@ pub enum Task {
     },
 }
 
-/// The background-removal tiers' model ids (Fast / Better Quality). Both licences allow
-/// commercial use of the masks.
-const FAST_TIER: &str = "inspyrenet";
-const BETTER_TIER: &str = "birefnet-lite";
-
-/// The model of a background-removal tier: `better` = Better Quality.
-pub fn tier_spec(better: bool) -> &'static ModelSpec {
-    spec(if better { BETTER_TIER } else { FAST_TIER }).expect("both tier models are in MODELS")
-}
+/// The sky and landscape model, and the object model.
+const SCENE_ID: &str = "eomt-s-coco-panoptic-640";
+const SAM_ID: &str = "sam2.1-hiera-small";
 
 pub const MODELS: &[ModelSpec] = &[
     lama::MODEL,
+    remove::MODEL,
+    remove::FAST,
+    sam3::MODEL,
+    // Subject: BiRefNet lite in fp16, Greycard's `SUBJECT` and `SUBJECT_WEBGPU` (`subject`).
     ModelSpec {
-        id: "inspyrenet",
-        label: "Fast · InSPyReNet SwinB Plus-Ultra",
-        file: "inspyrenet-swinb-plus-ultra.onnx",
+        id: subject::CPU_ID,
+        label: "BiRefNet lite",
+        file: "birefnet-lite-fp16.onnx",
         companions: &[],
-        bytes: 395316574,
-        sha256: "c108dd92b3ddfe3a2d9e9ac2b74730cc5acbb2ddc7ea863330c43f56ae832aa3",
-        url: "https://huggingface.co/OS-Software/InSPyReNet-SwinB-Plus-Ultra-ONNX/resolve/fe628d2d1465f775c707368a80248a2d5b5ad71f/onnx/model.onnx",
+        bytes: 114538221,
+        sha256: "d39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402",
+        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model_fp16.onnx",
         size: 1024,
         isnet: false,
-        licence: "MIT (InSPyReNet, plemeri; community ONNX conversion by OS-Software)",
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community)",
         task: Task::Subject,
         group: Some(Group::Subject),
-        about: "Fine hair, fur and branch detail. About 8–15 s per photo on CPU, including model load; no GPU or AI server needed.",
+        about: "Clean edges around the subject, with hair, fur and fine detail. A few seconds per photo on ONNX Runtime; no AI server needed.",
     },
     ModelSpec {
-        id: "birefnet-lite",
-        label: "Better Quality · BiRefNet lite",
-        file: "birefnet-lite.onnx",
+        id: subject::GPU_ID,
+        label: "BiRefNet lite · GPU",
+        file: "birefnet-lite-fp16-webgpu.onnx",
         companions: &[],
-        bytes: 224005088,
-        sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
-        url: "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
+        bytes: 113778088,
+        sha256: "0a019d6ba73c9cedc9a251f8c9390b196ff6399acd281a2872692861abbd78c2",
+        url: "https://huggingface.co/jessolmstead/BiRefNet_lite-ONNX-webgpu/resolve/0333e93b8f3f76f89ae7c6942b0d53ac1ed21318/model_fp16_webgpu.onnx",
         size: 1024,
         isnet: false,
-        licence: "MIT (BiRefNet, ZhengPeng7; ONNX conversion by onnx-community)",
+        licence: "MIT (BiRefNet, ZhengPeng7; ONNX export by onnx-community, rewritten for the GPU by Greycard)",
         task: Task::Subject,
         group: Some(Group::Subject),
-        about: "Cleaner edges around objects, and less of the background picked up. About 20–30 s per photo on CPU; no GPU or AI server needed.",
+        about: "The same model rewritten so a GPU runs all of it, with the same masks. Offered where ONNX Runtime has a GPU; no AI server needed.",
     },
-    // Sky: PaddleSeg's PP-MobileSeg-Base trained on ADE20K (sky = class 2), ONNX opset 13.
+    // Sky and landscape: EoMT-S (Kerssies et al.), COCO panoptic at a fixed 640, Greycard's ONNX
+    // export of the published weights (DINOv2 backbone, Apache-2.0). Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SKY`).
     ModelSpec {
-        id: "sky-mobileseg",
-        label: "PP-MobileSeg",
-        file: "pp_mobileseg_base_ade20k_512.onnx",
+        id: SCENE_ID,
+        label: "EoMT-S",
+        file: "eomt-s-coco-640.onnx",
         companions: &[],
-        bytes: 23711565,
-        sha256: "63c15451d3907472410de9417cabf2f121b62006d50b980fb2f774ceddaeec7a",
-        url: "https://raw.githubusercontent.com/kisakutanaka/SkySegmentation/4f1715a9517e065d2867a724b4dc6aad914f0aca/models/pp_mobileseg_base_ade20k_512.onnx",
-        size: 512,
+        bytes: 96_025_182,
+        sha256: "805ed0fb363784811a7f3979335c2c64a7d40f91ae943326f79a56ff477f372d",
+        url: "https://huggingface.co/jessolmstead/greycard-sky/resolve/c30732066a8e738b971a458906af01ca02174728/eomt-s-coco-640.onnx",
+        size: sky::SIZE,
         isnet: false,
-        licence: "Apache-2.0 (PaddleSeg PP-MobileSeg; trained on ADE20K)",
-        task: Task::Sky { classes: 150, class: 2, margin: 2.0 },
+        licence: "MIT (EoMT, Mobile Perception Systems Lab at TU/e; DINOv2 backbone Apache-2.0, Meta; ONNX export by Greycard)",
+        task: Task::Scene,
         group: Some(Group::Sky),
-        about: "Finds the sky precisely, including around trees, buildings and the horizon. A scene-parsing model that knows 150 kinds of things, so tricky skies work well. Takes a second or two per photo.",
+        about: "Labels everything in a photo to find the sky, water, foliage, mountains and buildings, and makes no mask where the photo has none. With SAM 2.1 installed it traces the sky's outline too. Under a second with a GPU, about two seconds on the CPU.",
+    },
+    // Objects: SAM 2.1 Hiera small (Meta), the onnx-community export. Values from Greycard's
+    // `crates/greycard-ai/src/registry.rs` (`SAM`); the `.onnx_data` files keep the names the
+    // graphs refer to.
+    ModelSpec {
+        id: SAM_ID,
+        label: "SAM 2.1 Hiera small",
+        file: "vision_encoder.onnx",
+        companions: &[
+            Companion {
+                file: "vision_encoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx_data",
+                bytes: 162_476_288,
+                sha256: "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx",
+                bytes: 213_114,
+                sha256: "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f",
+            },
+            Companion {
+                file: "prompt_encoder_mask_decoder.onnx_data",
+                url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/prompt_encoder_mask_decoder.onnx_data",
+                bytes: 20_958_208,
+                sha256: "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864",
+            },
+        ],
+        bytes: 467_440,
+        sha256: "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
+        url: "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/a7df49d8de14b9d2e4504d1687b0d568f905fd8d/onnx/vision_encoder.onnx",
+        size: sam::SIZE,
+        isnet: false,
+        licence: "Apache-2.0 (SAM 2.1, Meta; ONNX export by onnx-community)",
+        task: Task::Objects,
+        group: Some(Group::Objects),
+        about: "Selects the object you click, or the one in a box you drag, in a fraction of a second once the photo is analysed. Includes the image encoder and the prompt decoder.",
     },
     // Depth: Depth Anything V2 Small (Yang et al. 2024; the Small weights are Apache-2.0, the
     // larger ones are not), the TorchScript ONNX export of fabio-sim/Depth-Anything-ONNX
@@ -553,6 +648,68 @@ pub const MODELS: &[ModelSpec] = &[
         group: Some(Group::RgbDenoise),
         about: "Local denoising for JPEG, TIFF and edited RGB images. Requires a GPU.",
     },
+    // Greycard's learned raw denoise, one spec per tier: the Bayer network and its X-Trans twin
+    // (Greycard's registry.rs, DENOISE_*).
+    ModelSpec {
+        id: "greycard-denoise-fast-v19",
+        label: "Greycard Fast",
+        file: "denoise-v19.onnx",
+        companions: &[Companion {
+            file: "xtrans-fast.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-fast.onnx",
+            bytes: 4959937,
+            sha256: "ee4100d7899ee523b73b4c1dcc874455d088969ef04484f3c6f7b3fd34a0138f",
+        }],
+        bytes: 4932834,
+        sha256: "319d024a39d3e31c95e99c91bb5c089691707cbf13f4f077c1c6e49d10235c49",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v19.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the speed tier (v19). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
+    ModelSpec {
+        id: "greycard-denoise-balanced-v15",
+        label: "Greycard Balanced",
+        file: "denoise-v15.onnx",
+        companions: &[Companion {
+            file: "xtrans-balanced.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-balanced.onnx",
+            bytes: 9071315,
+            sha256: "4e171a34abda0cfd2db683138e8b459b9ce3227b2ab494a361a4cf10cb271ed5",
+        }],
+        bytes: 9037296,
+        sha256: "f5845119e0b0ee63c57aad38129aed1c8925e60ec9b7838c6b7a0fa23a84a546",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v15.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the middle tier (v15). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
+    ModelSpec {
+        id: "greycard-denoise-best-v20",
+        label: "Greycard Best",
+        file: "denoise-v20.onnx",
+        companions: &[Companion {
+            file: "xtrans-best.onnx",
+            url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/39bced6dec9a9d61ff07b888d55c814fa3cc9064/xtrans-best.onnx",
+            bytes: 20345043,
+            sha256: "3b483e25841561db314c9f864df3c6179271a9c278f18bdf83e25d9ac02654f0",
+        }],
+        bytes: 20297204,
+        sha256: "c20aed71a45b2a984570e09d8456c54ce8eff43a334b54c7ebb480c21518f9be",
+        url: "https://huggingface.co/jessolmstead/greycard-denoise/resolve/0b468a819b7eb3e40280b52d1475713bff3d373b/denoise-v20.onnx",
+        size: 1024,
+        isnet: false,
+        licence: "GPL-3.0-or-later (Greycard denoise, Jess Olmstead)",
+        task: Task::MosaicDenoise,
+        group: None,
+        about: "Greycard's learned raw denoise and demosaic, the quality tier (v20). Bayer and X-Trans raws; runs on ONNX Runtime.",
+    },
 ];
 
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {
@@ -596,7 +753,7 @@ fn never() -> bool {
 }
 
 /// Subject output contract. Custom IS-Net/U²-Net style models use min–max;
-/// the two background-removal tiers already output probabilities.
+/// BiRefNet's map is a probability once through its sigmoid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Post {
     MinMax,
@@ -616,20 +773,23 @@ struct Config {
     metric: bool,
     /// Depth Anything V2: a flexible-input export sees the photo with its own aspect ratio.
     keeps_aspect: bool,
+    /// Runs on ONNX Runtime only, on its providers other than Core ML (BiRefNet).
+    onnx_only: bool,
 }
 
 impl Config {
     fn of_spec(spec: &ModelSpec) -> Self {
-        let tier = matches!(spec.id, FAST_TIER | BETTER_TIER);
+        let birefnet = subject::is_birefnet(spec.id);
         Self {
             id: spec.id.to_owned(),
             size: spec.size,
             norm: if spec.isnet { Norm::IsNet } else { Norm::ImageNet },
             task: spec.task,
-            post: if tier { Post::Probability } else { Post::MinMax },
-            activation: if matches!(spec.task, Task::Sky { .. }) || spec.id == BETTER_TIER { Activation::Logits } else { Activation::Probability },
+            post: if birefnet { Post::Probability } else { Post::MinMax },
+            activation: if birefnet { Activation::Logits } else { Activation::Probability },
             metric: false,
             keeps_aspect: spec.task == Task::Depth,
+            onnx_only: birefnet,
         }
     }
 }
@@ -658,6 +818,8 @@ pub struct Segmenter {
     flexible: bool,
     /// tract's plans of a flexible model, by input size.
     plans: Option<Arc<Plans>>,
+    /// A scene model's models folder, where SAM 2.1 is looked for to trace the sky's outline.
+    models_dir: Option<PathBuf>,
 }
 
 /// Depth Anything V2's patch: its flexible export takes sides that are multiples of it.
@@ -726,9 +888,30 @@ impl Segmenter {
         Self::load_cfg(Config::of_spec(spec), path)
     }
 
-    /// On ONNX Runtime when it is there and opens the model, else on tract.
+    /// On ONNX Runtime when it is there and opens the model, else on tract; an ONNX-only model
+    /// fails with the reason ONNX Runtime is missing.
     fn load_cfg(cfg: Config, path: &Path) -> Result<Self> {
         admit(&cfg)?;
+        if cfg.onnx_only {
+            let rt = ort::runtime()?;
+            let session = ort::Session::open_on(rt, path.to_owned(), &cfg.id, &ort::without_core_ml(rt.providers()))?;
+            return Ok(Self::on_ort(cfg, Arc::new(session)));
+        }
+        if cfg.task == Task::Scene {
+            let session = Arc::new(ort::required(path.to_owned(), &cfg.id)?);
+            let run = move |t: Tensor, stop: &dyn Fn() -> bool| -> TractResult<TVec<TValue>> {
+                let shape: Vec<i64> = t.shape().iter().map(|d| *d as i64).collect();
+                let out = session.run_named(
+                    &[ort::Tensor { name: sky::INPUT, data: ort::Data::F32(t.try_as_plain_ram()?.as_slice::<f32>()?), shape: &shape }],
+                    &sky::OUTPUTS,
+                    stop,
+                )?;
+                out.into_iter().map(|o| Ok(Tensor::from_shape(&o.shape, &o.data)?.into())).collect()
+            };
+            // `<models>/segmentation/<file>`
+            let models_dir = path.parent().and_then(Path::parent).map(Path::to_owned);
+            return Ok(Self { cfg, run: Arc::new(run), flexible: false, plans: None, models_dir });
+        }
         match ort::session(path.to_owned(), &cfg.id) {
             Some(session) => Ok(Self::on_ort(cfg, Arc::new(session))),
             None => Self::on_tract(cfg, |onnx| onnx.model_for_path(path).with_context(|| format!("Could not read the segmentation model {}", path.display()))),
@@ -747,7 +930,7 @@ impl Segmenter {
             let out = session.run(&[ort::Input { data: t.try_as_plain_ram()?.as_slice::<f32>()?, shape: &shape }], stop)?;
             Ok(tvec!(Tensor::from_shape(&out.shape, &out.data)?.into()))
         };
-        Self { cfg, run: Arc::new(run), flexible, plans: None }
+        Self { cfg, run: Arc::new(run), flexible, plans: None, models_dir: None }
     }
 
     fn on_tract(cfg: Config, load: impl FnOnce(tract_onnx::Onnx) -> Result<InferenceModel>) -> Result<Self> {
@@ -767,6 +950,7 @@ impl Segmenter {
                 run: Arc::new(move |t: Tensor, stop: &dyn Fn() -> bool| run_checked(&plan, tvec!(t.into()), stop)),
                 flexible: false,
                 plans: None,
+                models_dir: None,
             });
         }
         let plans = Arc::new(Plans { model, input, built: Default::default() });
@@ -775,7 +959,7 @@ impl Segmenter {
             let size = (t.shape().get(2).copied().unwrap_or(s), t.shape().get(3).copied().unwrap_or(s));
             run_checked(&at.at(size)?, tvec!(t.into()), stop)
         };
-        Ok(Self { cfg, run: Arc::new(run), flexible: true, plans: Some(plans) })
+        Ok(Self { cfg, run: Arc::new(run), flexible: true, plans: Some(plans), models_dir: None })
     }
 
     /// The input (height, width) this model gets for a `w × h` photo.
@@ -848,50 +1032,6 @@ impl Segmenter {
         Ok(Some(upscale(&norm, ow, oh, w, h)))
     }
 
-    /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
-    /// probabilities, not stretched: a photo without sky stays near zero.
-    pub fn predict_sky(&self, rgba: &[u8], w: usize, h: usize) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &never)
-    }
-
-    /// [`Segmenter::predict_sky`] that stops within one model stage once `cancel` is set (see
-    /// [`Segmenter::predict_with_cancel`]).
-    pub fn predict_sky_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
-        self.predict_sky_checked(rgba, w, h, &|| cancel.load(Ordering::Relaxed))
-    }
-
-    fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
-        let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
-        anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
-        check(stop)?;
-        let input = self.input(rgba, w, h, false)?;
-        let out = estimate::run(&self.cfg.id, (self.cfg.size * self.cfg.size) as u64, || (self.run)(input.into(), stop))?;
-        check(stop)?;
-        let map = out[0].to_plain_array_view::<f32>()?;
-        let shape = map.shape().to_vec();
-        let (oh, ow) = match shape.as_slice() {
-            [_, c, oh, ow] if *c == classes => (*oh, *ow),
-            other => bail!("unexpected sky model output {other:?}"),
-        };
-        let vals: Vec<f32> = map.iter().copied().collect();
-        let plane = oh * ow;
-        let logits = self.cfg.activation == Activation::Logits;
-        let prob: Vec<f32> = if classes == 1 {
-            vals[..plane].iter().map(|v| if logits { sigmoid(*v) } else { v.clamp(0.0, 1.0) }).collect()
-        } else {
-            // class probabilities lead each other by their log ratio, as logits do by their difference
-            let logit = |v: f32| if logits { v } else { v.max(1e-6).ln() };
-            (0..plane)
-                .map(|i| {
-                    let sky = logit(vals[class * plane + i]);
-                    let other = (0..classes).filter(|c| *c != class).map(|c| logit(vals[c * plane + i])).fold(f32::MIN, f32::max);
-                    sigmoid(sky - other - margin)
-                })
-                .collect()
-        };
-        Ok(upscale(&prob, ow, oh, w, h))
-    }
-
     /// [`Segmenter::predict_depth`] that stops within one model stage once `cancel` is set (see
     /// [`Segmenter::predict_with_cancel`]).
     pub fn predict_depth_with_cancel(&self, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<Vec<f32>> {
@@ -946,7 +1086,18 @@ impl Segmenter {
 
 /// Refuses what [`Segmenter`] does not run, and what would take too long on this CPU.
 fn admit(cfg: &Config) -> Result<()> {
-    if matches!(cfg.task, Task::ImageText | Task::FaceDetect | Task::FaceEmbed | Task::Upscale | Task::Inpaint | Task::Denoise { .. }) {
+    if matches!(
+        cfg.task,
+        Task::ImageText
+            | Task::FaceDetect
+            | Task::FaceEmbed
+            | Task::Upscale
+            | Task::Inpaint
+            | Task::Phrase
+            | Task::Denoise { .. }
+            | Task::MosaicDenoise
+            | Task::Objects
+    ) {
         bail!("use the dedicated embedding or face inference API");
     }
     estimate::estimate(&cfg.id, (cfg.size as u64).saturating_mul(cfg.size as u64)).check()
@@ -1043,6 +1194,15 @@ impl ModelSpec {
         std::iter::once(Companion { file: self.file, url: self.url, bytes, sha256 }).chain(self.companions.iter().copied())
     }
 
+    /// The page of the repository the model comes from, which states its licence: the Hugging
+    /// Face model or the GitHub repository its `url` is in (`None` for other hosts).
+    pub fn page(&self) -> Option<String> {
+        let mut parts = self.url.strip_prefix("https://")?.split('/');
+        let host = parts.next().filter(|h| matches!(*h, "huggingface.co" | "github.com"))?;
+        let (owner, repo) = (parts.next()?, parts.next()?);
+        Some(format!("https://{host}/{owner}/{repo}"))
+    }
+
     pub fn download_bytes(&self) -> u64 {
         if matches!(self.task, Task::Denoise { .. }) { self.bytes } else { self.files().map(|f| f.bytes).sum() }
     }
@@ -1105,9 +1265,8 @@ impl ModelSnapshot {
     /// load or would take too long on this CPU.
     pub fn segmenter(&self) -> Result<Option<Segmenter>> {
         let slot = match self.cfg.task {
-            Task::Subject if self.cfg.id == BETTER_TIER => &BETTER,
             Task::Subject => &SUBJECT,
-            Task::Sky { .. } => &SKY,
+            Task::Sky { .. } | Task::Scene => &SKY,
             Task::Depth => &DEPTH,
             _ => return Ok(None),
         };
@@ -1125,13 +1284,7 @@ fn active(group: Group, models_dir: &Path) -> Option<ModelSnapshot> {
         let key = format!("custom:{}:{}:{}:{}:{}:{}:{len}", c.file, c.size, c.norm.key(), c.classes, c.class, c.activation.key());
         return ModelSnapshot::new(key, c.path(models_dir), c.config(), InUse::Custom(c));
     }
-    let spec = if group == Group::Subject {
-        // the chosen tier, else the other one when only it is installed
-        let tiers = if subject_quality(models_dir) { [BETTER_TIER, FAST_TIER] } else { [FAST_TIER, BETTER_TIER] };
-        tiers.into_iter().filter_map(spec).find(|s| installed_bytes(models_dir, s).is_some())?
-    } else {
-        group.official()
-    };
+    let spec = if group == Group::Subject { subject::spec_for(models_dir) } else { group.official() };
     let path = model_path(models_dir, spec);
     installed_bytes(models_dir, spec)?;
     ModelSnapshot::new(spec.id.to_owned(), path, Config::of_spec(spec), InUse::Official(spec))
@@ -1148,195 +1301,22 @@ pub fn shared_depth(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Depth, models_dir).map_or(Ok(None), |a| cached(a, &DEPTH))
 }
 
-/// The last CPU tier chosen in the shared cutout widget also serves Select Subject,
-/// Object Selection and Library subject masks. It is kept in the models folder
-/// (`segmentation/subject-tier.txt`); Fast until one is chosen.
-static SUBJECT_QUALITY: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
-
-fn subject_tier_file(models_dir: &Path) -> PathBuf {
-    models_dir.join("segmentation").join("subject-tier.txt")
-}
-
-pub fn set_subject_quality(models_dir: &Path, better: bool) {
-    let mut choices = SUBJECT_QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if choices.iter().any(|(dir, choice)| dir == models_dir && *choice == better) {
-        return;
-    }
-    choices.retain(|(dir, _)| dir != models_dir);
-    choices.push((models_dir.to_owned(), better));
-    let file = subject_tier_file(models_dir);
-    if file.parent().is_some_and(Path::is_dir)
-        && let Err(e) = li_fs::write_atomic(&file, if better { b"better" } else { b"fast" })
-    {
-        log::warn!("Could not save the subject model tier in {}: {e}", file.display());
-    }
-}
-
-/// The subject tier chosen for `models_dir` (the saved one after a restart): `true` = Better Quality.
-pub fn subject_quality(models_dir: &Path) -> bool {
-    let mut choices = SUBJECT_QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, better)) = choices.iter().find(|(dir, _)| dir == models_dir) {
-        return *better;
-    }
-    let better = std::fs::read_to_string(subject_tier_file(models_dir)).is_ok_and(|t| t.trim() == "better");
-    choices.push((models_dir.to_owned(), better));
-    better
-}
-
 /// A process-wide cache of the loaded subject model (loading takes a moment).
 /// `Ok(None)`: no subject model is installed; `Err`: the one set failed to load.
 pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
-    let Some(active) = active(Group::Subject, models_dir) else { return Ok(None) };
-    let slot = if active.cfg.id == BETTER_TIER { &BETTER } else { &SUBJECT };
-    cached(active, slot)
+    active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
+}
+
+/// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
+/// computer, or `None` when they can.
+pub fn onnx_runtime_missing() -> Option<String> {
+    ort::runtime().err().map(|why| format!("Needs ONNX Runtime: {why}"))
 }
 
 /// A process-wide cache of the loaded sky model. `Ok(None)`: none is installed; `Err`: the one
 /// set failed to load.
 pub fn shared_sky(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Sky, models_dir).map_or(Ok(None), |a| cached(a, &SKY))
-}
-
-type FileStamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>, &'static str);
-static VERIFIED_FILES: std::sync::Mutex<Vec<(FileStamp, bool)>> = std::sync::Mutex::new(Vec::new());
-
-fn verified_file(stamp: FileStamp) -> bool {
-    use sha2::{Digest, Sha256};
-    let mut cache = VERIFIED_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, valid)) = cache.iter().find(|(s, _)| *s == stamp) {
-        return *valid;
-    }
-    let valid = if stamp.3.is_empty() {
-        true
-    } else {
-        std::fs::File::open(&stamp.0).is_ok_and(|mut f| {
-            let mut digest = Sha256::new();
-            std::io::copy(&mut f, &mut digest).is_ok() && format!("{:x}", digest.finalize()) == stamp.3
-        })
-    };
-    // Only keep the current metadata of each file, avoiding growth after repeated reinstalls.
-    cache.retain(|(s, _)| s.0 != stamp.0);
-    cache.push((stamp, valid));
-    valid
-}
-
-/// Verified files from an interrupted bundle download can be retained on retry. Metadata
-/// invalidates the checksum cache when a file changes, so Settings need not hash weights per frame.
-pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
-    let path = companion_path(models_dir, file.file);
-    let Ok(m) = std::fs::metadata(&path) else {
-        return false;
-    };
-    m.is_file() && m.len() == file.bytes && verified_file((path, m.len(), m.modified().ok(), file.sha256))
-}
-
-/// Size of the installed copy of `spec`, when it is installed.
-pub fn installed_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
-    bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::Inpaint))
-}
-/// Restoration hashes run on the inference/download worker, never the Settings paint thread.
-pub fn verified_denoise_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
-    bundle_bytes(models_dir, spec, true)
-}
-fn bundle_bytes(models_dir: &Path, spec: &ModelSpec, verify: bool) -> Option<u64> {
-    let mut total = 0;
-    let mut stamp = Vec::new();
-    for file in spec.files() {
-        let path = companion_path(models_dir, file.file);
-        let m = std::fs::metadata(&path).ok()?;
-        if !m.is_file() || ((!spec.companions.is_empty() || matches!(spec.task, Task::Upscale | Task::Inpaint | Task::Denoise { .. })) && m.len() != file.bytes)
-        {
-            return None;
-        }
-        total += m.len();
-        stamp.push((path, m.len(), m.modified().ok(), file.sha256));
-    }
-    if verify
-        && (!spec.companions.is_empty() || matches!(spec.task, Task::Upscale | Task::Inpaint | Task::Denoise { .. }))
-        && !stamp.into_iter().all(verified_file)
-    {
-        return None;
-    }
-    Some(total)
-}
-
-/// Removes an installed model, deleting its file. See [`remove_with`].
-pub fn remove(models_dir: &Path, spec: &ModelSpec) -> Result<u64> {
-    remove_with(models_dir, spec, &|p| std::fs::remove_file(p))
-}
-
-/// Removes an installed model: `dispose` gets its file (to move it to the Trash, or delete it),
-/// and the loaded copy is forgotten so nothing keeps using it. Returns the bytes freed (0 when it
-/// wasn't installed).
-pub fn remove_with(models_dir: &Path, spec: &ModelSpec, dispose: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<u64> {
-    let shared = shared_models(spec);
-    if shared.iter().any(|other| {
-        other.id != spec.id && other.files().any(|file| spec.files().any(|own| own.file == file.file) && companion_path(models_dir, file.file).is_file())
-    }) {
-        anyhow::bail!("This model shares files with another installed model; remove the shared bundle instead.");
-    }
-    remove_bundle_with(models_dir, spec, dispose)
-}
-
-/// Independent models backed by the same physical files (for example both BSRGAN scales).
-/// Components of one grouped function, such as SFace/YuNet, are already a single bundle.
-pub fn shared_models(spec: &ModelSpec) -> Vec<&'static ModelSpec> {
-    MODELS
-        .iter()
-        .filter(|other| {
-            (other.id == spec.id || spec.group.is_none() || spec.group != other.group) && other.files().any(|a| spec.files().any(|b| a.file == b.file))
-        })
-        .collect()
-}
-
-/// Explicitly remove the whole shared bundle, after showing all affected models to the user.
-pub fn remove_bundle_with(models_dir: &Path, spec: &ModelSpec, dispose: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<u64> {
-    for other in shared_models(spec) {
-        forget(other);
-    }
-    forget(spec);
-    let mut bytes = 0;
-    // Also remove a partially installed bundle, so failed downloads can be cleaned up.
-    for file in spec.files() {
-        let path = companion_path(models_dir, file.file);
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => {
-                dispose(&path).with_context(|| format!("Could not remove {}", path.display()))?;
-                bytes += m.len();
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(bytes)
-}
-
-/// Drops the process-wide loaded copy of `spec` (after it is removed).
-fn forget(spec: &ModelSpec) {
-    if spec.task == Task::Inpaint {
-        lama::forget();
-    }
-    if matches!(spec.task, Task::ImageText) {
-        clip::forget();
-    }
-    for slot in [&SUBJECT, &BETTER, &SKY, &DEPTH] {
-        let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
-            *g = None;
-        }
-    }
-}
-
-/// Drops the loaded copy of whatever serves `group`.
-fn forget_group(group: Group) {
-    if group == Group::Tagging {
-        clip::forget();
-        return;
-    }
-    let Some(slot) = slot(group) else { return };
-    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *g = None;
 }
 
 /// Configure tract once, before the first model runs (every loader calls this; the app also calls
@@ -1372,19 +1352,18 @@ pub fn init_executor() {
     });
 }
 
-/// Verified, cached tier model, also used by the single and batch cutout paths.
-/// `Ok(None)`: the tier's model is not installed; `Err`: it is installed but failed to load.
-pub fn shared_tier(models_dir: &Path, better: bool) -> Result<Option<Segmenter>> {
-    let spec = tier_spec(better);
+/// The verified, cached official subject model of the single and batch cutout paths.
+/// `Ok(None)`: it is not installed; `Err`: it is installed but failed to load.
+pub fn shared_subject(models_dir: &Path) -> Result<Option<Segmenter>> {
+    let spec = subject::spec_for(models_dir);
     if !spec.files().all(|file| file_installed(models_dir, file)) {
         return Ok(None);
     }
     let Some(snapshot) = ModelSnapshot::new(spec.id.into(), model_path(models_dir, spec), Config::of_spec(spec), InUse::Official(spec)) else {
         return Ok(None);
     };
-    cached(snapshot, if better { &BETTER } else { &SUBJECT })
+    cached(snapshot, &SUBJECT)
 }
-static BETTER: Slot = std::sync::Mutex::new(None);
 
 #[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
@@ -1401,7 +1380,7 @@ fn slot(group: Group) -> Option<&'static Slot> {
         Group::Subject => Some(&SUBJECT),
         Group::Sky => Some(&SKY),
         Group::Depth => Some(&DEPTH),
-        Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove => None,
+        Group::Objects | Group::Tagging | Group::Faces | Group::RawDenoise | Group::RgbDenoise | Group::Remove | Group::People => None,
     }
 }
 
@@ -1426,22 +1405,6 @@ fn cached(a: ModelSnapshot, slot: &Slot) -> Result<Option<Segmenter>> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[test]
-fn ds2_shared_model_removal_requires_explicit_bundle() {
-    let dir = std::env::temp_dir().join(format!("ds2-shared-model-{}", std::process::id()));
-    let spec = spec("bsrgan-2x").unwrap();
-    let path = model_path(&dir, spec);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, b"shared weights").unwrap();
-    assert!(remove(&dir, spec).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"shared weights");
-    assert_eq!(shared_models(spec).iter().map(|s| s.id).collect::<Vec<_>>(), ["bsrgan-2x", "bsrgan-4x"]);
-    assert_eq!(remove_bundle_with(&dir, spec, &|p| std::fs::remove_file(p)).unwrap(), 14);
-    assert!(!path.exists());
-    std::fs::remove_dir_all(dir).unwrap();
-}
 
 /// Lower the tract matmul budget on battery without changing its process-wide executor.
 /// The override is scoped to this inference; foreground/global settings stay intact.

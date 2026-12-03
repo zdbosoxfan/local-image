@@ -93,6 +93,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     let mut close = false;
     let mut confirm = false;
     let mut save_beside = false;
+    let model_title;
     let title: String = match &dlg {
         Dialog::TextPrompt { title, .. } => title.as_str(),
         Dialog::NewAlbum { folder: true, .. } => "Create Folder",
@@ -124,7 +125,11 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
         Dialog::Merge { opts } => opts.title(),
         Dialog::Settings { .. } => "Preferences",
         Dialog::ConfirmDelete { .. } => "Delete Photos",
-        Dialog::SamModel { .. } => "Download the SAM 3 Model?",
+        Dialog::ModelDownload { model, then, .. } => {
+            model_title = li_i18n::library::t("Download the {model} model?")
+                .replace("{model}", model_name(model, then.as_ref().map(|(kind, _)| kind.as_str())));
+            model_title.as_str()
+        }
         Dialog::About => "About Local Image",
         Dialog::Shortcuts => "Keyboard Shortcuts",
     }
@@ -502,7 +507,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                 Dialog::Import { opts } => crate::import::body(app, ui, opts),
                 Dialog::ProofSheet { opts, folder, name } => crate::proof_sheet::body(app, ui, opts, folder, name),
                 Dialog::Settings { tab } => crate::panels::settings::body(app, ui, tab),
-                Dialog::SamModel { error, .. } => sam_model_body(app, ui, error.as_deref()),
+                Dialog::ModelDownload { model, then, error, .. } => model_body(app, ui, model, then.as_ref(), error.as_deref()),
                 Dialog::ConfirmDelete { count, .. } => {
                     let what = if *count == 1 { li_i18n::library::t("this photo").to_string() } else { li_i18n::tr_format!("these {count} photos", count = count) };
                     ui.label(li_i18n::library::t("Remove {what} from the Library or delete from disk?").replace("{what}", &what));
@@ -559,13 +564,16 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let informational = matches!(dlg, Dialog::About | Dialog::Shortcuts | Dialog::Settings { .. });
-                let sam = &app.session.segmenter;
-                let (sam_installed, sam_running, sam_failed) = (sam.installed(), sam.download_status().running, sam.download_status().error.is_some());
-                // no download location in this build: nothing to offer but the manual install
-                let sam_nowhere = !sam_installed && !sam_running && sam.mirrors().is_empty();
+                let model = match &dlg {
+                    Dialog::ModelDownload { model, .. } => app.model_status(model),
+                    _ => serde_json::Value::Null,
+                };
+                let (installed, running, failed) = (model["installed"] == true, model["download"]["running"] == true, model["download"]["error"].is_string());
+                // no model folder: nothing to offer but the manual install
+                let nowhere = !installed && !running && model["dir"].is_null();
                 let cancel = match &dlg {
-                    Dialog::SamModel { .. } if sam_running || sam_installed || sam_nowhere => "Close",
-                    Dialog::SamModel { .. } => "Not Now",
+                    Dialog::ModelDownload { .. } if running || installed || nowhere => "Close",
+                    Dialog::ModelDownload { .. } => "Not Now",
                     _ => "Cancel",
                 };
                 if !informational {
@@ -608,10 +616,10 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     Dialog::SaveOverOriginal { plan, .. } if plan["mode"] == "beside" => "Save JPEG Beside",
                     Dialog::SaveOverOriginal { .. } => "Overwrite",
                     Dialog::ConfirmDelete { .. } => "Remove from Library",
-                    Dialog::SamModel { then: Some(_), .. } if sam_installed => "Continue",
-                    Dialog::SamModel { .. } if sam_installed || sam_running || sam_nowhere => "",
-                    Dialog::SamModel { error, .. } if error.is_some() || sam_failed => "Try Again",
-                    Dialog::SamModel { .. } => "Download",
+                    Dialog::ModelDownload { then: Some(_), .. } if installed => "Continue",
+                    Dialog::ModelDownload { .. } if installed || running || nowhere => "",
+                    Dialog::ModelDownload { error, .. } if error.is_some() || failed => "Try Again",
+                    Dialog::ModelDownload { .. } => "Download",
                     _ if informational => "Close",
                     _ => "OK",
                 };
@@ -661,6 +669,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     if confirm {
         confirm = crate::panels::export_dialog::ready_to_export(app, &mut dlg);
     }
+    let dismissed = close && !confirm;
     if confirm {
         match confirm_dialog(app, &dlg) {
             Err(e) if matches!(dlg, Dialog::ConfirmDelete { .. }) => {
@@ -677,15 +686,15 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             // the import review stays open on an error (e.g. an unusable folder template), and so
             // does Export (e.g. no folder chosen) so the choices aren't lost
             Err(e) if matches!(dlg, Dialog::Import { .. } | Dialog::Export { .. } | Dialog::SaveOverOriginal { .. }) => app.toast_error(ctx, e),
-            // the SAM 3 dialog stays open to show the download (or why it can't start)
-            Err(e) if matches!(dlg, Dialog::SamModel { .. }) => {
-                if let Dialog::SamModel { error, .. } = &mut dlg {
+            // the model dialog stays open to show the download (or why it can't start)
+            Err(e) if matches!(dlg, Dialog::ModelDownload { .. }) => {
+                if let Dialog::ModelDownload { error, .. } = &mut dlg {
                     *error = Some(e);
                 }
             }
             // asked again next time
             Ok(_) if keeps_open(app, &dlg) => {
-                if let Dialog::SamModel { error, .. } = &mut dlg {
+                if let Dialog::ModelDownload { error, .. } = &mut dlg {
                     *error = None;
                 }
             }
@@ -695,6 +704,9 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
             Ok(_) => close = true,
         }
+    }
+    if dismissed && let Dialog::ModelDownload { model, then: Some((kind, op)), part, .. } = &dlg {
+        without_model(app, ctx, model, kind, op, part.as_deref());
     }
     app.ui.dialog = if close { None } else { Some(dlg) };
 }
@@ -772,88 +784,160 @@ fn save_over_body(ui: &mut egui::Ui, plan: &serde_json::Value, dont_ask: &mut bo
     }
 }
 
-/// Whether a dialog stays open after its action succeeded (the SAM 3 dialog while the model
+/// Whether a dialog stays open after its action succeeded (the model dialog while the model
 /// downloads).
-pub fn keeps_open(app: &LightcraftApp, dlg: &Dialog) -> bool {
-    matches!(dlg, Dialog::SamModel { .. }) && !app.session.segmenter.installed()
+pub fn keeps_open(app: &mut LightcraftApp, dlg: &Dialog) -> bool {
+    matches!(dlg, Dialog::ModelDownload { model, .. } if app.model_status(model)["installed"] != true)
 }
 
-/// The SAM 3 dialog: what the model is, its size and licence, and the download's progress.
-fn sam_model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, error: Option<&str>) {
-    use lightcraft_engine::segment::{LICENSE_NAME, LICENSE_URL, MODEL_BYTES};
+/// What the model dialog calls model `model`: the kind of shape it is for ("People"), else the
+/// model's own name.
+fn model_name<'a>(model: &'a str, kind: Option<&str>) -> &'a str {
+    kind.and_then(lightcraft_develop::mask_kind::kind).map(|k| k.label).or_else(|| li_seg::spec(model).map(|s| s.label)).unwrap_or(model)
+}
+
+/// The model dialog: what on-device model `model` is for, its size, source, licence and folder,
+/// what it costs on the CPU, the download's progress, and the optional models that make the
+/// shape (`then`) better.
+fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Option<&(String, String)>, error: Option<&str>) {
     let t = Tokens::get(ui.ctx());
-    let seg = &app.session.segmenter;
-    let d = seg.download_status();
-    if seg.installed() {
-        ui.label(li_i18n::library::t("The SAM 3 model is installed: Object and Describe masks are ready."));
+    let status = app.model_status(model);
+    let spec = li_seg::spec(model);
+    let estimate =
+        spec.map(|s| s.group.and_then(|g| app.session.cpu_estimate(g)).unwrap_or_else(|| li_seg::estimate::estimate(s.id, (s.size * s.size) as u64)));
+    if status["installed"] == true {
+        let label = status["label"].as_str().unwrap_or(model);
+        ui.label(li_i18n::library::t("{label} is installed.").replace("{label}", label));
+        if let Some(e) = estimate {
+            crate::widgets::cpu_estimate(ui, e);
+        }
+        if let Some(e) = error {
+            ui.label(egui::RichText::new(e).color(t.reject));
+        }
         return;
     }
-    let gb = |b: u64| b as f64 / 1e9;
-    ui.label(li_i18n::library::t(
-        "Object and Describe masks use SAM 3, Meta's segmentation model. It isn't part of Local Image, and everything else works without it.",
-    ));
-    let dir = seg.dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
-    ui.label(format!("{} {:.1} GB, {} {dir}", li_i18n::library::t("A one-time download of about"), gb(MODEL_BYTES), li_i18n::library::t("saved in")));
+    ui.label(li_i18n::library::t(spec.map_or("", |s| s.about)));
+    let host = spec.and_then(|s| s.url.split("//").nth(1)).and_then(|rest| rest.split('/').next()).unwrap_or_default();
     ui.label(
-        egui::RichText::new(format!(
-            "{} {LICENSE_NAME} — {}",
-            li_i18n::library::t("Licence:"),
-            li_i18n::library::t("Meta's terms, not Local Image's. Downloading it means accepting them.")
-        ))
-        .color(t.text_label),
+        li_i18n::library::t("{size} from {host}.")
+            .replace("{size}", &super::ai_status::size(status["bytes"].as_u64().unwrap_or(0)))
+            .replace("{host}", host),
     );
-    let r = ui.link(li_i18n::library::t("Read the SAM License")).on_hover_text(LICENSE_URL);
-    crate::widgets::register(ui.ctx(), "link:samLicense", r.rect);
-    if r.clicked() {
-        let _ = crate::links::open(app, LICENSE_URL);
+    if let Some(spec) = spec {
+        licence(app, ui, spec);
     }
-    let seg = &app.session.segmenter;
-    if d.running {
-        ui.add_space(4.0);
-        let frac = if d.total > 0 { d.done as f64 / d.total as f64 } else { 0.0 };
-        let text = format!("{:.2} / {:.2} GB · {}", gb(d.done), gb(d.total), d.file);
-        let r = ui.add(egui::ProgressBar::new(frac as f32).text(text));
-        crate::widgets::register(ui.ctx(), "progress:samDownload", r.rect);
-        let r = ui.button(li_i18n::library::t("Cancel Download"));
-        crate::widgets::register(ui.ctx(), "button:samCancel", r.rect);
-        if r.clicked() {
-            app.session.segmenter.cancel_download();
-        }
+    if let Some(dir) = status["dir"].as_str() {
         ui.label(
-            egui::RichText::new(li_i18n::library::t("You can close this: the download continues, and resumes if interrupted.")).color(t.text_dim),
+            egui::RichText::new(li_i18n::library::t("Kept in {dir} (Preferences › AI › On-device Tools).").replace("{dir}", dir)).color(t.text_dim),
         );
+    }
+    if let Some(e) = estimate {
+        crate::widgets::cpu_estimate(ui, e);
+    }
+    let download = &status["download"];
+    if download["running"] == true {
+        ui.add_space(4.0);
+        let kit = li_ui_kit::widgets::Profile::Library.tokens(ui.ctx());
+        let fraction = li_ui_kit::progress::fraction(download["done"].as_u64().unwrap_or(0), download["total"].as_u64().unwrap_or(0));
+        let r = li_ui_kit::progress::bar_with_percent(ui, 240.0, fraction, &kit);
+        crate::widgets::register(ui.ctx(), "progress:modelDownload", r);
+        if crate::widgets::text_button(ui, "modelCancel", "Cancel Download", false).clicked()
+            && let Err(e) = app.run("ai.model.cancel", json!({"model": model}))
+        {
+            app.toast_error(ui.ctx(), e);
+        }
+        ui.label(egui::RichText::new(li_i18n::library::t("You can close this: the download continues.")).color(t.text_dim));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         return;
     }
-    if seg.mirrors().is_empty() {
-        ui.label(
-            egui::RichText::new(li_i18n::library::t(
-                "This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.",
-            ))
-            .color(t.text_dim),
-        );
+    if status["dir"].is_null() {
+        ui.label(egui::RichText::new(li_i18n::library::t("This build can't download the model yet.")).color(t.text_dim));
+        return;
     }
-    if let Some(e) = error.map(str::to_string).or(d.error) {
-        ui.label(
-            egui::RichText::new(format!("{} {e}", li_i18n::library::t("The download didn't work:"))).color(egui::Color32::from_rgb(230, 90, 80)),
-        );
+    if let Some(e) = error.or(download["error"].as_str()) {
+        ui.label(egui::RichText::new(format!("{} {e}", li_i18n::library::t("The download didn't work:"))).color(t.reject));
     }
+    // models that make the shape better when they are there too
+    let optional = then.and_then(|(kind, _)| lightcraft_develop::mask_kind::kind(kind)).map_or(&[][..], |k| k.models.optional);
+    for group in li_seg::Group::ALL.into_iter().filter(|g| optional.contains(&g.key())) {
+        let better = group.official();
+        let other = app.model_status(better.id);
+        if other["installed"] == true || other["download"]["running"] == true {
+            continue;
+        }
+        ui.horizontal(|ui| {
+            let size = super::ai_status::size(better.download_bytes());
+            ui.label(
+                egui::RichText::new(li_i18n::library::t("Better with {model} ({size})").replace("{model}", better.label).replace("{size}", &size))
+                    .color(t.text_dim),
+            );
+            if crate::widgets::text_button(ui, &format!("modelDownload:{}", better.id), "Download", false).clicked()
+                && let Err(e) = app.run("ai.model.download", json!({"model": better.id, "acknowledged": true}))
+            {
+                app.toast_error(ui.ctx(), e);
+            }
+        });
+        licence(app, ui, better);
+    }
+}
+
+/// Model `spec`'s licence, then the link to its terms: the page of the repository it comes from.
+fn licence(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &li_seg::ModelSpec) {
+    let t = Tokens::get(ui.ctx());
+    let text = li_i18n::library::t("Licence: {licence}, not Local Image's. Downloading it means accepting its terms.");
+    ui.label(egui::RichText::new(text.replace("{licence}", spec.licence)).color(t.text_label));
+    if let Some(page) = spec.page() {
+        let r = ui.link(li_i18n::library::t("Read the licence")).on_hover_text(&page);
+        crate::widgets::register(ui.ctx(), format!("link:modelLicence:{}", spec.id), r.rect);
+        if r.clicked()
+            && let Err(e) = crate::links::open(app, &page)
+        {
+            app.toast_error(ui.ctx(), e);
+        }
+    }
+}
+
+/// The model dialog was closed without the model: a shape made at once, or the People part
+/// chosen, is added anyway, selecting nothing (as in Greycard) until the model is there; a shape
+/// with nothing to add yet (Landscape's class, Object's clicks) adds nothing. Either way the status
+/// line says where to get the model.
+fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind: &str, op: &str, part: Option<&str>) {
+    let status = app.model_status(model);
+    if status["installed"] == true || status["download"]["running"] == true {
+        return;
+    }
+    let at_once = lightcraft_develop::mask_kind::kind(kind).is_some_and(|k| k.making == lightcraft_develop::mask_kind::Making::AtOnce);
+    let said = if at_once || part.is_some() {
+        let mut p = json!({"kind": kind, "seg": lightcraft_develop::SegMask::nothing()});
+        if let Some(phrase) = part {
+            p["phrase"] = json!(phrase);
+        }
+        if let Err(e) = app.add_by_op(p, op) {
+            app.toast_error(ctx, e);
+            return;
+        }
+        "Without the {model} model this component masks nothing. Preferences › AI › On-device Tools downloads it."
+    } else {
+        "Without the {model} model nothing was added. Preferences › AI › On-device Tools downloads it."
+    };
+    let text = li_i18n::library::t(said).replace("{model}", model_name(model, Some(kind)));
+    super::ai_status::say(app, ctx, text, 6.0);
 }
 
 pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Value, String> {
     match dlg {
         Dialog::SmartSort { .. } => Ok(serde_json::Value::Null),
-        Dialog::SamModel { then, .. } => {
-            if app.session.segmenter.installed() {
+        Dialog::ModelDownload { model, then, part, .. } => {
+            if app.model_status(model)["installed"] == true {
                 // installed: start what the user was doing
                 if let Some((kind, op)) = then {
-                    crate::panels::masking::begin_ai(app, kind, op)?;
+                    app.make_held_shape(kind, op, part.as_deref())?;
                 }
                 return Ok(serde_json::Value::Null);
             }
-            let r = app.run("segment.model.download", json!({"acknowledged": true}));
+            let r = app.run("ai.model.download", json!({"model": model, "acknowledged": true}));
             if r.is_ok() {
-                app.ui.sam_downloading = true;
+                app.ui.model_downloading = li_seg::spec(model).map(|s| s.id);
             }
             r
         }

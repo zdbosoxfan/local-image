@@ -14,6 +14,7 @@ the conditions under which it should be revisited.
 | [0004](0004-rendered-source-gamut-identity.md) | Rendered-source gamut identity | Accepted |
 | [0005](0005-template-native-ai-runtime.md) | Official ComfyUI templates are the recipe for models without a builder | Accepted |
 | [0006](0006-output-gamut-roll.md) | Output gamut roll | Accepted |
+| [0007](0007-onnx-runtime-shipped.md) | ONNX Runtime ships with the app and is the only runtime for masking | Accepted |
 
 ## Conventions
 

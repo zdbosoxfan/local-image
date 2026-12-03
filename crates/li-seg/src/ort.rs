@@ -1,12 +1,15 @@
-//! ONNX Runtime as an optional, faster way to run the models tract runs: Core ML on a Mac and
-//! CUDA on Linux when the loaded library offers them, its CPU kernels otherwise. Nothing of it is
-//! linked or downloaded. The shared library is opened the first time a model loads, from
-//! `LOCAL_IMAGE_ORT_DYLIB`, beside the executable, or where a system package installs it; with no
-//! library, or one that will not load, every model runs on tract as before.
+//! ONNX Runtime, the app's runtime for its models: CUDA on Linux and Core ML on a Mac when the
+//! loaded library offers them, then WebGPU, then its CPU kernels. The packages ship the library
+//! beside the executable (`scripts/ort_runtime.py` builds it); nothing of it is linked. It is
+//! opened the first time a model loads, from `LOCAL_IMAGE_ORT_DYLIB`, beside the executable, or
+//! where a system package installs it. Masking models and LaMa run on it alone ([`runtime`],
+//! [`required`]); with no library, or one that will not load, they are unavailable with the
+//! reason, and the other models run on tract ([`session`]).
 //!
-//! Where the library is looked for, and that a library named by hand is taken on its word (and
-//! one named but missing turns the runtime off rather than falling back to another copy), is
-//! ported from Greycard's `crates/greycard-ai/src/runtime/dylib.rs` (GPL-3.0-or-later, see
+//! Where the library is looked for, that a library named by hand is taken on its word (and one
+//! named but missing turns the runtime off rather than falling back to another copy), and that the
+//! shipped library is left alone on an x86-64 processor without the instructions it was built for,
+//! are ported from Greycard's `crates/greycard-ai/src/runtime/dylib.rs` (GPL-3.0-or-later, see
 //! docs/PORTS.md). Trying the providers in order and moving a model that fails on one to the CPU
 //! follows the idea of its `runtime.rs`.
 //!
@@ -27,6 +30,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, ensure};
 use api::{Api, OrtEnv, OrtSession, OrtSessionOptions, OrtTensorTypeAndShapeInfo, OrtTypeInfo, OrtValue, Status};
 use lightcraft_sysmem::jobs::Cancelled;
+use tract_onnx::prelude::f16;
 
 /// Names the library to load (`off`: run everything on tract).
 pub(crate) const ENV: &str = "LOCAL_IMAGE_ORT_DYLIB";
@@ -49,6 +53,8 @@ pub(crate) enum Unavailable {
     NotAt(PathBuf),
     /// No library in any of these places.
     NotFound(Vec<PathBuf>),
+    /// The shipped library needs instructions this processor lacks, and no system one is there.
+    Processor(Vec<&'static str>),
     WouldNotLoad {
         path: PathBuf,
         why: String,
@@ -64,10 +70,13 @@ impl fmt::Display for Unavailable {
                 let places: Vec<String> = looked.iter().map(|p| p.display().to_string()).collect();
                 write!(f, "no ONNX Runtime library (looked for {})", places.join(", "))
             }
+            Self::Processor(missing) => write!(f, "this processor lacks {}, which the bundled ONNX Runtime needs", missing.join(", ")),
             Self::WouldNotLoad { path, why } => write!(f, "ONNX Runtime at {} would not load: {why}", path.display()),
         }
     }
 }
+
+impl std::error::Error for Unavailable {}
 
 /// The library to load: the one `env` names, taken on its word (relative to the executable when
 /// there is a file there); else the first of `exe`'s [`candidates`] and `system` that `exists`.
@@ -117,11 +126,51 @@ fn system() -> Vec<PathBuf> {
     dirs.iter().flat_map(|d| names.iter().map(move |n| Path::new(d).join(n))).collect()
 }
 
+/// [`decide`], when the processor lacks the `missing` instructions the shipped library was built
+/// for: then only a library named by hand or a system one is taken, never one beside `exe`.
+fn decide_for(
+    missing: Vec<&'static str>,
+    env: Option<&OsStr>,
+    exe: Option<&Path>,
+    system: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PathBuf, Unavailable> {
+    if missing.is_empty() || env.is_some_and(|e| !e.is_empty()) {
+        return decide(env, exe, system, exists);
+    }
+    let shipped = exe.map(candidates).unwrap_or_default().iter().any(|p| exists(p));
+    decide(None, None, system, exists).map_err(|e| if shipped { Unavailable::Processor(missing) } else { e })
+}
+
+/// The x86-64-v3 instructions the shipped Linux and Windows library is built for (pyke's build of
+/// ONNX Runtime, and Dawn's with it) that this processor lacks. Loading it there would end the
+/// process on an illegal instruction. The Apple silicon and ARM64 Linux builds assume nothing a
+/// machine of theirs lacks.
+fn missing_instructions() -> Vec<&'static str> {
+    #[cfg(all(target_arch = "x86_64", not(target_os = "macos")))]
+    {
+        let mut missing = Vec::new();
+        macro_rules! want {
+            ($($feature:tt => $name:literal),*) => {
+                $(if !std::arch::is_x86_feature_detected!($feature) {
+                    missing.push($name);
+                })*
+            };
+        }
+        want!("avx" => "AVX", "avx2" => "AVX2", "bmi1" => "BMI1", "bmi2" => "BMI2", "f16c" => "F16C", "fma" => "FMA", "lzcnt" => "LZCNT", "movbe" => "MOVBE");
+        missing
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_os = "macos"))))]
+    {
+        Vec::new()
+    }
+}
+
 fn probe() -> Result<PathBuf, Unavailable> {
     let env = std::env::var_os(ENV);
     // Followed through links: the library sits beside the file, not beside a link to it.
     let exe = std::env::current_exe().ok().map(|e| if cfg!(unix) { std::fs::canonicalize(&e).unwrap_or(e) } else { e });
-    decide(env.as_deref(), exe.as_deref(), &system(), Path::is_file)
+    decide_for(missing_instructions(), env.as_deref(), exe.as_deref(), &system(), Path::is_file)
 }
 
 /// An execution provider, in the order they are tried.
@@ -129,6 +178,8 @@ fn probe() -> Result<PathBuf, Unavailable> {
 pub(crate) enum Provider {
     Cuda,
     CoreMl,
+    /// Any Vulkan, Metal or Direct3D 12 GPU through Dawn, in a library built with it.
+    WebGpu,
     Cpu,
 }
 
@@ -137,9 +188,27 @@ impl Provider {
         match self {
             Self::Cuda => "CUDA",
             Self::CoreMl => "Core ML",
+            Self::WebGpu => "WebGPU",
             Self::Cpu => "CPU",
         }
     }
+}
+
+thread_local! {
+    static LAST_PROVIDER: std::cell::Cell<Option<Provider>> = const { std::cell::Cell::new(None) };
+}
+
+/// The name of the provider ("WebGPU", "CPU"…) the last model run on this thread finished on,
+/// and forgets it: `None` when no model ran on ONNX Runtime here since the last call.
+pub fn take_provider() -> Option<&'static str> {
+    LAST_PROVIDER.take().map(Provider::name)
+}
+
+/// `given` without Core ML, for the models it cannot take: its static shapes send a free size (a
+/// denoise tile, a LaMa window) to the CPU, its ML Program builder refuses BiRefNet's dilated
+/// convolutions, and the SAM models would only gain extra sessions and warm runs at every load.
+pub(crate) fn without_core_ml(given: &[Provider]) -> Vec<Provider> {
+    given.iter().copied().filter(|p| *p != Provider::CoreMl).collect()
 }
 
 /// The loaded library.
@@ -156,28 +225,18 @@ pub(crate) struct Runtime {
 unsafe impl Send for Runtime {}
 unsafe impl Sync for Runtime {}
 
-/// The process's ONNX Runtime, found and loaded on first use; `None` when there is none to use
-/// (said once in the log).
-pub(crate) fn runtime() -> Option<&'static Runtime> {
-    static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
+/// The process's ONNX Runtime, found and loaded on first use, or why there is none to use (said
+/// once in the log).
+pub(crate) fn runtime() -> Result<&'static Runtime, &'static Unavailable> {
+    static RUNTIME: OnceLock<Result<Runtime, Unavailable>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
             let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
-            match loaded {
-                Ok(rt) => Some(rt),
-                Err(Unavailable::Off) => {
-                    log::debug!("{}; the AI models run on tract", Unavailable::Off);
-                    None
-                }
-                Err(why @ Unavailable::NotFound(_)) => {
-                    log::info!("{why}; the AI models run on tract");
-                    None
-                }
-                Err(why) => {
-                    log::warn!("{why}; the AI models run on tract");
-                    None
-                }
+            if let Err(why) = &loaded {
+                let level = if *why == Unavailable::Off { log::Level::Debug } else { log::Level::Warn };
+                log::log!(level, "{why}; the masking tools are unavailable and the other models run on tract");
             }
+            loaded
         })
         .as_ref()
 }
@@ -274,6 +333,10 @@ impl Runtime {
                 // SAFETY: `options` is a live session options object.
                 check(self.api, unsafe { append(options, FLAGS) })
             }
+            Provider::WebGpu => {
+                // SAFETY: no options, so empty arrays.
+                check(self.api, unsafe { self.api.append_execution_provider(options, c"WebGPU".as_ptr(), null(), null(), 0) })
+            }
             Provider::Cuda => {
                 type AppendCuda = unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> Status;
                 // SAFETY: the provider factory's exported function, `cuda_provider_factory.h`.
@@ -291,8 +354,7 @@ fn at_least(version: &str, min: (u32, u32)) -> bool {
     matches!((parts.next().flatten(), parts.next().flatten()), (Some(major), Some(minor)) if (major, minor) >= min)
 }
 
-/// The providers the library offers on this platform, and the CPU. Core ML only from 1.20 on:
-/// 1.18's provider aborts the process on the flags asked for (an Objective-C exception).
+/// The providers the library offers on this platform, and the CPU.
 fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
     let (mut names, mut count) = (null_mut(), 0);
     // SAFETY: here and below, out-pointers to locals; the array is released once, after reading.
@@ -303,6 +365,13 @@ fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
         have.push(unsafe { CStr::from_ptr(*names.add(i)) }.to_string_lossy().into_owned());
     }
     check(api, unsafe { api.release_available_providers(names, count) })?;
+    Ok(choose(&have, core_ml))
+}
+
+/// Of the providers named in `have`, those used on this platform, fastest first, and the CPU last.
+/// Core ML only when `core_ml` (version 1.20 on): 1.18's provider aborts the process on the flags
+/// asked for (an Objective-C exception).
+fn choose(have: &[String], core_ml: bool) -> Vec<Provider> {
     let has = |name: &str| have.iter().any(|h| h == name);
     let mut providers = Vec::new();
     if cfg!(target_os = "linux") && has("CUDAExecutionProvider") {
@@ -311,8 +380,11 @@ fn offered(api: Api, core_ml: bool) -> Result<Vec<Provider>> {
     if cfg!(target_os = "macos") && core_ml && has("CoreMLExecutionProvider") {
         providers.push(Provider::CoreMl);
     }
+    if has("WebGpuExecutionProvider") {
+        providers.push(Provider::WebGpu);
+    }
     providers.push(Provider::Cpu);
-    Ok(providers)
+    providers
 }
 
 /// One `f32` input tensor.
@@ -321,10 +393,68 @@ pub(crate) struct Input<'a> {
     pub shape: &'a [i64],
 }
 
-/// A model's first output.
+/// An input tensor's values, of any element type a model here takes.
+#[derive(Clone, Copy)]
+pub(crate) enum Data<'a> {
+    F32(&'a [f32]),
+    F16(&'a [f16]),
+    U8(&'a [u8]),
+    Bool(&'a [bool]),
+    I64(&'a [i64]),
+}
+
+impl Data<'_> {
+    fn element(self) -> c_int {
+        match self {
+            Self::F32(_) => api::FLOAT,
+            Self::F16(_) => api::FLOAT16,
+            Self::U8(_) => api::UINT8,
+            Self::Bool(_) => api::BOOL,
+            Self::I64(_) => api::INT64,
+        }
+    }
+
+    fn len(self) -> usize {
+        match self {
+            Self::F32(d) => d.len(),
+            Self::F16(d) => d.len(),
+            Self::U8(d) => d.len(),
+            Self::Bool(d) => d.len(),
+            Self::I64(d) => d.len(),
+        }
+    }
+
+    /// The values' address and size in bytes.
+    fn raw(self) -> (*const c_void, usize) {
+        match self {
+            Self::F32(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::F16(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::U8(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::Bool(d) => (d.as_ptr().cast(), size_of_val(d)),
+            Self::I64(d) => (d.as_ptr().cast(), size_of_val(d)),
+        }
+    }
+}
+
+/// One named input tensor of any [`Data`].
+pub(crate) struct Tensor<'a> {
+    pub name: &'a str,
+    pub data: Data<'a>,
+    pub shape: &'a [i64],
+}
+
+/// One of a model's outputs, in `f32` (an `f16` one widened).
 pub(crate) struct Output {
     pub shape: Vec<usize>,
     pub data: Vec<f32>,
+}
+
+/// How much ONNX Runtime rewrites a graph before running it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Optimise {
+    /// Constant folding and redundant nodes only: for exports the full set of rewrites breaks.
+    Basic,
+    All,
 }
 
 /// A model open on one provider.
@@ -333,18 +463,24 @@ struct Raw {
     provider: Provider,
     threads: c_int,
     inputs: Vec<CString>,
+    /// Each input's element type.
+    input_types: Vec<c_int>,
     /// Each input's dimensions; -1 for a free one.
     input_dims: Vec<Vec<i64>>,
     output: CString,
+    output_type: c_int,
 }
 
 /// A model open in ONNX Runtime. It moves to the CPU, for good, when another provider fails a
-/// run or returns a value that is not finite, and is opened again when the power source changes
-/// its [`threads`].
+/// run or returns a value that is not finite, if the CPU was among the providers it was offered,
+/// and is opened again when the power source changes its [`threads`].
 pub(crate) struct Session {
     rt: &'static Runtime,
     label: String,
     path: PathBuf,
+    optimise: Optimise,
+    /// The CPU was offered: a failure on another provider moves the model there.
+    cpu: bool,
     open: RwLock<Raw>,
     timed: AtomicBool,
 }
@@ -358,18 +494,37 @@ fn threads(conserving: bool) -> c_int {
 /// The model at `path` open on the first provider of the runtime's that takes it, or `None` (said in the
 /// log) when there is no runtime or none takes it: the caller then runs the model on tract.
 pub(crate) fn session(path: PathBuf, label: &str) -> Option<Session> {
-    let rt = runtime()?;
-    Session::open_on(rt, path, label, rt.providers()).inspect_err(|e| log::warn!("{label}: ONNX Runtime could not open it ({e:#}); running it on tract")).ok()
+    runtime().ok()?;
+    required(path, label).and_then(|s| s.float_only().map(|()| s)).inspect_err(|e| log::warn!("{e:#}; running it on tract")).ok()
+}
+
+/// The model at `path` open on the first of ONNX Runtime's providers that takes it; else an error
+/// that says why in plain words.
+pub(crate) fn required(path: PathBuf, label: &str) -> Result<Session> {
+    open_required(runtime(), path, label)
+}
+
+fn open_required(rt: Result<&'static Runtime, &Unavailable>, path: PathBuf, label: &str) -> Result<Session> {
+    let rt = rt.map_err(|why| anyhow!("{label} needs ONNX Runtime: {why}"))?;
+    Session::open_on(rt, path, label, rt.providers()).with_context(|| format!("{label}: ONNX Runtime could not open it"))
 }
 
 impl Session {
     /// The model at `path` open on the first of `providers` that takes it.
     pub(crate) fn open_on(rt: &'static Runtime, path: PathBuf, label: &str, providers: &[Provider]) -> Result<Self> {
+        Self::open_with(rt, path, label, providers, Optimise::All)
+    }
+
+    /// [`Session::open_on`] with the graph rewritten only as far as `optimise` says.
+    pub(crate) fn open_with(rt: &'static Runtime, path: PathBuf, label: &str, providers: &[Provider], optimise: Optimise) -> Result<Self> {
         let mut failed = anyhow!("no provider to try");
         let threads = threads(lightcraft_sysmem::power::conserving());
         for &provider in providers {
-            match Raw::open(rt, &path, provider, threads) {
-                Ok(raw) => return Ok(Self { rt, label: label.to_owned(), path, open: RwLock::new(raw), timed: AtomicBool::new(false) }),
+            match Raw::open(rt, &path, provider, threads, optimise) {
+                Ok(raw) => {
+                    let cpu = providers.contains(&Provider::Cpu);
+                    return Ok(Self { rt, label: label.to_owned(), path, optimise, cpu, open: RwLock::new(raw), timed: AtomicBool::new(false) });
+                }
                 Err(e) => {
                     log::info!("{label}: {} could not open it: {e:#}", provider.name());
                     failed = e;
@@ -385,7 +540,7 @@ impl Session {
         let provider = if to_cpu { Provider::Cpu } else { open.provider };
         if (open.provider, open.threads) != (provider, threads) {
             log::info!("{}: opening it again on {} with {threads} threads", self.label, provider.name());
-            *open = Raw::open(self.rt, &self.path, provider, threads)?;
+            *open = Raw::open(self.rt, &self.path, provider, threads, self.optimise)?;
         }
         Ok(())
     }
@@ -401,9 +556,29 @@ impl Session {
         self.open.read().unwrap_or_else(PoisonError::into_inner).input_dims.get(index).cloned().unwrap_or_default()
     }
 
-    /// Runs the model on `inputs` (in the model's order) for its first output. `stop()` is asked
-    /// while it runs, and `true` ends the run with [`Cancelled`].
+    /// Runs the model on `inputs` (in the model's order) for its first output, each taken to
+    /// `f16` where the graph takes that. `stop()` is asked while it runs, and `true` ends the run
+    /// with [`Cancelled`].
     pub(crate) fn run(&self, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
+        let (names, types, first) = {
+            let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
+            (open.inputs.iter().map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>(), open.input_types.clone(), open.output.clone())
+        };
+        ensure!(inputs.len() == names.len(), "the model takes {} inputs, not {}", names.len(), inputs.len());
+        let halves: Vec<Option<Vec<f16>>> =
+            inputs.iter().zip(&types).map(|(i, &t)| (t == api::FLOAT16).then(|| i.data.iter().map(|&v| f16::from_f32(v)).collect())).collect();
+        let tensors: Vec<Tensor<'_>> = inputs
+            .iter()
+            .zip(&names)
+            .zip(&halves)
+            .map(|((i, name), half)| Tensor { name, data: half.as_deref().map_or(Data::F32(i.data), Data::F16), shape: i.shape })
+            .collect();
+        self.run_named(&tensors, &[&first], stop)?.pop().context("the model returned nothing")
+    }
+
+    /// Runs the model on `inputs`, one for each of its inputs by name, for the `f32` or `f16`
+    /// outputs named `outputs`, in that order. `stop()` is asked while it runs, and `true` ends the run with [`Cancelled`].
+    pub(crate) fn run_named(&self, inputs: &[Tensor<'_>], outputs: &[&CStr], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let started = Instant::now();
         let threads = threads(lightcraft_sysmem::power::conserving());
         if self.open.read().unwrap_or_else(PoisonError::into_inner).threads != threads {
@@ -411,22 +586,23 @@ impl Session {
         }
         let (ran, provider) = {
             let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-            (self.run_on(&open, inputs, stop), open.provider)
+            (self.run_on(&open, inputs, outputs, stop), open.provider)
         };
         let ran = match ran {
-            Ok(out) if provider != Provider::Cpu && !out.data.iter().all(|v| v.is_finite()) => Err(anyhow!("its output is not finite")),
+            Ok(out) if provider != Provider::Cpu && !out.iter().all(|o| o.data.iter().all(|v| v.is_finite())) => Err(anyhow!("its output is not finite")),
             other => other,
         };
         let (out, provider) = match ran {
             Ok(out) => (out, provider),
-            Err(e) if provider == Provider::Cpu || crate::is_cancelled(&e) => return Err(e),
+            Err(e) if provider == Provider::Cpu || !self.cpu || crate::is_cancelled(&e) => return Err(e),
             Err(e) => {
                 log::warn!("{}: {} failed it ({e:#}); it runs on the CPU from now on", self.label, provider.name());
                 self.reopen(true, threads)?;
                 let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
-                (self.run_on(&open, inputs, stop)?, Provider::Cpu)
+                (self.run_on(&open, inputs, outputs, stop)?, Provider::Cpu)
             }
         };
+        LAST_PROVIDER.set(Some(provider));
         let ms = started.elapsed().as_millis();
         if self.timed.swap(true, Ordering::Relaxed) {
             log::debug!("{} ran on ONNX Runtime ({}) in {ms} ms", self.label, provider.name());
@@ -436,7 +612,17 @@ impl Session {
         Ok(out)
     }
 
-    fn run_on(&self, raw: &Raw, inputs: &[Input<'_>], stop: &dyn Fn() -> bool) -> Result<Output> {
+    /// Refuses a model whose inputs or first output are not all `f32`, which tract runs instead.
+    fn float_only(&self) -> Result<()> {
+        let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
+        for (name, &element) in open.inputs.iter().zip(&open.input_types) {
+            ensure!(element == api::FLOAT, "input {} is not float32", name.to_string_lossy());
+        }
+        ensure!(open.output_type == api::FLOAT, "output {} is not float32", open.output.to_string_lossy());
+        Ok(())
+    }
+
+    fn run_on(&self, raw: &Raw, inputs: &[Tensor<'_>], outputs: &[&CStr], stop: &dyn Fn() -> bool) -> Result<Vec<Output>> {
         let api = self.rt.api;
         ensure!(inputs.len() == raw.inputs.len(), "the model takes {} inputs, not {}", raw.inputs.len(), inputs.len());
         // SAFETY (unmarked blocks below): API calls on live objects this function owns, with
@@ -445,22 +631,17 @@ impl Session {
         check(api, unsafe { api.create_cpu_memory_info(api::ARENA, api::MEM_DEFAULT, &mut memory) })?;
         let memory = Owned::new(api, memory, Api::release_memory_info);
         let mut values = Vec::with_capacity(inputs.len());
-        for input in inputs {
+        for (name, &element) in raw.inputs.iter().zip(&raw.input_types) {
+            let input = inputs.iter().find(|i| i.name.as_bytes() == name.to_bytes()).with_context(|| format!("no input {} given", name.to_string_lossy()))?;
             let len: i64 = input.shape.iter().product();
             ensure!(usize::try_from(len).ok() == Some(input.data.len()), "an input of {} values given the shape {:?}", input.data.len(), input.shape);
+            ensure!(input.data.element() == element, "input {} takes element type {element}, not {}", name.to_string_lossy(), input.data.element());
+            let (data, bytes) = input.data.raw();
             let mut value = null_mut();
             // SAFETY: the tensor borrows `input.data`, which outlives the run; ONNX Runtime does
             // not write to inputs.
             check(api, unsafe {
-                api.create_tensor_with_data(
-                    memory.ptr,
-                    input.data.as_ptr().cast_mut().cast(),
-                    size_of_val(input.data),
-                    input.shape.as_ptr(),
-                    input.shape.len(),
-                    api::FLOAT,
-                    &mut value,
-                )
+                api.create_tensor_with_data(memory.ptr, data.cast_mut(), bytes, input.shape.as_ptr(), input.shape.len(), element, &mut value)
             })?;
             values.push(Owned::new(api, value, Api::release_value));
         }
@@ -469,6 +650,7 @@ impl Session {
         let options = Owned::new(api, options, Api::release_run_options);
         let names: Vec<*const c_char> = raw.inputs.iter().map(|n| n.as_ptr()).collect();
         let tensors: Vec<*const OrtValue> = values.iter().map(|v| v.ptr.cast_const()).collect();
+        let wanted: Vec<*const c_char> = outputs.iter().map(|n| n.as_ptr()).collect();
         let call = Call {
             api,
             session: raw.session.ptr,
@@ -476,7 +658,8 @@ impl Session {
             names: names.as_ptr(),
             tensors: tensors.as_ptr(),
             count: tensors.len(),
-            output: raw.output.as_ptr(),
+            outputs: wanted.as_ptr(),
+            output_count: wanted.len(),
         };
         // The run goes on another thread, so a stop can end it from this one.
         let mut stopped = false;
@@ -499,27 +682,41 @@ impl Session {
             }
             worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
-        let out = Owned::new(api, out, Api::release_value);
+        let out: Vec<Owned<OrtValue>> = out.into_iter().map(|v| Owned::new(api, v, Api::release_value)).collect();
         let status = check(api, status);
         if stopped {
             return Err(anyhow::Error::new(Cancelled));
         }
         status?;
-        ensure!(!out.ptr.is_null(), "the model returned nothing");
-        let mut info = null_mut();
-        check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
-        let info = Owned::new(api, info, Api::release_tensor_type_and_shape_info);
-        let (element, dims) = tensor_shape(api, info.ptr)?;
-        ensure!(element == api::FLOAT, "the model's output is not float32");
-        let shape: Vec<usize> = dims.iter().map(|&d| usize::try_from(d)).collect::<Result<_, _>>().context("a negative output dimension")?;
-        let len = shape.iter().product();
-        let mut data = null_mut::<c_void>();
-        check(api, unsafe { api.tensor_mutable_data(out.ptr, &mut data) })?;
-        ensure!(len == 0 || !data.is_null(), "the model's output has no data");
-        // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
-        let data = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec() };
-        Ok(Output { shape, data })
+        out.iter().zip(outputs).map(|(value, name)| read_f32(api, value, name)).collect()
     }
+}
+
+/// An output tensor's shape and values, an `f16` one widened to `f32`.
+fn read_f32(api: Api, out: &Owned<OrtValue>, name: &CStr) -> Result<Output> {
+    let name = name.to_string_lossy();
+    ensure!(!out.ptr.is_null(), "the model returned nothing for {name}");
+    let mut info = null_mut();
+    // SAFETY (unmarked blocks below): API calls on the live value, with out-pointers to locals.
+    check(api, unsafe { api.tensor_type_and_shape(out.ptr, &mut info) })?;
+    let info = Owned::new(api, info, Api::release_tensor_type_and_shape_info);
+    let (element, dims) = tensor_shape(api, info.ptr)?;
+    ensure!(element == api::FLOAT || element == api::FLOAT16, "the model's output {name} is not float32 or float16");
+    let shape: Vec<usize> = dims.iter().map(|&d| usize::try_from(d)).collect::<Result<_, _>>().context("a negative output dimension")?;
+    let len = shape.iter().product();
+    let mut data = null_mut::<c_void>();
+    check(api, unsafe { api.tensor_mutable_data(out.ptr, &mut data) })?;
+    ensure!(len == 0 || !data.is_null(), "the model's output {name} has no data");
+    let data = if len == 0 {
+        Vec::new()
+    } else if element == api::FLOAT16 {
+        // SAFETY: a float16 tensor of `len` values, alive until `out` drops.
+        unsafe { std::slice::from_raw_parts(data.cast::<f16>(), len) }.iter().map(|v| v.to_f32()).collect()
+    } else {
+        // SAFETY: a float32 tensor of `len` values, alive until `out` drops.
+        unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) }.to_vec()
+    };
+    Ok(Output { shape, data })
 }
 
 /// The arguments of one `Run`, sent to the thread that makes it.
@@ -530,11 +727,12 @@ struct Call {
     names: *const *const c_char,
     tensors: *const *const OrtValue,
     count: usize,
-    output: *const c_char,
+    outputs: *const *const c_char,
+    output_count: usize,
 }
 
-/// `Run`'s status and output.
-struct Ran(Status, *mut OrtValue);
+/// `Run`'s status and outputs.
+struct Ran(Status, Vec<*mut OrtValue>);
 
 // SAFETY: `Run` may be called from any thread; everything `Call` points to outlives the scoped
 // thread that uses it, and `Ran` is handed back to the thread that releases it.
@@ -543,22 +741,27 @@ unsafe impl Send for Ran {}
 
 impl Call {
     fn run(self) -> Ran {
-        let mut out = null_mut();
-        // SAFETY: names and tensors are `count` long; one output is asked for.
-        let status = unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, &self.output, 1, &mut out) };
+        let mut out = vec![null_mut(); self.output_count];
+        // SAFETY: names and tensors are `count` long, the output names and `out` `output_count`.
+        let status =
+            unsafe { self.api.run(self.session, self.options, self.names, self.tensors, self.count, self.outputs, self.output_count, out.as_mut_ptr()) };
         Ran(status, out)
     }
 }
 
 impl Raw {
-    fn open(rt: &Runtime, path: &Path, provider: Provider, threads: c_int) -> Result<Self> {
+    fn open(rt: &Runtime, path: &Path, provider: Provider, threads: c_int, optimise: Optimise) -> Result<Self> {
         let api = rt.api;
         // SAFETY (unmarked blocks below): API calls on the live options and session made here,
         // with out-pointers to locals; each object is released by its `Owned`.
         let mut options = null_mut();
         check(api, unsafe { api.create_session_options(&mut options) })?;
         let options = Owned::new(api, options, Api::release_session_options);
-        check(api, unsafe { api.set_graph_optimization_level(options.ptr, api::OPTIMIZE_ALL) })?;
+        let level = match optimise {
+            Optimise::Basic => api::OPTIMIZE_BASIC,
+            Optimise::All => api::OPTIMIZE_ALL,
+        };
+        check(api, unsafe { api.set_graph_optimization_level(options.ptr, level) })?;
         check(api, unsafe { api.set_intra_op_threads(options.ptr, threads) })?;
         rt.append(options.ptr, provider)?;
         let path = path_arg(path)?;
@@ -587,17 +790,16 @@ impl Raw {
         };
         let mut count = 0;
         check(api, unsafe { api.session_input_count(session.ptr, &mut count) })?;
-        let (mut inputs, mut input_dims) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        let (mut inputs, mut input_types, mut input_dims) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
         for i in 0..count {
-            let input = name(Api::session_input_name, i)?;
+            inputs.push(name(Api::session_input_name, i)?);
             let (element, dims) = typed(Api::session_input_type_info, i)?;
-            ensure!(element == api::FLOAT, "input {} is not float32", input.to_string_lossy());
-            inputs.push(input);
+            input_types.push(element);
             input_dims.push(dims);
         }
         let output = name(Api::session_output_name, 0)?;
-        ensure!(typed(Api::session_output_type_info, 0)?.0 == api::FLOAT, "output {} is not float32", output.to_string_lossy());
-        Ok(Self { session, provider, threads, inputs, input_dims, output })
+        let output_type = typed(Api::session_output_type_info, 0)?.0;
+        Ok(Self { session, provider, threads, inputs, input_types, input_dims, output, output_type })
     }
 }
 
@@ -666,6 +868,61 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert_eq!(bundled[1], Path::new("/Applications/Local Image.app/Contents/Frameworks").join(LIBRARY));
         }
+    }
+
+    #[test]
+    fn the_library_a_package_ships_is_found_in_the_installed_folder() {
+        let root = std::env::temp_dir().join(format!("li-seg-ort-package-{}", std::process::id()));
+        let (exe, library) = if cfg!(target_os = "macos") {
+            let contents = root.join("Local Image.app/Contents");
+            (contents.join("MacOS/local-image"), contents.join("Frameworks").join(LIBRARY))
+        } else {
+            (root.join("local-image").join("local-image"), root.join("local-image").join(LIBRARY))
+        };
+        for file in [&exe, &library] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"").unwrap();
+        }
+        assert_eq!(decide_for(Vec::new(), None, Some(&exe), &[], Path::is_file), Ok(library));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_shipped_library_is_left_alone_on_a_processor_it_cannot_run_on() {
+        let exe = Path::new("/opt/li/local-image");
+        let shipped = Path::new("/opt/li").join(LIBRARY);
+        let system = [PathBuf::from("/usr/lib").join(LIBRARY)];
+        let missing = || vec!["AVX2", "FMA"];
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |p| p == shipped), Err(Unavailable::Processor(missing())));
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |p| p == shipped || p == system[0]), Ok(system[0].clone()));
+        assert_eq!(decide_for(missing(), None, Some(exe), &system, |_| false), Err(Unavailable::NotFound(system.to_vec())));
+        let named = PathBuf::from("/srv/libonnxruntime.so");
+        assert_eq!(decide_for(missing(), Some(named.as_os_str()), Some(exe), &system, |p| p == named), Ok(named.clone()));
+        assert_eq!(decide_for(Vec::new(), None, Some(exe), &system, |p| p == shipped), Ok(shipped));
+        assert!(Unavailable::Processor(missing()).to_string().contains("AVX2, FMA"));
+    }
+
+    #[test]
+    fn providers_run_on_the_gpu_first_and_end_on_the_cpu() {
+        let have = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let all = have(&["CUDAExecutionProvider", "CoreMLExecutionProvider", "WebGpuExecutionProvider", "CPUExecutionProvider"]);
+        let gpu = if cfg!(target_os = "linux") {
+            vec![Provider::Cuda]
+        } else if cfg!(target_os = "macos") {
+            vec![Provider::CoreMl]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(choose(&all, true), [gpu.as_slice(), &[Provider::WebGpu, Provider::Cpu]].concat());
+        assert!(!choose(&all, false).contains(&Provider::CoreMl), "Core ML waits for 1.20");
+        assert_eq!(choose(&have(&["CPUExecutionProvider"]), true), [Provider::Cpu]);
+    }
+
+    #[test]
+    fn a_masking_model_without_onnx_runtime_is_refused_with_the_reason() {
+        let missing = Unavailable::NotFound(vec![PathBuf::from("/opt/li").join(LIBRARY)]);
+        let err = open_required(Err(&missing), PathBuf::from("/models/subject.onnx"), "Subject").err().expect("no tract fallback");
+        assert_eq!(err.to_string(), format!("Subject needs ONNX Runtime: {missing}"));
     }
 
     #[test]
