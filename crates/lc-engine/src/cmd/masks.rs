@@ -335,7 +335,6 @@ fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mu
     Ok(out)
 }
 
-/// The on-device model `model` names.
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         cmd!(

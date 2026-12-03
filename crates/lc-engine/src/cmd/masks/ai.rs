@@ -8,6 +8,7 @@ use super::{ai_err, find, is_placeholder, mask_id, masks_edit, opt_mask_id, pick
 use crate::Result;
 use crate::cmd::{CommandSpec, always, bad, cmd, has_active, optional_index, str_param};
 
+/// The on-device model `model` names.
 fn on_device_spec(p: &Value, c: &str) -> Result<&'static li_seg::ModelSpec> {
     let id = str_param(p, "model").ok_or_else(|| bad(c, "missing model"))?;
     li_seg::spec(id).ok_or_else(|| bad(c, format!("no on-device model `{id}`")))
