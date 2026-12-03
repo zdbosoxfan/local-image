@@ -200,7 +200,7 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
                 Class::Part(part) => (Some(kind), json!({"class": part.key()})),
             };
             let Some(made) = made else { continue };
-            let label = li_i18n::library::t(class_label(class));
+            let label = li_i18n::library::t(class.label());
             let button = li_commands::widgets::menu_row_button(ui, label).shortcut_text(format!("{} %", ((share * 100.0).round() as u32).max(1)));
             let r = li_commands::widgets::command_menu_item(ui, button, label, true, None, |_, _, _, _| {});
             register(ui.ctx(), format!("maskLandscape:{}", class.key()), r.rect);
@@ -221,14 +221,6 @@ fn landscape(app: &mut LightcraftApp, ui: &mut egui::Ui, kind: &MaskKind, id: &s
         f.open = true;
     }
     shown.is_some_and(|s| s.inner)
-}
-
-/// What the menus call a class Landscape offers ("Sky", "Water").
-pub(crate) fn class_label(class: Class) -> &'static str {
-    match class {
-        Class::Sky => "Sky",
-        Class::Part(part) => part.label(),
-    }
 }
 
 /// A submenu row (People) with its icon; `body` returns whether one of its rows was

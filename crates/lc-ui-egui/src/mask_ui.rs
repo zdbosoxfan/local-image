@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use li_seg::landscape::{Class, Offer, Part};
+use li_seg::landscape::{Class, Offer};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::MaskOp;
 use lightcraft_geom::Point;
@@ -496,11 +496,7 @@ impl LightcraftApp {
 
 /// One offer in `mask.landscape.find`'s reply.
 fn offer_of(o: &Value) -> Option<Offer> {
-    let class = match o["class"].as_str()? {
-        "sky" => Class::Sky,
-        key => Class::Part(Part::of_key(key)?),
-    };
-    Some(Offer { class, share: o["share"].as_f64()? as f32 })
+    Some(Offer { class: Class::of_key(o["class"].as_str()?)?, share: o["share"].as_f64()? as f32 })
 }
 
 #[cfg(test)]
