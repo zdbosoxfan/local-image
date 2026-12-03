@@ -69,16 +69,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
 
 /// New Mask: an empty mask, chosen, with its name field focused.
 fn new_mask(app: &mut LightcraftApp, ctx: &egui::Context) {
-    tool_down_if_held(app, ctx);
-    if app.run("mask.add", json!({"kind": "empty"})).is_err() {
-        return;
-    }
-    let Some(mid) = app.session.active_mask else { return };
+    let Some(mid) = empty_mask(app, ctx) else { return };
     let name =
         app.session.active().and_then(|id| app.session.develop_of(id)).and_then(|d| d.masks.iter().find(|m| m.id == mid).map(|m| m.name.clone()));
+    app.ui.renaming_mask = name.map(|n| (mid, n));
+}
+
+/// New Mask's mask: empty, chosen and fresh (taken back if nothing changes it). Its id.
+pub(crate) fn empty_mask(app: &mut LightcraftApp, ctx: &egui::Context) -> Option<u32> {
+    tool_down_if_held(app, ctx);
+    app.run("mask.add", json!({"kind": "empty"})).ok()?;
+    let mid = app.session.active_mask?;
     app.ui.mask.fresh_mask = Some(mid);
     app.ui.mask.chosen_component = None;
-    app.ui.renaming_mask = name.map(|n| (mid, n));
+    Some(mid)
 }
 
 /// A row's rect, filled as chosen or hovered.

@@ -316,36 +316,78 @@ fn click(h: &mut crate::headless::Headless, id: &str) {
     h.step();
 }
 
-/// Landscape from the Edit panel's "+" without its model: Continue runs the find and, with no
-/// menu open there, says what it found and how to add it; "+" › Landscape then offers it at once,
-/// and the class chosen makes a new mask.
-#[test]
-fn continue_from_the_layer_bar_says_what_landscape_found() {
+/// Landscape from the Edit panel's "+" without its model, downloaded, then Continue: the find
+/// runs with the model there.
+fn continue_landscape_from_the_layer_bar(h: &mut crate::headless::Headless, dir: &std::path::Path) {
     use crate::state::{Dialog, RightPanel};
-    let (mut h, dir) = masked("landscape-edit");
     h.app.ui.right = RightPanel::Edit;
     h.step();
     let masker = h.app.session.test_masker.take();
-    click(&mut h, "button:layerNew");
-    click(&mut h, "maskNew:landscape");
+    click(h, "button:layerNew");
+    click(h, "maskNew:landscape");
     let Some(Dialog::ModelDownload { then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
     assert_eq!(then, Some(("landscape".into(), "new".into())));
     h.app.session.test_masker = masker;
-    install(&dir, li_seg::Group::Sky.official());
+    install(dir, li_seg::Group::Sky.official());
     h.step();
     let r = h.request("ui.dialog.confirm", json!({}), T);
     assert_eq!(r["ok"], true, "{r}");
-    let said = "Landscape found foliage, sky, building: choose Landscape again to add one.";
-    assert!(h.step_until(SETTLE, |h| h.app.ui.toast.as_ref().is_some_and(|(text, _)| text == said)), "{:?}", h.app.ui.toast);
-    assert!(develop(&h).masks.is_empty());
-    click(&mut h, "button:layerNew");
-    click(&mut h, "maskNew:landscape");
-    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "offered at once");
+}
+
+/// Continue on Landscape's download asked for from the Edit panel's "+" opens the Masking panel on
+/// a new mask, with the offers open in its Add Shape menu; the class chosen is its first shape.
+#[test]
+fn continue_from_the_layer_bar_offers_landscape_in_the_masking_panel() {
+    let (mut h, dir) = masked("landscape-edit");
+    continue_landscape_from_the_layer_bar(&mut h, &dir);
+    assert_eq!(h.app.ui.right, crate::state::RightPanel::Masking);
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the offers open");
+    let masks = develop(&h).masks;
+    assert_eq!(masks.len(), 1, "New Mask's mask");
+    assert_eq!(h.app.session.active_mask, Some(masks[0].id), "chosen");
+    assert!(has_widget(&h, "maskLandscape:building") && has_widget(&h, "maskLandscape:sky"));
+    // (the submenu's first frame only sizes it)
+    h.step();
     click(&mut h, "maskLandscape:foliage");
     assert!(h.settle(SETTLE));
     let masks = develop(&h).masks;
-    assert_eq!(masks.len(), 1, "a new mask");
-    assert!(matches!(&masks[0].components[0].shape, lightcraft_develop::MaskShape::Landscape { class, .. } if class == "foliage"));
+    assert_eq!(masks.len(), 1, "no other mask");
+    assert!(
+        matches!(&masks[0].components[..], [c] if matches!(&c.shape, lightcraft_develop::MaskShape::Landscape { class, .. } if class == "foliage"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The offers Continue opened on a new mask, closed with nothing chosen, take the mask back and
+/// leave History as it was.
+#[test]
+fn landscape_offers_closed_unchosen_take_their_new_mask_back() {
+    let (mut h, dir) = masked("landscape-closed");
+    let undo = h.app.session.undo.len();
+    continue_landscape_from_the_layer_bar(&mut h, &dir);
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the offers open");
+    assert_eq!(develop(&h).masks.len(), 1);
+    egui::Popup::close_all(&h.view.ctx.clone());
+    assert!(h.step_until(SETTLE, |h| h.app.ui.mask.landscape.is_none()), "the find is let go");
+    assert!(develop(&h).masks.is_empty(), "the mask is taken back");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Continue's find for a new mask that finds nothing makes no mask, and the Masking panel's status
+/// line says so.
+#[test]
+fn landscape_continue_finding_nothing_makes_no_mask() {
+    let (mut h, dir) = masked("landscape-nothing");
+    if let Some(m) = h.app.session.test_masker.as_mut() {
+        (m.no_landscape, m.no_sky) = (true, true);
+    }
+    continue_landscape_from_the_layer_bar(&mut h, &dir);
+    assert!(h.step_until(SETTLE, |h| h.app.ui.mask.landscape.is_none()), "the find ends");
+    assert!(develop(&h).masks.is_empty());
+    assert_eq!(h.app.ui.right, crate::state::RightPanel::Masking);
+    let note = h.app.ai_status.note.clone().map(|(text, _)| text).unwrap_or_default();
+    assert_eq!(note, "No water, foliage, mountain, building or sky found in this photo.");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

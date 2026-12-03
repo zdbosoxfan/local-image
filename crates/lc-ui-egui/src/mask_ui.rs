@@ -140,11 +140,15 @@ pub struct LandscapeFind {
     pub(crate) to: AddTo,
     /// What it found, the largest first; `None` while it runs.
     pub offers: Option<Vec<Offer>>,
-    /// The offers' submenu opens by itself the first time it is drawn.
+    /// Asked open until the offers' submenu shows (a menu opened this frame shows it from the next).
     pub open: bool,
     /// The last pass an Add Shape menu drew the Landscape row on (`None`: started by Continue in
-    /// the model dialog, and no menu has shown it yet): a find whose menu closed is let go.
+    /// the model dialog, and the Masking panel's Add Shape menu has not shown it yet): a find
+    /// whose menu closed is let go.
     pub seen: Option<u64>,
+    /// The mask New Mask made for what Continue found for a new mask: let go with no class
+    /// chosen, it is taken back.
+    pub made: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -369,15 +373,15 @@ impl LightcraftApp {
         let photo = self.session.active().ok_or("no active photo")?;
         let r = self.run("mask.landscape.find", serde_json::json!({}))?;
         let offers = r["offers"].as_array().map(|list| list.iter().filter_map(offer_of).collect());
-        self.ui.mask.landscape = Some(LandscapeFind { photo, to, offers, open: true, seen });
+        self.ui.mask.landscape = Some(LandscapeFind { photo, to, offers, open: true, seen, made: None });
         Ok(())
     }
 
     /// Each frame, after the AI jobs were polled: the find's offer lands (`offers`); a find whose
     /// menu closed, that ended without an offer (it failed or was stopped) or is of another photo
-    /// is let go; when nothing was found the status line says so and no menu opens. What a find
-    /// Continue started found opens in the Masking panel's Add Shape menu; with that menu not
-    /// shown, a toast says what was found and how to add it.
+    /// is let go, with the mask made for it; when nothing was found the status line says so and
+    /// no menu opens. What a find Continue started found opens in the Masking panel's Add Shape
+    /// menu; for a new mask, New Mask first makes the mask, and the class chosen is its first shape.
     pub fn landscape_poll(&mut self, ctx: &egui::Context, offers: Option<lightcraft_engine::quickseg::Offers>) {
         let Some(f) = self.ui.mask.landscape.as_mut() else { return };
         if f.offers.is_none()
@@ -390,25 +394,31 @@ impl LightcraftApp {
         // (a job that ended keeps its result until it is taken, which a slider drag holds back)
         let ended = f.offers.is_none()
             && !self.session.enhance.jobs().iter().any(|j| j.photo == f.photo && j.kind == lightcraft_engine::enhance::JobKind::Masks);
-        if closed || ended || Some(f.photo) != self.session.active() {
+        let shown = Some(f.photo) == self.session.active();
+        if closed || ended || !shown {
             self.ui.mask.landscape = None;
+            // (one made on another photo stays there)
+            if let Some(id) = f.made.filter(|id| self.ui.mask.fresh_mask == Some(*id)) {
+                self.ui.mask.fresh_mask = None;
+                if shown {
+                    let _ = self.run("mask.discardFresh", serde_json::json!({"id": id}));
+                }
+            }
         } else if f.offers.as_ref().is_some_and(Vec::is_empty) {
             self.ui.mask.landscape = None;
             egui::Popup::close_all(ctx);
             let text = li_i18n::library::t("No water, foliage, mountain, building or sky found in this photo.");
             crate::panels::ai_status::say(self, ctx, text, 6.0);
-        } else if let Some(offers) = f.offers.filter(|_| f.seen.is_none() && !self.add_shape_shown()) {
-            self.ui.mask.landscape = None;
-            let found: Vec<String> =
-                offers.iter().map(|o| li_i18n::library::t(crate::panels::masking::add::class_label(o.class)).to_lowercase()).collect();
-            let text = li_i18n::library::t("Landscape found {found}: choose Landscape again to add one.").replace("{found}", &found.join(", "));
-            self.toast_for(ctx, text, 6.0);
+        } else if f.offers.is_some() && f.seen.is_none() && f.to == AddTo::NewMask && self.ui.right == crate::state::RightPanel::Masking {
+            let made = crate::panels::masking::list::empty_mask(self, ctx);
+            match self.ui.mask.landscape.as_mut() {
+                Some(f) if made.is_some() => {
+                    f.to = AddTo::Mask(MaskOp::Add);
+                    f.made = made;
+                }
+                _ => self.ui.mask.landscape = None,
+            }
         }
-    }
-
-    /// Whether the Masking panel's Add Shape menu is drawn: the panel is open on a chosen mask.
-    fn add_shape_shown(&self) -> bool {
-        self.ui.right == crate::state::RightPanel::Masking && self.session.active_mask.is_some()
     }
 
     /// What `ai.model.status` says of on-device model `model` (`Null` when it is unknown).
@@ -459,8 +469,16 @@ impl LightcraftApp {
             return crate::panels::masking::begin_object(self, op);
         }
         let to = AddTo::named(op)?;
+        // what it finds opens in the Masking panel's Add Shape menu, wherever Landscape was asked for
         if kind == "landscape" {
-            return self.find_landscape(to, None).map(|()| Value::Null);
+            self.find_landscape(to, None)?;
+            self.ui.right = crate::state::RightPanel::Masking;
+            self.ui.view = crate::state::ViewMode::Detail;
+            self.ui.fullscreen = false;
+            if let AddTo::Mask(op) = to {
+                self.ui.mask.next_op = op;
+            }
+            return Ok(Value::Null);
         }
         if let Some(phrase) = part.filter(|_| kind == "people") {
             let (mask, op) = match to {
