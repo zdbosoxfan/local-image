@@ -396,8 +396,8 @@ fn not_now_on_landscape_says_where_the_model_is() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A shape added without its model waits for the model, not for a run: while another run is under
-/// way the status line does not name it as being found until its model is there and it is made.
+/// A shape added without its model is not named as being found while its model is missing, even
+/// with another run under way; once the model is there its own run names it.
 #[test]
 fn a_declined_shape_is_named_as_being_found_once_its_model_is_there() {
     use lightcraft_engine::enhance::{JobKind, Outcome};
@@ -418,12 +418,14 @@ fn a_declined_shape_is_named_as_being_found_once_its_model_is_there() {
     );
     let line = |h: &crate::headless::Headless| crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
     assert_eq!(line(&h).as_deref(), Some("Finding the mask…"));
+    // the stand-in ends first, so only the declined shape's own run can name it
+    drop(go);
+    assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
     // (the end of a download makes what waited, in the background)
     h.app.session.test_masker = masker;
     let ctx = h.view.ctx.clone();
     h.app.make_declined_masks(&ctx);
     assert_eq!(line(&h).as_deref(), Some("Finding the subject…"));
-    drop(go);
     assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
     std::fs::remove_dir_all(dir).unwrap();
 }
