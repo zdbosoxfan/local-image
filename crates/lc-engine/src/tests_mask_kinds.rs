@@ -314,6 +314,22 @@ fn small_parts_land_as_zoomed_in_patches() {
     assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
 }
 
+/// A mask of small parts only is not edge-refined, at once or in the background: the filter would
+/// wash out the iris; a whole part beside them is refined as before.
+#[test]
+fn a_mask_of_small_parts_only_starts_without_edge_refinement() {
+    for background in [false, true] {
+        let mut s = Session::with_test_masker();
+        s.segmenter.background = background;
+        s.execute("mask.add", &json!({"kind": "people", "phrase": "Iris"})).unwrap();
+        settle(&mut s);
+        assert_eq!(masks(&s)[0].refine, 0.0, "background {background}");
+        s.execute("mask.add", &json!({"kind": "people", "phrase": "hair"})).unwrap();
+        settle(&mut s);
+        assert_eq!(masks(&s)[1].refine, crate::quickseg::MODEL_EDGE_REFINE, "background {background}");
+    }
+}
+
 /// The test masker's people on every photo from now on.
 fn people_are(s: &Session, people: &[([f32; 4], [u8; 3])]) {
     let masker = s.test_masker.as_ref().unwrap();

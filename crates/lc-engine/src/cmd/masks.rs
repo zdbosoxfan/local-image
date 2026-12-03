@@ -395,7 +395,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     numbered(&masks, name_prefix(&kind, &shape))
                 });
                 let next = s.active().and_then(|id| s.develop_of(id)).map(|d| d.next_mask_id()).unwrap_or(1);
-                let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::MODEL_EDGE_REFINE } else { 0.0 };
+                let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::model_refine(&shape) } else { 0.0 };
                 let mut out = masks_edit(s, "mask.add", label, |masks, active| {
                     masks.push(Mask {
                         id: next,
@@ -447,6 +447,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let mut comp = 0;
                 let model_made = crate::quickseg::is_model_mask(&shape);
+                let refine = crate::quickseg::model_refine(&shape);
                 let prefix = name_prefix(&kind, &shape);
                 let mut out = masks_edit(s, "mask.addComponent", "Edit Mask", |masks, _| {
                     let i = find(masks, mid, "mask.addComponent")?;
@@ -460,7 +461,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     comp = masks[i].components.len() - 1;
                     // an empty layer's first model-made shape: refined as a new model mask would be
                     if comp == 0 && model_made && masks[i].refine == 0.0 {
-                        masks[i].refine = crate::quickseg::MODEL_EDGE_REFINE;
+                        masks[i].refine = refine;
                     }
                     Ok(())
                 })?;

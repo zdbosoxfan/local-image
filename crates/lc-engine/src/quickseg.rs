@@ -55,6 +55,20 @@ pub fn is_model_mask(shape: &MaskShape) -> bool {
     held_seg(shape).is_some_and(|seg| *seg != SegMask::nothing()) && !lightcraft_develop::kind_of(shape).models.required.is_empty()
 }
 
+/// The edge refinement a new mask of the model-made `shape` starts with: [`MODEL_EDGE_REFINE`],
+/// except none for a People or Describe shape made only of zoomed-in patches (small parts), whose
+/// tiny parts the edge filter would wash out.
+pub fn model_refine(shape: &MaskShape) -> f64 {
+    match shape {
+        MaskShape::People { seg: Some(seg), detail, .. } | MaskShape::Prompt { seg: Some(seg), detail, .. }
+            if !detail.is_empty() && selects_nothing(seg) =>
+        {
+            0.0
+        }
+        _ => MODEL_EDGE_REFINE,
+    }
+}
+
 /// Whether `shape` was added without its model (Not Now): it selects nothing, and is made once
 /// the model is there (`mask.retry`, a paste or a sync).
 pub fn declined(shape: &MaskShape) -> bool {
@@ -844,8 +858,9 @@ impl Session {
                     if filled {
                         fill_detail(&mut c.shape, f.detail, found);
                         changed = true;
+                        let refine = model_refine(&c.shape);
                         if f.made.asked() && single && m.refine == 0.0 {
-                            m.refine = MODEL_EDGE_REFINE;
+                            m.refine = refine;
                         }
                     }
                 }
