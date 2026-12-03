@@ -1264,6 +1264,27 @@ fn a_people_find_that_fails_lets_its_part_go() {
     assert_eq!(status(&h), "", "the status line no longer says the people are being found");
 }
 
+/// With the person to pick on a New Mask, a switch to another photo takes the empty mask and its
+/// History step back on the photo it was made on.
+#[test]
+fn a_new_mask_waiting_for_its_person_goes_with_a_photo_switch() {
+    let mut h = masker();
+    people_are(&h, &[LEFT, RIGHT]);
+    let a = h.app.session.active().unwrap();
+    let steps = |h: &Headless| h.app.session.catalog.photo(a).unwrap().history.len();
+    let before = steps(&h);
+    add_shape(&mut h, "people");
+    click(&mut h, "maskPeople:hair");
+    assert!(h.settle(SETTLE));
+    assert_eq!(h.app.ui.tool, "person");
+    let b = h.app.session.catalog.photos().map(|p| p.id).find(|&p| p != a).unwrap();
+    exec(&mut h, "library.select", json!({"ids": [b.0]}));
+    h.step();
+    assert!(h.app.ui.mask.choosing.is_none());
+    assert!(h.app.session.develop_of(a).unwrap_or_default().masks.is_empty(), "no empty mask is left");
+    assert_eq!(steps(&h), before, "nor its History step");
+}
+
 /// A People find that ends while a slider is dragged keeps its part waiting (the results wait for
 /// the drag to end), and the people are outlined once it does.
 #[test]

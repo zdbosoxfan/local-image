@@ -78,19 +78,21 @@ fn find(app: &mut LightcraftApp, of: PersonFor) -> Result<(), String> {
     }
 }
 
-/// Each frame: a person waited for on a photo no longer shown is let go; the people a find in the
+/// Each frame: a person waited for on a photo no longer shown is let go, with the New Mask made
+/// for it; the people a find in the
 /// background reported go to the part waiting on them; and a find that ended without them (it
 /// failed, was stopped, or the photo changed meanwhile) lets its part go. A find that ended with
 /// its result not yet taken (a slider drag holds results back) is still waited for.
 pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(PhotoId, Vec<Face>)>) {
     let active = app.session.active();
-    if app.ui.mask.choosing.as_ref().is_some_and(|c| Some(c.photo) != active) {
+    if let Some(c) = app.ui.mask.choosing.take_if(|c| Some(c.photo) != active) {
         if app.ui.mask.placing.as_ref().is_some_and(|p| p.tool == Tool::Person) {
             mask_ui::put_down(app);
         }
-        // (a mask made for the pick stays on the photo it was made on)
-        app.ui.mask.fresh_mask = None;
-        app.ui.mask.choosing = None;
+        // the mask made for the pick goes, with its History step, from the photo it was made on
+        if let Some(id) = app.ui.mask.fresh_mask.take() {
+            let _ = app.run("mask.discardFresh", json!({"id": id, "photo": c.photo}));
+        }
     }
     for (photo, faces) in people {
         if app.ui.mask.choosing.as_ref().is_some_and(|c| c.photo == photo && c.ask.is_none())

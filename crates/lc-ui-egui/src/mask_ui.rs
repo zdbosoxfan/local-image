@@ -394,12 +394,9 @@ impl LightcraftApp {
         let shown = Some(f.photo) == self.session.active();
         if closed || ended || !shown {
             self.ui.mask.landscape = None;
-            // (one made on another photo stays there)
             if let Some(id) = f.made.filter(|id| self.ui.mask.fresh_mask == Some(*id)) {
                 self.ui.mask.fresh_mask = None;
-                if shown {
-                    let _ = self.run("mask.discardFresh", serde_json::json!({"id": id}));
-                }
+                let _ = self.run("mask.discardFresh", serde_json::json!({"id": id, "photo": f.photo}));
             }
         } else if f.offers.as_ref().is_some_and(Vec::is_empty) {
             self.ui.mask.landscape = None;

@@ -393,6 +393,23 @@ fn landscape_offers_closed_unchosen_take_their_new_mask_back() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A switch to another photo while the offers Continue opened on a new mask still show takes the
+/// mask and its History step back on the photo it was made on.
+#[test]
+fn landscape_offers_left_for_another_photo_take_their_new_mask_back() {
+    let (mut h, dir) = masked("landscape-switch");
+    let undo = h.app.session.undo.len();
+    let a = h.app.session.active().unwrap();
+    continue_landscape_from_the_layer_bar(&mut h, &dir);
+    assert!(h.step_until(SETTLE, |h| has_widget(h, "maskLandscape:foliage")), "the offers open");
+    let b = h.app.session.catalog.photos().map(|p| p.id).find(|&p| p != a).unwrap();
+    h.app.run("library.select", json!({"ids": [b.0]})).unwrap();
+    assert!(h.step_until(SETTLE, |h| h.app.ui.mask.landscape.is_none()), "the find is let go");
+    assert!(h.app.session.develop_of(a).unwrap_or_default().masks.is_empty(), "the mask is taken back");
+    assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Continue's find for a new mask that finds nothing makes no mask, and the Masking panel's status
 /// line says so.
 #[test]
