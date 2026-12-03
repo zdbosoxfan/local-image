@@ -29,7 +29,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "People Masks Asking",
             [],
             None,
-            "{} — the People components on the active photo whose person is not settled there (pasted or synced onto someone else, or a group): they select nothing until a person is picked → {asks: [{id, component, faces, guess, someoneElse}]}",
+            "{} — the People components on the active photo whose person is not settled there (pasted or synced onto someone else, or a group): they select nothing until a person is picked → {asks: [{id, component, faces, guess, someoneElse}], useOnAll?: {id, component, photos, count}} (useOnAll: the standing offer of mask.people.set, while the person picked there stands)",
             has_active,
             |s, _| {
                 let id = s.active().ok_or_else(|| bad("mask.people.asks", "no active photo"))?;
@@ -43,7 +43,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         a
                     })
                     .collect();
-                Ok(json!({"asks": asks}))
+                let mut out = json!({"asks": asks});
+                if let Some(offer) = s.use_on_all().filter(|o| o.photo == id) {
+                    out["useOnAll"] = use_on_all_json(offer);
+                    out["useOnAll"]["id"] = json!(offer.mask);
+                    out["useOnAll"]["component"] = json!(offer.comp);
+                }
+                Ok(out)
             }
         ),
         cmd!(
@@ -86,7 +92,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 if p.get("at").is_some()
                     && let Some(offer) = s.offer_use_on_all(id, (mid, k), &carried)
                 {
-                    out["useOnAll"] = json!({"photos": offer.others.iter().map(|p| p.0).collect::<Vec<_>>(), "count": offer.others.len() + 1});
+                    out["useOnAll"] = use_on_all_json(offer);
                 }
                 Ok(out)
             }
@@ -96,10 +102,14 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Use Person on All",
             [],
             None,
-            "{id?, component: index} — after mask.people.set offered useOnAll: each other photo that still holds the shape as it came takes the person picked here (one step on each) and is run again; on a photo where they cannot be told apart it asks → {photos: [ids]}",
+            "{id?, component: index, decline?: true} — after mask.people.set offered useOnAll: each other photo that still holds the shape as it came takes the person picked here (one step on each) and is run again; on a photo where they cannot be told apart it asks. `decline`: the offer goes, nothing changes → {photos: [ids]}",
             has_active,
             |s, p| {
                 let c = "mask.people.useOnAll";
+                if bool_or(p, "decline", false) {
+                    s.mask_people.offer = None;
+                    return Ok(json!({"photos": []}));
+                }
                 let mid = mask_id(p, s.active_mask, c)?;
                 let k = optional_index(p, "component", c)?.ok_or_else(|| bad(c, "missing component"))?;
                 let photos = s.use_person_on_all((mid, k)).map_err(ai_err)?;
@@ -107,4 +117,10 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             }
         ),
     ]
+}
+
+/// The photos a "use this person on all" offer goes to, and how many pictures that makes with
+/// its own.
+fn use_on_all_json(offer: &crate::quickseg::UseOnAll) -> Value {
+    json!({"photos": offer.others.iter().map(|p| p.0).collect::<Vec<_>>(), "count": offer.others.len() + 1})
 }

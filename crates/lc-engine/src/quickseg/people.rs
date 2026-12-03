@@ -83,6 +83,7 @@ pub(crate) struct Asking {
 pub(crate) struct PeopleState {
     pub seen: Option<Seen>,
     pub asks: Vec<Asking>,
+    /// See [`Session::use_on_all`].
     pub offer: Option<UseOnAll>,
 }
 
@@ -218,6 +219,18 @@ impl Session {
         self.mask_people.offer.as_ref()
     }
 
+    /// The standing "use this person on all" offer, while the component it was made for still
+    /// holds a person picked on its photo (an undo of the pick, or a change to the component,
+    /// ends it).
+    pub fn use_on_all(&self) -> Option<&UseOnAll> {
+        let o = self.mask_people.offer.as_ref()?;
+        let picture = crate::enhance::source_hash(self.catalog.photo(o.photo)?);
+        let d = self.develop_of(o.photo)?;
+        let shape = &d.masks.iter().find(|m| m.id == o.mask)?.components.get(o.comp)?.shape;
+        let (MaskShape::People { parts, pick: Some(pick), .. }, MaskShape::People { parts: carried, .. }) = (shape, &o.carried) else { return None };
+        (parts == carried && pick.picture.as_deref() == Some(picture.as_str())).then_some(o)
+    }
+
     /// Where photo `id` holds the People shape `carried` (its part and its person) with no
     /// selection: (mask id, component).
     fn carried_on(&self, id: PhotoId, carried: &MaskShape) -> Option<(u32, usize)> {
@@ -233,8 +246,7 @@ impl Session {
     /// is settled there as for any pasted shape. The photos changed.
     pub(crate) fn use_person_on_all(&mut self, (mask, comp): (u32, usize)) -> Result<Vec<PhotoId>, String> {
         let id = self.active().ok_or("no active photo")?;
-        let offer =
-            self.mask_people.offer.clone().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).ok_or("no person to use on other photos")?;
+        let offer = self.use_on_all().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).cloned().ok_or("no person to use on other photos")?;
         let d = self.develop_of(id).ok_or("no such photo")?;
         let shape = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| c.shape.clone());
         let Some(MaskShape::People { pick: Some(pick), .. }) = shape else { return Err("the component has no person".into()) };

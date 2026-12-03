@@ -633,3 +633,32 @@ fn an_ask_follows_its_component_and_comes_back_with_an_undo() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(asking(&s), [(mask, 0)], "undoing Change Person asks again");
 }
+
+/// "Use this person on all" stands while the person picked stands: an undo of the pick ends
+/// it, and so does declining it.
+#[test]
+fn the_use_on_all_offer_goes_with_an_undo_of_its_pick() {
+    let mut s = Session::with_test_masker();
+    let ids: Vec<_> = s.catalog.photos().map(|p| p.id).skip(1).take(2).collect();
+    let (b, c) = (ids[0], ids[1]);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0, c.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.5, 0.25]})).unwrap();
+    assert_eq!(out["useOnAll"]["count"], 2);
+    let asks = s.execute("mask.people.asks", &json!({})).unwrap();
+    assert_eq!((&asks["useOnAll"]["component"], &asks["useOnAll"]["photos"]), (&json!(0), &json!([c.0])));
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.use_on_all().is_none());
+    assert_eq!(s.execute("mask.people.asks", &json!({})).unwrap().get("useOnAll"), None);
+    assert!(s.execute("mask.people.useOnAll", &json!({"component": 0})).is_err(), "nothing to use on c");
+    assert!(matches!(people_shape(&s, c), MaskShape::People { seg: None, .. }));
+
+    s.execute("mask.people.set", &json!({"component": 0, "at": [0.5, 0.25]})).unwrap();
+    assert!(s.use_on_all().is_some());
+    s.execute("mask.people.useOnAll", &json!({"decline": true})).unwrap();
+    assert!(s.use_on_all().is_none());
+}
