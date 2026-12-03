@@ -16,6 +16,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use image::GrayImage;
 use li_raster::{Filter, Frame};
+
+use crate::kept::Kept;
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard, TryLockError},
@@ -57,14 +59,12 @@ const SMALLEST: usize = 32;
 
 pub(crate) type Rgb = Frame<[f32; 3]>;
 
-type Cache = Option<(std::path::PathBuf, u64, Option<std::time::SystemTime>, Lama)>;
-static CACHE: Mutex<Cache> = Mutex::new(None);
+/// The file's path, length and modification time, and its model.
+static CACHE: Kept<(std::path::PathBuf, u64, Option<std::time::SystemTime>), Lama> = Kept::new();
 
 /// Release the cached session after model removal. An in-flight worker keeps its own Arc.
 pub(crate) fn forget() {
-    if let Ok(mut cache) = CACHE.lock() {
-        *cache = None;
-    }
+    CACHE.forget();
 }
 
 /// The network: NCHW RGB in 0..1 and the mask of one padded tile, its (height, width) → NCHW RGB.
@@ -542,19 +542,12 @@ pub fn shared(spec: &crate::ModelSpec, dir: &Path, check: &dyn Fn() -> Result<()
     let path = crate::model_path(dir, spec);
     let meta = std::fs::metadata(&path).context("Download AI Remove in Preferences › AI › On-device Tools first.")?;
     ensure!(crate::bundle_bytes(dir, spec, true).is_some(), "LaMa model size or SHA-256 mismatch. Download AI Remove again.");
-    let mut slot = CACHE.lock().map_err(|_| anyhow::anyhow!("LaMa cache lock was poisoned"))?;
-    check()?;
-    if let Some((p, len, modified, model)) = &*slot
-        && *p == path
-        && *len == meta.len()
-        && *modified == meta.modified().ok()
-    {
-        return Ok(model.clone());
-    }
-    let model = Lama::from_path(&path)?;
-    check()?;
-    *slot = Some((path, meta.len(), meta.modified().ok(), model.clone()));
-    Ok(model)
+    let stamp = (path.clone(), meta.len(), meta.modified().ok());
+    CACHE.get_or_load(stamp, || {
+        let model = Lama::from_path(&path)?;
+        check()?;
+        Ok(model)
+    })
 }
 
 #[cfg(test)]

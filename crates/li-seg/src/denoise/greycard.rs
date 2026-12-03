@@ -23,11 +23,12 @@
 mod noise;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
 use super::Cancelled;
+use crate::kept::Kept;
 use crate::{ArtifactIdentity, ort};
 
 /// The tiers' model ids in [`crate::MODELS`], fastest first. Each spec's file is the Bayer
@@ -149,28 +150,21 @@ pub fn denoise(
     run_tiles(m, layout, gains, noise, Tiling::default(), &mut net, progress)
 }
 
-static OPEN: Mutex<Option<(ArtifactIdentity, Arc<ort::Session>)>> = Mutex::new(None);
+static OPEN: Kept<ArtifactIdentity, Arc<ort::Session>> = Kept::new();
 
 /// The tier's network open in ONNX Runtime, on its first provider other than Core ML (whose static
 /// shapes would send the free tile size to the CPU), kept for the next run of the same file.
 fn session(path: &Path, label: &str) -> Result<Arc<ort::Session>> {
     let identity = ArtifactIdentity::read(path)?;
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((id, s)) = open.as_ref()
-        && *id == identity
-    {
-        return Ok(s.clone());
-    }
-    *open = None;
-    let rt = ort::runtime().with_context(|| format!("{label} runs on ONNX Runtime"))?;
-    let session = Arc::new(ort::Session::open_on(rt, path.to_owned(), label, &ort::without_core_ml(rt.providers()))?);
-    *open = Some((identity, session.clone()));
-    Ok(session)
+    OPEN.get_or_load(identity, || {
+        let rt = ort::runtime().with_context(|| format!("{label} runs on ONNX Runtime"))?;
+        Ok(Arc::new(ort::Session::open_on(rt, path.to_owned(), label, &ort::without_core_ml(rt.providers()))?))
+    })
 }
 
 /// Drops the open network (after its tier is removed). A run in flight keeps its own.
 pub(crate) fn forget() {
-    *OPEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    OPEN.forget();
 }
 
 /// How to cut a frame for the network.

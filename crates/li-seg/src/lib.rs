@@ -37,6 +37,7 @@ pub mod estimate;
 mod external_data;
 pub mod faces;
 mod installed;
+mod kept;
 use installed::{bundle_bytes, forget_group};
 pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;

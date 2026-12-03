@@ -52,11 +52,12 @@
 
 use std::ffi::CStr;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::kept::Kept;
 use crate::ort::{self, Data, Output, Session, Tensor};
 use crate::{ArtifactIdentity, Companion, Group, ModelSpec, Task, companion_path, installed_bytes, model_path, verified_bytes};
 use people::Person;
@@ -496,31 +497,25 @@ impl crops::Segment for Asking<'_> {
     }
 }
 
-static CACHE: Mutex<Option<(ArtifactIdentity, Arc<Sam3>)>> = Mutex::new(None);
+static CACHE: Kept<ArtifactIdentity, Arc<Sam3>> = Kept::new();
 
 /// The model in `models_dir`, loaded once and kept (loading opens two large graphs) until its
-/// file changes. Its files are hashed here, on the worker, before it is first loaded.
+/// file changes or it goes unused. Its files are hashed here, on the worker, before it is loaded.
 pub fn shared(models_dir: &Path) -> Result<Arc<Sam3>> {
     runtime_for(models_dir).map_err(anyhow::Error::msg)?;
     let identity = ArtifactIdentity::read(&model_path(models_dir, &MODEL))?;
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((id, model)) = cache.as_ref()
-        && *id == identity
-    {
-        return Ok(model.clone());
-    }
-    ensure!(
-        verified_bytes(models_dir, &MODEL).is_some(),
-        "The SAM 3 people model failed verification: download it again in Preferences › AI › On-device Tools"
-    );
-    let model = Arc::new(Sam3::load(models_dir)?);
-    *cache = Some((identity, model.clone()));
-    Ok(model)
+    CACHE.get_or_load(identity, || {
+        ensure!(
+            verified_bytes(models_dir, &MODEL).is_some(),
+            "The SAM 3 people model failed verification: download it again in Preferences › AI › On-device Tools"
+        );
+        Ok(Arc::new(Sam3::load(models_dir)?))
+    })
 }
 
 /// Drops the loaded model (after it is removed). A run in flight keeps its own.
 pub(crate) fn forget() {
-    *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    CACHE.forget();
 }
 
 /// ONNX Runtime for the model in `models_dir`, or why it cannot run, in words for the user: the
