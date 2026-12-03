@@ -490,6 +490,24 @@ fn deleting_a_component_from_its_menu_puts_the_tool_down() {
     assert!(matches!(&comps[0].shape, MaskShape::Radial { center, .. } if center.x > 0.5), "the deleted one stays deleted: {comps:?}");
 }
 
+/// A Linear taken up and never drawn, deleted by its own row's ×, is only taken back: no error,
+/// and the mask's other shapes stay as they were.
+#[test]
+fn deleting_an_undrawn_gradient_s_own_row_leaves_the_others() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1}));
+    exec(&mut h, "mask.addComponent", json!({"kind": "radial", "op": "add", "center": [0.7, 0.4], "rx": 0.1, "ry": 0.1}));
+    h.step();
+    let id = h.app.session.active_mask.expect("the mask");
+    let before = develop(&h).masks[0].components.clone();
+    pick_shape(&mut h, "linear");
+    assert_eq!(h.app.ui.tool, "linear");
+    h.app.ui.toast = None;
+    click_widget(&mut h, &format!("icon:maskShapeDelete:{id}:2"));
+    assert_eq!(h.app.ui.toast, None);
+    assert_eq!(develop(&h).masks[0].components, before);
+}
+
 /// A mask made by the layer bar's "+" › Brush stays, with the brush in hand, when its own row is
 /// double-clicked: its name can be edited before a stroke.
 #[test]

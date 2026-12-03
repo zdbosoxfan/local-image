@@ -129,10 +129,20 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
     });
 }
 
-/// Delete component `k` of mask `mask`: the tool in hand goes down first, as Esc puts it down.
+/// Delete component `k` of mask `mask`: the tool in hand goes down first, as Esc puts it down. A
+/// gradient never drawn is taken back by that, and it is the last row: when it was row `k`, that
+/// row is gone already.
 pub(super) fn delete(app: &mut LightcraftApp, ctx: &egui::Context, mask: u32, k: usize) {
     super::tool_down_if_held(app, ctx);
     app.ui.mask.chosen_component = None;
+    let rows = app
+        .session
+        .active()
+        .and_then(|id| app.session.develop_of(id))
+        .and_then(|d| d.masks.iter().find(|m| m.id == mask).map(|m| m.components.len()));
+    if rows.is_none_or(|n| k >= n) {
+        return;
+    }
     if let Err(e) = app.run("mask.component", json!({"id": mask, "component": k, "action": "delete"})) {
         app.toast_error(ctx, e);
     }
