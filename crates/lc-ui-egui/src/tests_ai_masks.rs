@@ -491,6 +491,36 @@ fn a_declined_shape_is_named_as_being_found_once_its_model_is_there() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The status line names the shape being found in the UI language: in lower case inside the
+/// sentence, but German nouns keep their capital.
+#[test]
+fn the_shape_being_found_is_named_in_the_ui_language() {
+    use li_i18n::Lang;
+    use lightcraft_engine::enhance::{JobKind, Outcome};
+    let (mut h, dir) = masked("finding-language");
+    h.app.run("mask.add", json!({"kind": "subject", "seg": lightcraft_develop::SegMask::nothing()})).unwrap();
+    let photo = h.app.session.active().unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    h.app.session.enhance.spawn(
+        photo,
+        JobKind::Masks,
+        "a run",
+        false,
+        Box::new(move |_| {
+            let _released = wait.recv();
+            Ok(Outcome::Masks(Vec::new()))
+        }),
+    );
+    for (language, name) in [(Lang::Es, "sujeto"), (Lang::De, "Motiv")] {
+        assert_eq!(li_i18n::library::tr(language, "Subject").to_lowercase(), name.to_lowercase(), "{language:?}");
+        let line = li_i18n::with_language(language, || crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text)).unwrap_or_default();
+        assert!(line.contains(name), "{language:?}: {line}");
+    }
+    drop(go);
+    assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A shape added without its model whose run is refused once the model is there says so once, and
 /// its row offers a retry.
 #[test]

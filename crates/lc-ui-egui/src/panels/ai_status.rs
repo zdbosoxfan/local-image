@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use egui::RichText;
 use li_i18n::library::t;
-use lightcraft_develop::DevelopSettings;
 use lightcraft_develop::mask_kind::Making;
+use lightcraft_develop::{DevelopSettings, MaskShape};
 use serde_json::json;
 
 use crate::LightcraftApp;
@@ -111,7 +111,16 @@ fn finding(app: &LightcraftApp) -> Option<String> {
             && !lightcraft_engine::quickseg::is_model_mask(shape)
             && !(lightcraft_engine::quickseg::declined(shape) && app.missing_model(kind.id).is_some())
     });
-    Some(waiting.map_or_else(|| t("mask").to_string(), |shape| lightcraft_engine::quickseg::shape_name(shape).to_lowercase()))
+    Some(waiting.map_or_else(|| t("mask").to_string(), |shape| li_i18n::library::in_sentence(&shape_label(shape))))
+}
+
+/// A shape's name in the UI language: People's parts, Landscape's class, else its kind.
+fn shape_label(shape: &MaskShape) -> String {
+    match shape {
+        MaskShape::People { parts, .. } => parts.iter().map(|p| t(li_seg::sam3::label_of(p).unwrap_or(p))).collect::<Vec<_>>().join(", "),
+        MaskShape::Landscape { class, .. } => t(li_seg::landscape::label_of(class).unwrap_or(class)).to_string(),
+        _ => t(lightcraft_develop::kind_of(shape).label).to_string(),
+    }
 }
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
