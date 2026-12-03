@@ -673,20 +673,7 @@ impl Session {
                     Err(why) => (Err(why), vec![], None),
                 };
                 let (provider, secs) = model.ran(started);
-                fills.push(crate::enhance::MaskFill {
-                    geometry,
-                    source,
-                    raw,
-                    shape,
-                    mask,
-                    comp,
-                    seg,
-                    detail,
-                    person,
-                    provider,
-                    secs,
-                    made,
-                });
+                fills.push(crate::enhance::MaskFill { geometry, source, raw, shape, mask, comp, seg, detail, person, provider, secs, made });
             }
             Ok(crate::enhance::Outcome::Masks(fills))
         });
@@ -707,7 +694,12 @@ impl Session {
         let made: Vec<(u32, usize, bool, SegMask, bool, Option<String>, Option<f32>)> = fills
             .iter()
             .filter_map(|f| {
-                f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.made.asked(), seg, f.detail.is_empty(), f.provider.clone(), f.secs))
+                f.seg
+                    .as_ref()
+                    .ok()
+                    .cloned()
+                    .flatten()
+                    .map(|seg| (f.mask, f.comp, f.made.asked(), seg, f.detail.is_empty(), f.provider.clone(), f.secs))
             })
             .collect();
         let before = self.develop_of(id).unwrap_or_default();

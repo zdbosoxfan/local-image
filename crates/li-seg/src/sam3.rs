@@ -509,7 +509,10 @@ pub fn shared(models_dir: &Path) -> Result<Arc<Sam3>> {
     {
         return Ok(model.clone());
     }
-    ensure!(verified_bytes(models_dir, &MODEL).is_some(), "The SAM 3 people model failed verification: download it again in Preferences › AI › On-device Tools");
+    ensure!(
+        verified_bytes(models_dir, &MODEL).is_some(),
+        "The SAM 3 people model failed verification: download it again in Preferences › AI › On-device Tools"
+    );
     let model = Arc::new(Sam3::load(models_dir)?);
     *cache = Some((identity, model.clone()));
     Ok(model)
