@@ -114,14 +114,27 @@ impl Class {
             Class::Part(p) => p.key(),
         }
     }
+
+    /// The class stored as `key`.
+    pub fn of_key(key: &str) -> Option<Self> {
+        match key {
+            "sky" => Some(Class::Sky),
+            _ => Part::of_key(key).map(Class::Part),
+        }
+    }
+
+    /// Its name in the menus ("Sky", "Water").
+    pub fn label(self) -> &'static str {
+        match self {
+            Class::Sky => "Sky",
+            Class::Part(p) => p.label(),
+        }
+    }
 }
 
 /// The name of the class stored as `key` ("sky" → "Sky", "water" → "Water").
 pub fn label_of(key: &str) -> Option<&'static str> {
-    match key {
-        "sky" => Some("Sky"),
-        _ => Part::of_key(key).map(Part::label),
-    }
+    Class::of_key(key).map(Class::label)
 }
 
 /// One thing the Landscape menu offers, and the share of the frame labelled it, which orders the
