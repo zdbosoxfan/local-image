@@ -263,7 +263,9 @@ fn in_background<T: Send + Sync>(cell: &'static OnceLock<T>, started: &'static O
         return Some(value);
     }
     started.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("onnx-runtime".into()).spawn(move || drop(cell.get_or_init(init))) {
+        if let Err(e) = std::thread::Builder::new().name("onnx-runtime".into()).spawn(move || {
+            cell.get_or_init(init);
+        }) {
             log::warn!("could not start loading ONNX Runtime in the background: {e}");
         }
     });
