@@ -304,10 +304,7 @@ impl LightcraftApp {
                 None => {
                     self.ui.mask.tries.insert(key, 0);
                     let text = li_i18n::library::t("Mask: {message}").replace("{message}", &f.message);
-                    if self.ui.right != crate::state::RightPanel::Masking {
-                        self.toast_error(ctx, text.clone());
-                    }
-                    crate::panels::ai_status::say_failed(self, ctx, text, 6.0);
+                    crate::panels::ai_status::tell_failed(self, ctx, text, 6.0);
                 }
             }
         }
@@ -361,7 +358,7 @@ impl LightcraftApp {
             if let Err(e) = self.run("mask.retry", serde_json::json!({"id": mask, "component": k})) {
                 self.ui.mask.tries.insert((id, mask, k), MASK_TRIES);
                 self.ui.mask.failed.insert((id, mask, k));
-                crate::panels::ai_status::say_failed(self, ctx, li_i18n::library::t("Mask: {message}").replace("{message}", &e), 6.0);
+                crate::panels::ai_status::tell_failed(self, ctx, li_i18n::library::t("Mask: {message}").replace("{message}", &e), 6.0);
             }
         }
     }

@@ -921,7 +921,7 @@ fn without_model(app: &mut LightcraftApp, ctx: &egui::Context, model: &str, kind
         "Without the {model} model nothing was added. Preferences › AI › On-device Tools downloads it."
     };
     let text = li_i18n::library::t(said).replace("{model}", model_name(model, Some(kind)));
-    super::ai_status::say(app, ctx, text, 6.0);
+    super::ai_status::tell(app, ctx, text, 6.0);
 }
 
 pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Value, String> {

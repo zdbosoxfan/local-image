@@ -251,6 +251,25 @@ fn not_now_adds_the_shape_and_says_where_the_model_is() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Not Now from the Edit panel's layer bar, where no status line shows: a toast says where the
+/// model is.
+#[test]
+fn not_now_from_the_layer_bar_says_where_the_model_is_in_a_toast() {
+    let (mut h, dir) = masked("not-now-edit");
+    h.app.session.test_masker = None;
+    h.app.ui.right = crate::state::RightPanel::Edit;
+    h.step();
+    click(&mut h, "button:layerNew");
+    click(&mut h, "maskNew:depth");
+    assert!(h.app.ui.dialog.is_some());
+    let r = h.request("ui.key", json!({"key": "Escape"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step();
+    let toast = h.app.ui.toast.clone().map(|(text, _)| text).unwrap_or_default();
+    assert!(toast.starts_with("Without the Depth Range model this component masks nothing."), "{toast}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The model dialog names each model's licence and links to its terms, the optional one's too.
 #[test]
 fn the_model_dialog_links_each_licence() {

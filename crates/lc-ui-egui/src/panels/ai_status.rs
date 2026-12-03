@@ -40,6 +40,29 @@ pub fn say_failed(app: &mut LightcraftApp, ctx: &egui::Context, text: impl Into<
     app.ai_status.failed = true;
 }
 
+/// [`say`] where it is seen: the status line is drawn only in the Masking panel, so elsewhere (the
+/// Edit panel's layer bar, full-screen preview) a toast says it too.
+pub fn tell(app: &mut LightcraftApp, ctx: &egui::Context, text: impl Into<String>, secs: f64) {
+    let text = text.into();
+    if !line_shown(app) {
+        app.toast_for(ctx, text.clone(), secs);
+    }
+    say(app, ctx, text, secs);
+}
+
+/// [`say_failed`] where it is seen, as [`tell`]: elsewhere an error toast says it too.
+pub fn tell_failed(app: &mut LightcraftApp, ctx: &egui::Context, text: impl Into<String>, secs: f64) {
+    let text = text.into();
+    if !line_shown(app) {
+        app.toast_error(ctx, text.clone());
+    }
+    say_failed(app, ctx, text, secs);
+}
+
+fn line_shown(app: &LightcraftApp) -> bool {
+    app.ui.right == crate::state::RightPanel::Masking && !app.ui.fullscreen
+}
+
 /// What the status line says at app time `now`, if anything, and whether it offers Stop (a
 /// model is finding a shape).
 pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
