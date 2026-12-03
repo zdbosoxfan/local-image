@@ -268,7 +268,7 @@ fn a_tool_put_down_with_nothing_placed_takes_its_new_mask_back() {
         key(&mut h, "Escape", false);
         assert!(develop(&h).masks.is_empty(), "{k} {shift}: nothing placed, the mask goes");
         assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
-        assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Nothing placed"));
+        assert_eq!(h.app.ai_status.note.as_ref().map(|n| n.0.as_str()), Some("Nothing placed"));
     }
     // a mask renamed meanwhile stays
     key(&mut h, "k", false);
@@ -407,6 +407,19 @@ fn new_mask_and_an_undrawn_gradient_put_down_leave_nothing() {
     key(&mut h, "Escape", false);
     assert!(develop(&h).masks.is_empty(), "nothing placed, the mask goes");
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
+    assert_eq!(h.app.ai_status.note.as_ref().map(|n| n.0.as_str()), Some("Nothing placed"));
+}
+
+/// The brush from the Edit panel's "+" put down unused takes its mask back, and a toast says so,
+/// as no status line shows there.
+#[test]
+fn nothing_placed_from_the_layer_bar_is_a_toast() {
+    let mut h = canvas(RightPanel::Edit);
+    click_widget(&mut h, "button:layerNew");
+    click_widget(&mut h, "maskNew:brush");
+    assert_eq!(develop(&h).masks.len(), 1);
+    key(&mut h, "Escape", false);
+    assert!(develop(&h).masks.is_empty());
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Nothing placed"));
 }
 

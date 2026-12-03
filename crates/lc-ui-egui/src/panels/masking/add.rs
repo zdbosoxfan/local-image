@@ -339,7 +339,7 @@ fn tool_of(kind: &MaskKind) -> Option<Tool> {
 /// its estimate.
 fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo, extra: Value) {
     if let Some(estimate) = group_of(kind).and_then(|g| app.session.cpu_estimate(g)).filter(|e| !e.allowed()) {
-        app.toast_error(ctx, estimate.label());
+        crate::panels::ai_status::tell_failed(app, ctx, estimate.label(), 6.0);
         return;
     }
     let chosen = chosen_shape(app).map(|s| lightcraft_develop::kind_of(&s).id).filter(|_| to != AddTo::NewMask);

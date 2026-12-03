@@ -1094,14 +1094,23 @@ fn the_add_shape_menu_works_while_a_tool_is_held() {
     assert!(!has(&h, "maskNew:prompt"));
 }
 
-/// A model too slow on this computer's CPU is refused with its estimate, and nothing is added.
+/// A model too slow on this computer's CPU is refused with its estimate in the status line, and
+/// nothing is added; from the Edit panel's layer bar, where no status line shows, a toast says it.
 #[test]
 fn a_model_too_slow_on_the_cpu_is_refused() {
     let mut h = masker();
     h.app.session.test_masker.as_mut().unwrap().slow_cpu = true;
+    h.app.ui.toast = None;
     add_shape(&mut h, "subject");
     assert!(develop(&h).masks[0].components.is_empty());
     let estimate = h.app.session.cpu_estimate(li_seg::Group::Subject).unwrap().label();
+    assert_eq!(h.app.ai_status.note.as_ref().map(|n| n.0.as_str()), Some(estimate.as_str()));
+    assert_eq!(h.app.ui.toast, None);
+    h.app.ui.right = RightPanel::Edit;
+    h.step();
+    click(&mut h, "button:layerNew");
+    click(&mut h, "maskNew:subject");
+    assert_eq!(develop(&h).masks.len(), 1);
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some(estimate.as_str()));
 }
 

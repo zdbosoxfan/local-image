@@ -124,7 +124,7 @@ pub(crate) fn tool_down(app: &mut LightcraftApp, ctx: &egui::Context) {
     if let Some(id) = mask.filter(|m| fresh == Some(*m))
         && app.run("mask.discardFresh", json!({"id": id})).is_ok_and(|r| r["discarded"] == true)
     {
-        app.toast(ctx, li_i18n::library::t("Nothing placed"));
+        crate::panels::ai_status::tell(app, ctx, li_i18n::library::t("Nothing placed"), 2.0);
     }
 }
 
