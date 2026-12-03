@@ -1356,26 +1356,53 @@ fn change_person_picks_again_in_one_step() {
     assert_eq!(labels, ["Change Person", lightcraft_engine::quickseg::QUICK_LABEL]);
 }
 
+/// A People part made on a photo of two people, pasted onto two photos of someone else; the
+/// first of them is shown with the mask chosen. Those photos, and the mask's id.
+fn pasted_people_part(h: &mut Headless) -> (Vec<lightcraft_catalog::PhotoId>, u32) {
+    let a = h.app.session.active().unwrap();
+    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).filter(|&p| p != a).take(2).collect();
+    people_are(h, &[LEFT, RIGHT]);
+    exec(h, "mask.add", json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]}));
+    assert!(h.settle(SETTLE));
+    exec(h, "develop.copy", json!({"groups": ["masks"]}));
+    people_are(h, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    exec(h, "develop.paste", json!({"ids": [ids[0].0, ids[1].0]}));
+    assert!(h.settle(SETTLE));
+    exec(h, "library.select", json!({"ids": [ids[0].0]}));
+    assert!(h.settle(SETTLE));
+    let id = develop(h).masks[0].id;
+    exec(h, "mask.select", json!({"id": id}));
+    h.step();
+    (ids, id)
+}
+
+/// An undo of the pick a "use this person on all" offer came from ends the offer.
+#[test]
+fn an_undo_of_the_pick_ends_its_use_on_all_offer() {
+    let mut h = masker();
+    let (_, id) = pasted_people_part(&mut h);
+    click(&mut h, &format!("maskShapeAsk:{id}:0"));
+    click_photo(&mut h, 0.5, 0.25);
+    assert!(h.settle(SETTLE));
+    assert!(has(&h, "button:maskPeopleUseOnAll"));
+    // (the model's selection is its own step: the first undo takes it, the second the pick)
+    let photo = h.app.session.active().unwrap();
+    let last = |h: &Headless| h.app.session.catalog.photo(photo).unwrap().history.last().map(|s| s.label.clone());
+    assert_eq!(last(&h).as_deref(), Some(lightcraft_engine::quickseg::QUICK_LABEL));
+    exec(&mut h, "edit.undo", json!({}));
+    assert_eq!(last(&h).as_deref(), Some("Change Person"));
+    exec(&mut h, "edit.undo", json!({}));
+    assert!(h.settle(SETTLE));
+    assert!(!has(&h, "button:maskPeopleUseOnAll"), "no offer after the undo of the pick");
+}
+
 /// Pasted onto photos of someone else, a People part's row asks for its person and its card says
 /// it was made for someone else; the person picked there is offered for the other photo, which
 /// takes them.
 #[test]
 fn a_pasted_people_part_asks_and_offers_the_person_for_all() {
     let mut h = masker();
-    let a = h.app.session.active().unwrap();
-    let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).filter(|&p| p != a).take(2).collect();
-    people_are(&h, &[LEFT, RIGHT]);
-    exec(&mut h, "mask.add", json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]}));
-    assert!(h.settle(SETTLE));
-    exec(&mut h, "develop.copy", json!({"groups": ["masks"]}));
-    people_are(&h, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
-    exec(&mut h, "develop.paste", json!({"ids": [ids[0].0, ids[1].0]}));
-    assert!(h.settle(SETTLE));
-    exec(&mut h, "library.select", json!({"ids": [ids[0].0]}));
-    assert!(h.settle(SETTLE));
-    let id = develop(&h).masks[0].id;
-    exec(&mut h, "mask.select", json!({"id": id}));
-    h.step();
+    let (ids, id) = pasted_people_part(&mut h);
     assert!(has(&h, &format!("maskShapeAsk:{id}:0")));
     assert!(crate::tests_develop_c::texts(&h).contains("Made for someone else"));
     click(&mut h, &format!("maskShapeAsk:{id}:0"));

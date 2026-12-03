@@ -11,7 +11,7 @@ use lightcraft_engine::quickseg::{Face, PeopleAsk};
 use serde_json::json;
 
 use crate::LightcraftApp;
-use crate::mask_ui::{self, Choosing, PersonFor, Tool, UseOnAll};
+use crate::mask_ui::{self, Choosing, PersonFor, Tool};
 
 /// What the status line says while a person is to be picked.
 pub(crate) fn words(ask: &PeopleAsk) -> &'static str {
@@ -184,30 +184,25 @@ fn make(app: &mut LightcraftApp, c: &Choosing, at: Option<[f64; 2]>) -> Result<(
     if let Some(at) = at {
         p["at"] = json!(at);
     }
-    let r = app.run(command, p)?;
-    match &c.of {
-        PersonFor::Part { .. } => {
-            if let Some((_, k)) = super::last_component(app) {
-                app.ui.mask.chosen_component = Some(k);
-            }
-        }
-        PersonFor::Component { mask, comp } => {
-            app.ui.mask.use_on_all =
-                r["useOnAll"]["count"].as_u64().map(|count| UseOnAll { photo: c.photo, mask: *mask, comp: *comp, count: count as usize });
-        }
+    app.run(command, p)?;
+    if let PersonFor::Part { .. } = c.of
+        && let Some((_, k)) = super::last_component(app)
+    {
+        app.ui.mask.chosen_component = Some(k);
     }
     Ok(())
 }
 
 /// Under the People component a person was picked for after a paste or a sync: "Use this person
-/// on all N pictures", and × to put the offer away.
+/// on all N pictures" (the engine's offer, which an undo of the pick ends), and × to put it away.
 pub(super) fn use_on_all_row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, mask: u32) {
-    let Some(offer) = app.ui.mask.use_on_all.clone().filter(|o| (o.photo, o.mask) == (photo, mask)) else { return };
+    let Some((comp, count)) = app.session.use_on_all().filter(|o| (o.photo, o.mask) == (photo, mask)).map(|o| (o.comp, o.others.len() + 1)) else {
+        return;
+    };
     ui.horizontal(|ui| {
-        let words = li_i18n::library::t("Use this person on all {n} pictures").replace("{n}", &offer.count.to_string());
+        let words = li_i18n::library::t("Use this person on all {n} pictures").replace("{n}", &count.to_string());
         if crate::widgets::name_button(ui, "maskPeopleUseOnAll", &words, true).clicked() {
-            app.ui.mask.use_on_all = None;
-            let said = match app.run("mask.people.useOnAll", json!({"id": offer.mask, "component": offer.comp})) {
+            let said = match app.run("mask.people.useOnAll", json!({"id": mask, "component": comp})) {
                 Ok(r) => match r["photos"].as_array().map_or(0, Vec::len) {
                     0 => li_i18n::library::t("The other pictures no longer have this mask").to_string(),
                     1 => li_i18n::library::t("Looking for this person on 1 more picture").to_string(),
@@ -220,7 +215,7 @@ pub(super) fn use_on_all_row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: 
         if crate::widgets::icon_button(ui, "maskPeopleUseOnAllNo", crate::icons::Icon::Close, egui::vec2(22.0, 22.0), false, true, "Not now")
             .clicked()
         {
-            app.ui.mask.use_on_all = None;
+            let _ = app.run("mask.people.useOnAll", json!({"decline": true}));
         }
     });
 }

@@ -139,16 +139,6 @@ impl Tried {
     }
 }
 
-/// "Use this person on all N pictures", offered under People component `comp` of mask `mask` on
-/// `photo` once a person was picked for it after a paste or a sync; `count` counts `photo` too.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UseOnAll {
-    pub photo: PhotoId,
-    pub mask: u32,
-    pub comp: usize,
-    pub count: usize,
-}
-
 /// The Landscape find an Add Shape menu (or Continue in the model dialog) started on a photo.
 #[derive(Clone, Debug)]
 pub struct LandscapeFind {
@@ -201,8 +191,6 @@ pub struct MaskUi {
     /// A People part waiting for its person.
     #[serde(skip)]
     pub choosing: Option<Choosing>,
-    #[serde(skip)]
-    pub use_on_all: Option<UseOnAll>,
     #[serde(skip)]
     pub landscape: Option<LandscapeFind>,
     pub list_folded: bool,
