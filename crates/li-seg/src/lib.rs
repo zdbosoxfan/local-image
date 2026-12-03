@@ -1286,6 +1286,7 @@ pub fn shared_depth(models_dir: &Path) -> Result<Option<Segmenter>> {
 /// A process-wide cache of the loaded subject model (loading takes a moment).
 /// `Ok(None)`: no subject model is installed; `Err`: the one set failed to load.
 pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
+    subject::load_runtime();
     active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
 }
 
@@ -1296,9 +1297,14 @@ pub fn not_installed(name: &str) -> String {
 }
 
 /// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
-/// computer, or `None` when they can.
+/// computer, or `None` when they can. Cheap enough for paint: until the runtime has been loaded
+/// elsewhere, it says only whether the library is there.
 pub fn onnx_runtime_missing() -> Option<String> {
-    ort::runtime().err().map(|why| format!("Needs ONNX Runtime: {why}"))
+    let why = match ort::loaded() {
+        Some(rt) => rt.err(),
+        None => ort::found().err(),
+    };
+    why.map(|why| format!("Needs ONNX Runtime: {why}"))
 }
 
 /// A process-wide cache of the loaded sky model. `Ok(None)`: none is installed; `Err`: the one
@@ -1343,6 +1349,7 @@ pub fn init_executor() {
 /// The verified, cached official subject model of the single and batch cutout paths.
 /// `Ok(None)`: it is not installed; `Err`: it is installed but failed to load.
 pub fn shared_subject(models_dir: &Path) -> Result<Option<Segmenter>> {
+    subject::load_runtime();
     let spec = subject::spec_for(models_dir);
     if !spec.files().all(|file| file_installed(models_dir, file)) {
         return Ok(None);
