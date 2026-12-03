@@ -609,3 +609,27 @@ fn a_click_on_an_asking_shape_picks_among_the_people_its_run_found() {
     let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
     assert!(selects(&seg, 0.7, 0.25) && !selects(&seg, 0.2, 0.25));
 }
+
+/// An asking People component keeps its ask when a component before it is deleted, and asks
+/// again when an undo takes back the person picked for it.
+#[test]
+fn an_ask_follows_its_component_and_comes_back_with_an_undo() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25], "op": "add"})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    let mask = s.develop_of(b).unwrap().masks[0].id;
+    let asking = |s: &Session| s.people_asks(b).into_iter().map(|(m, k, _)| (m, k)).collect::<Vec<_>>();
+    assert_eq!(asking(&s), [(mask, 1)]);
+    s.execute("mask.component", &json!({"id": mask, "component": 0, "action": "delete"})).unwrap();
+    assert_eq!(asking(&s), [(mask, 0)], "the ask moves with its component");
+    s.execute("mask.people.set", &json!({"id": mask, "component": 0, "all": true})).unwrap();
+    assert!(asking(&s).is_empty());
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(asking(&s), [(mask, 0)], "undoing Change Person asks again");
+}

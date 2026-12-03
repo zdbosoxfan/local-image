@@ -69,12 +69,20 @@ pub struct UseOnAll {
     pub others: Vec<PhotoId>,
 }
 
+/// A People shape whose person is not settled on its photo, and who to pick from. It is known
+/// by the shape itself, so it follows its component when others are deleted, duplicated or
+/// moved, and asks again when an undo brings the shape back.
+pub(crate) struct Asking {
+    photo: PhotoId,
+    shape: MaskShape,
+    ask: PeopleAsk,
+}
+
 /// The session's people state.
 #[derive(Default)]
 pub(crate) struct PeopleState {
     pub seen: Option<Seen>,
-    /// People shapes whose person is not settled on their photo, by (photo, mask, component).
-    pub asks: std::collections::HashMap<(PhotoId, u32, usize), PeopleAsk>,
+    pub asks: Vec<Asking>,
     pub offer: Option<UseOnAll>,
 }
 
@@ -178,21 +186,22 @@ impl Session {
         Some(found)
     }
 
-    /// The People shapes on photo `id` that ask which person they are of (still there, and still
-    /// without a selection).
+    /// Keeps `ask` for People shape `shape` on photo `id`, in place of one it had.
+    pub(crate) fn keep_ask(&mut self, id: PhotoId, shape: &MaskShape, ask: PeopleAsk) {
+        self.mask_people.asks.retain(|a| a.photo != id || a.shape != *shape);
+        self.mask_people.asks.push(Asking { photo: id, shape: shape.clone(), ask });
+    }
+
+    /// The People shapes on photo `id` that ask which person they are of (still without a
+    /// selection), by mask and component.
     pub fn people_asks(&self, id: PhotoId) -> Vec<(u32, usize, &PeopleAsk)> {
         let d = self.develop_of(id).unwrap_or_default();
-        let asking = |m: u32, c: usize| {
-            d.masks
-                .iter()
-                .find(|x| x.id == m)
-                .and_then(|x| x.components.get(c))
-                .is_some_and(|x| matches!(x.shape, MaskShape::People { seg: None, .. }))
+        let asking = |shape: &MaskShape| {
+            matches!(shape, MaskShape::People { seg: None, .. })
+                .then(|| self.mask_people.asks.iter().find(|a| a.photo == id && a.shape == *shape).map(|a| &a.ask))
+                .flatten()
         };
-        let mut asks: Vec<_> =
-            self.mask_people.asks.iter().filter(|((p, m, c), _)| *p == id && asking(*m, *c)).map(|((_, m, c), a)| (*m, *c, a)).collect();
-        asks.sort_by_key(|(m, c, _)| (*m, *c));
-        asks
+        d.masks.iter().flat_map(|m| m.components.iter().enumerate().filter_map(|(k, c)| asking(&c.shape).map(|a| (m.id, k, a)))).collect()
     }
 
     /// After component `comp` of mask `mask` on photo `id` was `carried` (pasted or synced there,

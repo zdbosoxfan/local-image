@@ -65,7 +65,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Asks(ask)) => {
                         let out = json!({"pending": false, "ask": ask});
-                        s.mask_people.asks.insert((id, mid, k), ask);
+                        s.keep_ask(id, &shape, ask);
                         Ok(out)
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => Err(ai_err(why)),

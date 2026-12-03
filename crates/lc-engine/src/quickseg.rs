@@ -462,16 +462,13 @@ impl QuickStart {
 }
 
 impl Session {
-    /// Keeps or drops the ask of component `at` (mask, component) of photo `id` by what a run
-    /// made of it here and now.
+    /// Keeps the ask a run made here and now of component `comp` of mask `mask` on photo `id`, for
+    /// the shape the component holds.
     pub(crate) fn note_ask(&mut self, id: PhotoId, (mask, comp): (u32, usize), quick: &QuickStart) {
-        match quick {
-            QuickStart::Now(Quick::Asks(ask)) => {
-                self.mask_people.asks.insert((id, mask, comp), ask.clone());
-            }
-            _ => {
-                self.mask_people.asks.remove(&(id, mask, comp));
-            }
+        let QuickStart::Now(Quick::Asks(ask)) = quick else { return };
+        let d = self.develop_of(id).unwrap_or_default();
+        if let Some(c) = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)) {
+            self.keep_ask(id, &c.shape, ask.clone());
         }
     }
 
@@ -500,9 +497,7 @@ impl Session {
                 } else {
                     match self.quick_segment_with_settings(id, shape, Some(&input_settings)) {
                         Quick::Failed(why) => log::warn!("{QUICK_LABEL}: {why}"),
-                        Quick::Asks(ask) => {
-                            self.mask_people.asks.insert((id, mask.id, index), ask);
-                        }
+                        Quick::Asks(ask) => self.keep_ask(id, shape, ask),
                         Quick::Nothing | Quick::Filled => {}
                     }
                 }
@@ -738,7 +733,7 @@ impl Session {
             if let Some(seen) = seen {
                 self.people_found(seen.clone());
             }
-            self.mask_people.asks.insert((id, f.mask, f.comp), ask.clone());
+            self.keep_ask(id, &f.shape, ask.clone());
             let (provider, secs, asked) = (f.provider.clone(), f.secs, f.made.asked());
             asks.push(Landed {
                 photo: id,
@@ -833,7 +828,6 @@ impl Session {
                 Ok(Some(seg)) => {
                     if fill(&mut c.shape, seg) {
                         fill_detail(&mut c.shape, f.detail, found);
-                        self.mask_people.asks.remove(&(id, f.mask, f.comp));
                         changed = true;
                         if f.made.asked() && single && m.refine == 0.0 {
                             m.refine = MODEL_EDGE_REFINE;
