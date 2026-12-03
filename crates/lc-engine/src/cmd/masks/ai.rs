@@ -21,7 +21,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Retry AI Mask",
             [],
             None,
-            "{id?, component: index} — run the model again for a model-made component that has no selection (its run failed) → {pending?}",
+            "{id?, component: index} — run the model again for a model-made component that has no selection (its run failed, or it was added without its model) → {pending?}",
             has_active,
             |s, p| {
                 let c = "mask.retry";
