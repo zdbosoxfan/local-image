@@ -517,7 +517,7 @@ fn double_clicking_a_fresh_mask_s_own_row_renames_it() {
 fn the_chosen_layer_s_own_row_puts_a_picker_down() {
     let mut h = canvas(RightPanel::Edit);
     click_widget(&mut h, "button:layerNew");
-    click_widget(&mut h, "maskNew:empty");
+    click_widget(&mut h, "button:maskNew:empty");
     let id = h.app.session.active_mask.expect("the new layer");
     h.app.ui.tool = "wbPicker".into();
     click_widget(&mut h, &format!("mask:{id}"));
