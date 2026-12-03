@@ -275,7 +275,8 @@ impl LightcraftApp {
     ) {
         let active = self.session.active();
         for l in landed {
-            // (the shape that ran has its selection now: a failure kept for it is no longer in the mask)
+            // (the shape that ran has its selection now, so a failure kept for it is no longer
+            // in the mask)
             if let Some(d) = self.session.develop_of(l.photo) {
                 let shapes: Vec<&MaskShape> = d.masks.iter().filter(|m| m.id == l.mask).flat_map(|m| &m.components).map(|c| &c.shape).collect();
                 self.ui.mask.tried.retain(|t| (t.photo, t.mask) != (l.photo, l.mask) || shapes.contains(&&t.shape));

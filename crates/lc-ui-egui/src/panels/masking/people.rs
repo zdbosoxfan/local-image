@@ -79,10 +79,10 @@ fn find(app: &mut LightcraftApp, of: PersonFor) -> Result<(), String> {
 }
 
 /// Each frame: a person waited for on a photo no longer shown is let go, with the New Mask made
-/// for it; the people a find in the
-/// background reported go to the part waiting on them; and a find that ended without them (it
-/// failed, was stopped, or the photo changed meanwhile) lets its part go. A find that ended with
-/// its result not yet taken (a slider drag holds results back) is still waited for.
+/// for it; the people a find in the background reported go to the part waiting on them; and a
+/// find that ended without them (it failed, was stopped, or the photo changed meanwhile) lets its
+/// part go. A find that ended with its result not yet taken (a slider drag holds results back) is
+/// still waited for.
 pub(crate) fn polled(app: &mut LightcraftApp, ctx: &egui::Context, people: Vec<(PhotoId, Vec<Face>)>) {
     let active = app.session.active();
     if let Some(c) = app.ui.mask.choosing.take_if(|c| Some(c.photo) != active) {
