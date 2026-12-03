@@ -1094,6 +1094,20 @@ fn the_add_shape_menu_works_while_a_tool_is_held() {
     assert!(!has(&h, "maskNew:prompt"));
 }
 
+/// The MASK card's header names the chosen mask, as the user wrote it.
+#[test]
+fn the_mask_card_header_names_the_mask() {
+    let mut h = masker();
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.5, 0.5], "rx": 0.1, "ry": 0.1}));
+    exec(&mut h, "mask.rename", json!({"name": "Sky edge"}));
+    h.step();
+    h.step();
+    let header = h.app.widgets.iter().rev().find(|(w, _)| w == "section:maskCard").expect("the MASK card").1;
+    let named =
+        h.view.shapes().into_iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Sky edge" && header.contains(t.pos)));
+    assert!(named, "the header shows the name");
+}
+
 /// A model too slow on this computer's CPU is refused with its estimate in the status line, and
 /// nothing is added; from the Edit panel's layer bar, where no status line shows, a toast says it.
 #[test]

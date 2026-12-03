@@ -17,6 +17,14 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &Mask) {
     let t = Tokens::get(ui.ctx());
     let open = !app.ui.section_open("mask-card-collapsed");
     let (resp, _) = crate::widgets::section_header(ui, "maskCard", "Mask", open, None);
+    // the mask's name after the title, as the user wrote it (never translated)
+    let size = li_ui_kit::widget_style::HEADER_FONT;
+    let title = ui.painter().layout_no_wrap(li_i18n::library::t("Mask").to_string(), t.semibold(size), t.text).size().x;
+    let at = pos2(resp.rect.left() + li_ui_kit::widget_style::HEADER_TEXT_INSET + title + 8.0, resp.rect.center().y);
+    let mut job = egui::text::LayoutJob::simple_singleline(m.name.clone(), t.font(13.0), t.text_label);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((resp.rect.right() - 8.0 - at.x).max(0.0));
+    let name = ui.painter().layout_job(job);
+    ui.painter().galley(at - vec2(0.0, name.size().y / 2.0), name, t.text_label);
     if resp.clicked() {
         app.ui.toggle_section("mask-card-collapsed");
     }
