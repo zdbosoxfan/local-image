@@ -790,10 +790,12 @@ pub fn keeps_open(app: &mut LightcraftApp, dlg: &Dialog) -> bool {
     matches!(dlg, Dialog::ModelDownload { model, .. } if app.model_status(model)["installed"] != true)
 }
 
-/// What the model dialog calls model `model`: the kind of shape it is for ("People"), else the
-/// model's own name.
+/// What the model dialog calls model `model`, translated: the kind of shape it is for ("People"),
+/// else the model's own name.
 fn model_name<'a>(model: &'a str, kind: Option<&str>) -> &'a str {
-    kind.and_then(lightcraft_develop::mask_kind::kind).map(|k| k.label).or_else(|| li_seg::spec(model).map(|s| s.label)).unwrap_or(model)
+    li_i18n::library::t(
+        kind.and_then(lightcraft_develop::mask_kind::kind).map(|k| k.label).or_else(|| li_seg::spec(model).map(|s| s.label)).unwrap_or(model),
+    )
 }
 
 /// The model dialog: what on-device model `model` is for, its size, source, licence and folder,
@@ -1081,4 +1083,15 @@ fn field<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R
         add(ui)
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    /// The model dialog names a model by the translated kind it is for.
+    #[test]
+    fn model_name_is_translated() {
+        let name = li_i18n::with_language(li_i18n::Lang::Fr, || super::model_name("depth", Some("depth")).to_string());
+        assert_eq!(name, li_i18n::library::tr(li_i18n::Lang::Fr, "Depth Range"));
+        assert_ne!(name, "Depth Range");
+    }
 }

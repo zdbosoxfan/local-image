@@ -5,6 +5,8 @@
 /// The Masking panel ported from Greycard (2026-12-02).
 pub const PENDING_MASKING_UI_TRANSLATIONS: &[&str] = &[
     "Whole person",
+    // the kind an old Describe mask is, named in the model dialog
+    "Describe",
     "Face",
     "Facial skin",
     "Eyebrows",
