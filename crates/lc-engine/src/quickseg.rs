@@ -667,12 +667,14 @@ impl Session {
     }
 
     /// Runs `runs` (component `.1` of mask `.0` on photo `id`) as one background job, after any
-    /// other quick-model job; the session fills the masks when it is done ([`QUICK_LABEL`]).
+    /// other quick-model job; the session fills the masks when it is done ([`QUICK_LABEL`]). The
+    /// job's target names the shapes ([`crate::enhance::Target::Shapes`]).
     /// `made`: why ([`crate::enhance::MaskFill::made`]).
     pub(crate) fn quick_segment_later(&mut self, id: PhotoId, runs: Vec<(u32, usize, QuickRun)>, made: Made) {
         if runs.is_empty() {
             return;
         }
+        let shapes = runs.iter().map(|(mask, comp, _)| (*mask, *comp)).collect();
         let work: crate::enhance::Work = Box::new(move |ctl| {
             ctl.report(0.0, "Waiting for the AI model");
             let _turn = QUICK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -695,7 +697,7 @@ impl Session {
             }
             Ok(crate::enhance::Outcome::Masks(fills))
         });
-        self.enhance.spawn(id, crate::enhance::JobKind::Masks, QUICK_LABEL, false, work);
+        self.enhance.spawn_target(id, crate::enhance::JobKind::Masks, QUICK_LABEL, false, work, crate::enhance::Target::Shapes(shapes));
     }
 
     /// Fills the masks of photo `id` that a background quick job made, as

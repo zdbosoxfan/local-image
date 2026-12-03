@@ -662,3 +662,17 @@ fn the_use_on_all_offer_goes_with_an_undo_of_its_pick() {
     s.execute("mask.people.useOnAll", &json!({"decline": true})).unwrap();
     assert!(s.use_on_all().is_none());
 }
+
+/// A background Masks job names the shapes it makes, so the status line can name the one
+/// being found.
+#[test]
+fn a_masks_job_names_the_shapes_it_makes() {
+    use crate::enhance::Target;
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    let id = s.execute("mask.add", &json!({"kind": "sky"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    s.execute("mask.addComponent", &json!({"kind": "subject", "op": "add"})).unwrap();
+    let targets: Vec<Target> = s.enhance.jobs().iter().map(|j| j.target.clone()).collect();
+    assert_eq!(targets, [Target::Shapes(vec![(id, 0)]), Target::Shapes(vec![(id, 1)])]);
+    settle(&mut s);
+}

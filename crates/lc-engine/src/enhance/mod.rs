@@ -173,6 +173,17 @@ pub enum JobKind {
     Masks,
 }
 
+/// What a job's outcome lands on, beyond its photo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Target {
+    #[default]
+    Photo,
+    /// The AI removal whose patch is `.0` (Regenerate).
+    Patch(String),
+    /// The shapes a Masks job makes, (mask id, component), in the order it makes them.
+    Shapes(Vec<(u32, usize)>),
+}
+
 /// A background AI job.
 #[derive(Debug)]
 pub struct Job {
@@ -182,7 +193,7 @@ pub struct Job {
     pub label: String,
     /// Progress and cancellation, through the app's one job handle.
     pub ctl: JobCtl,
-    pub(crate) target_patch: Option<String>,
+    pub target: Target,
     result: Mutex<Option<Result<Outcome, String>>>,
     finished: AtomicBool,
 }
@@ -237,18 +248,10 @@ impl Enhance {
     /// Start `work` as a job: on a worker thread, or (with `wait`, and always on the web) right
     /// here. A panic in the work is the job's error.
     pub fn spawn(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work) -> Arc<Job> {
-        self.spawn_target(photo, kind, label, wait, work, None)
+        self.spawn_target(photo, kind, label, wait, work, Target::Photo)
     }
 
-    pub(crate) fn spawn_target(
-        &mut self,
-        photo: PhotoId,
-        kind: JobKind,
-        label: &str,
-        wait: bool,
-        work: Work,
-        target_patch: Option<String>,
-    ) -> Arc<Job> {
+    pub(crate) fn spawn_target(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work, target: Target) -> Arc<Job> {
         self.next += 1;
         let job = Arc::new(Job {
             id: self.next,
@@ -256,7 +259,7 @@ impl Enhance {
             kind,
             label: label.to_owned(),
             ctl: JobCtl::new(),
-            target_patch,
+            target,
             result: Mutex::new(None),
             finished: AtomicBool::new(false),
         });
