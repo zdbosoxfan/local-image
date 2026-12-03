@@ -509,7 +509,7 @@ pub fn shared(models_dir: &Path) -> Result<Arc<Sam3>> {
     {
         return Ok(model.clone());
     }
-    ensure!(verified_bytes(models_dir, &MODEL).is_some(), "The SAM 3 people model failed verification: download it again in Settings › AI › On-device Tools");
+    ensure!(verified_bytes(models_dir, &MODEL).is_some(), "The SAM 3 people model failed verification: download it again in Preferences › AI › On-device Tools");
     let model = Arc::new(Sam3::load(models_dir)?);
     *cache = Some((identity, model.clone()));
     Ok(model)
@@ -524,7 +524,7 @@ pub(crate) fn forget() {
 /// model is not installed, or ONNX Runtime is not there.
 fn runtime_for(models_dir: &Path) -> Result<&'static ort::Runtime, String> {
     if installed_bytes(models_dir, &MODEL).is_none() {
-        return Err("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools".into());
+        return Err(crate::not_installed("SAM 3 people"));
     }
     ort::runtime().map_err(|why| format!("SAM 3 runs on ONNX Runtime, which is not available: {why}"))
 }

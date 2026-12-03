@@ -1289,6 +1289,12 @@ pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
     active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
 }
 
+/// What the user is told when the `name` model ("Sky", "SAM 3 people") is not installed, and where
+/// to get it.
+pub fn not_installed(name: &str) -> String {
+    format!("The {name} model is not installed: download it in Preferences › AI › On-device Tools, or when the Masking panel offers it.")
+}
+
 /// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
 /// computer, or `None` when they can.
 pub fn onnx_runtime_missing() -> Option<String> {
