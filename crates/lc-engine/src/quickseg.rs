@@ -385,7 +385,7 @@ pub(crate) fn no_sky(shape: &MaskShape) -> bool {
 /// Whether `f` is the run of a new Sky (no Pick Sky clicks) that found no sky: the shape is taken
 /// out again when it lands, as [`no_sky`] keeps it from being added when the run is made at once.
 fn no_sky_found(f: &crate::enhance::MaskFill) -> bool {
-    f.new_mask
+    matches!(f.made, Made::NewMask | Made::NewShape)
         && matches!(&f.shape, MaskShape::Sky { seg: None, hint, exclude } if hint.is_empty() && exclude.is_empty())
         && matches!(&f.seg, Ok(Some(seg)) if selects_nothing(seg))
 }
@@ -397,6 +397,29 @@ pub fn shape_name(shape: &MaskShape) -> String {
         MaskShape::People { parts, .. } => parts.iter().map(|p| li_seg::sam3::label_of(p).unwrap_or(p)).collect::<Vec<_>>().join(", "),
         MaskShape::Landscape { class, .. } => li_seg::landscape::label_of(class).unwrap_or(class).to_string(),
         _ => lightcraft_develop::kind_of(shape).label.to_string(),
+    }
+}
+
+/// Why a background quick-model run was made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Made {
+    /// `mask.add` made the mask for the shape: a new Sky that finds no sky takes it out with it.
+    NewMask,
+    /// The shape was added to a mask that was there before: a new Sky that finds no sky goes,
+    /// its mask stays.
+    NewShape,
+    /// The user asked for the shape's selection again (a retry, a Pick Sky click, a part or
+    /// person changed): the shape stays, whatever is found.
+    Again,
+    /// A paste, a sync or a preset brought the shape: it is made for this photo, unasked.
+    Carried,
+}
+
+impl Made {
+    /// The user asked for it now: it is reported when it lands, and a mask of one shape takes
+    /// the default Refine Edges of a model mask.
+    pub fn asked(self) -> bool {
+        self != Made::Carried
     }
 }
 
@@ -492,7 +515,7 @@ impl Session {
                 }
             }
         }
-        self.quick_segment_later(id, later, false);
+        self.quick_segment_later(id, later, Made::Carried);
     }
 
     pub(crate) fn transfer_settings(
@@ -627,8 +650,8 @@ impl Session {
 
     /// Runs `runs` (component `.1` of mask `.0` on photo `id`) as one background job, after any
     /// other quick-model job; the session fills the masks when it is done ([`QUICK_LABEL`]).
-    /// `new_masks`: the masks were just added ([`crate::enhance::MaskFill::new_mask`]).
-    pub(crate) fn quick_segment_later(&mut self, id: PhotoId, runs: Vec<(u32, usize, QuickRun)>, new_masks: bool) {
+    /// `made`: why ([`crate::enhance::MaskFill::made`]).
+    pub(crate) fn quick_segment_later(&mut self, id: PhotoId, runs: Vec<(u32, usize, QuickRun)>, made: Made) {
         if runs.is_empty() {
             return;
         }
@@ -662,7 +685,7 @@ impl Session {
                     person,
                     provider,
                     secs,
-                    new_mask: new_masks,
+                    made,
                 });
             }
             Ok(crate::enhance::Outcome::Masks(fills))
@@ -684,7 +707,7 @@ impl Session {
         let made: Vec<(u32, usize, bool, SegMask, bool, Option<String>, Option<f32>)> = fills
             .iter()
             .filter_map(|f| {
-                f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.new_mask, seg, f.detail.is_empty(), f.provider.clone(), f.secs))
+                f.seg.as_ref().ok().cloned().flatten().map(|seg| (f.mask, f.comp, f.made.asked(), seg, f.detail.is_empty(), f.provider.clone(), f.secs))
             })
             .collect();
         let before = self.develop_of(id).unwrap_or_default();
@@ -698,7 +721,7 @@ impl Session {
         for f in fills.iter().filter(|f| unchanged(f)) {
             let Some(PersonRan::Asks(ask)) = &f.person else { continue };
             self.mask_people.asks.insert((id, f.mask, f.comp), ask.clone());
-            let (provider, secs, asked) = (f.provider.clone(), f.secs, f.new_mask);
+            let (provider, secs, asked) = (f.provider.clone(), f.secs, f.made.asked());
             asks.push(Landed {
                 photo: id,
                 mask: f.mask,
@@ -772,7 +795,7 @@ impl Session {
             }
             if no_sky_found(&f) {
                 if d.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).is_some_and(|c| c.shape == f.shape) {
-                    no_sky.push((f.mask, f.comp));
+                    no_sky.push((f.mask, f.comp, f.made == Made::NewMask));
                 }
                 continue;
             }
@@ -794,7 +817,7 @@ impl Session {
                         fill_detail(&mut c.shape, f.detail, found);
                         self.mask_people.asks.remove(&(id, f.mask, f.comp));
                         changed = true;
-                        if f.new_mask && single && m.refine == 0.0 {
+                        if f.made.asked() && single && m.refine == 0.0 {
                             m.refine = MODEL_EDGE_REFINE;
                         }
                     }
@@ -804,12 +827,12 @@ impl Session {
                 Err(why) => errors.push(format!("{why}; the mask keeps its estimate")),
             }
         }
-        // a new sky with none in the photo goes (its mask too, when it was the only shape)
-        no_sky.sort_by_key(|&(_, comp)| std::cmp::Reverse(comp));
-        for (mask, comp) in no_sky {
+        // a new sky with none in the photo goes (the mask made for it too, when it was the only shape)
+        no_sky.sort_by_key(|&(_, comp, _)| std::cmp::Reverse(comp));
+        for (mask, comp, own_mask) in no_sky {
             let Some(i) = d.masks.iter().position(|m| m.id == mask) else { continue };
             d.masks[i].components.remove(comp);
-            if d.masks[i].components.is_empty() {
+            if own_mask && d.masks[i].components.is_empty() {
                 d.masks.remove(i);
                 if self.active_mask == Some(mask) {
                     self.active_mask = None;
@@ -1236,7 +1259,7 @@ mod tests {
             person: None,
             provider: None,
             secs: None,
-            new_mask: true,
+            made: Made::NewMask,
         };
         s.execute("mask.update", &json!({"id": mask, "shape": {"kind": "subject"}})).unwrap();
         let (changed, errors) = s.apply_mask_fills(id, vec![pending]);
@@ -1265,7 +1288,7 @@ mod tests {
             person: None,
             provider: None,
             secs: None,
-            new_mask: true,
+            made: Made::NewMask,
         };
         s.catalog
             .apply(Op::SetContent {
@@ -1313,7 +1336,7 @@ mod tests {
                 person: None,
                 provider: None,
                 secs: None,
-                new_mask: true,
+                made: Made::NewMask,
             };
             let mut edited = (*original).clone();
             match change {
@@ -1356,7 +1379,7 @@ mod tests {
                 person: None,
                 provider: None,
                 secs: None,
-                new_mask: true,
+                made: Made::NewMask,
             };
             let mut edited = original;
             match change {
@@ -1418,7 +1441,7 @@ mod tests {
                 person: None,
                 provider: None,
                 secs: None,
-                new_mask: true,
+                made: Made::NewMask,
             })
             .to_vec();
         let (changed, errors) = s.apply_mask_fills(id, fills);
@@ -1444,7 +1467,7 @@ mod tests {
                 person: None,
                 provider: None,
                 secs: None,
-                new_mask: true,
+                made: Made::NewMask,
             }],
         );
         assert!(!changed);
@@ -1466,7 +1489,7 @@ mod tests {
                 person: None,
                 provider: None,
                 secs: None,
-                new_mask: false,
+                made: Made::Carried,
             }],
         );
         assert!(changed);

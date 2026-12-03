@@ -151,9 +151,8 @@ pub struct MaskFill {
     pub provider: Option<String>,
     /// How long the run took, rendering the photo included.
     pub secs: Option<f32>,
-    /// The mask was just added (not pasted, synced or applied from a preset): it takes the
-    /// default Refine Edges of a model mask.
-    pub new_mask: bool,
+    /// Why the run was made.
+    pub made: crate::quickseg::Made,
 }
 
 /// What a job does.

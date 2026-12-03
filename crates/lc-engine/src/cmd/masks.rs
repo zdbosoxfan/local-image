@@ -384,7 +384,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     quick.report(&mut out);
                     s.note_ask(id, (next, 0), &quick);
                     if let crate::quickseg::QuickStart::Later(run) = quick {
-                        s.quick_segment_later(id, vec![(next, 0, *run)], true);
+                        s.quick_segment_later(id, vec![(next, 0, *run)], crate::quickseg::Made::NewMask);
                     }
                 }
                 queue_later(s, later, next, 0, out)
@@ -436,7 +436,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 quick.report(&mut out);
                 s.note_ask(id, (mid, comp), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
-                    s.quick_segment_later(id, vec![(mid, comp, *run)], true);
+                    s.quick_segment_later(id, vec![(mid, comp, *run)], crate::quickseg::Made::NewShape);
                 }
                 queue_later(s, later, mid, comp, out)
             }
@@ -650,7 +650,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 })?;
                 quick.report(&mut out);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
-                    s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                    s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
                     out["pending"] = json!(true);
                 }
                 Ok(out)

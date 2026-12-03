@@ -241,7 +241,7 @@ impl Session {
             self.set_develop(photo, d, "Use Person on All").map_err(|e| e.to_string())?;
             self.note_ask(photo, (m, k), &quick);
             if let super::QuickStart::Later(run) = quick {
-                self.quick_segment_later(photo, vec![(m, k, *run)], false);
+                self.quick_segment_later(photo, vec![(m, k, *run)], super::Made::Carried);
             }
             changed.push(photo);
         }

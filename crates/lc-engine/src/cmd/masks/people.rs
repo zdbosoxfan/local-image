@@ -80,7 +80,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 quick.report(&mut out);
                 s.note_ask(id, (mid, k), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
-                    s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                    s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
                     out["pending"] = json!(true);
                 }
                 if p.get("at").is_some()

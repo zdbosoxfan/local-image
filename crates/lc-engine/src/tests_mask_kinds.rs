@@ -510,3 +510,28 @@ fn only_a_mask_of_the_photo_can_be_selected() {
     s.execute("mask.select", &json!({"id": id})).unwrap();
     assert_eq!(s.active_mask, Some(id as u32));
 }
+
+/// A Sky added to a mask that was there before (New Mask, then Sky) and found empty in the
+/// background goes, and the mask stays; a retried Sky that finds none stays and is reported.
+#[test]
+fn a_sky_found_empty_keeps_a_mask_it_did_not_make() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.test_masker.as_mut().unwrap().no_sky = true;
+    let id = s.execute("mask.add", &json!({"kind": "empty", "name": "Evening"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    s.execute("mask.addComponent", &json!({"id": id, "kind": "sky", "op": "add"})).unwrap();
+    let polled = settle(&mut s);
+    assert_eq!(polled.landed.iter().map(|l| (l.name.as_str(), l.empty)).collect::<Vec<_>>(), [("Sky", true)]);
+    assert_eq!(masks(&s).iter().map(|m| (m.id, m.name.as_str(), m.components.len())).collect::<Vec<_>>(), [(id, "Evening", 0)]);
+
+    s.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let sky = s.execute("mask.add", &json!({"kind": "sky"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    assert_eq!(settle(&mut s).failed.len(), 1);
+    s.execute("mask.adjust", &json!({"id": sky, "values": {"exposure": 0.5}})).unwrap();
+    assert_eq!(s.execute("mask.retry", &json!({"id": sky, "component": 0})).unwrap()["pending"], true);
+    let polled = settle(&mut s);
+    assert_eq!(polled.landed.iter().map(|l| (l.mask, l.asked, l.empty)).collect::<Vec<_>>(), [(sky, true, true)]);
+    let m = masks(&s).into_iter().find(|m| m.id == sky).expect("the retried mask stays");
+    assert_eq!(m.adjust.exposure, 0.5);
+    assert!(matches!(&m.components[..], [c] if matches!(c.shape, MaskShape::Sky { seg: Some(_), .. })));
+}

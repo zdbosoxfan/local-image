@@ -52,7 +52,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 resolve_ai(s, &mut shape, c)?;
                 match s.quick_start(id, &mut shape) {
                     crate::quickseg::QuickStart::Later(run) => {
-                        s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                        s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
                         Ok(json!({"pending": true}))
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Filled) => {
