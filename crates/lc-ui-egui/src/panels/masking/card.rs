@@ -210,8 +210,8 @@ pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u
                     pos2(rect.left() + a * w, rect.top() + 4.0),
                     pos2(rect.left() + (a + 1.0 / n as f32) * w + 0.5, rect.bottom() - 4.0),
                 );
-                // near warm, far cool
-                p.rect_filled(r, 0.0, egui::Color32::from_rgb((220.0 - a * 160.0) as u8, 120, (60.0 + a * 170.0) as u8));
+                // near light, far dark, as a depth map reads
+                p.rect_filled(r, 0.0, t.overlay_fg.lerp_to_gamma(t.overlay_bg, a));
             }
             let x = |v: f64| rect.left() + v.clamp(0.0, 1.0) as f32 * w;
             p.rect_stroke(
