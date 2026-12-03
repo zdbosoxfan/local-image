@@ -1103,8 +1103,7 @@ fn the_mask_card_header_names_the_mask() {
     h.step();
     h.step();
     let header = h.app.widgets.iter().rev().find(|(w, _)| w == "section:maskCard").expect("the MASK card").1;
-    let named =
-        h.view.shapes().into_iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Sky edge" && header.contains(t.pos)));
+    let named = h.view.shapes().iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Sky edge" && header.contains(t.pos)));
     assert!(named, "the header shows the name");
 }
 
