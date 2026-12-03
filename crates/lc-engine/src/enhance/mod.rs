@@ -251,7 +251,7 @@ impl Enhance {
         self.spawn_target(photo, kind, label, wait, work, Target::Photo)
     }
 
-    pub(crate) fn spawn_target(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work, target: Target) -> Arc<Job> {
+    pub fn spawn_target(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work, target: Target) -> Arc<Job> {
         self.next += 1;
         let job = Arc::new(Job {
             id: self.next,

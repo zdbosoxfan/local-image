@@ -474,6 +474,40 @@ fn not_now_on_landscape_says_where_the_model_is() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A Masks run on the active photo, making `shapes`, held until the sender is dropped.
+fn held_run(h: &mut crate::headless::Headless, shapes: Vec<(u32, usize)>) -> std::sync::mpsc::Sender<()> {
+    use lightcraft_engine::enhance::{JobKind, Outcome, Target};
+    let photo = h.app.session.active().unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let work = Box::new(move |_: &_| {
+        let _released = wait.recv();
+        Ok(Outcome::Masks(Vec::new()))
+    });
+    h.app.session.enhance.spawn_target(photo, JobKind::Masks, "a run", false, work, Target::Shapes(shapes));
+    go
+}
+
+/// Only the shape whose run is in flight is named: not a shape that waits for its own run with its
+/// model there, nor the photo's first shape.
+#[test]
+fn only_the_shape_whose_run_is_in_flight_is_named() {
+    let (mut h, dir) = masked("finding-running");
+    let masker = h.app.session.test_masker.take();
+    let nothing = lightcraft_develop::SegMask::nothing();
+    h.app.run("mask.add", json!({"kind": "subject", "seg": nothing})).unwrap();
+    h.app.run("mask.add", json!({"kind": "sky", "seg": nothing})).unwrap();
+    h.app.session.test_masker = masker;
+    let line = |h: &crate::headless::Headless| crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text);
+    let other = held_run(&mut h, Vec::new());
+    assert_eq!(line(&h).as_deref(), Some("Finding the mask…"), "a run that names no shape");
+    let sky = develop(&h).masks[1].id;
+    let sky = held_run(&mut h, vec![(sky, 0)]);
+    assert_eq!(line(&h).as_deref(), Some("Finding the sky…"));
+    drop((other, sky));
+    assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A shape added without its model is not named as being found while its model is missing, even
 /// with another run under way; once the model is there its own run names it.
 #[test]
@@ -513,21 +547,10 @@ fn a_declined_shape_is_named_as_being_found_once_its_model_is_there() {
 #[test]
 fn the_shape_being_found_is_named_in_the_ui_language() {
     use li_i18n::Lang;
-    use lightcraft_engine::enhance::{JobKind, Outcome};
     let (mut h, dir) = masked("finding-language");
     h.app.run("mask.add", json!({"kind": "subject", "seg": lightcraft_develop::SegMask::nothing()})).unwrap();
-    let photo = h.app.session.active().unwrap();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
-    h.app.session.enhance.spawn(
-        photo,
-        JobKind::Masks,
-        "a run",
-        false,
-        Box::new(move |_| {
-            let _released = wait.recv();
-            Ok(Outcome::Masks(Vec::new()))
-        }),
-    );
+    let subject = develop(&h).masks[0].id;
+    let go = held_run(&mut h, vec![(subject, 0)]);
     for (language, name) in [(Lang::Es, "sujeto"), (Lang::De, "Motiv")] {
         assert_eq!(li_i18n::library::tr(language, "Subject").to_lowercase(), name.to_lowercase(), "{language:?}");
         let line = li_i18n::with_language(language, || crate::panels::ai_status::line(&h.app, 0.0).map(|(text, _)| text)).unwrap_or_default();

@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use egui::RichText;
 use li_i18n::library::t;
-use lightcraft_develop::mask_kind::Making;
 use lightcraft_develop::{DevelopSettings, MaskShape};
 use serde_json::json;
 
@@ -92,11 +91,13 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
 }
 
 /// The shape a model is finding on the active photo, in lower case ("subject", "hair", or
-/// "landscape" for the Landscape find), while one is. A shape added without its model (Not Now)
-/// is not named while its model is missing.
+/// "landscape" for the Landscape find), while one is: the first shape of a running job that names
+/// its shapes, else "mask".
 fn finding(app: &LightcraftApp) -> Option<String> {
+    use lightcraft_engine::enhance::{JobKind, Target};
     let id = app.session.active()?;
-    app.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks).then_some(())?;
+    let mut jobs = app.session.enhance.running_for(id).filter(|j| j.kind == JobKind::Masks).peekable();
+    jobs.peek()?;
     if app.ui.mask.choosing.as_ref().is_some_and(|c| c.ask.is_none()) {
         return Some(t("people").to_string());
     }
@@ -104,14 +105,11 @@ fn finding(app: &LightcraftApp) -> Option<String> {
         return Some(t("landscape").to_string());
     }
     let d = app.session.develop_of(id)?;
-    let waiting = d.masks.iter().flat_map(|m| &m.components).map(|c| &c.shape).find(|shape| {
-        let kind = lightcraft_develop::kind_of(shape);
-        kind.making != Making::Picked
-            && !kind.models.required.is_empty()
-            && !lightcraft_engine::quickseg::is_model_mask(shape)
-            && !(lightcraft_engine::quickseg::declined(shape) && app.missing_model(kind.id).is_some())
+    let running = jobs.find_map(|j| match &j.target {
+        Target::Shapes(shapes) => shapes.first().and_then(|&(mask, comp)| d.masks.iter().find(|m| m.id == mask)?.components.get(comp)),
+        _ => None,
     });
-    Some(waiting.map_or_else(|| t("mask").to_string(), |shape| li_i18n::library::in_sentence(&shape_label(shape))))
+    Some(running.map_or_else(|| t("mask").to_string(), |c| li_i18n::library::in_sentence(&shape_label(&c.shape))))
 }
 
 /// A shape's name in the UI language: People's parts, Landscape's class, else its kind.
