@@ -153,7 +153,7 @@ fn the_model_is_greycards_export_at_its_pinned_revision() {
 fn without_the_model_describe_says_why() {
     let dir = temp_dir("missing");
     let e = ready(&dir, "hair").unwrap_err();
-    assert!(e.contains("not installed") && e.contains("Settings"), "{e}");
+    assert!(e.contains("not installed") && e.contains("Preferences › AI › On-device Tools"), "{e}");
     assert!(ready(&dir, "the red car").unwrap_err().contains("not a part"));
     let e = Sam3::load(&dir).err().expect("no model").to_string();
     assert!(e.contains("not installed"), "{e}");
