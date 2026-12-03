@@ -43,6 +43,7 @@ fn bugfix_save_o029_overwrite_never_reuses_a_batch_output_or_sidecar() {
             subfolder: None,
             source_dir: None,
             guard: guard.clone(),
+            warnings: vec![],
             work: Work::File {
                 path: format!("/input/{name}"),
                 read: Some(std::sync::Arc::new(|_| Ok(b"original".to_vec()))),
@@ -167,6 +168,7 @@ fn file_items(session: &crate::Session, names: &[&str], read: crate::merge::Byte
             subfolder: None,
             source_dir: None,
             guard: guard.clone(),
+            warnings: vec![],
             work: Work::File {
                 path: format!("/input/{name}"),
                 read: Some(read.clone()),

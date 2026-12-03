@@ -676,3 +676,25 @@ fn a_masks_job_names_the_shapes_it_makes() {
     assert_eq!(targets, [Target::Shapes(vec![(id, 0)]), Target::Shapes(vec![(id, 1)])]);
     settle(&mut s);
 }
+
+/// An export of a photo whose People shape still asks which person it is of writes the mask
+/// empty and says so.
+#[test]
+fn an_export_says_which_masks_still_ask_for_their_person() {
+    use crate::export::{Destination, ExportFormat, ExportOptions, prepare_batch, run_batch};
+    let mut s = Session::with_test_masker();
+    let (a, b) = (s.active().unwrap(), lightcraft_catalog::PhotoId(2));
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    let options = ExportOptions { format: ExportFormat::Png, ..Default::default() };
+    let items = prepare_batch(&mut s, &[a, b], &options).unwrap();
+    let warned: Vec<Vec<String>> = items.iter().map(|i| i.warnings.clone()).collect();
+    assert_eq!(warned, [vec![], vec!["People 1: choose the person to include it".to_string()]]);
+    let out =
+        run_batch(items, &options, &Destination { dir: "/exports".into(), exact: None }, &mut |_, _| Ok(()), &|_| false, true, &mut |_, _| true)
+            .unwrap();
+    assert_eq!((out[0].get("warnings"), &out[1]["warnings"]), (None, &json!(["People 1: choose the person to include it"])));
+}

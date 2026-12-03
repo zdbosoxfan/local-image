@@ -14,6 +14,10 @@ pub struct PreparedExport {
     /// The folder of the photo's original (`None` for a generated demo photo): the destination
     /// with [`ExportOptions::same_folder`].
     pub(super) source_dir: Option<String>,
+    /// What the file leaves out, for the user: a People shape still asking which person it is
+    /// of selects nothing, so its mask is written empty ("Mask 1: choose the person to include
+    /// it").
+    pub warnings: Vec<String>,
 }
 
 pub(super) struct RenderWork {
@@ -136,7 +140,16 @@ pub(crate) fn prepare_guarded(
             size: (p.width as usize, p.height as usize),
         }
     };
-    Ok(PreparedExport { photo: id, file_name, subfolder: None, work, guard, source_dir })
+    let d = session.develop_of(id).unwrap_or_default();
+    let mut warnings: Vec<String> = Vec::new();
+    for (mask, _, _) in session.people_asks(id) {
+        let name = d.masks.iter().find(|m| m.id == mask).map_or_else(|| format!("Mask {mask}"), |m| m.name.clone());
+        let warning = format!("{name}: choose the person to include it");
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    Ok(PreparedExport { photo: id, file_name, subfolder: None, work, guard, source_dir, warnings })
 }
 
 /// Why an export of `out` pixels, from a photo of `native_px` pixels at its own size, can't be made
