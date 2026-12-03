@@ -420,16 +420,7 @@ pub fn name_button(ui: &mut Ui, id: &str, name: &str, active: bool) -> Response 
 /// A segmented control: `labels` share the available width equally, `per_row` per row. Each segment is
 /// addressable as `button:{id}-{key}` (keys parallel to labels). Returns the clicked index.
 pub fn segmented(ui: &mut Ui, id: &str, items: &[(&str, &str)], active: Option<usize>, per_row: usize) -> Option<usize> {
-    // whole-point segments: egui rounds each segment's position, and fractional widths added up
-    // can end past the row, widening the panel
-    let gap = li_ui_kit::widget_style::SEGMENT_GAP;
-    let n = per_row.max(1) as f32;
-    let segment = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
-    ui.scope(|ui| {
-        ui.set_max_width(segment * n + gap * (n - 1.0));
-        li_ui_kit::widgets::segmented(ui, id, items, active, per_row, li_i18n::library::t)
-    })
-    .inner
+    li_ui_kit::widgets::segmented(ui, id, items, active, per_row, li_i18n::library::t)
 }
 
 /// An on/off dot (a mask shown or hidden, a mask component on or off): filled when on, a ring

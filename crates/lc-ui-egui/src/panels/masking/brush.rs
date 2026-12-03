@@ -2,11 +2,12 @@
 
 use lightcraft_develop::{ControlSpec, Section, Track};
 
+use super::segmented;
 use crate::LightcraftApp;
 use crate::mask_ui::BrushMode;
 use crate::panels::detail::mask_tools::brush_target;
 use crate::theme::Tokens;
-use crate::widgets::{checkbox, segmented};
+use crate::widgets::checkbox;
 
 /// The brush's mode (Add, Subtract, Erase), Size, Feather and Flow, then Auto Mask. Erase with no
 /// brush component to paint in has nothing to erase from, and says so.

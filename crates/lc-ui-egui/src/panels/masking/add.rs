@@ -11,13 +11,14 @@ use li_seg::landscape::{Class, Offer};
 use lightcraft_develop::{KINDS, MaskKind, MaskOp, MaskShape};
 use serde_json::{Value, json};
 
+use super::segmented;
 use crate::LightcraftApp;
 use crate::icons::Icon;
 use crate::mask_ui::{BrushMode, Tool};
 use crate::panels::detail::mask_tools::tool_down;
 use crate::panels::tool_tips::{StripTool, attach};
 use crate::theme::Tokens;
-use crate::widgets::{dropdown, register, segmented};
+use crate::widgets::{dropdown, register};
 
 /// Where a shape chosen in the menu goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -125,6 +125,19 @@ pub(crate) fn local_section(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &ligh
     divider(ui);
 }
 
+/// [`crate::widgets::segmented`] in whole-point segments: egui rounds each segment's position, and
+/// fractional widths added up can end past the row, widening the Masking panel.
+fn segmented(ui: &mut egui::Ui, id: &str, items: &[(&str, &str)], active: Option<usize>, per_row: usize) -> Option<usize> {
+    let gap = li_ui_kit::widget_style::SEGMENT_GAP;
+    let n = per_row.max(1) as f32;
+    let segment = ((ui.available_width() - gap * (n - 1.0)) / n).floor();
+    ui.scope(|ui| {
+        ui.set_max_width(segment * n + gap * (n - 1.0));
+        crate::widgets::segmented(ui, id, items, active, per_row)
+    })
+    .inner
+}
+
 /// Overlay colours offered as swatches (the colour of the selected one is used for the tint).
 pub const OVERLAY_COLORS: [[u8; 3]; 5] = [[230, 30, 40], [40, 200, 70], [40, 110, 240], [250, 210, 30], [255, 255, 255]];
 
