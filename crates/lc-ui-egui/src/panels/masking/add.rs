@@ -358,7 +358,7 @@ fn add(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo,
         return;
     }
     let phrase = extra["phrase"].as_str().unwrap_or_default();
-    if app.model_gate(kind.id, to.op_name()) {
+    if app.model_gate(kind.id, Some(to.op_name())) {
         // the People part chosen is found once the model is there
         if let Some(crate::state::Dialog::ModelDownload { part, .. }) = &mut app.ui.dialog {
             *part = (kind.id == "people").then(|| phrase.to_string());
@@ -465,8 +465,7 @@ fn make(app: &mut LightcraftApp, ctx: &egui::Context, kind: &MaskKind, to: AddTo
 /// Before Pick Object: the Object model is offered when it is missing, else the photo is
 /// analyzed meanwhile so the first pick is quick. False when Pick Object cannot start.
 fn object_ready(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
-    if let Some(spec) = app.missing_model("object") {
-        app.offer_model_download(spec.id, None);
+    if app.model_gate("object", None) {
         return false;
     }
     if let Err(e) = app.run("segment.prepare", json!({})) {

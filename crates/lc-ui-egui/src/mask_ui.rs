@@ -434,11 +434,12 @@ impl LightcraftApp {
         })
     }
 
-    /// Before a shape of `kind` is made (`op`: new|add|subtract|intersect): true when its model
-    /// is missing, and the dialog offering it is open instead, to make the shape afterwards.
-    pub fn model_gate(&mut self, kind: &str, op: &str) -> bool {
+    /// Before a shape of `kind` is made (`op`: new|add|subtract|intersect; `None` when nothing is
+    /// made afterwards, as for Pick Object): true when its model is missing, and the dialog
+    /// offering it is open instead, to make the shape afterwards.
+    pub fn model_gate(&mut self, kind: &str, op: Option<&str>) -> bool {
         let Some(spec) = self.missing_model(kind) else { return false };
-        self.offer_model_download(spec.id, Some((kind, op)));
+        self.offer_model_download(spec.id, op.map(|op| (kind, op)));
         true
     }
 

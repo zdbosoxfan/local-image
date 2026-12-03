@@ -92,7 +92,7 @@ fn ai_masks_continue_after_the_download_and_say_what_they_found() {
     let (mut h, dir) = masked("continue");
     // (the test masker answers every model: without it nothing is installed)
     let masker = h.app.session.test_masker.take();
-    assert!(h.app.model_gate("subject", "new"));
+    assert!(h.app.model_gate("subject", Some("new")));
     let Some(Dialog::ModelDownload { model, then, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
     let spec = li_seg::spec(&model).unwrap();
     assert_eq!((spec.group, then), (Some(li_seg::Group::Subject), Some(("subject".into(), "new".into()))));
@@ -207,9 +207,9 @@ fn a_custom_model_counts_as_installed() {
     std::fs::write(custom.join("mine.onnx"), b"model").unwrap();
     std::fs::write(custom.join("custom.txt"), "subject\tmine.onnx\tMine\t320\timagenet\t1\t0\n").unwrap();
     assert!(li_seg::custom(&dir, li_seg::Group::Subject).is_some(), "the custom model is set");
-    assert!(!h.app.model_gate("subject", "new"));
+    assert!(!h.app.model_gate("subject", Some("new")));
     assert_eq!(h.app.ui.dialog, None);
-    assert!(h.app.model_gate("depth", "new"), "another function still needs its model");
+    assert!(h.app.model_gate("depth", Some("new")), "another function still needs its model");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
