@@ -496,3 +496,17 @@ fn a_people_ask_made_before_the_photo_turned_is_dropped() {
     assert!(polled.landed.iter().all(|l| l.ask.is_none()), "{:?}", polled.landed);
     assert!(s.people_asks(b).is_empty());
 }
+
+/// Select Mask chooses one of the active photo's masks or Background, and refuses any other id.
+#[test]
+fn only_a_mask_of_the_photo_can_be_selected() {
+    let mut s = Session::with_test_masker();
+    let id = s.execute("mask.add", &json!({"kind": "radial"})).unwrap()["activeMask"].as_u64().unwrap();
+    let e = s.execute("mask.select", &json!({"id": id + 7})).unwrap_err();
+    assert!(e.to_string().contains(&format!("no mask {}", id + 7)), "{e}");
+    assert_eq!(s.active_mask, Some(id as u32), "the refused id leaves the selection");
+    s.execute("mask.select", &json!({"id": null})).unwrap();
+    assert_eq!(s.active_mask, None);
+    s.execute("mask.select", &json!({"id": id})).unwrap();
+    assert_eq!(s.active_mask, Some(id as u32));
+}

@@ -799,8 +799,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("mask.select", "Select Mask", [], None, "{id|null}", has_active, |s, p| {
-            s.active_mask = opt_mask_id(p, "mask.select")?;
+        cmd!("mask.select", "Select Mask", [], None, "{id|null} — a mask of the active photo, or null for Background", has_active, |s, p| {
+            let c = "mask.select";
+            let mid = opt_mask_id(p, c)?;
+            if let Some(mid) = mid
+                && !s.active().and_then(|id| s.develop_of(id)).is_some_and(|d| d.masks.iter().any(|m| m.id == mid))
+            {
+                return Err(bad(c, format!("no mask {mid}")));
+            }
+            s.active_mask = mid;
             ok()
         }),
         cmd!("mask.delete", "Delete Mask", [], None, "{id?}", has_active, |s, p| {
