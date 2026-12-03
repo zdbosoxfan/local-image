@@ -40,8 +40,9 @@ pub(crate) enum Ran {
     Nothing,
     /// Its selection, and for a People shape of one person that person's pick as it stands now.
     Selected(Selection, Option<lightcraft_develop::PersonPick>),
-    /// A People shape whose person is not settled on this photo.
-    Asks(PeopleAsk),
+    /// A People shape whose person is not settled on this photo, and the people the run found
+    /// there (kept, so a click in the chooser picks among them).
+    Asks(PeopleAsk, Option<people::Seen>),
 }
 
 /// Refine Edges (0..100) of a new mask a model made: its edges follow the photo's instead of the
@@ -170,6 +171,9 @@ impl Model {
 
 /// A quick-model run prepared on the session's thread; [`QuickRun::run`] does the work anywhere.
 pub(crate) struct QuickRun {
+    photo: PhotoId,
+    /// The photo's look ([`Session::segment_key`]) the run sees.
+    key: Option<u64>,
     geometry: String,
     source: String,
     raw: u64,
@@ -194,7 +198,14 @@ impl QuickRun {
         let dir = match &self.model {
             Model::Dir(dir) => dir.clone(),
             #[cfg(any(test, feature = "test-masker"))]
-            Model::Test(masker) => return masker.run(&self.shape, self.kind, self.invert, &self.source, self.found.is_some()),
+            Model::Test(masker) => {
+                return Ok(match masker.run(&self.shape, self.kind, self.invert, &self.source, self.found.is_some())? {
+                    Ran::Asks(ask, _) => {
+                        Ran::Asks(ask, self.key.map(|key| people::Seen { photo: self.photo, key, aspect: 1.0, people: masker.people() }))
+                    }
+                    ran => ran,
+                });
+            }
         };
         let model = match self.kind {
             Kind::Subject => li_seg::shared(&dir),
@@ -254,7 +265,10 @@ impl QuickRun {
                 let everyone = model.people(seen, cancel).map_err(|e| format!("{e:#}"))?;
                 match people::person_for(pick, &self.source, &everyone.people, *aspect) {
                     Ok((i, pick)) => Some((everyone, i, pick)),
-                    Err(ask) => return Ok(Ran::Asks(ask)),
+                    Err(ask) => {
+                        let seen = self.key.map(|key| people::Seen { photo: self.photo, key, aspect: *aspect, people: everyone.people });
+                        return Ok(Ran::Asks(ask, seen));
+                    }
                 }
             }
             _ => None,
@@ -562,7 +576,12 @@ impl Session {
                 }
                 Quick::Filled
             }
-            Ok(Ran::Asks(ask)) => Quick::Asks(ask),
+            Ok(Ran::Asks(ask, seen)) => {
+                if let Some(seen) = seen {
+                    self.people_found(seen);
+                }
+                Quick::Asks(ask)
+            }
             Ok(Ran::Nothing) => Quick::Nothing,
             Err(why) => {
                 log::warn!("{QUICK_LABEL}: {why}");
@@ -604,6 +623,8 @@ impl Session {
             .flatten();
         let p = self.catalog.photo(id)?;
         Some(QuickRun {
+            photo: id,
+            key,
             geometry: mask_geometry(&settings),
             source: crate::enhance::source_hash(p),
             raw: crate::enhance::denoise::source_options(&settings, p.develops_raw()),
@@ -670,7 +691,7 @@ impl Session {
                 let (geometry, source, raw, shape, model) = (run.geometry.clone(), run.source.clone(), run.raw, run.shape.clone(), run.model.clone());
                 let (seg, detail, person) = match run.run(ctl.cancel_flag()) {
                     Ok(Ran::Selected((seg, detail), found)) => (Ok(Some(seg)), detail, found.map(PersonRan::Found)),
-                    Ok(Ran::Asks(ask)) => (Ok(None), vec![], Some(PersonRan::Asks(ask))),
+                    Ok(Ran::Asks(ask, seen)) => (Ok(None), vec![], Some(PersonRan::Asks(ask, seen))),
                     Ok(Ran::Nothing) => (Ok(None), vec![], None),
                     Err(why) => (Err(why), vec![], None),
                 };
@@ -713,7 +734,10 @@ impl Session {
         // (whose person is not settled here: they select nothing, and ask)
         let mut asks = Vec::new();
         for f in fills.iter().filter(|f| unchanged(f)) {
-            let Some(PersonRan::Asks(ask)) = &f.person else { continue };
+            let Some(PersonRan::Asks(ask, seen)) = &f.person else { continue };
+            if let Some(seen) = seen {
+                self.people_found(seen.clone());
+            }
             self.mask_people.asks.insert((id, f.mask, f.comp), ask.clone());
             let (provider, secs, asked) = (f.provider.clone(), f.secs, f.made.asked());
             asks.push(Landed {
@@ -916,7 +940,7 @@ impl TestMasker {
         let (centres, found) = match shape {
             MaskShape::People { pick: Some(pick), .. } => match people::person_for(pick, picture, &people, 1.0) {
                 Ok((i, pick)) => (vec![people[i].at], Some(pick)),
-                Err(ask) => return Ok(Ran::Asks(ask)),
+                Err(ask) => return Ok(Ran::Asks(ask, None)),
             },
             _ if people.is_empty() => (vec![[0.5, 0.5]], None),
             _ => (people.iter().map(|p| p.at).collect(), None),

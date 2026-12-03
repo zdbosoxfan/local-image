@@ -42,8 +42,9 @@ pub struct PeopleAsk {
 pub enum PersonRan {
     /// Found: the pick as it stands now (a fresh pick takes their signature).
     Found(PersonPick),
-    /// Not settled on this photo: the shape selects nothing until a person is picked.
-    Asks(PeopleAsk),
+    /// Not settled on this photo: the shape selects nothing until a person is picked; and the
+    /// people the run found there.
+    Asks(PeopleAsk, Option<Seen>),
 }
 
 /// The people the model last found, on one photo as it was rendered (`key`: its
@@ -124,8 +125,9 @@ pub(crate) fn person_for(pick: &PersonPick, picture: &str, people: &[Person], as
 }
 
 /// The pick a People shape takes from a click at `at` (normalized) on photo `id`: the person under
-/// it, when the people found last are this photo's as it is now; else the click, the person found
-/// by the face nearest it when the shape is run.
+/// it, when the people found last (by `mask.people.find`, or by a run that asked which person) are
+/// this photo's as it is now; else the click, the person found by the face nearest it when the
+/// shape is run.
 pub(crate) fn pick_at(s: &Session, id: PhotoId, at: Point) -> Result<PersonPick, String> {
     let p = s.catalog.photo(id).ok_or("no such photo")?;
     let picture = crate::enhance::source_hash(p);

@@ -588,3 +588,24 @@ fn a_landscape_class_change_makes_the_shape_again_from_the_kept_labels() {
     s.execute("mask.addComponent", &json!({"kind": "radial", "op": "add"})).unwrap();
     assert!(s.execute("mask.update", &json!({"component": 1, "class": "water"})).is_err(), "not a Landscape");
 }
+
+/// A pasted People part that asks keeps the people its run found: a click on a person's body
+/// in the chooser picks them, and a click on no one is refused.
+#[test]
+fn a_click_on_an_asking_shape_picks_among_the_people_its_run_found() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.15, 0.2, 0.25, 0.3], [30, 50, 160]), ([0.65, 0.2, 0.75, 0.3], [200, 200, 40])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    assert_eq!(s.people_asks(b).len(), 1);
+    let e = s.execute("mask.people.set", &json!({"component": 0, "at": [0.45, 0.9]})).unwrap_err();
+    assert!(e.to_string().contains("no one there"), "{e}");
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.7, 0.8]})).unwrap();
+    assert_eq!(out.get("ask"), None, "{out}");
+    let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
+    assert!(selects(&seg, 0.7, 0.25) && !selects(&seg, 0.2, 0.25));
+}
