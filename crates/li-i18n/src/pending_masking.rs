@@ -50,6 +50,7 @@ pub const PENDING_MASKING_UI_TRANSLATIONS: &[&str] = &[
     "Foliage",
     "Mountain",
     "Part",
+    "Class",
     "Needs the {model} model ({size}, downloaded on first use)",
     "No sky found in this photo.",
     "No depth map: download the Depth model (Preferences › AI › On-device Tools) and add the mask again.",

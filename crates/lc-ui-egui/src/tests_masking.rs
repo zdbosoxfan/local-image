@@ -1400,6 +1400,27 @@ fn landscape_offers_only_what_its_find_found() {
     assert!(landscape_offers(&h).is_empty(), "the menu closed");
 }
 
+/// A Landscape's card offers its Class; another class chosen there makes the shape again from the
+/// find's labels, with no second run.
+#[test]
+fn a_landscape_s_class_is_changed_on_its_card() {
+    let mut h = masker();
+    let runs = h.app.session.test_masker.as_ref().unwrap().scene_runs.clone();
+    add_shape(&mut h, "landscape");
+    assert!(h.step_until(SETTLE, |h| !landscape_offers(h).is_empty()), "the offers open");
+    // (the submenu's first frame only sizes it)
+    h.step();
+    click(&mut h, "maskLandscape:foliage");
+    assert!(h.settle(SETTLE));
+    h.step();
+    click(&mut h, "dropdown:maskLandscapeClass");
+    click(&mut h, "button:maskLandscapeClass-0");
+    assert!(h.settle(SETTLE));
+    let shape = develop(&h).masks[0].components[0].shape.clone();
+    assert!(matches!(&shape, MaskShape::Landscape { class, seg: Some(_) } if class == "water"), "{shape:?}");
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1, "made from the find's labels");
+}
+
 /// A photo with none of the landscape: the status line says so, no menu opens and nothing is
 /// added.
 #[test]

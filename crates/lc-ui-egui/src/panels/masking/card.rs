@@ -103,8 +103,8 @@ fn name_field(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &Mask) {
 }
 
 /// The chosen component's own settings (only kinds that have some): a range's draggable bar and
-/// its softness, Radial's Feather, Color Range's Pick and Refine, Object's Edge, People's Part and
-/// Person.
+/// its softness, Radial's Feather, Color Range's Pick and Refine, Object's Edge, Landscape's Class,
+/// People's Part and Person.
 pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u32, comp: usize, shape: &MaskShape) {
     let t = Tokens::get(ui.ctx());
     let update = |app: &mut LightcraftApp, shape: MaskShape| {
@@ -372,6 +372,19 @@ pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u
                 }
                 app.run("mask.update", json!({"component": comp, "shape": s}))
             });
+        }
+        MaskShape::Landscape { class, .. } => {
+            let mut key = class.as_str();
+            let options: Vec<(&str, &str)> = li_seg::landscape::Part::ALL.iter().map(|p| (p.key(), p.label())).collect();
+            let changed = ui
+                .horizontal(|ui| {
+                    ui.label(egui::RichText::new(li_i18n::library::t("Class")).color(t.text_dim));
+                    crate::widgets::choice(ui, "maskLandscapeClass", &mut key, &options)
+                })
+                .inner;
+            if changed && let Err(e) = app.run("mask.update", json!({"id": mask, "component": comp, "class": key})) {
+                app.toast_error(ui.ctx(), e);
+            }
         }
         MaskShape::People { parts, pick, .. } => {
             let mut phrase = parts.first().and_then(|p| li_seg::sam3::phrase_of(p)).unwrap_or_default();
