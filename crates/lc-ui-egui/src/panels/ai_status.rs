@@ -8,6 +8,7 @@ use std::time::Duration;
 use egui::RichText;
 use li_i18n::library::t;
 use lightcraft_develop::{DevelopSettings, MaskShape};
+use lightcraft_engine::quickseg::human_bytes;
 use serde_json::json;
 
 use crate::LightcraftApp;
@@ -180,16 +181,14 @@ fn download(app: &mut LightcraftApp, ui: &mut egui::Ui, tokens: &Tokens) {
     ui.ctx().request_repaint_after(Duration::from_millis(250));
 }
 
-/// A download size: "24 MB", "1.04 GB".
-pub fn size(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b >= 1e9 { format!("{:.2} GB", b / 1e9) } else { format!("{:.0} MB", b / 1e6) }
-}
-
 /// A mask button's tooltip while the model its shape needs is missing ("Needs the Subject
 /// model (224 MB, downloaded on first use)"); `None` when the model is there.
 pub fn model_tip(app: &LightcraftApp, kind: &str) -> Option<String> {
     let spec = app.missing_model(kind)?;
     let name = lightcraft_develop::mask_kind::kind(kind).map_or(spec.label, |k| k.label);
-    Some(t("Needs the {model} model ({size}, downloaded on first use)").replace("{model}", t(name)).replace("{size}", &size(spec.download_bytes())))
+    Some(
+        t("Needs the {model} model ({size}, downloaded on first use)")
+            .replace("{model}", t(name))
+            .replace("{size}", &human_bytes(spec.download_bytes())),
+    )
 }

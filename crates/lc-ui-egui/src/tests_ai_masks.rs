@@ -63,6 +63,17 @@ fn masked(name: &str) -> (crate::headless::Headless, std::path::PathBuf) {
     (h, dir)
 }
 
+/// A missing model's size is written as On-device Tools writes it: the People model is "1.0 GB".
+#[test]
+fn a_missing_model_s_size_is_written_as_on_device_tools_writes_it() {
+    let (mut h, dir) = masked("model-size");
+    // (the test masker answers every model: without it nothing is installed)
+    h.app.session.test_masker = None;
+    let tip = crate::panels::ai_status::model_tip(&h.app, "people").unwrap_or_default();
+    assert!(tip.contains("(1.0 GB, "), "{tip}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The download of `spec` finished: its file is in the folder.
 fn install(dir: &std::path::Path, spec: &li_seg::ModelSpec) {
     std::fs::write(li_seg::model_path(dir, spec), b"model").unwrap();

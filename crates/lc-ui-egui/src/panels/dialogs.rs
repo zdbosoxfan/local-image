@@ -833,7 +833,7 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
     let host = spec.and_then(|s| s.url.split("//").nth(1)).and_then(|rest| rest.split('/').next()).unwrap_or_default();
     ui.label(
         li_i18n::library::t("{size} from {host}.")
-            .replace("{size}", &super::ai_status::size(status["bytes"].as_u64().unwrap_or(0)))
+            .replace("{size}", &lightcraft_engine::quickseg::human_bytes(status["bytes"].as_u64().unwrap_or(0)))
             .replace("{host}", host),
     );
     if let Some(spec) = spec {
@@ -874,7 +874,7 @@ fn model_body(app: &mut LightcraftApp, ui: &mut egui::Ui, model: &str, then: Opt
             continue;
         }
         ui.horizontal(|ui| {
-            let size = super::ai_status::size(better.download_bytes());
+            let size = lightcraft_engine::quickseg::human_bytes(better.download_bytes());
             ui.label(
                 egui::RichText::new(li_i18n::library::t("Better with {model} ({size})").replace("{model}", better.label).replace("{size}", &size))
                     .color(t.text_dim),
