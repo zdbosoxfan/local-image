@@ -667,10 +667,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 let d = s.develop_of(id).unwrap_or_default();
                 let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
                 let k = picked_component(m, p, |x| matches!(x, MaskShape::Sky { .. }), "Sky", c)?;
-                let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else {
+                let Some(MaskShape::Sky { seg, hint, exclude }) = m.components.get(k).map(|x| &x.shape) else {
                     return Err(bad(c, "not a Sky component"));
                 };
-                let (mut hint, mut exclude) = (hint.clone(), exclude.clone());
+                let (drawn, mut hint, mut exclude) = (seg.clone(), hint.clone(), exclude.clone());
                 if hint.len() + exclude.len() >= MAX_CLICKS {
                     return Err(ai_err(format!("a Sky takes at most {MAX_CLICKS} picks")));
                 }
@@ -681,9 +681,17 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let mut out = json!({"hint": hint.len(), "exclude": exclude.len()});
                 let mut shape = MaskShape::Sky { seg: None, hint, exclude };
-                let quick = s.quick_start(id, &mut shape);
+                let mut quick = s.quick_start(id, &mut shape);
                 if let crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) = quick {
                     return Err(ai_err(li_seg::not_installed("Sky")));
+                }
+                if let crate::quickseg::QuickStart::Later(run) = &mut quick {
+                    // a run for an earlier click is not needed any more; the sky it found before
+                    // stays drawn until this click's lands
+                    s.enhance.cancel_shape(id, (mid, k));
+                    if let Some(drawn) = drawn {
+                        run.keep_drawn(&mut shape, drawn);
+                    }
                 }
                 masks_edit(s, c, "Pick Sky", |masks, _| {
                     let i = find(masks, mid, c)?;

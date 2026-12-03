@@ -192,6 +192,14 @@ pub(crate) struct QuickRun {
 static QUICK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl QuickRun {
+    /// Has `shape`, and the run's copy of it, keep drawing `seg` until the run's selection lands
+    /// and replaces it (a run [`Made::Again`]).
+    pub(crate) fn keep_drawn(&mut self, shape: &mut MaskShape, seg: SegMask) {
+        if put_seg(shape, seg) {
+            self.shape = shape.clone();
+        }
+    }
+
     /// Renders the photo and runs the model: what it made of the shape ([`Ran`]). `cancel` stops
     /// the model at its next stage.
     fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<Ran, String> {
@@ -342,6 +350,11 @@ fn fill_detail(shape: &mut MaskShape, patches: Vec<SegMask>, found: Option<light
 /// Fills `shape`'s segmentation with `seg`, when it is still the quick-model shape it was (without
 /// a selection, or added without its model).
 fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
+    held_seg(shape).is_none_or(|s| *s == SegMask::nothing()) && put_seg(shape, seg)
+}
+
+/// Gives a quick-model shape the selection `seg`, in place of the one it holds.
+fn put_seg(shape: &mut MaskShape, seg: SegMask) -> bool {
     match shape {
         MaskShape::Subject { seg: s }
         | MaskShape::Background { seg: s }
@@ -349,9 +362,7 @@ fn fill(shape: &mut MaskShape, seg: SegMask) -> bool {
         | MaskShape::Landscape { seg: s, .. }
         | MaskShape::DepthRange { seg: s, .. }
         | MaskShape::Prompt { seg: s, .. }
-        | MaskShape::People { seg: s, .. }
-            if s.as_ref().is_none_or(|s| *s == SegMask::nothing()) =>
-        {
+        | MaskShape::People { seg: s, .. } => {
             *s = Some(seg);
             true
         }
@@ -828,7 +839,9 @@ impl Session {
             };
             match f.seg {
                 Ok(Some(seg)) => {
-                    if fill(&mut c.shape, seg) {
+                    // (a shape made again drew its old selection until now)
+                    let filled = if f.made == Made::Again { put_seg(&mut c.shape, seg) } else { fill(&mut c.shape, seg) };
+                    if filled {
                         fill_detail(&mut c.shape, f.detail, found);
                         changed = true;
                         if f.made.asked() && single && m.refine == 0.0 {
@@ -1530,5 +1543,52 @@ mod tests {
         assert_eq!(li_seg::sam3::phrases(text), Ok(vec!["hair"]));
         let MaskShape::Prompt { text, .. } = old("the red car") else { panic!("a Describe mask") };
         assert!(li_seg::sam3::phrases(&text).is_err(), "no part: computing it again is refused, with the parts named");
+    }
+
+    fn last_sky(s: &Session) -> MaskShape {
+        s.develop_of(s.active().unwrap()).unwrap().masks.last().unwrap().components[0].shape.clone()
+    }
+
+    fn settle(s: &mut Session) -> crate::enhance::Polled {
+        while s.enhance.busy() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        s.enhance_poll()
+    }
+
+    /// A Pick Sky click keeps the sky found before drawn while the model finds it again, and the
+    /// new one replaces it when it lands.
+    #[test]
+    fn a_pick_sky_click_keeps_the_old_sky_drawn_until_the_new_one_lands() {
+        use serde_json::json;
+        let mut s = Session::with_test_masker();
+        s.segmenter.background = true;
+        s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
+        settle(&mut s);
+        let MaskShape::Sky { seg: Some(before), .. } = last_sky(&s) else { panic!("the sky is found") };
+        assert_eq!(s.execute("mask.skyPoint", &json!({"x": 0.8, "y": 0.8})).unwrap()["pending"], true);
+        assert_eq!(last_sky(&s), MaskShape::Sky { seg: Some(before.clone()), hint: vec![lightcraft_geom::Point::new(0.8, 0.8)], exclude: vec![] });
+        assert_eq!(settle(&mut s).landed.len(), 1);
+        let MaskShape::Sky { seg: Some(after), hint, .. } = last_sky(&s) else { panic!("a sky") };
+        assert!(after != before && hint == [lightcraft_geom::Point::new(0.8, 0.8)], "the click's sky replaced the old one");
+    }
+
+    /// A Pick Sky click stops the run of the click before it on the same shape.
+    #[test]
+    fn a_pick_sky_click_stops_the_run_it_replaces() {
+        use serde_json::json;
+        let mut s = Session::with_test_masker();
+        s.segmenter.background = true;
+        s.execute("mask.add", &json!({"kind": "sky"})).unwrap();
+        settle(&mut s);
+        let turn = QUICK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.execute("mask.skyPoint", &json!({"x": 0.8, "y": 0.8})).unwrap();
+        s.execute("mask.skyPoint", &json!({"x": 0.2, "y": 0.8})).unwrap();
+        let cancelled: Vec<bool> = s.enhance.jobs().iter().map(|j| j.ctl.is_cancelled()).collect();
+        drop(turn);
+        assert_eq!(cancelled, [true, false]);
+        assert_eq!(settle(&mut s).landed.len(), 1, "only the last click's run lands");
+        let MaskShape::Sky { seg: Some(_), hint, .. } = last_sky(&s) else { panic!("a sky") };
+        assert_eq!(hint, [lightcraft_geom::Point::new(0.8, 0.8), lightcraft_geom::Point::new(0.2, 0.8)]);
     }
 }

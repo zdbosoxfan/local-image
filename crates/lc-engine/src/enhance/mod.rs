@@ -318,6 +318,14 @@ impl Enhance {
         n
     }
 
+    /// Asks the running Masks jobs of `photo` that make only `shape` (mask id, component) to
+    /// stop: a newer run of it replaces them.
+    pub(crate) fn cancel_shape(&self, photo: PhotoId, shape: (u32, usize)) {
+        for j in self.running_for(photo).filter(|j| j.kind == JobKind::Masks && j.target == Target::Shapes(vec![shape])) {
+            j.ctl.cancel();
+        }
+    }
+
     /// A library's jobs cannot cross into a new catalog, even if photo IDs or files match.
     pub fn discard(&mut self) {
         for job in self.jobs.drain(..) {
