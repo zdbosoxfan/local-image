@@ -140,11 +140,10 @@ pub(crate) fn prepare_guarded(
             size: (p.width as usize, p.height as usize),
         }
     };
-    let d = session.develop_of(id).unwrap_or_default();
     let mut warnings: Vec<String> = Vec::new();
     for (mask, _, _) in session.people_asks(id) {
-        let name = d.masks.iter().find(|m| m.id == mask).map_or_else(|| format!("Mask {mask}"), |m| m.name.clone());
-        let warning = format!("{name}: choose the person to include it");
+        let name = session.develop_of(id).and_then(|d| d.masks.iter().find(|m| m.id == mask).map(|m| m.name.clone()));
+        let warning = format!("{}: choose the person to include it", name.unwrap_or_else(|| format!("Mask {mask}")));
         if !warnings.contains(&warning) {
             warnings.push(warning);
         }

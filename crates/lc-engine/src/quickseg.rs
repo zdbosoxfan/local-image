@@ -512,8 +512,7 @@ impl Session {
     /// Keeps the ask a run made here and now of component `comp` of mask `mask` on photo `id`, for
     /// the shape the component holds.
     pub(crate) fn note_ask(&mut self, id: PhotoId, (mask, comp): (u32, usize), quick: &QuickStart) {
-        let QuickStart::Now(Quick::Asks(ask)) = quick else { return };
-        let d = self.develop_of(id).unwrap_or_default();
+        let (QuickStart::Now(Quick::Asks(ask)), Some(d)) = (quick, self.develop_of(id)) else { return };
         if let Some(c) = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)) {
             self.keep_ask(id, &c.shape, ask.clone());
         }

@@ -342,7 +342,7 @@ fn landscape_class(s: &mut Session, mid: u32, comp: usize, class: &str) -> Resul
     let part = li_seg::landscape::Part::of_key(class)
         .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
     let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
-    let d = s.develop_of(id).unwrap_or_default();
+    let d = s.develop_of(id).ok_or_else(|| bad(c, "no such photo"))?;
     let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(comp)).ok_or_else(|| bad(c, "no such component"))?;
     if !matches!(old.shape, MaskShape::Landscape { .. }) {
         return Err(bad(c, "not a Landscape component"));
