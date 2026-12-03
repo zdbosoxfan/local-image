@@ -4,9 +4,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail, ensure};
+use li_matte::color_line::resampled;
 use tract_onnx::prelude::*;
 
-use crate::{Activation, Segmenter, Task, check, estimate, landscape, never, resize_premultiplied, sam, sigmoid, sky, upscale};
+use crate::{Activation, Segmenter, Task, check, estimate, landscape, never, resize_premultiplied, sam, sigmoid, sky};
 
 impl Segmenter {
     /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
@@ -60,7 +61,7 @@ impl Segmenter {
                 })
                 .collect()
         };
-        Ok(upscale(&prob, ow, oh, w, h))
+        Ok(resampled(&prob, ow, oh, w, h))
     }
 
     /// A landscape part's coverage (0–1) for an RGBA8 image, at the image's size (the scene
