@@ -19,6 +19,8 @@ pub mod people;
 pub use people::{Face, PeopleAsk, PersonRan, UseOnAll};
 mod landscape;
 pub use landscape::{Found, Offers};
+/// A model's download size as On-device Tools writes it ("24 MB", "1.0 GB").
+pub use li_ai::download::human_bytes;
 
 /// Long edge of the photo the quick models see.
 const INPUT_EDGE: usize = 1024;
