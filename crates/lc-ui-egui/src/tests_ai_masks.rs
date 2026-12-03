@@ -311,22 +311,27 @@ fn a_failed_shape_is_retried_three_times_then_marked() {
     let (mut h, dir) = masked("retries");
     let fail = h.app.session.test_masker.as_ref().unwrap().fail.clone();
     fail.store(true, std::sync::atomic::Ordering::SeqCst);
-    let id = h.app.session.active().unwrap();
     h.app.run("mask.add", json!({"kind": "subject"})).unwrap();
     let mask = develop(&h).masks[0].id;
-    let key = (id, mask, 0);
-    assert!(h.step_until(SETTLE, |h| h.app.ui.mask.tries.get(&key) == Some(&0)), "the first failure");
+    assert!(h.step_until(SETTLE, |h| tried(h, mask, 0) == Some((0, false))), "the first failure");
     let note = h.app.ai_status.note.clone().unwrap().0;
     assert!(note.starts_with("Mask: "), "{note}");
     for retry in 1..=crate::mask_ui::MASK_TRIES {
         fail.store(true, std::sync::atomic::Ordering::SeqCst);
         h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": f64::from(retry) / 10.0})).unwrap();
-        assert!(h.step_until(SETTLE, |h| h.app.ui.mask.tries.get(&key) == Some(&retry)), "retry {retry}");
+        assert!(h.step_until(SETTLE, |h| tried(h, mask, 0).map(|t| t.0) == Some(retry)), "retry {retry}");
         assert!(h.step_until(SETTLE, |h| !h.app.session.enhance.busy()), "retry {retry} ends");
         h.step();
     }
-    assert!(h.app.ui.mask.failed.contains(&key));
+    assert_eq!(tried(&h, mask, 0).map(|t| t.1), Some(true));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The failed run kept for component `comp` of mask `mask` on the active photo: its retries, and
+/// whether its row offers one.
+fn tried(h: &crate::headless::Headless, mask: u32, comp: usize) -> Option<(u8, bool)> {
+    let shape = develop(h).masks.iter().find(|m| m.id == mask)?.components.get(comp)?.shape.clone();
+    h.app.ui.mask.tried(h.app.session.active()?, mask, &shape).map(|t| (t.tries, t.failed))
 }
 
 fn click(h: &mut crate::headless::Headless, id: &str) {
@@ -572,9 +577,9 @@ fn a_declined_shape_refused_once_its_model_is_there_offers_a_retry() {
     // (made at once, so the failure refuses the retry)
     h.app.session.segmenter.background = false;
     h.app.session.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
-    let key = (h.app.session.active().unwrap(), develop(&h).masks[0].id, 0);
+    let mask = develop(&h).masks[0].id;
     h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": 0.1})).unwrap();
-    assert!(h.step_until(T, |h| h.app.ui.mask.failed.contains(&key)), "its row offers a retry");
+    assert!(h.step_until(T, |h| tried(h, mask, 0).is_some_and(|t| t.1)), "its row offers a retry");
     let note = h.app.ai_status.note.clone().map(|(text, _)| text).unwrap_or_default();
     assert!(note.starts_with("Mask: "), "{note}");
     std::fs::remove_dir_all(dir).unwrap();

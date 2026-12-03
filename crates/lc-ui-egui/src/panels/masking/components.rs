@@ -100,9 +100,9 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
                     super::people::change(app, ui.ctx(), m.id, k);
                 }
                 let tip = li_i18n::library::t("This mask could not be made. Click to try again.");
-                if app.ui.mask.failed.contains(&(photo, m.id, k)) && marker(ui, &id("maskShapeRetry"), Icon::Warning, t.reject, tip).clicked() {
-                    app.ui.mask.failed.remove(&(photo, m.id, k));
-                    app.ui.mask.tries.remove(&(photo, m.id, k));
+                let failed = app.ui.mask.tried(photo, m.id, &c.shape).is_some_and(|t| t.failed);
+                if failed && marker(ui, &id("maskShapeRetry"), Icon::Warning, t.reject, tip).clicked() {
+                    app.ui.mask.forget_tried(photo, m.id, &c.shape);
                     if let Err(e) = app.run("mask.retry", json!({"id": m.id, "component": k})) {
                         app.toast_error(ui.ctx(), e);
                     }

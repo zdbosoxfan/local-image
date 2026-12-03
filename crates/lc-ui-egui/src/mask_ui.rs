@@ -5,11 +5,9 @@
 //! picked ([`Choosing`]); and the app's side of model-made shapes: landed and failed runs,
 //! retries, the Landscape find, and the models they need.
 
-use std::collections::{HashMap, HashSet};
-
 use li_seg::landscape::{Class, Offer};
 use lightcraft_catalog::PhotoId;
-use lightcraft_develop::MaskOp;
+use lightcraft_develop::{MaskOp, MaskShape};
 use lightcraft_geom::Point;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -122,6 +120,25 @@ pub struct Choosing {
     pub ask: Option<lightcraft_engine::quickseg::PeopleAsk>,
 }
 
+/// A model-made shape whose run failed, known by its photo, mask and the shape itself, so it
+/// follows its component when others are deleted, duplicated or moved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tried {
+    pub photo: PhotoId,
+    pub mask: u32,
+    pub shape: MaskShape,
+    /// Automatic retries made since the first failure.
+    pub tries: u8,
+    /// Failed for good: its row offers a retry.
+    pub failed: bool,
+}
+
+impl Tried {
+    fn of(&self, photo: PhotoId, mask: u32, shape: &MaskShape) -> bool {
+        (self.photo, self.mask) == (photo, mask) && self.shape == *shape
+    }
+}
+
 /// "Use this person on all N pictures", offered under People component `comp` of mask `mask` on
 /// `photo` once a person was picked for it after a paste or a sync; `count` counts `photo` too.
 #[derive(Clone, Debug, PartialEq)]
@@ -178,12 +195,9 @@ pub struct MaskUi {
     /// The overlay state to restore when the tool in hand goes down.
     #[serde(skip)]
     pub overlay_kept: Option<bool>,
-    /// Automatic retries made of each model-made shape (photo, mask, component).
+    /// Model-made shapes whose runs failed.
     #[serde(skip)]
-    pub tries: HashMap<(PhotoId, u32, usize), u8>,
-    /// Shapes whose runs failed for good: their rows offer a retry.
-    #[serde(skip)]
-    pub failed: HashSet<(PhotoId, u32, usize)>,
+    pub tried: Vec<Tried>,
     /// A People part waiting for its person.
     #[serde(skip)]
     pub choosing: Option<Choosing>,
@@ -192,6 +206,17 @@ pub struct MaskUi {
     #[serde(skip)]
     pub landscape: Option<LandscapeFind>,
     pub list_folded: bool,
+}
+
+impl MaskUi {
+    /// The failed run kept for `shape` in mask `mask` on `photo`.
+    pub fn tried(&self, photo: PhotoId, mask: u32, shape: &MaskShape) -> Option<&Tried> {
+        self.tried.iter().find(|t| t.of(photo, mask, shape))
+    }
+
+    pub fn forget_tried(&mut self, photo: PhotoId, mask: u32, shape: &MaskShape) {
+        self.tried.retain(|t| !t.of(photo, mask, shape));
+    }
 }
 
 /// Put `tool` in hand on component `component` of mask `mask`: the overlay turns on, and its
@@ -262,8 +287,11 @@ impl LightcraftApp {
     ) {
         let active = self.session.active();
         for l in landed {
-            self.ui.mask.tries.remove(&(l.photo, l.mask, l.comp));
-            self.ui.mask.failed.remove(&(l.photo, l.mask, l.comp));
+            // (the shape that ran has its selection now: a failure kept for it is no longer in the mask)
+            if let Some(d) = self.session.develop_of(l.photo) {
+                let shapes: Vec<&MaskShape> = d.masks.iter().filter(|m| m.id == l.mask).flat_map(|m| &m.components).map(|c| &c.shape).collect();
+                self.ui.mask.tried.retain(|t| (t.photo, t.mask) != (l.photo, l.mask) || shapes.contains(&&t.shape));
+            }
             if let Some(ask) = l.ask.filter(|_| Some(l.photo) == active) {
                 crate::panels::masking::people::asked(self, ctx, l.mask, l.comp, ask);
                 continue;
@@ -290,19 +318,18 @@ impl LightcraftApp {
             crate::panels::ai_status::say(self, ctx, text, if l.empty { 6.0 } else { 2.0 });
         }
         for f in failed {
-            let key = (f.photo, f.mask, f.comp);
             // retried on the next change to the photo's settings, not on one made before it failed
             if Some(f.photo) == active {
                 self.ai_status.seen = self.session.develop_of(f.photo);
             }
-            match self.ui.mask.tries.get(&key) {
-                Some(n) if *n >= MASK_TRIES => {
-                    self.ui.mask.failed.insert(key);
-                }
+            let d = self.session.develop_of(f.photo).unwrap_or_default();
+            let Some(shape) = d.masks.iter().find(|m| m.id == f.mask).and_then(|m| m.components.get(f.comp)).map(|c| &c.shape) else { continue };
+            match self.ui.mask.tried.iter_mut().find(|t| t.of(f.photo, f.mask, shape)) {
+                Some(t) if t.tries >= MASK_TRIES => t.failed = true,
                 Some(_) => {}
                 // the first failure is said once; the retries are quiet
                 None => {
-                    self.ui.mask.tries.insert(key, 0);
+                    self.ui.mask.tried.push(Tried { photo: f.photo, mask: f.mask, shape: shape.clone(), tries: 0, failed: false });
                     let text = li_i18n::library::t("Mask: {message}").replace("{message}", &f.message);
                     crate::panels::ai_status::tell_failed(self, ctx, text, 6.0);
                 }
@@ -314,8 +341,7 @@ impl LightcraftApp {
     /// (one retry each time, at most [`MASK_TRIES`]). Another photo's are forgotten.
     pub(crate) fn retry_failed_masks(&mut self, ctx: &egui::Context) {
         let Some(id) = self.session.active() else { return };
-        self.ui.mask.tries.retain(|key, _| key.0 == id);
-        self.ui.mask.failed.retain(|key| key.0 == id);
+        self.ui.mask.tried.retain(|t| t.photo == id);
         let settings = self.session.develop_of(id);
         let changed = !matches!((&self.ai_status.seen, &settings), (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b));
         self.ai_status.seen = settings;
@@ -323,14 +349,25 @@ impl LightcraftApp {
         if !changed || running {
             return;
         }
-        let due: Vec<_> =
-            self.ui.mask.tries.iter().filter(|(key, n)| **n < MASK_TRIES && !self.ui.mask.failed.contains(key)).map(|(key, _)| *key).collect();
-        for key in due {
-            if self.run("mask.retry", serde_json::json!({"id": key.1, "component": key.2})).is_ok() {
-                self.ui.mask.tries.entry(key).and_modify(|n| *n += 1);
+        let d = self.ai_status.seen.clone().unwrap_or_default();
+        let due: Vec<(u32, MaskShape, Option<usize>)> = self
+            .ui
+            .mask
+            .tried
+            .iter()
+            .filter(|t| t.tries < MASK_TRIES && !t.failed)
+            .map(|t| {
+                (t.mask, t.shape.clone(), d.masks.iter().find(|m| m.id == t.mask).and_then(|m| m.components.iter().position(|c| c.shape == t.shape)))
+            })
+            .collect();
+        for (mask, shape, comp) in due {
+            if comp.is_some_and(|k| self.run("mask.retry", serde_json::json!({"id": mask, "component": k})).is_ok()) {
+                if let Some(t) = self.ui.mask.tried.iter_mut().find(|t| t.of(id, mask, &shape)) {
+                    t.tries += 1;
+                }
             } else {
                 // the shape is gone, or has its selection now
-                self.ui.mask.tries.remove(&key);
+                self.ui.mask.forget_tried(id, mask, &shape);
             }
         }
         self.make_declined_masks(ctx);
@@ -347,17 +384,16 @@ impl LightcraftApp {
             for (k, c) in m.components.iter().enumerate() {
                 let kind = lightcraft_develop::kind_of(&c.shape).id;
                 if lightcraft_engine::quickseg::declined(&c.shape)
-                    && !self.ui.mask.tries.contains_key(&(id, m.id, k))
+                    && self.ui.mask.tried(id, m.id, &c.shape).is_none()
                     && self.missing_model(kind).is_none()
                 {
-                    due.push((m.id, k));
+                    due.push((m.id, k, c.shape.clone()));
                 }
             }
         }
-        for (mask, k) in due {
+        for (mask, k, shape) in due {
             if let Err(e) = self.run("mask.retry", serde_json::json!({"id": mask, "component": k})) {
-                self.ui.mask.tries.insert((id, mask, k), MASK_TRIES);
-                self.ui.mask.failed.insert((id, mask, k));
+                self.ui.mask.tried.push(Tried { photo: id, mask, shape, tries: MASK_TRIES, failed: true });
                 crate::panels::ai_status::tell_failed(self, ctx, li_i18n::library::t("Mask: {message}").replace("{message}", &e), 6.0);
             }
         }

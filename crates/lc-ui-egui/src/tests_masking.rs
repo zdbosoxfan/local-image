@@ -1056,6 +1056,28 @@ fn people_part_from_the_menu_and_the_card() {
     assert_eq!(parts(&h), ["hair"]);
 }
 
+/// A failed component's retry triangle follows it when a component before it is deleted.
+#[test]
+fn a_failed_component_keeps_its_retry_when_one_before_it_goes() {
+    let mut h = masker();
+    exec(&mut h, "mask.add", json!({"kind": "radial", "center": [0.3, 0.4], "rx": 0.1, "ry": 0.1}));
+    h.app.session.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    exec(&mut h, "mask.addComponent", json!({"kind": "subject", "op": "add"}));
+    assert!(h.settle(SETTLE));
+    let (photo, id) = (h.app.session.active().unwrap(), develop(&h).masks[0].id);
+    let shape = develop(&h).masks[0].components[1].shape.clone();
+    assert!(matches!(shape, MaskShape::Subject { seg: None }));
+    let tries = crate::mask_ui::MASK_TRIES;
+    // (failed for good: its retries are spent)
+    h.app.ui.mask.tried = vec![crate::mask_ui::Tried { photo, mask: id, shape, tries, failed: true }];
+    h.step();
+    assert!(has(&h, &format!("maskShapeRetry:{id}:1")) && !has(&h, &format!("maskShapeRetry:{id}:0")));
+    click(&mut h, &format!("icon:maskShapeDelete:{id}:0"));
+    h.step();
+    assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: None }));
+    assert!(has(&h, &format!("maskShapeRetry:{id}:0")), "the retry went with its row");
+}
+
 /// A component whose run failed for good shows the retry triangle, which runs it again.
 #[test]
 fn a_failed_component_retries_from_its_row() {
@@ -1065,10 +1087,13 @@ fn a_failed_component_retries_from_its_row() {
     assert!(h.settle(SETTLE));
     let (photo, id) = (h.app.session.active().unwrap(), develop(&h).masks[0].id);
     assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: None }));
-    h.app.ui.mask.failed.insert((photo, id, 0));
+    let shape = develop(&h).masks[0].components[0].shape.clone();
+    let tries = crate::mask_ui::MASK_TRIES;
+    // (failed for good: its retries are spent)
+    h.app.ui.mask.tried = vec![crate::mask_ui::Tried { photo, mask: id, shape, tries, failed: true }];
     h.step();
     click(&mut h, &format!("maskShapeRetry:{id}:0"));
-    assert!(h.app.ui.mask.failed.is_empty());
+    assert!(h.app.ui.mask.tried.is_empty());
     assert!(h.settle(SETTLE));
     assert!(matches!(develop(&h).masks[0].components[0].shape, MaskShape::Subject { seg: Some(_) }));
 }
