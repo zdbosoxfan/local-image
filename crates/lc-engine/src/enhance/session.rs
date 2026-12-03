@@ -96,9 +96,11 @@ impl Session {
             }
             let kind = job.kind.clone();
             let label = job.label.clone();
-            let r = self.execute_fn("enhance.apply", |s| {
-                s.apply_outcome(photo, &kind, job.target_patch.as_deref(), outcome, &label).map(serde_json::Value::Bool)
-            });
+            let patch = match &job.target {
+                super::Target::Patch(key) => Some(key.as_str()),
+                _ => None,
+            };
+            let r = self.execute_fn("enhance.apply", |s| s.apply_outcome(photo, &kind, patch, outcome, &label).map(serde_json::Value::Bool));
             match r {
                 Ok(serde_json::Value::Bool(true)) => {
                     polled.changed = true;

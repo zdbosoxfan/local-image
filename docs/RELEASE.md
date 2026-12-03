@@ -64,7 +64,7 @@ CHANGELOG entry). A stable tag refuses the option. Attach the artifacts and thei
 by hand. Keep the existing macOS hardware workflow for broader Apple
 integration acceptance.
 
-Linux: `cargo +1.98.1 xtask package linux` builds the HEIF-enabled app with SAM off and creates
+Linux: `cargo +1.98.1 xtask package linux` builds the HEIF-enabled app and creates
 the existing tarball with all notices. The package has one executable, `local-image`;
 `local-image-cli` beside it is a relative symlink to it (the app runs the command line when
 started under that name), kept as a symlink in the tarball and the AppDir.

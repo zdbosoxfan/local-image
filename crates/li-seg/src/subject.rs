@@ -23,9 +23,16 @@ fn model(id: &str) -> &'static ModelSpec {
     crate::spec(id).expect("both Subject files are in MODELS")
 }
 
-/// Whether ONNX Runtime offers Subject a GPU here.
+/// Whether ONNX Runtime offers Subject a GPU here, as far as is known without opening it on this
+/// thread: `false` until it is loaded (see [`load_runtime`]).
 fn gpu() -> bool {
-    ort::runtime().is_ok_and(|rt| ort::without_core_ml(rt.providers()).iter().any(|p| *p != Provider::Cpu))
+    ort::loaded().is_some_and(|rt| rt.is_ok_and(|rt| ort::without_core_ml(rt.providers()).iter().any(|p| *p != Provider::Cpu)))
+}
+
+/// Loads ONNX Runtime on this thread, a worker's, so that [`spec_for`] knows whether a GPU runs
+/// Subject before a file is chosen to load.
+pub(crate) fn load_runtime() {
+    let _ = ort::runtime();
 }
 
 /// The Subject file to use, or to offer to download, for `models_dir`: see [`pick`].
@@ -35,7 +42,7 @@ pub fn spec_for(models_dir: &Path) -> &'static ModelSpec {
 
 /// What is installed comes first, so the same weights are never fetched twice: one file alone is
 /// that file, on either machine. With both or neither, the rewrite where a GPU provider runs
-/// Subject, else the original. `gpu` is asked only then (it opens ONNX Runtime).
+/// Subject, else the original. `gpu` is asked only then.
 fn pick(have: impl Fn(&ModelSpec) -> bool, gpu: impl FnOnce() -> bool) -> &'static ModelSpec {
     let (cpu, rewrite) = (model(CPU_ID), model(GPU_ID));
     match (have(rewrite), have(cpu)) {

@@ -103,10 +103,11 @@ restore the earlier displayed image, including when caches are warm.
 ### 3.3 AI masks and AI Remove in the Library (and the same in the Editor)
 
 * **One segmentation service** (`li-seg` grows into it), used by both modes:
-  * Subject and Background: the editor's li-seg (U²-Net / IS-Net ONNX on `tract`, CPU, offline, small) → replaces the Library's heuristics; refined with the existing guided filter (`lc-pipeline/src/local.rs` `guided`).
-  * Sky: a dedicated sky segmentation model (licence check pending) with the current classical sky detector as fallback.
-  * Objects / Describe: SAM 3 (as now, optional download) or SAM 2.1 (Apache-2.0, smaller); darktable's refinement idea (CRF + guided filter, optional vectorisation to an editable path).
-  * People/parts: later (no open model chosen yet).
+  * The models run on ONNX Runtime, which ships with the app ([ADR 0007](adr/0007-onnx-runtime-shipped.md)); each is downloaded on first use and works offline after.
+  * Subject and Background: BiRefNet lite → replaces the Library's heuristics; refined with the existing guided filter (`lc-pipeline/src/local.rs` `guided`).
+  * Sky, Water, Foliage, Mountain and Building: EoMT-S, its outline traced by SAM 2.1 when installed; the classical sky detector stays for documents made before.
+  * Objects: SAM 2.1 (Apache-2.0); darktable's refinement idea (CRF + guided filter, optional vectorisation to an editable path).
+  * People and their parts, and Describe: SAM 3.
   * Editor commands `select.subject` and `select.sky` call the same service; the Library's mask components and the Editor's selections then agree pixel for pixel.
 * **AI Remove in Develop** (Lightroom's Remove tool): modes **Remove (AI)** · Content-Aware · Heal · Clone, brushed or from a mask/selection.
   * The host passes the editor's AI service into the Library (a `Services.ai_remove` callback, like `open_with`), so `lc-*` doesn't depend on ComfyUI; engines are the ones on the AI Remove tool (FLUX.2 Klein, or cloud with the user's key). Offline option: LaMa (Apache-2.0) via ONNX as a fast local engine, later.
@@ -201,7 +202,7 @@ LightCraft already has: AHD/PPG/bilinear/X-Trans demosaic, clip-aware highlight 
 
 | Priority | Tool | Reference (licence) |
 |---|---|---|
-| P1 | AI masks Subject/Sky/Background (real models), mask refine | li-seg U²-Net/IS-Net; darktable refinement (GPL-3) |
+| P1 | AI masks Subject/Sky/Background (real models), mask refine | li-seg BiRefNet lite, EoMT-S and SAM 2.1 on ONNX Runtime (ADR 0007); darktable refinement (GPL-3) |
 | P1 | AI Remove in Develop + patch store (*built*, §3.3) | li-ai engines; LaMa ONNX later (Apache-2.0) |
 | P1 | Develop layers holding the full toolset | Capture One model, darktable blending |
 | P2 | RCD + AMaZE + dual demosaic, capture sharpening (deconvolution, auto radius) (*built*, §4.1) | RawTherapee / ART (GPL-3) |

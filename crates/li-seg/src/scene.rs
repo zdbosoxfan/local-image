@@ -4,9 +4,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail, ensure};
+use li_matte::color_line::resampled;
 use tract_onnx::prelude::*;
 
-use crate::{Activation, Segmenter, Task, check, estimate, landscape, never, resize_premultiplied, sam, sigmoid, sky, upscale};
+use crate::{Activation, Segmenter, Task, check, estimate, landscape, never, resize_premultiplied, sam, sigmoid, sky};
 
 impl Segmenter {
     /// Sky probability (0–1) for an RGBA8 image, at the image's size (a sky model). Raw
@@ -30,7 +31,14 @@ impl Segmenter {
 
     fn predict_sky_checked(&self, rgba: &[u8], w: usize, h: usize, picks: &[([f32; 2], bool)], stop: &dyn Fn() -> bool) -> Result<Vec<f32>> {
         if self.cfg.task == Task::Scene {
-            return self.sky_in(&self.labels(rgba, w, h, stop)?, picks, stop);
+            let (mw, mh) = fitted(w, h, MATTE_EDGE);
+            if (mw, mh) == (w, h) {
+                return self.sky_in(&self.labels(rgba, w, h, stop)?, picks, stop);
+            }
+            let small: Vec<u8> =
+                resize_premultiplied(rgba, w, h, mw, mh).into_iter().flat_map(|p| [p[0], p[1], p[2], 1.0].map(|v| (v * 255.0).round() as u8)).collect();
+            let sky = self.sky_in(&self.labels(&small, mw, mh, stop)?, picks, stop)?;
+            return Ok(resampled(&sky, mw, mh, w, h));
         }
         let Task::Sky { classes, class, margin } = self.cfg.task else { bail!("not a sky model") };
         anyhow::ensure!(classes > 0 && class < classes, "sky class is outside the model output");
@@ -60,7 +68,7 @@ impl Segmenter {
                 })
                 .collect()
         };
-        Ok(upscale(&prob, ow, oh, w, h))
+        Ok(resampled(&prob, ow, oh, w, h))
     }
 
     /// A landscape part's coverage (0–1) for an RGBA8 image, at the image's size (the scene
@@ -113,8 +121,7 @@ impl Segmenter {
     fn scene(&self, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<(landscape::Scene, Vec<[f32; 3]>)> {
         ensure!(rgba.len() == w * h * 4 && w > 0 && h > 0, "image buffer size mismatch");
         check(stop)?;
-        let s = (SCENE_PREVIEW as f64 / w.max(h) as f64).min(1.0);
-        let (pw, ph) = (((w as f64 * s).round() as usize).max(1), ((h as f64 * s).round() as usize).max(1));
+        let (pw, ph) = fitted(w, h, SCENE_PREVIEW);
         let preview: Vec<[f32; 3]> = resize_premultiplied(rgba, w, h, pw, ph).into_iter().map(|p| p.map(|v| v * 255.0)).collect();
         let boxed = sky::letterbox(&preview, pw, ph);
         let input = tract_ndarray::Array4::from_shape_vec((1, 3, sky::SIZE, sky::SIZE), boxed.planes)?;
@@ -148,7 +155,7 @@ impl Segmenter {
         let mut embedding = None;
         let mut decode = |sam: &sam::Sam, prompts: &[sam::Prompt]| -> Result<Vec<f32>> {
             if embedding.is_none() {
-                embedding = Some(sam.embed(frame.preview, pw, ph, stop)?);
+                embedding = Some(sam::preview_embedding(sam, frame.preview, pw, ph, stop)?);
             }
             let mask = sam.decode(embedding.as_ref().context("embedded above")?, prompts, stop)?;
             Ok(sam::to_image(&mask, pw, ph))
@@ -163,8 +170,31 @@ impl Segmenter {
 /// The long side of the preview the scene model, SAM's outline and the matte's trimap work at.
 const SCENE_PREVIEW: usize = 2048;
 
+/// The longest side a picture's sky matte is made at. The matte's colour-line pass holds several
+/// planes of its size at once (about 3 GB at 45 MP), so a larger picture's sky is made at this
+/// size and its probability upsampled.
+const MATTE_EDGE: usize = 4096;
+
+/// `w × h` scaled down to fit `edge` on its long side (never up).
+fn fitted(w: usize, h: usize, edge: usize) -> (usize, usize) {
+    let s = (edge as f64 / w.max(h) as f64).min(1.0);
+    (((w as f64 * s).round() as usize).max(1), ((h as f64 * s).round() as usize).max(1))
+}
+
 /// An RGBA8 image's linear sRGB values.
 fn linear_rgb(rgba: &[u8], w: usize, h: usize) -> li_matte::RgbImage<'static> {
     let px = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(li_color::transfer::decode_srgb8)).collect::<Vec<_>>();
     li_matte::RgbImage { w, h, px: std::borrow::Cow::Owned(px) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_picture_s_matte_is_made_within_the_matte_edge() {
+        assert_eq!(fitted(8256, 5504, MATTE_EDGE), (4096, 2731));
+        assert_eq!(fitted(5504, 8256, MATTE_EDGE), (2731, 4096));
+        assert_eq!(fitted(3000, 2000, MATTE_EDGE), (3000, 2000), "never made larger");
+    }
 }

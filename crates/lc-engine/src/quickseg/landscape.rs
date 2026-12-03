@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use lightcraft_catalog::PhotoId;
 
-use super::{INPUT_EDGE, Kind, Model, QUICK_LABEL, QUICK_TURN};
+use super::{Kind, Model, QUICK_LABEL, QUICK_TURN};
 use crate::Session;
 
 /// What a find made of a photo, kept for its look ([`Session::look_key`]).
@@ -46,16 +46,12 @@ impl Find {
             #[cfg(any(test, feature = "test-masker"))]
             Model::Test(masker) => return Ok(Found { key: self.key, offers: masker.landscape()?, labels: None }),
         };
-        let model = model.map_err(|e| format!("{e:#}"))?.ok_or_else(not_installed)?;
+        let model = model.map_err(|e| format!("{e:#}"))?.ok_or_else(|| li_seg::not_installed("Sky"))?;
         let img = self.render.run().rendered?.image;
         let rgba: Vec<u8> = img.data.iter().flatten().copied().collect();
         let labels = model.landscape_labels(&rgba, img.width, img.height, cancel).map_err(|e| format!("{e:#}"))?;
         Ok(Found { key: self.key, offers: labels.offers(), labels: Some(Arc::new(labels)) })
     }
-}
-
-fn not_installed() -> String {
-    "The Sky model is not installed: download it in Preferences › AI › On-device Tools, or when the Masking panel offers it.".into()
 }
 
 impl Session {
@@ -67,8 +63,9 @@ impl Session {
         if let Some(found) = self.landscape.as_ref().filter(|f| f.key == key) {
             return Ok(Some(found.offers.clone()));
         }
-        let model = self.quick_model(Kind::Sky.group()).ok_or_else(not_installed)?;
-        let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings).ok_or("no such photo")?;
+        let model = self.quick_model(Kind::Sky.group()).ok_or_else(|| li_seg::not_installed("Sky"))?;
+        let edge = Kind::Sky.input_edge();
+        let render = self.preview_job(id, edge, edge, false, &settings).ok_or("no such photo")?;
         let find = Find { key, model: model.clone(), render };
         if !self.segmenter.background {
             let found = find.run(&AtomicBool::new(false))?;

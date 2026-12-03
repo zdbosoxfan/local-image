@@ -195,7 +195,7 @@ fn describe_names_parts_and_says_why_it_cannot_run() {
         s.segmenter.background = background;
         let t = Instant::now();
         let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "The Hair"})).unwrap_err().to_string();
-        assert!(e.contains("not installed") && e.contains("Settings"), "{e}");
+        assert!(e.contains("not installed") && e.contains("Preferences › AI › On-device Tools"), "{e}");
         let e = s.execute("mask.add", &json!({"kind": "prompt", "text": "the red car"})).unwrap_err().to_string();
         assert!(e.contains("not a part") && e.contains("All clothing"), "{e}");
         assert!(t.elapsed() < Duration::from_millis(500), "nothing waited for a model");

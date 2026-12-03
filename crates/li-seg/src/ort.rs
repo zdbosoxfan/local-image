@@ -24,7 +24,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, PoisonError, RwLock};
+use std::sync::{Once, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -225,20 +225,51 @@ pub(crate) struct Runtime {
 unsafe impl Send for Runtime {}
 unsafe impl Sync for Runtime {}
 
+static RUNTIME: OnceLock<Result<Runtime, Unavailable>> = OnceLock::new();
+
 /// The process's ONNX Runtime, found and loaded on first use, or why there is none to use (said
-/// once in the log).
+/// once in the log). Loading opens the library and its providers: call it on a worker, never from
+/// paint, where [`loaded`] and [`found`] answer.
 pub(crate) fn runtime() -> Result<&'static Runtime, &'static Unavailable> {
-    static RUNTIME: OnceLock<Result<Runtime, Unavailable>> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
-            if let Err(why) = &loaded {
-                let level = if *why == Unavailable::Off { log::Level::Debug } else { log::Level::Warn };
-                log::log!(level, "{why}; the masking tools are unavailable and the other models run on tract");
-            }
-            loaded
-        })
-        .as_ref()
+    RUNTIME.get_or_init(load).as_ref()
+}
+
+fn load() -> Result<Runtime, Unavailable> {
+    let loaded = probe().and_then(|path| Runtime::load(&path).map_err(|e| Unavailable::WouldNotLoad { path, why: format!("{e:#}") }));
+    if let Err(why) = &loaded {
+        let level = if *why == Unavailable::Off { log::Level::Debug } else { log::Level::Warn };
+        log::log!(level, "{why}; the masking tools are unavailable and the other models run on tract");
+    }
+    loaded
+}
+
+/// [`runtime`] once something has loaded it, else `None` without loading it here: the first asking
+/// starts the load on a thread of its own, so a later one has the answer.
+pub(crate) fn loaded() -> Option<Result<&'static Runtime, &'static Unavailable>> {
+    static STARTED: Once = Once::new();
+    in_background(&RUNTIME, &STARTED, load).map(Result::as_ref)
+}
+
+/// The library [`runtime`] would load, or why there is none, from the files alone (looked for once).
+pub(crate) fn found() -> Result<&'static PathBuf, &'static Unavailable> {
+    static FOUND: OnceLock<Result<PathBuf, Unavailable>> = OnceLock::new();
+    FOUND.get_or_init(probe).as_ref()
+}
+
+/// `cell`'s value when it is set; else `None`, and the first call starts `init` on a thread of its
+/// own (`started` keeps it to one), so the caller never waits for it.
+fn in_background<T: Send + Sync>(cell: &'static OnceLock<T>, started: &'static Once, init: fn() -> T) -> Option<&'static T> {
+    if let Some(value) = cell.get() {
+        return Some(value);
+    }
+    started.call_once(|| {
+        if let Err(e) = std::thread::Builder::new().name("onnx-runtime".into()).spawn(move || {
+            cell.get_or_init(init);
+        }) {
+            log::warn!("could not start loading ONNX Runtime in the background: {e}");
+        }
+    });
+    None
 }
 
 /// `Err` with ONNX Runtime's message when `status` is one.
@@ -834,6 +865,17 @@ unsafe impl Sync for Session {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_value_is_made_off_the_asking_thread_and_read_once_made() {
+        static CELL: OnceLock<std::thread::ThreadId> = OnceLock::new();
+        static STARTED: Once = Once::new();
+        let here = std::thread::current().id();
+        assert_eq!(in_background(&CELL, &STARTED, || std::thread::current().id()), None, "the asker waits for nothing");
+        let made = CELL.wait();
+        assert_ne!(*made, here, "made on a thread of its own");
+        assert_eq!(in_background(&CELL, &STARTED, || unreachable!("made once")), Some(made));
+    }
 
     #[test]
     fn a_named_library_is_taken_on_its_word_and_beats_every_other_place() {

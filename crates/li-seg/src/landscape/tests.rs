@@ -84,6 +84,16 @@ fn a_part_is_known_by_its_stored_key() {
     assert_eq!(Part::of_key("sky"), None);
 }
 
+#[test]
+fn a_class_is_known_by_its_stored_key_and_named() {
+    for class in std::iter::once(Class::Sky).chain(Part::ALL.map(Class::Part)) {
+        assert_eq!(Class::of_key(class.key()), Some(class));
+        assert_eq!(label_of(class.key()), Some(class.label()));
+    }
+    assert_eq!((Class::Sky.label(), Class::Part(Part::Water).label()), ("Sky", "Water"));
+    assert_eq!(Class::of_key("cloud"), None);
+}
+
 /// A canopy under a sky with gaps of sky between its branches: Foliage alone takes the gaps, cut
 /// by the found sky it gives them up and keeps the branches, and the two never sum over one.
 #[test]

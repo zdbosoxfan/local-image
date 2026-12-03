@@ -8,6 +8,7 @@ use super::{ai_err, find, is_placeholder, mask_id, masks_edit, opt_mask_id, pick
 use crate::Result;
 use crate::cmd::{CommandSpec, always, bad, cmd, has_active, optional_index, str_param};
 
+/// The on-device model `model` names.
 fn on_device_spec(p: &Value, c: &str) -> Result<&'static li_seg::ModelSpec> {
     let id = str_param(p, "model").ok_or_else(|| bad(c, "missing model"))?;
     li_seg::spec(id).ok_or_else(|| bad(c, format!("no on-device model `{id}`")))
@@ -20,7 +21,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Retry AI Mask",
             [],
             None,
-            "{id?, component: index} — run the model again for a model-made component that has no selection (its run failed) → {pending?}",
+            "{id?, component: index} — run the model again for a model-made component that has no selection (its run failed, or it was added without its model) → {pending?}",
             has_active,
             |s, p| {
                 let c = "mask.retry";
@@ -51,7 +52,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 resolve_ai(s, &mut shape, c)?;
                 match s.quick_start(id, &mut shape) {
                     crate::quickseg::QuickStart::Later(run) => {
-                        s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                        s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
                         Ok(json!({"pending": true}))
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Filled) => {
@@ -64,7 +65,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Asks(ask)) => {
                         let out = json!({"pending": false, "ask": ask});
-                        s.mask_people.asks.insert((id, mid, k), ask);
+                        s.keep_ask(id, &shape, ask);
                         Ok(out)
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => Err(ai_err(why)),
@@ -79,12 +80,15 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Discard New Mask",
             [],
             None,
-            "{id} — take back the New Mask step that made mask `id` when nothing was added to it since (no shapes, its placeholder name, no other change): the step is dropped, not put on the redo list → {discarded}",
+            "{id, photo?: photo id (the active photo)} — take back the New Mask step that made mask `id` on `photo` when nothing was added to it since (no shapes, its placeholder name, no other change) and it is still the last step in History: the step is dropped, not put on the redo list → {discarded}",
             has_active,
             |s, p| {
                 let c = "mask.discardFresh";
                 let mid = opt_mask_id(p, c)?.ok_or_else(|| bad(c, "missing id"))?;
-                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+                let id = match p.get("photo") {
+                    None | Some(Value::Null) => s.active().ok_or_else(|| bad(c, "no active photo"))?,
+                    Some(v) => v.as_u64().map(lightcraft_catalog::PhotoId).ok_or_else(|| bad(c, "`photo` must be a photo id"))?,
+                };
                 let before = s.develop_of(id).unwrap_or_default();
                 let fresh = Mask { id: mid, name: String::new(), ..Default::default() };
                 let untouched = before

@@ -314,6 +314,22 @@ fn small_parts_land_as_zoomed_in_patches() {
     assert!(crate::quickseg::is_model_mask(&masks(&s)[0].components[0].shape));
 }
 
+/// A mask of small parts only is not edge-refined, at once or in the background: the filter would
+/// wash out the iris; a whole part beside them is refined as before.
+#[test]
+fn a_mask_of_small_parts_only_starts_without_edge_refinement() {
+    for background in [false, true] {
+        let mut s = Session::with_test_masker();
+        s.segmenter.background = background;
+        s.execute("mask.add", &json!({"kind": "people", "phrase": "Iris"})).unwrap();
+        settle(&mut s);
+        assert_eq!(masks(&s)[0].refine, 0.0, "background {background}");
+        s.execute("mask.add", &json!({"kind": "people", "phrase": "hair"})).unwrap();
+        settle(&mut s);
+        assert_eq!(masks(&s)[1].refine, crate::quickseg::MODEL_EDGE_REFINE, "background {background}");
+    }
+}
+
 /// The test masker's people on every photo from now on.
 fn people_are(s: &Session, people: &[([f32; 4], [u8; 3])]) {
     let masker = s.test_masker.as_ref().unwrap();
@@ -495,4 +511,206 @@ fn a_people_ask_made_before_the_photo_turned_is_dropped() {
     let polled = settle(&mut s);
     assert!(polled.landed.iter().all(|l| l.ask.is_none()), "{:?}", polled.landed);
     assert!(s.people_asks(b).is_empty());
+}
+
+/// Select Mask chooses one of the active photo's masks or Background, and refuses any other id.
+#[test]
+fn only_a_mask_of_the_photo_can_be_selected() {
+    let mut s = Session::with_test_masker();
+    let id = s.execute("mask.add", &json!({"kind": "radial"})).unwrap()["activeMask"].as_u64().unwrap();
+    let e = s.execute("mask.select", &json!({"id": id + 7})).unwrap_err();
+    assert!(e.to_string().contains(&format!("no mask {}", id + 7)), "{e}");
+    assert_eq!(s.active_mask, Some(id as u32), "the refused id leaves the selection");
+    s.execute("mask.select", &json!({"id": null})).unwrap();
+    assert_eq!(s.active_mask, None);
+    s.execute("mask.select", &json!({"id": id})).unwrap();
+    assert_eq!(s.active_mask, Some(id as u32));
+}
+
+/// A Sky added to a mask that was there before (New Mask, then Sky) and found empty in the
+/// background goes, and the mask stays; a retried Sky that finds none stays and is reported.
+#[test]
+fn a_sky_found_empty_keeps_a_mask_it_did_not_make() {
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    s.test_masker.as_mut().unwrap().no_sky = true;
+    let id = s.execute("mask.add", &json!({"kind": "empty", "name": "Evening"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    s.execute("mask.addComponent", &json!({"id": id, "kind": "sky", "op": "add"})).unwrap();
+    let polled = settle(&mut s);
+    assert_eq!(polled.landed.iter().map(|l| (l.name.as_str(), l.empty)).collect::<Vec<_>>(), [("Sky", true)]);
+    assert_eq!(masks(&s).iter().map(|m| (m.id, m.name.as_str(), m.components.len())).collect::<Vec<_>>(), [(id, "Evening", 0)]);
+
+    s.test_masker.as_ref().unwrap().fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let sky = s.execute("mask.add", &json!({"kind": "sky"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    assert_eq!(settle(&mut s).failed.len(), 1);
+    s.execute("mask.adjust", &json!({"id": sky, "values": {"exposure": 0.5}})).unwrap();
+    assert_eq!(s.execute("mask.retry", &json!({"id": sky, "component": 0})).unwrap()["pending"], true);
+    let polled = settle(&mut s);
+    assert_eq!(polled.landed.iter().map(|l| (l.mask, l.asked, l.empty)).collect::<Vec<_>>(), [(sky, true, true)]);
+    let m = masks(&s).into_iter().find(|m| m.id == sky).expect("the retried mask stays");
+    assert_eq!(m.adjust.exposure, 0.5);
+    assert!(matches!(&m.components[..], [c] if matches!(c.shape, MaskShape::Sky { seg: Some(_), .. })));
+}
+
+/// A fresh mask is taken back on the photo it was made on after another photo became active;
+/// with a step of the other photo on top it stays.
+#[test]
+fn a_fresh_mask_is_taken_back_on_its_own_photo() {
+    let mut s = Session::with_test_masker();
+    let (a, b) = (s.active().unwrap(), lightcraft_catalog::PhotoId(2));
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.selection = crate::Selection::single(b);
+    let out = s.execute("mask.discardFresh", &json!({"id": id, "photo": a.0})).unwrap();
+    assert_eq!(out["discarded"], true);
+    assert!(s.develop_of(a).unwrap().masks.is_empty());
+    assert!(s.undo_entry().is_none() && s.redo_entry().is_none(), "the step is gone, not redoable");
+
+    s.selection = crate::Selection::single(a);
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    let out = s.execute("mask.discardFresh", &json!({"id": id, "photo": a.0})).unwrap();
+    assert_eq!(out["discarded"], false, "another photo's step is on top");
+    assert_eq!(s.develop_of(a).unwrap().masks.len(), 1);
+    assert_eq!(s.develop_of(b).unwrap().masks.len(), 1);
+    assert_eq!(s.undo_entry().unwrap().label, "Add Mask");
+}
+
+/// A Landscape's class is changed in place: its old selection goes, and the new class is made
+/// from the labelling the find kept (no second scene run); in the app it lands from the
+/// background. A class that is not a part of the landscape is refused.
+#[test]
+fn a_landscape_class_change_makes_the_shape_again_from_the_kept_labels() {
+    use std::sync::atomic::Ordering;
+    let mut s = Session::with_test_masker();
+    let runs = s.test_masker.as_ref().unwrap().scene_runs.clone();
+    s.execute("mask.landscape.find", &json!({})).unwrap();
+    s.execute("mask.add", &json!({"kind": "landscape", "class": "foliage"})).unwrap();
+    let before = masks(&s)[0].components[0].shape.clone();
+    let out = s.execute("mask.update", &json!({"class": "water"})).unwrap();
+    assert_eq!(out.get("pending"), None);
+    let after = masks(&s)[0].components[0].shape.clone();
+    assert!(matches!(&after, MaskShape::Landscape { class, seg: Some(_) } if class == "water"), "{after:?}");
+    assert_ne!(after, before);
+    assert_eq!(s.undo_entry().unwrap().label, "Edit Mask – Landscape 1");
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "made from the find's labels");
+
+    s.segmenter.background = true;
+    assert_eq!(s.execute("mask.update", &json!({"class": "building"})).unwrap()["pending"], true);
+    assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Landscape { class, seg: None } if class == "building"));
+    assert_eq!(settle(&mut s).landed.len(), 1);
+    assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Landscape { class, seg: Some(_) } if class == "building"));
+    assert!(s.execute("mask.update", &json!({"class": "sky"})).is_err());
+    s.execute("mask.addComponent", &json!({"kind": "radial", "op": "add"})).unwrap();
+    assert!(s.execute("mask.update", &json!({"component": 1, "class": "water"})).is_err(), "not a Landscape");
+}
+
+/// A pasted People part that asks keeps the people its run found: a click on a person's body
+/// in the chooser picks them, and a click on no one is refused.
+#[test]
+fn a_click_on_an_asking_shape_picks_among_the_people_its_run_found() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.15, 0.2, 0.25, 0.3], [30, 50, 160]), ([0.65, 0.2, 0.75, 0.3], [200, 200, 40])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    assert_eq!(s.people_asks(b).len(), 1);
+    let e = s.execute("mask.people.set", &json!({"component": 0, "at": [0.45, 0.9]})).unwrap_err();
+    assert!(e.to_string().contains("no one there"), "{e}");
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.7, 0.8]})).unwrap();
+    assert_eq!(out.get("ask"), None, "{out}");
+    let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
+    assert!(selects(&seg, 0.7, 0.25) && !selects(&seg, 0.2, 0.25));
+}
+
+/// An asking People component keeps its ask when a component before it is deleted, and asks
+/// again when an undo takes back the person picked for it.
+#[test]
+fn an_ask_follows_its_component_and_comes_back_with_an_undo() {
+    let mut s = Session::with_test_masker();
+    let b = lightcraft_catalog::PhotoId(2);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    s.execute("mask.addComponent", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25], "op": "add"})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    let mask = s.develop_of(b).unwrap().masks[0].id;
+    let asking = |s: &Session| s.people_asks(b).into_iter().map(|(m, k, _)| (m, k)).collect::<Vec<_>>();
+    assert_eq!(asking(&s), [(mask, 1)]);
+    s.execute("mask.component", &json!({"id": mask, "component": 0, "action": "delete"})).unwrap();
+    assert_eq!(asking(&s), [(mask, 0)], "the ask moves with its component");
+    s.execute("mask.people.set", &json!({"id": mask, "component": 0, "all": true})).unwrap();
+    assert!(asking(&s).is_empty());
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(asking(&s), [(mask, 0)], "undoing Change Person asks again");
+}
+
+/// "Use this person on all" stands while the person picked stands: an undo of the pick ends
+/// it, and so does declining it.
+#[test]
+fn the_use_on_all_offer_goes_with_an_undo_of_its_pick() {
+    let mut s = Session::with_test_masker();
+    let ids: Vec<_> = s.catalog.photos().map(|p| p.id).skip(1).take(2).collect();
+    let (b, c) = (ids[0], ids[1]);
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0, c.0]})).unwrap();
+    s.selection = crate::Selection::single(b);
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.5, 0.25]})).unwrap();
+    assert_eq!(out["useOnAll"]["count"], 2);
+    let asks = s.execute("mask.people.asks", &json!({})).unwrap();
+    assert_eq!((&asks["useOnAll"]["component"], &asks["useOnAll"]["photos"]), (&json!(0), &json!([c.0])));
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.use_on_all().is_none());
+    assert_eq!(s.execute("mask.people.asks", &json!({})).unwrap().get("useOnAll"), None);
+    assert!(s.execute("mask.people.useOnAll", &json!({"component": 0})).is_err(), "nothing to use on c");
+    assert!(matches!(people_shape(&s, c), MaskShape::People { seg: None, .. }));
+
+    s.execute("mask.people.set", &json!({"component": 0, "at": [0.5, 0.25]})).unwrap();
+    assert!(s.use_on_all().is_some());
+    s.execute("mask.people.useOnAll", &json!({"decline": true})).unwrap();
+    assert!(s.use_on_all().is_none());
+}
+
+/// A background Masks job names the shapes it makes, so the status line can name the one
+/// being found.
+#[test]
+fn a_masks_job_names_the_shapes_it_makes() {
+    use crate::enhance::Target;
+    let mut s = Session::with_test_masker();
+    s.segmenter.background = true;
+    let id = s.execute("mask.add", &json!({"kind": "sky"})).unwrap()["activeMask"].as_u64().unwrap() as u32;
+    s.execute("mask.addComponent", &json!({"kind": "subject", "op": "add"})).unwrap();
+    let targets: Vec<Target> = s.enhance.jobs().iter().map(|j| j.target.clone()).collect();
+    assert_eq!(targets, [Target::Shapes(vec![(id, 0)]), Target::Shapes(vec![(id, 1)])]);
+    settle(&mut s);
+}
+
+/// An export of a photo whose People shape still asks which person it is of writes the mask
+/// empty and says so.
+#[test]
+fn an_export_says_which_masks_still_ask_for_their_person() {
+    use crate::export::{Destination, ExportFormat, ExportOptions, prepare_batch, run_batch};
+    let mut s = Session::with_test_masker();
+    let (a, b) = (s.active().unwrap(), lightcraft_catalog::PhotoId(2));
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.45, 0.2, 0.55, 0.3], [30, 50, 160])]);
+    s.execute("develop.paste", &json!({"ids": [b.0]})).unwrap();
+    let options = ExportOptions { format: ExportFormat::Png, ..Default::default() };
+    let items = prepare_batch(&mut s, &[a, b], &options).unwrap();
+    let warned: Vec<Vec<String>> = items.iter().map(|i| i.warnings.clone()).collect();
+    assert_eq!(warned, [vec![], vec!["People 1: choose the person to include it".to_string()]]);
+    let out =
+        run_batch(items, &options, &Destination { dir: "/exports".into(), exact: None }, &mut |_, _| Ok(()), &|_| false, true, &mut |_, _| true)
+            .unwrap();
+    assert_eq!((out[0].get("warnings"), &out[1]["warnings"]), (None, &json!(["People 1: choose the person to include it"])));
 }

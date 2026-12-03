@@ -335,7 +335,37 @@ fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mu
     Ok(out)
 }
 
-/// The on-device model `model` names.
+/// `mask.update {class}`: component `comp` of mask `mid`, a Landscape, selects `class` instead,
+/// made again (from the photo's labelling when the Landscape find kept it for this look).
+fn landscape_class(s: &mut Session, mid: u32, comp: usize, class: &str) -> Result<Value> {
+    let c = "mask.update";
+    let part = li_seg::landscape::Part::of_key(class)
+        .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
+    let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+    let d = s.develop_of(id).ok_or_else(|| bad(c, "no such photo"))?;
+    let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(comp)).ok_or_else(|| bad(c, "no such component"))?;
+    if !matches!(old.shape, MaskShape::Landscape { .. }) {
+        return Err(bad(c, "not a Landscape component"));
+    }
+    let mut shape = MaskShape::Landscape { class: part.key().into(), seg: None };
+    let quick = s.quick_start(id, &mut shape);
+    match &quick {
+        crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) => return Err(ai_err(li_seg::not_installed("Sky"))),
+        crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => return Err(ai_err(why.clone())),
+        _ => {}
+    }
+    let mut out = masks_edit(s, c, "Edit Mask", |masks, _| {
+        let i = find(masks, mid, c)?;
+        masks[i].components[comp].shape = shape;
+        Ok(())
+    })?;
+    if let crate::quickseg::QuickStart::Later(run) = quick {
+        s.quick_segment_later(id, vec![(mid, comp, *run)], crate::quickseg::Made::Again);
+        out["pending"] = json!(true);
+    }
+    Ok(out)
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         cmd!(
@@ -365,7 +395,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     numbered(&masks, name_prefix(&kind, &shape))
                 });
                 let next = s.active().and_then(|id| s.develop_of(id)).map(|d| d.next_mask_id()).unwrap_or(1);
-                let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::MODEL_EDGE_REFINE } else { 0.0 };
+                let refine = if crate::quickseg::is_model_mask(&shape) { crate::quickseg::model_refine(&shape) } else { 0.0 };
                 let mut out = masks_edit(s, "mask.add", label, |masks, active| {
                     masks.push(Mask {
                         id: next,
@@ -385,7 +415,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     quick.report(&mut out);
                     s.note_ask(id, (next, 0), &quick);
                     if let crate::quickseg::QuickStart::Later(run) = quick {
-                        s.quick_segment_later(id, vec![(next, 0, *run)], true);
+                        s.quick_segment_later(id, vec![(next, 0, *run)], crate::quickseg::Made::NewMask);
                     }
                 }
                 queue_later(s, later, next, 0, out)
@@ -417,6 +447,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let mut comp = 0;
                 let model_made = crate::quickseg::is_model_mask(&shape);
+                let refine = crate::quickseg::model_refine(&shape);
                 let prefix = name_prefix(&kind, &shape);
                 let mut out = masks_edit(s, "mask.addComponent", "Edit Mask", |masks, _| {
                     let i = find(masks, mid, "mask.addComponent")?;
@@ -430,14 +461,14 @@ pub fn specs() -> Vec<CommandSpec> {
                     comp = masks[i].components.len() - 1;
                     // an empty layer's first model-made shape: refined as a new model mask would be
                     if comp == 0 && model_made && masks[i].refine == 0.0 {
-                        masks[i].refine = crate::quickseg::MODEL_EDGE_REFINE;
+                        masks[i].refine = refine;
                     }
                     Ok(())
                 })?;
                 quick.report(&mut out);
                 s.note_ask(id, (mid, comp), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
-                    s.quick_segment_later(id, vec![(mid, comp, *run)], true);
+                    s.quick_segment_later(id, vec![(mid, comp, *run)], crate::quickseg::Made::NewShape);
                 }
                 queue_later(s, later, mid, comp, out)
             }
@@ -504,21 +535,32 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("mask.update", "Update Mask Shape", [], None, "{id?, component?: index (0), shape: MaskShape JSON}", has_active, |s, p| {
-            let mut shape: MaskShape =
-                serde_json::from_value(p.get("shape").cloned().unwrap_or_default()).map_err(|e| bad("mask.update", e.to_string()))?;
-            if let MaskShape::ColorRange { samples, .. } = &mut shape {
-                samples.truncate(MAX_COLOR_RANGE_SAMPLES);
+        cmd!(
+            "mask.update",
+            "Update Mask Shape",
+            [],
+            None,
+            "{id?, component?: index (0), shape: MaskShape JSON | class: water|foliage|mountain|building} — `class`: a Landscape component selects another part of the landscape, made again from the photo's labelling → {pending?}",
+            has_active,
+            |s, p| {
+                let comp = optional_index(p, "component", "mask.update")?.unwrap_or(0);
+                let mid = mask_id(p, s.active_mask, "mask.update")?;
+                if let Some(class) = str_param(p, "class") {
+                    return landscape_class(s, mid, comp, class);
+                }
+                let mut shape: MaskShape =
+                    serde_json::from_value(p.get("shape").cloned().unwrap_or_default()).map_err(|e| bad("mask.update", e.to_string()))?;
+                if let MaskShape::ColorRange { samples, .. } = &mut shape {
+                    samples.truncate(MAX_COLOR_RANGE_SAMPLES);
+                }
+                masks_edit(s, "mask.update", "Edit Mask", |masks, _| {
+                    let i = find(masks, mid, "mask.update")?;
+                    let c = masks[i].components.get_mut(comp).ok_or_else(|| bad("mask.update", "no such component"))?;
+                    c.shape = shape;
+                    Ok(())
+                })
             }
-            let comp = optional_index(p, "component", "mask.update")?.unwrap_or(0);
-            let mid = mask_id(p, s.active_mask, "mask.update")?;
-            masks_edit(s, "mask.update", "Edit Mask", |masks, _| {
-                let i = find(masks, mid, "mask.update")?;
-                let c = masks[i].components.get_mut(comp).ok_or_else(|| bad("mask.update", "no such component"))?;
-                c.shape = shape;
-                Ok(())
-            })
-        }),
+        ),
         cmd!(
             "mask.sampleColor",
             "Sample Mask Color",
@@ -626,10 +668,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 let d = s.develop_of(id).unwrap_or_default();
                 let m = d.masks.iter().find(|m| m.id == mid).ok_or_else(|| bad(c, format!("no mask {mid}")))?;
                 let k = picked_component(m, p, |x| matches!(x, MaskShape::Sky { .. }), "Sky", c)?;
-                let Some(MaskShape::Sky { hint, exclude, .. }) = m.components.get(k).map(|x| &x.shape) else {
+                let Some(MaskShape::Sky { seg, hint, exclude }) = m.components.get(k).map(|x| &x.shape) else {
                     return Err(bad(c, "not a Sky component"));
                 };
-                let (mut hint, mut exclude) = (hint.clone(), exclude.clone());
+                let (drawn, mut hint, mut exclude) = (seg.clone(), hint.clone(), exclude.clone());
                 if hint.len() + exclude.len() >= MAX_CLICKS {
                     return Err(ai_err(format!("a Sky takes at most {MAX_CLICKS} picks")));
                 }
@@ -640,9 +682,17 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let mut out = json!({"hint": hint.len(), "exclude": exclude.len()});
                 let mut shape = MaskShape::Sky { seg: None, hint, exclude };
-                let quick = s.quick_start(id, &mut shape);
+                let mut quick = s.quick_start(id, &mut shape);
                 if let crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) = quick {
-                    return Err(ai_err("the sky model is not installed: download Sky in Preferences › AI › On-device Tools"));
+                    return Err(ai_err(li_seg::not_installed("Sky")));
+                }
+                if let crate::quickseg::QuickStart::Later(run) = &mut quick {
+                    // a run for an earlier click is not needed any more; the sky it found before
+                    // stays drawn until this click's lands
+                    s.enhance.cancel_shape(id, (mid, k));
+                    if let Some(drawn) = drawn {
+                        run.keep_drawn(&mut shape, drawn);
+                    }
                 }
                 masks_edit(s, c, "Pick Sky", |masks, _| {
                     let i = find(masks, mid, c)?;
@@ -651,7 +701,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 })?;
                 quick.report(&mut out);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
-                    s.quick_segment_later(id, vec![(mid, k, *run)], true);
+                    s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
                     out["pending"] = json!(true);
                 }
                 Ok(out)
@@ -800,8 +850,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("mask.select", "Select Mask", [], None, "{id|null}", has_active, |s, p| {
-            s.active_mask = opt_mask_id(p, "mask.select")?;
+        cmd!("mask.select", "Select Mask", [], None, "{id|null} — a mask of the active photo, or null for Background", has_active, |s, p| {
+            let c = "mask.select";
+            let mid = opt_mask_id(p, c)?;
+            if let Some(mid) = mid
+                && !s.active().and_then(|id| s.develop_of(id)).is_some_and(|d| d.masks.iter().any(|m| m.id == mid))
+            {
+                return Err(bad(c, format!("no mask {mid}")));
+            }
+            s.active_mask = mid;
             ok()
         }),
         cmd!("mask.delete", "Delete Mask", [], None, "{id?}", has_active, |s, p| {

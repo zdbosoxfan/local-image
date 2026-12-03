@@ -42,8 +42,9 @@ pub struct PeopleAsk {
 pub enum PersonRan {
     /// Found: the pick as it stands now (a fresh pick takes their signature).
     Found(PersonPick),
-    /// Not settled on this photo: the shape selects nothing until a person is picked.
-    Asks(PeopleAsk),
+    /// Not settled on this photo: the shape selects nothing until a person is picked; and the
+    /// people the run found there.
+    Asks(PeopleAsk, Option<Seen>),
 }
 
 /// The people the model last found, on one photo as it was rendered (`key`: its
@@ -68,12 +69,21 @@ pub struct UseOnAll {
     pub others: Vec<PhotoId>,
 }
 
+/// A People shape whose person is not settled on its photo, and who to pick from. It is known
+/// by the shape itself, so it follows its component when others are deleted, duplicated or
+/// moved, and asks again when an undo brings the shape back.
+pub(crate) struct Asking {
+    photo: PhotoId,
+    shape: MaskShape,
+    ask: PeopleAsk,
+}
+
 /// The session's people state.
 #[derive(Default)]
 pub(crate) struct PeopleState {
     pub seen: Option<Seen>,
-    /// People shapes whose person is not settled on their photo, by (photo, mask, component).
-    pub asks: std::collections::HashMap<(PhotoId, u32, usize), PeopleAsk>,
+    pub asks: Vec<Asking>,
+    /// See [`Session::use_on_all`].
     pub offer: Option<UseOnAll>,
 }
 
@@ -124,8 +134,9 @@ pub(crate) fn person_for(pick: &PersonPick, picture: &str, people: &[Person], as
 }
 
 /// The pick a People shape takes from a click at `at` (normalized) on photo `id`: the person under
-/// it, when the people found last are this photo's as it is now; else the click, the person found
-/// by the face nearest it when the shape is run.
+/// it, when the people found last (by `mask.people.find`, or by a run that asked which person) are
+/// this photo's as it is now; else the click, the person found by the face nearest it when the
+/// shape is run.
 pub(crate) fn pick_at(s: &Session, id: PhotoId, at: Point) -> Result<PersonPick, String> {
     let p = s.catalog.photo(id).ok_or("no such photo")?;
     let picture = crate::enhance::source_hash(p);
@@ -146,9 +157,7 @@ impl Session {
         if let Some(seen) = self.mask_people.seen.as_ref().filter(|seen| seen.photo == id && seen.key == key) {
             return Ok(Some(faces(&seen.people, seen.aspect)));
         }
-        let model = self
-            .quick_model(super::Kind::Parts.group())
-            .ok_or("The SAM 3 people model is not installed: download it in Settings › AI › On-device Tools")?;
+        let model = self.quick_model(super::Kind::Parts.group()).ok_or_else(|| li_seg::not_installed("SAM 3 people"))?;
         settings.spots.clear();
         let render = self.preview_job(id, super::INPUT_EDGE, super::INPUT_EDGE, false, &settings).ok_or("no such photo")?;
         if !self.segmenter.background {
@@ -178,21 +187,22 @@ impl Session {
         Some(found)
     }
 
-    /// The People shapes on photo `id` that ask which person they are of (still there, and still
-    /// without a selection).
+    /// Keeps `ask` for People shape `shape` on photo `id`, in place of one it had.
+    pub(crate) fn keep_ask(&mut self, id: PhotoId, shape: &MaskShape, ask: PeopleAsk) {
+        self.mask_people.asks.retain(|a| a.photo != id || a.shape != *shape);
+        self.mask_people.asks.push(Asking { photo: id, shape: shape.clone(), ask });
+    }
+
+    /// The People shapes on photo `id` that ask which person they are of (still without a
+    /// selection), by mask and component.
     pub fn people_asks(&self, id: PhotoId) -> Vec<(u32, usize, &PeopleAsk)> {
         let d = self.develop_of(id).unwrap_or_default();
-        let asking = |m: u32, c: usize| {
-            d.masks
-                .iter()
-                .find(|x| x.id == m)
-                .and_then(|x| x.components.get(c))
-                .is_some_and(|x| matches!(x.shape, MaskShape::People { seg: None, .. }))
+        let asking = |shape: &MaskShape| {
+            matches!(shape, MaskShape::People { seg: None, .. })
+                .then(|| self.mask_people.asks.iter().find(|a| a.photo == id && a.shape == *shape).map(|a| &a.ask))
+                .flatten()
         };
-        let mut asks: Vec<_> =
-            self.mask_people.asks.iter().filter(|((p, m, c), _)| *p == id && asking(*m, *c)).map(|((_, m, c), a)| (*m, *c, a)).collect();
-        asks.sort_by_key(|(m, c, _)| (*m, *c));
-        asks
+        d.masks.iter().flat_map(|m| m.components.iter().enumerate().filter_map(|(k, c)| asking(&c.shape).map(|a| (m.id, k, a)))).collect()
     }
 
     /// After component `comp` of mask `mask` on photo `id` was `carried` (pasted or synced there,
@@ -207,6 +217,18 @@ impl Session {
         let others: Vec<PhotoId> = self.catalog.photos().map(|p| p.id).filter(|&p| p != id && self.carried_on(p, carried).is_some()).collect();
         self.mask_people.offer = (!others.is_empty()).then(|| UseOnAll { photo: id, mask, comp, carried: carried.clone(), others });
         self.mask_people.offer.as_ref()
+    }
+
+    /// The standing "use this person on all" offer, while the component it was made for still
+    /// holds a person picked on its photo (an undo of the pick, or a change to the component,
+    /// ends it).
+    pub fn use_on_all(&self) -> Option<&UseOnAll> {
+        let o = self.mask_people.offer.as_ref()?;
+        let picture = crate::enhance::source_hash(self.catalog.photo(o.photo)?);
+        let d = self.develop_of(o.photo)?;
+        let shape = &d.masks.iter().find(|m| m.id == o.mask)?.components.get(o.comp)?.shape;
+        let (MaskShape::People { parts, pick: Some(pick), .. }, MaskShape::People { parts: carried, .. }) = (shape, &o.carried) else { return None };
+        (parts == carried && pick.picture.as_deref() == Some(picture.as_str())).then_some(o)
     }
 
     /// Where photo `id` holds the People shape `carried` (its part and its person) with no
@@ -224,8 +246,7 @@ impl Session {
     /// is settled there as for any pasted shape. The photos changed.
     pub(crate) fn use_person_on_all(&mut self, (mask, comp): (u32, usize)) -> Result<Vec<PhotoId>, String> {
         let id = self.active().ok_or("no active photo")?;
-        let offer =
-            self.mask_people.offer.clone().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).ok_or("no person to use on other photos")?;
+        let offer = self.use_on_all().filter(|o| (o.photo, o.mask, o.comp) == (id, mask, comp)).cloned().ok_or("no person to use on other photos")?;
         let d = self.develop_of(id).ok_or("no such photo")?;
         let shape = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)).map(|c| c.shape.clone());
         let Some(MaskShape::People { pick: Some(pick), .. }) = shape else { return Err("the component has no person".into()) };
@@ -243,7 +264,7 @@ impl Session {
             self.set_develop(photo, d, "Use Person on All").map_err(|e| e.to_string())?;
             self.note_ask(photo, (m, k), &quick);
             if let super::QuickStart::Later(run) = quick {
-                self.quick_segment_later(photo, vec![(m, k, *run)], false);
+                self.quick_segment_later(photo, vec![(m, k, *run)], super::Made::Carried);
             }
             changed.push(photo);
         }

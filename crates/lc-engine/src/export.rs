@@ -712,7 +712,8 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
 /// either is taken. A path that is a catalogued original (or its sidecar) is refused whatever the
 /// policy. `progress(done, next file)` is called before each photo; returning false cancels the
-/// rest. Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars}`,
+/// rest. Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars,
+/// warnings?}` (warnings: [`PreparedExport::warnings`]),
 /// `{skipped: path}` or (unless `stop_on_error`) `{photo, file, error}`.
 pub fn run_batch(
     items: Vec<PreparedExport>,
@@ -801,7 +802,7 @@ pub(crate) fn run_batch_shaped(
                 Err(e) => Slot::Abort(e),
             },
         };
-        heads.push((item.photo, name, item.guard.clone()));
+        heads.push((item.photo, name, item.guard.clone(), item.warnings.clone()));
         let abort = matches!(slot, Slot::Abort(_));
         if matches!(slot, Slot::Run { .. }) {
             work.push((i, item));
@@ -856,7 +857,8 @@ pub(crate) fn run_batch_shaped(
     })
 }
 
-type Head = (lightcraft_catalog::PhotoId, String, std::sync::Arc<crate::originals::OriginalGuard>);
+/// A photo of a batch: its id, its file name, the originals guard and its export's warnings.
+type Head = (lightcraft_catalog::PhotoId, String, std::sync::Arc<crate::originals::OriginalGuard>, Vec<String>);
 
 /// The write stage of [`run_batch_shaped`], on the caller's thread: takes each photo's result in
 /// input order (`next(position)`) and names, checks and writes it.
@@ -878,7 +880,7 @@ fn write_stage(
     use serde_json::json;
     let mut taken = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for (i, (slot, (photo, name, guard))) in slots.iter().zip(heads).enumerate() {
+    for (i, (slot, (photo, name, guard, warnings))) in slots.iter().zip(heads).enumerate() {
         if ctl.is_cancelled() || !progress(i, name) {
             break;
         }
@@ -953,7 +955,12 @@ fn write_stage(
         match written {
             Ok((path, files, sidecars)) => {
                 taken.extend(files);
-                out.push(json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars}));
+                let mut done =
+                    json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars});
+                if !warnings.is_empty() {
+                    done["warnings"] = json!(warnings);
+                }
+                out.push(done);
             }
             Err(err) if stop_on_error => return Err(err),
             Err(err) => out.push(json!({"photo": photo.0, "file": file, "error": err})),

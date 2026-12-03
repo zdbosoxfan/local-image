@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail, ensure};
 use li_matte::color_line::resampled;
 
+use crate::kept::Kept;
 use crate::ort::{self, Data, Optimise, Session, Tensor};
 use crate::sky::{MEAN, STD};
 use crate::{ArtifactIdentity, ModelSpec, companion_path, installed_bytes, verified_bytes};
@@ -228,8 +229,10 @@ impl EmbedCache {
     }
 }
 
-static LOADED: Mutex<Option<(ArtifactIdentity, Arc<Sam>)>> = Mutex::new(None);
+static LOADED: Kept<ArtifactIdentity, Arc<Sam>> = Kept::new();
 static EMBEDDED: EmbedCache = EmbedCache::new();
+/// The last sky preview's, apart from the Object clicks' image.
+static SKY_EMBEDDED: EmbedCache = EmbedCache::new();
 
 /// The installed SAM 2.1, loaded once (its files hashed first, on the worker). `Ok(None)`: not
 /// installed; `Err`: it cannot run here (no ONNX Runtime), or failed verification or to load.
@@ -239,23 +242,24 @@ pub(crate) fn shared(models_dir: &Path) -> Result<Option<Arc<Sam>>> {
         return Ok(None);
     }
     let identity = ArtifactIdentity::read(&crate::model_path(models_dir, spec))?;
-    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((id, sam)) = loaded.as_ref()
-        && *id == identity
-    {
-        return Ok(Some(sam.clone()));
-    }
-    ensure!(verified_bytes(models_dir, spec).is_some(), "SAM 2.1 failed verification: download Object Selection again in Preferences › AI › On-device Tools");
-    let sam = Arc::new(Sam::load(models_dir, spec)?);
-    EMBEDDED.clear();
-    *loaded = Some((identity, sam.clone()));
+    let sam = LOADED.get_or_load(identity, || {
+        ensure!(
+            verified_bytes(models_dir, spec).is_some(),
+            "SAM 2.1 failed verification: download Object Selection again in Preferences › AI › On-device Tools"
+        );
+        let sam = Arc::new(Sam::load(models_dir, spec)?);
+        EMBEDDED.clear();
+        SKY_EMBEDDED.clear();
+        Ok(sam)
+    })?;
     Ok(Some(sam))
 }
 
 /// Drops the loaded model and its kept embedding (after it is removed).
 pub(crate) fn forget() {
-    *LOADED.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    LOADED.forget();
     EMBEDDED.clear();
+    SKY_EMBEDDED.clear();
 }
 
 /// The object `prompts` pick on an RGBA8 image (`w` × `h`), as a 0–1 map at its size. `key`
@@ -284,6 +288,24 @@ fn embedded(sam: &Sam, key: u64, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn(
         let rgb: Vec<[f32; 3]> = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
         sam.embed(&rgb, w, h, stop)
     })
+}
+
+/// The embedding of a sky's preview (`rgb` 0–255, `w` × `h`): the kept one for the same pixels,
+/// so each Pick Sky click on a look runs only the decoder.
+pub(crate) fn preview_embedding(sam: &Sam, rgb: &[[f32; 3]], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Arc<Embedding>> {
+    SKY_EMBEDDED.get(picture_key(rgb, w, h), || sam.embed(rgb, w, h, stop))
+}
+
+/// A key for a picture's pixels and size.
+fn picture_key(rgb: &[[f32; 3]], w: usize, h: usize) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::hash::DefaultHasher::new();
+    hasher.write_usize(w);
+    hasher.write_usize(h);
+    for v in rgb.as_flattened() {
+        hasher.write_u32(v.to_bits());
+    }
+    hasher.finish()
 }
 
 #[cfg(test)]

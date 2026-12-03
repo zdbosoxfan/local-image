@@ -411,7 +411,7 @@
         },
         {
           "name": "Greycard",
-          "used_for": "Flow and wording only, no code: the person chooser (a People part on a photo of two or more people waits for a click on a face, or All people; of one person it is theirs, of none everyone's, made at once), the faces outlined with the guess heavier, the ask of a shape pasted or synced onto someone else (\"made for someone else\") and \"Use this person on all N pictures\" with its Not now. Local deviation: our widgets and tokens; the ask shows as a face marker on the component row and a Person row with Change… on the chosen shape's card, and is armed on its own only when it lands on the photo shown with nothing in hand.",
+          "used_for": "Flow and wording only, no code: the person chooser (a People part on a photo of two or more people waits for a click on a face, or All people; of one person it is theirs, of none everyone's, made at once), the faces outlined with the guess heavier, the ask of a shape pasted or synced onto someone else (\"made for someone else\") and \"Use this person on all N pictures\" with its Not now. Local deviation: our widgets and tokens; the ask shows as a Person row with Change… on the chosen shape's card, and is armed on its own only when it lands on the photo shown with nothing in hand.",
           "upstream": "crates/greycard-ui/src/panel/parts.rs, crates/greycard-ui/src/panel/parts_all.rs, crates/greycard-slint/ui/panel/viewport.slint, crates/greycard-slint/ui/panel/mask.slint",
           "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
           "ours": "crates/lc-ui-egui/src/panels/masking/people.rs, crates/lc-ui-egui/src/panels/detail/mask_tools.rs (person)",
@@ -666,7 +666,7 @@
         },
         {
           "name": "Greycard",
-          "used_for": "The person a People shape is of: the people found on a photo and kept for it, the pick a click makes (its signature and the photo's content hash, filled by the engine), the shape's person settled on the photo it runs on, the ask (unsure, or made for someone else) with the shape selecting nothing until a person is picked, and \"use this person on all\" for the other photos a paste or a sync took the shape to. Local deviation: use on all writes the person to each photo and settles it there as a pasted shape is (a photo still without a selection only; on a group it asks rather than taking the guess where the place agrees); no export message for a shape left asking; mask.people.find returns the faces alone ({faces: [{box, at}]}, no guess), as Greycard's new-part chooser has none, and Change… finds the guess from the part's pick.",
+          "used_for": "The person a People shape is of: the people found on a photo and kept for it, the pick a click makes (its signature and the photo's content hash, filled by the engine), the shape's person settled on the photo it runs on, the ask (unsure, or made for someone else) with the shape selecting nothing until a person is picked, and \"use this person on all\" for the other photos a paste or a sync took the shape to. Local deviation: use on all writes the person to each photo and settles it there as a pasted shape is (a photo still without a selection only; on a group it asks rather than taking the guess where the place agrees); mask.people.find returns the faces alone ({faces: [{box, at}]}, no guess), as Greycard's new-part chooser has none, and Change… finds the guess from the part's pick.",
           "upstream": "crates/greycard-engine/src/ai/parts.rs, crates/greycard-ui/src/panel/parts.rs, crates/greycard-ui/src/panel/parts_all.rs",
           "commit": "808317f71bddd083f616bd37f927b874401f7a7a",
           "ours": "crates/lc-engine/src/quickseg/people.rs",
@@ -24767,7 +24767,7 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.18",
+          "version": "0.2.19",
           "used_for": "A lightweight version of pin-project written with declarative macros.",
           "licence": "Apache-2.0 OR MIT",
           "url": "https://github.com/taiki-e/pin-project-lite"

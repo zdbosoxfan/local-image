@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
+use li_matte::color_line::resampled;
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
@@ -36,6 +37,7 @@ pub mod estimate;
 mod external_data;
 pub mod faces;
 mod installed;
+mod kept;
 use installed::{bundle_bytes, forget_group};
 pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;
@@ -1029,7 +1031,7 @@ impl Segmenter {
                 Post::Probability => v.clamp(0.0, 1.0),
             })
             .collect();
-        Ok(Some(upscale(&norm, ow, oh, w, h)))
+        Ok(Some(resampled(&norm, ow, oh, w, h)))
     }
 
     /// [`Segmenter::predict_depth`] that stops within one model stage once `cancel` is set (see
@@ -1080,7 +1082,7 @@ impl Segmenter {
             return Ok(vec![0.5; w * h]);
         }
         let norm: Vec<f32> = vals.iter().map(|v| if v.is_finite() { (v - lo) / (hi - lo) } else { 0.0 }).collect();
-        Ok(upscale(&norm, ow, oh, w, h))
+        Ok(resampled(&norm, ow, oh, w, h))
     }
 }
 
@@ -1123,25 +1125,6 @@ fn resize_premultiplied(rgba: &[u8], w: usize, h: usize, tw: usize, th: usize) -
                 }
             }
             out[ty * tw + tx] = acc.map(|v| v / n.max(1.0));
-        }
-    }
-    out
-}
-
-/// Bilinear upscale of a `sw × sh` map to `w × h`.
-pub fn upscale(src: &[f32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; w * h];
-    for y in 0..h {
-        let fy = ((y as f32 + 0.5) * sh as f32 / h as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
-        let (y0, ty) = (fy.floor() as usize, fy.fract());
-        let y1 = (y0 + 1).min(sh - 1);
-        for x in 0..w {
-            let fx = ((x as f32 + 0.5) * sw as f32 / w as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
-            let (x0, tx) = (fx.floor() as usize, fx.fract());
-            let x1 = (x0 + 1).min(sw - 1);
-            let a = src[y0 * sw + x0] * (1.0 - tx) + src[y0 * sw + x1] * tx;
-            let b = src[y1 * sw + x0] * (1.0 - tx) + src[y1 * sw + x1] * tx;
-            out[y * w + x] = a * (1.0 - ty) + b * ty;
         }
     }
     out
@@ -1304,13 +1287,25 @@ pub fn shared_depth(models_dir: &Path) -> Result<Option<Segmenter>> {
 /// A process-wide cache of the loaded subject model (loading takes a moment).
 /// `Ok(None)`: no subject model is installed; `Err`: the one set failed to load.
 pub fn shared(models_dir: &Path) -> Result<Option<Segmenter>> {
+    subject::load_runtime();
     active(Group::Subject, models_dir).map_or(Ok(None), |a| cached(a, &SUBJECT))
 }
 
+/// What the user is told when the `name` model ("Sky", "SAM 3 people") is not installed, and where
+/// to get it.
+pub fn not_installed(name: &str) -> String {
+    format!("The {name} model is not installed: download it in Preferences › AI › On-device Tools, or when the Masking panel offers it.")
+}
+
 /// Why the models that run on ONNX Runtime only (Subject, AI Remove) cannot run on this
-/// computer, or `None` when they can.
+/// computer, or `None` when they can. Cheap enough for paint: until the runtime has been loaded
+/// elsewhere, it says only whether the library is there.
 pub fn onnx_runtime_missing() -> Option<String> {
-    ort::runtime().err().map(|why| format!("Needs ONNX Runtime: {why}"))
+    let why = match ort::loaded() {
+        Some(rt) => rt.err(),
+        None => ort::found().err(),
+    };
+    why.map(|why| format!("Needs ONNX Runtime: {why}"))
 }
 
 /// A process-wide cache of the loaded sky model. `Ok(None)`: none is installed; `Err`: the one
@@ -1355,6 +1350,7 @@ pub fn init_executor() {
 /// The verified, cached official subject model of the single and batch cutout paths.
 /// `Ok(None)`: it is not installed; `Err`: it is installed but failed to load.
 pub fn shared_subject(models_dir: &Path) -> Result<Option<Segmenter>> {
+    subject::load_runtime();
     let spec = subject::spec_for(models_dir);
     if !spec.files().all(|file| file_installed(models_dir, file)) {
         return Ok(None);
