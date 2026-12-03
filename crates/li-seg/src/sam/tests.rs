@@ -77,3 +77,16 @@ fn without_the_model_there_is_no_selection() {
     let got = select(&dir, 1, &rgba, 8, 8, &[point(0.5, 0.5, true)], &AtomicBool::new(false)).unwrap();
     assert!(got.is_none());
 }
+
+/// A sky preview is known by its pixels and size: the same picture again reuses its embedding,
+/// and any change to it is embedded anew.
+#[test]
+fn a_sky_preview_is_keyed_by_its_pixels_and_size() {
+    let picture: Vec<[f32; 3]> = (0..12).map(|i| [i as f32, 0.0, 255.0]).collect();
+    let key = picture_key(&picture, 4, 3);
+    assert_eq!(key, picture_key(&picture.clone(), 4, 3));
+    assert_ne!(key, picture_key(&picture, 3, 4));
+    let mut edited = picture.clone();
+    edited[7][1] = 1.0;
+    assert_ne!(key, picture_key(&edited, 4, 3));
+}

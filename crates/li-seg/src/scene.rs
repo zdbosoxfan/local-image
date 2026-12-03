@@ -149,7 +149,7 @@ impl Segmenter {
         let mut embedding = None;
         let mut decode = |sam: &sam::Sam, prompts: &[sam::Prompt]| -> Result<Vec<f32>> {
             if embedding.is_none() {
-                embedding = Some(sam.embed(frame.preview, pw, ph, stop)?);
+                embedding = Some(sam::preview_embedding(sam, frame.preview, pw, ph, stop)?);
             }
             let mask = sam.decode(embedding.as_ref().context("embedded above")?, prompts, stop)?;
             Ok(sam::to_image(&mask, pw, ph))
