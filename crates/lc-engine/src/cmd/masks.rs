@@ -335,6 +335,37 @@ fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mu
     Ok(out)
 }
 
+/// `mask.update {class}`: component `comp` of mask `mid`, a Landscape, selects `class` instead,
+/// made again (from the photo's labelling when the Landscape find kept it for this look).
+fn landscape_class(s: &mut Session, mid: u32, comp: usize, class: &str) -> Result<Value> {
+    let c = "mask.update";
+    let part = li_seg::landscape::Part::of_key(class)
+        .ok_or_else(|| bad(c, format!("unknown landscape class `{class}` (water|foliage|mountain|building)")))?;
+    let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+    let d = s.develop_of(id).unwrap_or_default();
+    let old = d.masks.iter().find(|m| m.id == mid).and_then(|m| m.components.get(comp)).ok_or_else(|| bad(c, "no such component"))?;
+    if !matches!(old.shape, MaskShape::Landscape { .. }) {
+        return Err(bad(c, "not a Landscape component"));
+    }
+    let mut shape = MaskShape::Landscape { class: part.key().into(), seg: None };
+    let quick = s.quick_start(id, &mut shape);
+    match &quick {
+        crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Nothing) => return Err(ai_err(li_seg::not_installed("Sky"))),
+        crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => return Err(ai_err(why.clone())),
+        _ => {}
+    }
+    let mut out = masks_edit(s, c, "Edit Mask", |masks, _| {
+        let i = find(masks, mid, c)?;
+        masks[i].components[comp].shape = shape;
+        Ok(())
+    })?;
+    if let crate::quickseg::QuickStart::Later(run) = quick {
+        s.quick_segment_later(id, vec![(mid, comp, *run)], crate::quickseg::Made::Again);
+        out["pending"] = json!(true);
+    }
+    Ok(out)
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         cmd!(
@@ -503,21 +534,32 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("mask.update", "Update Mask Shape", [], None, "{id?, component?: index (0), shape: MaskShape JSON}", has_active, |s, p| {
-            let mut shape: MaskShape =
-                serde_json::from_value(p.get("shape").cloned().unwrap_or_default()).map_err(|e| bad("mask.update", e.to_string()))?;
-            if let MaskShape::ColorRange { samples, .. } = &mut shape {
-                samples.truncate(MAX_COLOR_RANGE_SAMPLES);
+        cmd!(
+            "mask.update",
+            "Update Mask Shape",
+            [],
+            None,
+            "{id?, component?: index (0), shape: MaskShape JSON | class: water|foliage|mountain|building} — `class`: a Landscape component selects another part of the landscape, made again from the photo's labelling → {pending?}",
+            has_active,
+            |s, p| {
+                let comp = optional_index(p, "component", "mask.update")?.unwrap_or(0);
+                let mid = mask_id(p, s.active_mask, "mask.update")?;
+                if let Some(class) = str_param(p, "class") {
+                    return landscape_class(s, mid, comp, class);
+                }
+                let mut shape: MaskShape =
+                    serde_json::from_value(p.get("shape").cloned().unwrap_or_default()).map_err(|e| bad("mask.update", e.to_string()))?;
+                if let MaskShape::ColorRange { samples, .. } = &mut shape {
+                    samples.truncate(MAX_COLOR_RANGE_SAMPLES);
+                }
+                masks_edit(s, "mask.update", "Edit Mask", |masks, _| {
+                    let i = find(masks, mid, "mask.update")?;
+                    let c = masks[i].components.get_mut(comp).ok_or_else(|| bad("mask.update", "no such component"))?;
+                    c.shape = shape;
+                    Ok(())
+                })
             }
-            let comp = optional_index(p, "component", "mask.update")?.unwrap_or(0);
-            let mid = mask_id(p, s.active_mask, "mask.update")?;
-            masks_edit(s, "mask.update", "Edit Mask", |masks, _| {
-                let i = find(masks, mid, "mask.update")?;
-                let c = masks[i].components.get_mut(comp).ok_or_else(|| bad("mask.update", "no such component"))?;
-                c.shape = shape;
-                Ok(())
-            })
-        }),
+        ),
         cmd!(
             "mask.sampleColor",
             "Sample Mask Color",

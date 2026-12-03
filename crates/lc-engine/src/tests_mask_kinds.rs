@@ -559,3 +559,32 @@ fn a_fresh_mask_is_taken_back_on_its_own_photo() {
     assert_eq!(s.develop_of(b).unwrap().masks.len(), 1);
     assert_eq!(s.undo_entry().unwrap().label, "Add Mask");
 }
+
+/// A Landscape's class is changed in place: its old selection goes, and the new class is made
+/// from the labelling the find kept (no second scene run); in the app it lands from the
+/// background. A class that is not a part of the landscape is refused.
+#[test]
+fn a_landscape_class_change_makes_the_shape_again_from_the_kept_labels() {
+    use std::sync::atomic::Ordering;
+    let mut s = Session::with_test_masker();
+    let runs = s.test_masker.as_ref().unwrap().scene_runs.clone();
+    s.execute("mask.landscape.find", &json!({})).unwrap();
+    s.execute("mask.add", &json!({"kind": "landscape", "class": "foliage"})).unwrap();
+    let before = masks(&s)[0].components[0].shape.clone();
+    let out = s.execute("mask.update", &json!({"class": "water"})).unwrap();
+    assert_eq!(out.get("pending"), None);
+    let after = masks(&s)[0].components[0].shape.clone();
+    assert!(matches!(&after, MaskShape::Landscape { class, seg: Some(_) } if class == "water"), "{after:?}");
+    assert_ne!(after, before);
+    assert_eq!(s.undo_entry().unwrap().label, "Edit Mask – Landscape 1");
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "made from the find's labels");
+
+    s.segmenter.background = true;
+    assert_eq!(s.execute("mask.update", &json!({"class": "building"})).unwrap()["pending"], true);
+    assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Landscape { class, seg: None } if class == "building"));
+    assert_eq!(settle(&mut s).landed.len(), 1);
+    assert!(matches!(&masks(&s)[0].components[0].shape, MaskShape::Landscape { class, seg: Some(_) } if class == "building"));
+    assert!(s.execute("mask.update", &json!({"class": "sky"})).is_err());
+    s.execute("mask.addComponent", &json!({"kind": "radial", "op": "add"})).unwrap();
+    assert!(s.execute("mask.update", &json!({"component": 1, "class": "water"})).is_err(), "not a Landscape");
+}
