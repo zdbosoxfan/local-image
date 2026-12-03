@@ -123,6 +123,14 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                     if let Some(first) = failed.first() {
                         m += &li_i18n::tr_format!(" · {} failed: {}", failed.len(), first["error"].as_str().unwrap_or("error"));
                     }
+                    // what the files leave out (a People mask still asking for its person), once each
+                    let mut warnings: Vec<&str> = Vec::new();
+                    for w in files.iter().filter_map(|f| f["warnings"].as_array()).flatten().filter_map(Value::as_str) {
+                        if !warnings.contains(&w) {
+                            warnings.push(w);
+                            m += &format!(" · {w}");
+                        }
+                    }
                     if cancelled {
                         m += " · cancelled";
                     }
@@ -193,6 +201,21 @@ mod library_origin_tests {
         assert!(app.session.undo.is_empty());
         assert_eq!(app.last_export_result.as_ref().unwrap()["libraryChanged"], true);
     }
+    /// An export's warnings are said with its summary, once each however many photos had them.
+    #[test]
+    fn export_warnings_are_said_once_each() {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
+        let (tx, rx) = channel();
+        app.export =
+            Some(ExportTask { library_generation: app.session.library_generation, total: 2, job: JobCtl::new(), rx, after: Default::default() });
+        let warned = json!(["Mask 1: choose the person to include it"]);
+        tx.send(Ok(vec![json!({"path": "a.png", "photo": 1, "warnings": warned}), json!({"path": "b.png", "photo": 2, "warnings": warned})]))
+            .unwrap();
+        poll(&mut app, &egui::Context::default());
+        let toast = &app.ui.toast.as_ref().unwrap().0;
+        assert_eq!(toast.matches("Mask 1: choose the person to include it").count(), 1, "{toast}");
+    }
+
     #[test]
     fn shared_shell_export_poll_keeps_completion_and_failure_when_modal() {
         for fail in [false, true] {
