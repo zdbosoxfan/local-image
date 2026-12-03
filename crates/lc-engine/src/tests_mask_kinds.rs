@@ -535,3 +535,27 @@ fn a_sky_found_empty_keeps_a_mask_it_did_not_make() {
     assert_eq!(m.adjust.exposure, 0.5);
     assert!(matches!(&m.components[..], [c] if matches!(c.shape, MaskShape::Sky { seg: Some(_), .. })));
 }
+
+/// A fresh mask is taken back on the photo it was made on after another photo became active;
+/// with a step of the other photo on top it stays.
+#[test]
+fn a_fresh_mask_is_taken_back_on_its_own_photo() {
+    let mut s = Session::with_test_masker();
+    let (a, b) = (s.active().unwrap(), lightcraft_catalog::PhotoId(2));
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.selection = crate::Selection::single(b);
+    let out = s.execute("mask.discardFresh", &json!({"id": id, "photo": a.0})).unwrap();
+    assert_eq!(out["discarded"], true);
+    assert!(s.develop_of(a).unwrap().masks.is_empty());
+    assert!(s.undo_entry().is_none() && s.redo_entry().is_none(), "the step is gone, not redoable");
+
+    s.selection = crate::Selection::single(a);
+    let id = s.execute("mask.add", &json!({"kind": "empty"})).unwrap()["activeMask"].as_u64().unwrap();
+    s.selection = crate::Selection::single(b);
+    s.execute("mask.add", &json!({"kind": "radial"})).unwrap();
+    let out = s.execute("mask.discardFresh", &json!({"id": id, "photo": a.0})).unwrap();
+    assert_eq!(out["discarded"], false, "another photo's step is on top");
+    assert_eq!(s.develop_of(a).unwrap().masks.len(), 1);
+    assert_eq!(s.develop_of(b).unwrap().masks.len(), 1);
+    assert_eq!(s.undo_entry().unwrap().label, "Add Mask");
+}

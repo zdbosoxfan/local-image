@@ -80,12 +80,15 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Discard New Mask",
             [],
             None,
-            "{id} — take back the New Mask step that made mask `id` when nothing was added to it since (no shapes, its placeholder name, no other change): the step is dropped, not put on the redo list → {discarded}",
+            "{id, photo?: photo id (the active photo)} — take back the New Mask step that made mask `id` on `photo` when nothing was added to it since (no shapes, its placeholder name, no other change) and it is still the last step in History: the step is dropped, not put on the redo list → {discarded}",
             has_active,
             |s, p| {
                 let c = "mask.discardFresh";
                 let mid = opt_mask_id(p, c)?.ok_or_else(|| bad(c, "missing id"))?;
-                let id = s.active().ok_or_else(|| bad(c, "no active photo"))?;
+                let id = match p.get("photo") {
+                    None | Some(Value::Null) => s.active().ok_or_else(|| bad(c, "no active photo"))?,
+                    Some(v) => v.as_u64().map(lightcraft_catalog::PhotoId).ok_or_else(|| bad(c, "`photo` must be a photo id"))?,
+                };
                 let before = s.develop_of(id).unwrap_or_default();
                 let fresh = Mask { id: mid, name: String::new(), ..Default::default() };
                 let untouched = before
