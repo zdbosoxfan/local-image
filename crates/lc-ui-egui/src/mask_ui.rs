@@ -405,8 +405,13 @@ impl LightcraftApp {
             self.ui.mask.landscape = None;
             egui::Popup::close_all(ctx);
             let text = li_i18n::library::t("No water, foliage, mountain, building or sky found in this photo.");
-            crate::panels::ai_status::say(self, ctx, text, 6.0);
-        } else if f.offers.is_some() && f.seen.is_none() && f.to == AddTo::NewMask && self.ui.right == crate::state::RightPanel::Masking {
+            crate::panels::ai_status::tell(self, ctx, text, 6.0);
+        } else if f.offers.is_some()
+            && f.seen.is_none()
+            && f.to == AddTo::NewMask
+            && self.ui.right == crate::state::RightPanel::Masking
+            && !self.ui.fullscreen
+        {
             let made = crate::panels::masking::list::empty_mask(self, ctx);
             match self.ui.mask.landscape.as_mut() {
                 Some(f) if made.is_some() => {
