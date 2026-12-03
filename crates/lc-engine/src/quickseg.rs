@@ -24,8 +24,13 @@ pub use li_ai::download::human_bytes;
 
 /// Long edge of the photo the quick models see.
 const INPUT_EDGE: usize = 1024;
-/// Side of the stored logit grid for sky and depth maps (their models resolve no finer).
+/// Long edge of the photo a Sky's or a Landscape part's matte is made from: the preview the scene
+/// model and the matte's trimap work at, so the colour-line edge keeps branches and treetops.
+const MATTE_INPUT_EDGE: usize = 2048;
+/// Side of the stored logit grid for depth maps (their model resolves no finer).
 const GRID: usize = 256;
+/// Side of the stored logit grid for Sky and Landscape mattes: the finest a stored grid may be.
+const MATTE_GRID: usize = lightcraft_develop::segmask::MAX_SIDE;
 /// Side of the stored logit grid for subject maps (their 1024 px models resolve twice as fine).
 const SUBJECT_GRID: usize = 512;
 /// Long edge of the photo the iris, the lips and the teeth are cropped from.
@@ -128,6 +133,23 @@ impl Kind {
             MaskShape::DepthRange { .. } => Some(Kind::Depth),
             MaskShape::Prompt { .. } | MaskShape::People { .. } => Some(Kind::Parts),
             _ => None,
+        }
+    }
+
+    /// Long edge of the photo the run renders.
+    fn input_edge(self) -> usize {
+        match self {
+            Kind::Sky | Kind::Landscape(_) => MATTE_INPUT_EDGE,
+            _ => INPUT_EDGE,
+        }
+    }
+
+    /// Side of the grid its whole-photo selection is stored on.
+    fn grid(self) -> usize {
+        match self {
+            Kind::Subject => SUBJECT_GRID,
+            Kind::Sky | Kind::Landscape(_) => MATTE_GRID,
+            Kind::Depth | Kind::Parts => GRID,
         }
     }
 
@@ -243,7 +265,7 @@ impl QuickRun {
             }
             .map_err(|e| format!("{e:#}"))?;
             let (w, h) = labels.size();
-            return Ok(Ran::Selected((to_segmask(&prob, w, h, self.invert, GRID), vec![]), None));
+            return Ok(Ran::Selected((to_segmask(&prob, w, h, self.invert, self.kind.grid()), vec![]), None));
         }
         let img = self.render.run().rendered?.image;
         let (w, h) = (img.width, img.height);
@@ -257,7 +279,7 @@ impl QuickRun {
             _ => model.predict_with_cancel(&rgba, w, h, cancel).map(|p| p.unwrap_or_else(|| vec![0.0; w * h])),
         }
         .map_err(|e| format!("{e:#}"))?;
-        Ok(Ran::Selected((to_segmask(&prob, w, h, self.invert, if self.kind == Kind::Subject { SUBJECT_GRID } else { GRID }), vec![]), None))
+        Ok(Ran::Selected((to_segmask(&prob, w, h, self.invert, self.kind.grid()), vec![]), None))
     }
 
     /// People and Describe: everything the parts name, on SAM 3's own grid (the photo stretched
@@ -630,7 +652,7 @@ impl Session {
         settings.spots.clear();
         let key = self.look_key(id, &settings);
         let found = self.landscape.clone().filter(|f| matches!(kind, Kind::Sky | Kind::Landscape(_)) && Some(f.key) == key);
-        let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings)?;
+        let render = self.preview_job(id, kind.input_edge(), kind.input_edge(), false, &settings)?;
         let phrases: Vec<&str> = match shape {
             MaskShape::People { parts, .. } => parts.iter().filter_map(|p| li_seg::sam3::phrase_of(p)).collect(),
             MaskShape::Prompt { text, .. } => li_seg::sam3::phrases(text).unwrap_or_default(),
@@ -1605,5 +1627,16 @@ mod tests {
         assert_eq!(settle(&mut s).landed.len(), 1, "only the last click's run lands");
         let MaskShape::Sky { seg: Some(_), hint, .. } = last_sky(&s) else { panic!("a sky") };
         assert_eq!(hint, [lightcraft_geom::Point::new(0.8, 0.8), lightcraft_geom::Point::new(0.2, 0.8)]);
+    }
+
+    /// Sky and Landscape mattes are made from the scene model's preview size and stored on the
+    /// finest grid, not on the depth map's 256 cells from a 1024 px render.
+    #[test]
+    fn mattes_are_made_and_kept_at_the_preview_s_detail() {
+        for kind in [Kind::Sky, Kind::Landscape(li_seg::landscape::Part::Foliage)] {
+            assert_eq!((kind.input_edge(), kind.grid()), (2048, lightcraft_develop::segmask::MAX_SIDE));
+        }
+        assert_eq!((Kind::Depth.input_edge(), Kind::Depth.grid()), (INPUT_EDGE, GRID));
+        assert_eq!((Kind::Subject.input_edge(), Kind::Subject.grid()), (INPUT_EDGE, SUBJECT_GRID));
     }
 }

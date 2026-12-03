@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use lightcraft_catalog::PhotoId;
 
-use super::{INPUT_EDGE, Kind, Model, QUICK_LABEL, QUICK_TURN};
+use super::{Kind, Model, QUICK_LABEL, QUICK_TURN};
 use crate::Session;
 
 /// What a find made of a photo, kept for its look ([`Session::look_key`]).
@@ -64,7 +64,8 @@ impl Session {
             return Ok(Some(found.offers.clone()));
         }
         let model = self.quick_model(Kind::Sky.group()).ok_or_else(|| li_seg::not_installed("Sky"))?;
-        let render = self.preview_job(id, INPUT_EDGE, INPUT_EDGE, false, &settings).ok_or("no such photo")?;
+        let edge = Kind::Sky.input_edge();
+        let render = self.preview_job(id, edge, edge, false, &settings).ok_or("no such photo")?;
         let find = Find { key, model: model.clone(), render };
         if !self.segmenter.background {
             let found = find.run(&AtomicBool::new(false))?;
