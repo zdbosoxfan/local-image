@@ -511,6 +511,20 @@ fn double_clicking_a_fresh_mask_s_own_row_renames_it() {
     assert_eq!(h.app.ui.renaming_mask.as_ref().map(|(m, _)| *m), Some(id), "its name is edited");
 }
 
+/// A picker that is not a mask tool (White Balance here) is put down by a click on the chosen
+/// layer's own row, as on any other row: the next click on the photo picks nothing.
+#[test]
+fn the_chosen_layer_s_own_row_puts_a_picker_down() {
+    let mut h = canvas(RightPanel::Edit);
+    click_widget(&mut h, "button:layerNew");
+    click_widget(&mut h, "maskNew:empty");
+    let id = h.app.session.active_mask.expect("the new layer");
+    h.app.ui.tool = "wbPicker".into();
+    click_widget(&mut h, &format!("mask:{id}"));
+    assert_eq!(h.app.session.active_mask, Some(id));
+    assert!(h.app.ui.tool.is_empty(), "the picker is down: {}", h.app.ui.tool);
+}
+
 /// A gradient taken up from the layer bar's Mask ▾ and never drawn is taken back when another
 /// layer is clicked, as Esc takes it back: the layer keeps what it had and History is as it was.
 #[test]
