@@ -93,12 +93,6 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, photo: PhotoId, m: &Mask, k: 
                 if icon_button(ui, &id("maskShapeInvert"), Icon::Invert, vec2(22.0, 22.0), c.invert, true, "Invert component").clicked() {
                     let _ = app.run("mask.component", json!({"id": m.id, "component": k, "action": "invert"}));
                 }
-                let ask = app.session.people_asks(photo).into_iter().find(|(mid, i, _)| (*mid, *i) == (m.id, k)).map(|(_, _, a)| a.clone());
-                if let Some(ask) = ask
-                    && marker(ui, &id("maskShapeAsk"), Icon::FaceBox, t.caution, super::people::words(&ask)).clicked()
-                {
-                    super::people::change(app, ui.ctx(), m.id, k);
-                }
                 let tip = li_i18n::library::t("This mask could not be made. Click to try again.");
                 let failed = app.ui.mask.tried(photo, m.id, &c.shape).is_some_and(|t| t.failed);
                 if failed && marker(ui, &id("maskShapeRetry"), Icon::Warning, t.reject, tip).clicked() {

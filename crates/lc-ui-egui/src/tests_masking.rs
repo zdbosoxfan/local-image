@@ -1341,7 +1341,6 @@ fn change_person_picks_again_in_one_step() {
     assert!(h.settle(SETTLE));
     exec(&mut h, "mask.add", json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]}));
     assert!(h.settle(SETTLE));
-    assert!(crate::tests_develop_c::texts(&h).contains("One person"));
     click(&mut h, "button:maskPersonChange");
     assert!(h.settle(SETTLE));
     let ask = h.app.ui.mask.choosing.as_ref().and_then(|c| c.ask.clone()).expect("the people outlined");
@@ -1380,8 +1379,8 @@ fn pasted_people_part(h: &mut Headless) -> (Vec<lightcraft_catalog::PhotoId>, u3
 #[test]
 fn an_undo_of_the_pick_ends_its_use_on_all_offer() {
     let mut h = masker();
-    let (_, id) = pasted_people_part(&mut h);
-    click(&mut h, &format!("maskShapeAsk:{id}:0"));
+    pasted_people_part(&mut h);
+    click(&mut h, "button:maskPersonChange");
     click_photo(&mut h, 0.5, 0.25);
     assert!(h.settle(SETTLE));
     assert!(has(&h, "button:maskPeopleUseOnAll"));
@@ -1396,21 +1395,21 @@ fn an_undo_of_the_pick_ends_its_use_on_all_offer() {
     assert!(!has(&h, "button:maskPeopleUseOnAll"), "no offer after the undo of the pick");
 }
 
-/// Pasted onto photos of someone else, a People part's row asks for its person and its card says
-/// it was made for someone else; the person picked there is offered for the other photo, which
-/// takes them.
+/// Pasted onto photos of someone else, a People part asks for its person: its card's Change…
+/// says it was made for someone else; the person picked there is offered for the other photo,
+/// which takes them.
 #[test]
 fn a_pasted_people_part_asks_and_offers_the_person_for_all() {
     let mut h = masker();
-    let (ids, id) = pasted_people_part(&mut h);
-    assert!(has(&h, &format!("maskShapeAsk:{id}:0")));
-    assert!(crate::tests_develop_c::texts(&h).contains("Made for someone else"));
-    click(&mut h, &format!("maskShapeAsk:{id}:0"));
+    let (ids, _) = pasted_people_part(&mut h);
+    let asks = |h: &Headless| h.app.session.people_asks(ids[0]).len();
+    assert_eq!(asks(&h), 1);
+    click(&mut h, "button:maskPersonChange");
     assert_eq!(status(&h), "This mask was made for someone else: click a person to use it for them, or All people");
     click_photo(&mut h, 0.5, 0.25);
     assert!(h.settle(SETTLE));
     assert_eq!(picked(&h, 0), Some([0.5, 0.25]));
-    assert!(!has(&h, &format!("maskShapeAsk:{id}:0")));
+    assert_eq!(asks(&h), 0);
     assert!(crate::tests_develop_c::texts(&h).contains("Use this person on all 2 pictures"));
     click(&mut h, "button:maskPeopleUseOnAll");
     assert_eq!(status(&h), "Looking for this person on 1 more picture");

@@ -386,7 +386,7 @@ pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u
                 app.toast_error(ui.ctx(), e);
             }
         }
-        MaskShape::People { parts, pick, .. } => {
+        MaskShape::People { parts, .. } => {
             let mut phrase = parts.first().and_then(|p| li_seg::sam3::phrase_of(p)).unwrap_or_default();
             let options: Vec<(&str, &str)> = li_seg::sam3::PARTS.iter().map(|(label, phrase)| (*phrase, *label)).collect();
             let changed = ui
@@ -398,16 +398,8 @@ pub(super) fn shape_settings(app: &mut LightcraftApp, ui: &mut egui::Ui, mask: u
             if changed && let Err(e) = app.run("mask.people.set", json!({"id": mask, "component": comp, "phrase": phrase})) {
                 app.toast_error(ui.ctx(), e);
             }
-            let asks = app.session.active().map(|id| app.session.people_asks(id)).unwrap_or_default();
-            let who = match (asks.iter().find(|(m, k, _)| (*m, *k) == (mask, comp)), pick) {
-                (Some((_, _, ask)), _) if ask.someone_else => "Made for someone else",
-                (Some(_), _) => "Which person?",
-                (None, Some(_)) => "One person",
-                (None, None) => "All people",
-            };
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(li_i18n::library::t("Person")).color(t.text_dim));
-                ui.label(li_i18n::library::t(who));
                 if text_button(ui, "maskPersonChange", "Change…", false).clicked() {
                     super::people::change(app, ui.ctx(), mask, comp);
                 }
