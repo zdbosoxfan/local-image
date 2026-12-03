@@ -70,7 +70,7 @@ pub fn line(app: &LightcraftApp, now: f64) -> Option<(String, bool)> {
 
 /// The shape a model is finding on the active photo, in lower case ("subject", "hair", or
 /// "landscape" for the Landscape find), while one is. A shape added without its model (Not Now)
-/// waits for the model, not for a run, until the model is there.
+/// is not named while its model is missing.
 fn finding(app: &LightcraftApp) -> Option<String> {
     let id = app.session.active()?;
     app.session.enhance.running_for(id).any(|j| j.kind == lightcraft_engine::enhance::JobKind::Masks).then_some(())?;
