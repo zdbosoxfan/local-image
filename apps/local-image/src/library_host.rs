@@ -1299,9 +1299,21 @@ impl Host {
         }
         if to == Module::Library {
             self.preserve_library_vectorize_return = false;
+            self.show_folder_in_library();
         }
         self.styled = None;
         ctx.request_repaint();
+    }
+
+    /// Open Folder… and the filmstrip's Review in Library: the folder in the Library's grid, read
+    /// in place, once the Library is on screen.
+    fn show_folder_in_library(&mut self) {
+        if self.mode == Module::Library
+            && let Some(dir) = self.editor.browse_in_library.take()
+            && let Err(e) = self.library().run("library.browse", serde_json::json!({ "path": dir }))
+        {
+            log::warn!("Showing {dir} in the Library: {e}");
+        }
     }
 
     fn restyle(&mut self, ctx: &egui::Context) {
@@ -1491,13 +1503,8 @@ impl eframe::App for Host {
                 }
             }
             self.switch(ctx, m);
-            // The filmstrip's Review in Library: the folder in the Library's grid, read in place.
-            if let Some(dir) = self.editor.browse_in_library.take()
-                && let Err(e) = self.library().run("library.browse", serde_json::json!({ "path": dir }))
-            {
-                log::warn!("Review in Library: {e}");
-            }
         }
+        self.show_folder_in_library();
         // Double-clicking a Develop layer: Develop on its photo.
         if let Some(origin) = self.editor.develop_request.take() {
             if matches_origin(&self.library().session, &origin) {

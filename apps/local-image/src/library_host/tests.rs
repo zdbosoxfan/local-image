@@ -868,6 +868,47 @@ fn save_and_return_shows_the_edit_in_the_library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Open Folder… opens the folder's first image in Compositing; going to the Library then shows
+/// that folder's images, not the catalog the Library had before.
+#[test]
+fn open_folder_shows_the_folder_in_the_library() {
+    let (dir, _, lib, _) = library_with_photo("open-folder");
+    std::fs::create_dir_all(dir.join("shoot")).unwrap();
+    // the temp folder's real path (macOS: /var is a link to /private/var)
+    let folder = std::fs::canonicalize(dir.join("shoot")).unwrap();
+    for name in ["a.png", "b.png"] {
+        image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])).save(folder.join(name)).unwrap();
+    }
+    let services = photocraft_ui_egui::Services {
+        import: Some(Box::new(|name: &str, bytes: &[u8]| photocraft_io::import(name, bytes).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string()))),
+        ..Default::default()
+    };
+    let mut host = Host::new(PhotocraftApp::new(photocraft_engine::Session::new(), services));
+    host.editor.host_modes = true;
+    host.library = Some(lib);
+    host.mode = Module::Compositing;
+    let ctx = egui::Context::default();
+    let folder_s = folder.to_string_lossy().to_string();
+    let r = photocraft_ui_egui::menus::invoke(&mut host.editor, &ctx, "li.openFolder", json!({ "path": folder_s })).unwrap();
+    assert_eq!(r["count"], 2);
+    host.switch(&ctx, Module::Library);
+    let lib = host.library.as_mut().unwrap();
+    assert_eq!(lib.session.browse.as_ref().map(|b| b.path.as_str()), Some(folder_s.as_str()), "the Library browses the opened folder");
+    // the folder is listed and read in the background, as the frame loop polls it
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lib.session.visible().len() < 2 && std::time::Instant::now() < deadline {
+        lightcraft_ui_egui::import::poll_scan(lib, &ctx);
+        lightcraft_ui_egui::import::tick(lib, &ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let s = &mut lib.session;
+    let ids = s.visible().to_vec();
+    let mut shown: Vec<String> = ids.iter().filter_map(|id| s.catalog.photo(*id)).map(|p| p.file_name.clone()).collect();
+    shown.sort();
+    assert_eq!(shown, ["a.png", "b.png"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A saved `-Edit.psd` selected in the Library comes back to Compositing with its layers: from
 /// Develop, and once its tab is closed (as after a restart), never as a flattened Develop layer.
 #[test]

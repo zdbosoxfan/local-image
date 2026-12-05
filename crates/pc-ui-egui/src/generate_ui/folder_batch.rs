@@ -37,6 +37,7 @@ pub fn open_folder_path(app: &mut PhotocraftApp, dir: &std::path::Path) -> Resul
     }
     // Open the first image now; the rest wait in the filmstrip (opened on click).
     crate::filmstrip_ui::set_folder(dir, files.clone());
+    app.browse_in_library = Some(dir.display().to_string());
     let first = files[0].clone();
     let bytes = photocraft_engine::batch_io::read_file(&first)?;
     let _ = app.open_file(&first.display().to_string(), &bytes)?;
