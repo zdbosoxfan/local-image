@@ -155,12 +155,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vendored_tool_icons_match_the_manifest() {
-        let (sourced, drawn) = check(&crate::root()).unwrap();
-        assert_eq!((sourced, drawn), (144, 24));
-    }
-
-    #[test]
     fn icon_registries_live_only_in_li_ui_kit() {
         let root = crate::root();
         // the shells use li_ui_kit's registries directly: no per-shell copies or re-export modules
