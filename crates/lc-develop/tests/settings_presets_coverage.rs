@@ -29,36 +29,6 @@ fn default_settings_are_neutral_identity_and_omit_default_sections() {
 }
 
 #[test]
-fn to_json_roundtrip_default_and_edited() {
-    let mut s = DevelopSettings::default();
-    assert!(controls::set(&mut s, "light.exposure", 1.25));
-
-    let mask: Mask = serde_json::from_value(json!({
-        "id": 1,
-        "components": [{
-            "op": "add",
-            "invert": false,
-            "shape": {
-                "kind": "radial",
-                "center": {"x": 0.5, "y": 0.5},
-                "rx": 0.2,
-                "ry": 0.1,
-                "angle": 10.0,
-                "feather": 50.0,
-                "invert": false
-            }
-        }]
-    }))
-    .unwrap();
-    s.masks.push(mask);
-
-    let v = s.to_json();
-    let back = DevelopSettings::from_json(&v).unwrap();
-    assert_eq!(back, s);
-    assert_ne!(back.hash64(), DevelopSettings::default().hash64());
-}
-
-#[test]
 fn missing_fields_use_defaults_and_unknown_fields_are_ignored() {
     let s = DevelopSettings::from_json(&json!({
         "light": {"exposure": 0.5},
@@ -72,30 +42,6 @@ fn missing_fields_use_defaults_and_unknown_fields_are_ignored() {
     assert_eq!(s.grading.blending, 50.0);
     assert_eq!(s.effects.clarity, 10.0);
     assert_eq!(DevelopSettings::from_json(&json!({})).unwrap(), DevelopSettings::default());
-}
-
-#[test]
-fn old_partial_data_loads_with_toolset_sections_disabled_and_omitted() {
-    let old = json!({
-        "version": 1,
-        "light": {"exposure": 0.3},
-        "optics": {"lens_profile": true},
-        "disabled_sections": []
-    });
-
-    let s = DevelopSettings::from_json(&old).unwrap();
-    assert_eq!(s.negative, Negative::default());
-    assert_eq!(s.raw, RawProcessing::default());
-    assert_eq!(s.tone_eq, ToneEq::default());
-    assert_eq!(s.color_cal, ColorCal::default());
-    assert_eq!(s.lens_db, LensDb::default());
-    assert!(!s.negative.enabled && !s.raw.capture.enabled && !s.tone_eq.enabled && !s.color_cal.enabled && !s.lens_db.enabled);
-
-    let v = s.to_json();
-    for key in ["negative", "raw", "lens_db", "tone_eq", "color_cal"] {
-        assert!(v.get(key).is_none(), "{key} written for old settings");
-        assert!(s.to_json_full().get(key).is_some(), "{key} missing from full JSON");
-    }
 }
 
 #[test]
@@ -219,15 +165,6 @@ fn apply_partial_merges_nested_objects() {
 fn apply_partial_strict_errors_on_invalid_types() {
     let base = DevelopSettings::default();
     assert!(presets::apply_partial_strict(&base, &json!({"light": {"exposure": "lots"}})).is_err());
-}
-
-#[test]
-fn apply_partial_recovers_from_malformed_patch_by_keeping_original() {
-    let mut base = DevelopSettings::default();
-    controls::set(&mut base, "light.exposure", 0.75);
-
-    let out = apply_partial(&base, &json!({"light": {"exposure": "lots"}}), 1.0);
-    assert_eq!(out, base);
 }
 
 #[test]

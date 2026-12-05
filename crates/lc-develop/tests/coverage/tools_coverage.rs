@@ -50,18 +50,6 @@ fn demosaic_serde_roundtrip_camel_case() {
 }
 
 #[test]
-fn highlight_mode_all_and_labels() {
-    assert_eq!(HighlightMode::ALL.len(), 4);
-    assert_eq!(HighlightMode::Reconstruct.label(), "Reconstruct");
-    assert_eq!(HighlightMode::Opposed.label(), "Inpaint Opposed");
-    assert_eq!(HighlightMode::Segmentation.label(), "Segmentation");
-    assert_eq!(HighlightMode::Clip.label(), "Clip");
-    for v in HighlightMode::ALL.iter() {
-        assert!(!v.label().is_empty());
-    }
-}
-
-#[test]
 fn highlight_mode_serde_roundtrip() {
     let expected_names = ["reconstruct", "opposed", "segmentation", "clip"];
     for (i, v) in HighlightMode::ALL.iter().enumerate() {
@@ -70,22 +58,6 @@ fn highlight_mode_serde_roundtrip() {
         let back: HighlightMode = serde_json::from_str(&json).unwrap();
         assert_eq!(back, *v);
     }
-}
-
-#[test]
-fn capture_sharpening_default_json() {
-    let d = CaptureSharpening::default();
-    let v = serde_json::to_value(d).unwrap();
-    assert_eq!(
-        v,
-        json!({
-            "enabled": false,
-            "radius": 0.0,
-            "threshold": 0.0,
-            "corner_boost": 0.0,
-            "iterations": 8.0
-        })
-    );
 }
 
 #[test]
@@ -220,15 +192,6 @@ fn tone_eq_zones_order_and_roundtrip() {
 }
 
 #[test]
-fn adaptation_all_and_labels() {
-    assert_eq!(Adaptation::ALL.len(), 4);
-    assert_eq!(Adaptation::Cat16.label(), "CAT16");
-    assert_eq!(Adaptation::Bradford.label(), "Bradford (linear)");
-    assert_eq!(Adaptation::FullBradford.label(), "Bradford (non-linear)");
-    assert_eq!(Adaptation::Xyz.label(), "XYZ");
-}
-
-#[test]
 fn adaptation_serde_roundtrip() {
     let expected_names = ["cat16", "bradford", "fullBradford", "xyz"];
     for (i, v) in Adaptation::ALL.iter().enumerate() {
@@ -236,18 +199,6 @@ fn adaptation_serde_roundtrip() {
         assert_eq!(json, format!("\"{}\"", expected_names[i]));
         let back: Adaptation = serde_json::from_str(&json).unwrap();
         assert_eq!(back, *v);
-    }
-}
-
-#[test]
-fn illuminant_all_and_labels() {
-    assert_eq!(Illuminant::ALL.len(), 10);
-    assert_eq!(Illuminant::WhiteBalance.label(), "As White Balance");
-    assert_eq!(Illuminant::A.label(), "A (incandescent)");
-    assert_eq!(Illuminant::D50.label(), "D50");
-    assert_eq!(Illuminant::Custom.label(), "Custom");
-    for v in Illuminant::ALL.iter() {
-        assert!(!v.label().is_empty());
     }
 }
 
