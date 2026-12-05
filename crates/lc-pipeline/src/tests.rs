@@ -33,13 +33,21 @@ fn grey_ramp_stays_neutral() {
 fn every_slider_at_its_limits_renders() {
     let src = scene();
     let base = render(&src, &SourceInfo::default(), &DevelopSettings::default(), &RenderRequest::fit(96, 96)).image;
+    // The 240 × 160 scene fitted to a 96 px box.
+    assert_eq!((base.width, base.height), (96, 64));
     for c in controls::CONTROLS {
         for v in [c.min, c.max] {
             let mut s = DevelopSettings::default();
             controls::set(&mut s, c.id, v);
-            let r = render(&src, &SourceInfo::default(), &s, &RenderRequest::fit(96, 96));
-            assert!(r.image.width > 0, "{}", c.id);
-            let _ = &base;
+            let img = render(&src, &SourceInfo::default(), &s, &RenderRequest::fit(96, 96)).image;
+            assert_eq!(img.data.len(), img.width * img.height, "{} = {v}", c.id);
+            // Geometry and lens corrections may move the crop, which changes the aspect, but the
+            // long edge still fills the square box; no other control changes the frame.
+            if matches!(c.section, controls::Section::Geometry | controls::Section::Optics | controls::Section::LensDb) {
+                assert_eq!(img.width.max(img.height), 96, "{} = {v}", c.id);
+            } else {
+                assert_eq!((img.width, img.height), (base.width, base.height), "{} = {v}", c.id);
+            }
         }
     }
 }
