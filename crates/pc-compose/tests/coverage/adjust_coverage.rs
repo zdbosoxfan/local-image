@@ -104,10 +104,11 @@ fn hue_saturation_colorize_sets_hue_and_saturation() {
 #[test]
 fn hue_saturation_lightness_adjusts() {
     let c = [0.5, 0.5, 0.5];
+    // Positive lightness moves each channel toward white by that fraction, negative toward black.
     let brighter = hue_saturation(c, 0.0, 0.0, 0.5, false);
-    assert!(brighter[0] > 0.7, "brighter: {brighter:?}");
+    assert!(brighter.iter().all(|v| (v - 0.75).abs() < 1e-6), "brighter: {brighter:?}");
     let darker = hue_saturation(c, 0.0, 0.0, -0.5, false);
-    assert!(darker[0] < 0.3, "darker: {darker:?}");
+    assert!(darker.iter().all(|v| (v - 0.25).abs() < 1e-6), "darker: {darker:?}");
 }
 
 #[test]
