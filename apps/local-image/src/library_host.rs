@@ -899,17 +899,15 @@ impl Host {
         self.switch(ctx, Module::Compositing);
     }
 
-    /// Library results that arrive while Compositing is shown (an export, AI Denoise, a proof
-    /// sheet) become Compositing notices; ones the Library showed itself are only marked seen.
+    /// Library results (an export, AI Denoise, a proof sheet) join the status bar's notices in
+    /// every module, so its Details / History is the one place to find them after the HUD fades.
     fn forward_library_toasts(&mut self) {
         let Some(lib) = &self.library else { return };
         let history = &lib.ui.toast_history.history;
         let fresh: Vec<(String, bool)> = history.iter().filter(|n| n.id > self.library_toasts_seen).map(|n| (n.title.clone(), n.error)).collect();
         self.library_toasts_seen = history.iter().map(|n| n.id).max().unwrap_or(0).max(self.library_toasts_seen);
-        if self.mode == Module::Compositing {
-            for (title, error) in fresh {
-                photocraft_ui_egui::notices::post(&mut self.editor, title, Vec::new(), error, None);
-            }
+        for (title, error) in fresh {
+            photocraft_ui_egui::notices::post(&mut self.editor, title, Vec::new(), error, None);
         }
     }
 

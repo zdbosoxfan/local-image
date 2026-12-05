@@ -72,58 +72,29 @@ pub fn resizable_side(
     Some(w.round().clamp(limits.min, max))
 }
 
-/// The shared HUD and its persistent session History action, overlaid on the canvas.
+/// The shared HUD, overlaid on the canvas while a message is live. Its history is kept for the
+/// host, whose status bar Details / History lists it.
 pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     app.ui.toast_history.observe(app.ui.toast.as_ref());
     if app.ui.toast.as_ref().is_some_and(|(_, until)| now > *until) {
         app.ui.toast = None;
     }
-    let labels = li_ui_kit::notices::Labels {
-        profile: li_ui_kit::widgets::Profile::Library,
-        history: li_i18n::library::t("Details / History"),
-        title: li_i18n::library::t("Operation details and history"),
-        copy: li_i18n::library::t("Copy details"),
-        dismiss: li_i18n::library::t("Dismiss"),
-        error: li_i18n::library::t("Error"),
-        warnings: li_i18n::library::t("warnings"),
-    };
-    if !app.ui.toast_history.history.is_empty() {
-        let canvas = app.canvas_rect.unwrap_or_else(|| ctx.content_rect());
-        let dismissed = li_ui_kit::notices::toast_overlay(
-            ctx,
-            canvas,
-            "library",
-            app.ui.toast.as_ref().map(|(text, _)| text.as_str()),
-            &mut app.ui.toast_history.open,
-            &labels,
-        );
-        if dismissed {
-            app.ui.toast = None;
-        }
-        for (name, old) in [("history", "toast:history"), ("dismiss", "toast:dismiss"), ("text", "toast:text"), ("body", "toast:body")] {
-            if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", name) {
-                crate::widgets::register(ctx, old, rect);
-            }
-        }
-    }
-    let omitted = (app.ui.toast_history.omitted > 0).then(|| {
-        li_i18n::tr_format!("Showing recent results; {n} older notices were removed from this session history.", n = app.ui.toast_history.omitted)
-    });
-    li_ui_kit::notices::history_window(
+    let canvas = app.canvas_rect.unwrap_or_else(|| ctx.content_rect());
+    let dismissed = li_ui_kit::notices::toast_overlay(
         ctx,
+        canvas,
         "library",
-        &app.ui.toast_history.history,
-        omitted.as_deref(),
-        &mut app.ui.toast_history.open,
-        &labels,
-        |_| false,
+        app.ui.toast.as_ref().map(|(text, _)| text.as_str()),
+        li_ui_kit::widgets::Profile::Library,
+        li_i18n::library::t("Dismiss"),
     );
-    if app.ui.toast_history.open {
-        for notice in &app.ui.toast_history.history {
-            if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", &format!("copy:{}", notice.id)) {
-                crate::widgets::register(ctx, format!("toast:copy:{}", notice.id), rect);
-            }
+    if dismissed {
+        app.ui.toast = None;
+    }
+    for (name, old) in [("dismiss", "toast:dismiss"), ("text", "toast:text"), ("body", "toast:body")] {
+        if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", name) {
+            crate::widgets::register(ctx, old, rect);
         }
     }
     if let Some((_, until)) = app.ui.toast.as_ref() {

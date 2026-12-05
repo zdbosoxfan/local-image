@@ -3966,6 +3966,34 @@ fn library_export_finishes_and_reports_while_compositing_is_shown() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A Library result shown in the Library joins the status bar's Details / History, and once its
+/// HUD expires nothing is left floating over the canvas.
+#[test]
+fn library_notice_joins_status_bar_history_and_leaves_no_floating_button() {
+    let (dir, host) = workflow_host("library-notice-history");
+    let mut h = RoundTripUi::new(host);
+    let ctx = h.view.ctx.clone();
+    h.host.switch(&ctx, Module::Library);
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    h.host.library.as_mut().unwrap().toast(&ctx, "Exported 3 photos");
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    assert!(h.host.editor.ui.notice_history.iter().any(|notice| notice.title == "Exported 3 photos"), "{:?}", h.host.editor.ui.notice_history);
+    h.host.library.as_mut().unwrap().ui.toast = None;
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    let widgets = &h.host.library.as_ref().unwrap().widgets;
+    assert!(!widgets.iter().any(|(id, _)| id.starts_with("toast:")), "no notice control left over the canvas: {widgets:?}");
+    let previews = h.host.library.as_ref().unwrap().session.media.rendered.clone();
+    drop(h);
+    previews.retire();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn shared_shell_background_export_completes_while_capture_owns_input() {
     use std::sync::{
