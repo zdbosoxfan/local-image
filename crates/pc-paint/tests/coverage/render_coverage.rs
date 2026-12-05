@@ -115,6 +115,20 @@ fn brush_context_rasterize_round_dab_covers_center_finite() {
     let max_val = out.iter().copied().fold(0.0f32, f32::max);
     assert!(max_val > 0.0);
     assert!(max_val <= dab.alpha + 1e-6);
+
+    // Radius 5, hardness 1: the solid core reaches 3.8 px, so the centre pixel is the full dab alpha.
+    let w = rect.width() as i32;
+    let at = |x: i32, y: i32| out[((y - rect.y0) * w + (x - rect.x0)) as usize];
+    assert_eq!(at(dab.center.x.floor() as i32, dab.center.y.floor() as i32), dab.alpha);
+    // The rectangle keeps one pixel of slack past the reach, so its border is unpainted.
+    for x in rect.x0..rect.x1 {
+        assert_eq!(at(x, rect.y0), 0.0, "top border at x {x}");
+        assert_eq!(at(x, rect.y1 - 1), 0.0, "bottom border at x {x}");
+    }
+    for y in rect.y0..rect.y1 {
+        assert_eq!(at(rect.x0, y), 0.0, "left border at y {y}");
+        assert_eq!(at(rect.x1 - 1, y), 0.0, "right border at y {y}");
+    }
 }
 
 #[test]
@@ -138,6 +152,15 @@ fn coverage_map_accumulate_updates_bounds_and_coverage() {
     let cx = dab.center.x.floor() as i32;
     let cy = dab.center.y.floor() as i32;
     assert!(cm.get(cx, cy) > 0.0);
+
+    // From empty coverage with ceiling 1, c + v·(1 − c) is v: the map holds the dab exactly.
+    assert_eq!(cm.bounds(), rect);
+    let w = rect.width() as i32;
+    for y in rect.y0..rect.y1 {
+        for x in rect.x0..rect.x1 {
+            assert_eq!(cm.get(x, y), vals[((y - rect.y0) * w + (x - rect.x0)) as usize], "pixel ({x}, {y})");
+        }
+    }
 }
 
 #[test]
@@ -183,6 +206,10 @@ fn stroke_renderer_single_point_paints() {
     assert!(r.dab_count() > 0);
     assert!(!r.bounds().is_empty());
     assert!(r.coverage_at(5, 5) > 0.0);
+
+    // One point stamps one dab; a hard tip at full flow and opacity covers its centre fully.
+    assert_eq!(r.dab_count(), 1);
+    assert_eq!(r.coverage_at(5, 5), 1.0);
 }
 
 #[test]
