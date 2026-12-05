@@ -48,22 +48,14 @@ fn path_components_group_join_subpaths() {
 }
 
 #[test]
-fn control_bounds_empty_path_is_none() {
-    let p = Path::new(vec![]);
-    assert_eq!(p.control_bounds(), None);
-}
-
-#[test]
-fn control_bounds_single_knot_equals_point() {
-    let p = Path::new(vec![Subpath::polygon(&[(4.0, -3.0)])]);
-    assert_eq!(p.control_bounds(), Some((4.0, -3.0, 4.0, -3.0)));
-}
-
-#[test]
-fn control_bounds_with_nan_uses_finite_values() {
-    let p = Path::new(vec![Subpath::polygon(&[(f64::NAN, 0.0), (3.0, 4.0)])]);
-    let b = p.control_bounds().unwrap();
-    assert_eq!(b, (3.0, 0.0, 3.0, 4.0));
+fn control_bounds_span_the_finite_control_points() {
+    for (case, p, expected) in [
+        ("empty path", Path::new(vec![]), None),
+        ("single knot", Path::new(vec![Subpath::polygon(&[(4.0, -3.0)])]), Some((4.0, -3.0, 4.0, -3.0))),
+        ("NaN coordinate", Path::new(vec![Subpath::polygon(&[(f64::NAN, 0.0), (3.0, 4.0)])]), Some((3.0, 0.0, 3.0, 4.0))),
+    ] {
+        assert_eq!(p.control_bounds(), expected, "{case}");
+    }
 }
 
 #[test]
