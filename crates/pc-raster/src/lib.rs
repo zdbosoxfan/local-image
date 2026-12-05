@@ -1115,7 +1115,9 @@ mod tests {
         let mut g = Surface::new(PixelFormat::GRAYA8);
         g.write_pixel(0, 0, &[0.5, 1.0]);
         let v = g.rgba(0, 0);
-        assert!((v[0] - v[2]).abs() < 1e-6 && (v[3] - 1.0).abs() < 1e-6);
+        // 0.5 stores as round(0.5 * 255) = 128 in 8 bits.
+        let want = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
+        assert!(v.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?}");
     }
 
     proptest! {
