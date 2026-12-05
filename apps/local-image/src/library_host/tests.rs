@@ -2130,24 +2130,26 @@ fn roundtrip_cpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
 }
 
 #[test]
+#[ignore = "needs a discrete or integrated GPU adapter"]
 fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     use eframe::{egui_wgpu, wgpu};
-    // Some installed Vulkan drivers crash during enumeration inside a device-less sandbox.
-    // Skip before loading those drivers; on a host with a GPU enumerate normally.
+    // Some installed Vulkan drivers crash during enumeration inside a device-less sandbox, so
+    // fail before loading those drivers.
     #[cfg(target_os = "linux")]
-    if !std::path::Path::new("/dev/dri").is_dir() && !std::path::Path::new("/dev/nvidiactl").exists() {
-        eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/dri").is_dir() || std::path::Path::new("/dev/nvidiactl").exists(),
+        "no GPU device (/dev/dri or /dev/nvidiactl) for the Compositing → Library round trip"
+    );
     let setup = photocraft_ui_egui::gpu_canvas::wgpu_setup();
     let egui_wgpu::WgpuSetup::CreateNew(new) = &setup else { panic!("expected GPU setup") };
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapters = crate::services::block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
-    if !adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)) {
-        eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
-        return;
-    }
+    assert!(
+        adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)),
+        "no discrete or integrated GPU adapter for the Compositing → Library round trip: {:?}",
+        adapters.iter().map(|a| a.get_info()).collect::<Vec<_>>()
+    );
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
     let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
     let info = rs.adapter.get_info();
