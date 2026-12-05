@@ -47,21 +47,14 @@ fn parse_path_defaults_closed_op_fill_rule() {
 }
 
 #[test]
-fn parse_path_rejects_missing_subpaths() {
-    let v = json!({});
-    assert!(parse_path(&v).is_err());
-}
-
-#[test]
-fn parse_path_rejects_missing_knots() {
-    let v = json!({"subpaths":[{"closed":true}]});
-    assert!(parse_path(&v).is_err());
-}
-
-#[test]
-fn parse_path_rejects_bad_op() {
-    let v = json!({"subpaths":[{"op":"bogus","knots":[[0.0,0.0]]}]});
-    assert!(parse_path(&v).is_err());
+fn parse_path_rejects_malformed_paths() {
+    for (case, v) in [
+        ("missing subpaths", json!({})),
+        ("missing knots", json!({"subpaths":[{"closed":true}]})),
+        ("bad op", json!({"subpaths":[{"op":"bogus","knots":[[0.0,0.0]]}]})),
+    ] {
+        assert!(parse_path(&v).is_err(), "{case}");
+    }
 }
 
 #[test]
@@ -142,22 +135,14 @@ fn path_json_includes_fill_rule_and_inverted() {
 }
 
 #[test]
-fn shape_path_rect_requires_rect() {
-    assert!(shape_path(&json!({"kind":"rect"})).is_err());
-}
-
-#[test]
-fn shape_path_ellipse_requires_rect() {
-    assert!(shape_path(&json!({"kind":"ellipse"})).is_err());
-}
-
-#[test]
-fn shape_path_line_requires_from_to() {
-    assert!(shape_path(&json!({"kind":"line","from":[0.0,0.0]})).is_err());
-    assert!(shape_path(&json!({"kind":"line","to":[10.0,10.0]})).is_err());
-}
-
-#[test]
-fn shape_path_unknown_kind_is_err() {
-    assert!(shape_path(&json!({"kind":"spiral","rect":[0.0,0.0,10.0,10.0]})).is_err());
+fn shape_path_rejects_missing_geometry_and_unknown_kinds() {
+    for (case, p) in [
+        ("rect without rect", json!({"kind":"rect"})),
+        ("ellipse without rect", json!({"kind":"ellipse"})),
+        ("line without to", json!({"kind":"line","from":[0.0,0.0]})),
+        ("line without from", json!({"kind":"line","to":[10.0,10.0]})),
+        ("unknown kind", json!({"kind":"spiral","rect":[0.0,0.0,10.0,10.0]})),
+    ] {
+        assert!(shape_path(&p).is_err(), "{case}");
+    }
 }
