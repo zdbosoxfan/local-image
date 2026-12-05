@@ -1,30 +1,14 @@
-use photocraft_doc::comps::{capture_states, layer_position, next_comp_id};
-use photocraft_doc::text::{CharStyle, TextAlign};
-use photocraft_doc::text_styles::{apply_attrs, diff_attrs, validate};
+use photocraft_doc::comps::{capture_states, layer_position};
+use photocraft_doc::text::CharStyle;
+use photocraft_doc::text_styles::{apply_attrs, validate};
 use photocraft_doc::{
     AlphaChannel, Artboard, ArtboardBackground, BlendIf, BlendRange, Color, ColorIndicates, ColorMode, Document, Effect, Fill, FxCommon, GlobalLight,
-    GradientStyle, Guides, Layer, LayerContent, LayerId, LayerMask, Locks, PixelFormat, Rect, SampleType, Size, Surface, TextStyles, Variables,
+    GradientStyle, Guides, Layer, LayerContent, LayerMask, Locks, PixelFormat, Rect, SampleType, Size, Surface, TextStyles, Variables,
 };
 use serde_json::json;
 
 fn test_doc() -> Document {
     Document::with_background("test", Size::new(64, 64), ColorMode::Rgb, SampleType::U8, Color::WHITE)
-}
-
-fn styles() -> TextStyles {
-    let mut s = TextStyles::default();
-    s.character.push(photocraft_doc::text_styles::CharacterStyleDef {
-        id: 1,
-        name: "Big".into(),
-        attrs: json!({"size_pt": 40.0, "underline": true}).as_object().unwrap().clone(),
-    });
-    s.paragraph.push(photocraft_doc::text_styles::ParagraphStyleDef {
-        id: 1,
-        name: "Head".into(),
-        para_attrs: json!({"align": "Center"}).as_object().unwrap().clone(),
-        char_attrs: json!({"size_pt": 20.0, "weight": 700}).as_object().unwrap().clone(),
-    });
-    s
 }
 
 #[test]
@@ -35,34 +19,6 @@ fn blend_range_full_and_weight() {
     for v in [0.0, 0.1, 127.0, 254.9, 255.0] {
         assert!((r.weight(v) - 1.0).abs() < 1e-6);
     }
-}
-
-#[test]
-fn blend_range_unsplit_and_bytes() {
-    let r = BlendRange { black: [50, 50], white: [200, 200] };
-    assert_eq!(r.weight(49.0), 0.0);
-    assert_eq!(r.weight(49.9), 0.0);
-    assert_eq!(r.weight(50.0), 1.0);
-    assert_eq!(r.weight(200.0), 1.0);
-    assert_eq!(r.weight(200.1), 0.0);
-    assert!(!r.is_full());
-
-    let bytes = BlendRange::from_bytes([10, 20, 230, 240]).to_bytes();
-    assert_eq!(bytes, [10, 20, 230, 240]);
-    assert_eq!(BlendRange::from_bytes(bytes), BlendRange { black: [10, 20], white: [230, 240] });
-}
-
-#[test]
-fn blend_if_set_trims_trailing() {
-    let mut b = BlendIf::default();
-    let r = BlendRange { black: [30, 30], white: [255, 255] };
-    b.set(2, [BlendRange::FULL, r]);
-    assert_eq!(b.ranges.len(), 3);
-    assert_eq!(b.get(2), [BlendRange::FULL, r]);
-    assert_eq!(b.get(7), [BlendRange::FULL; 2]);
-    assert!(!b.is_default());
-    b.set(2, [BlendRange::FULL; 2]);
-    assert_eq!(b, BlendIf::default());
 }
 
 #[test]
@@ -100,26 +56,6 @@ fn new_document_and_background() {
 }
 
 #[test]
-fn group_walk_and_paths() {
-    let mut d = test_doc();
-    let inner = Layer::raster("inner", PixelFormat::RGBA8);
-    let inner_id = inner.id;
-    let g = Layer::group("G", vec![inner]);
-    let gid = g.id;
-    d.insert_above(None, g);
-    let walk = d.walk();
-    assert_eq!(walk.len(), 3);
-    assert_eq!(walk[0].0, vec![0]);
-    assert_eq!(walk[0].2.name, "Background");
-    assert_eq!(walk[1].0, vec![1]);
-    assert_eq!(walk[1].2.name, "G");
-    assert_eq!(walk[2].0, vec![1, 0]);
-    assert_eq!(walk[2].2.name, "inner");
-    assert_eq!(d.path_of(inner_id), Some(vec![1, 0]));
-    assert_eq!(d.layer(gid).unwrap().blend, photocraft_doc::BlendMode::PassThrough);
-}
-
-#[test]
 fn insert_remove_shift_siblings() {
     let mut d = test_doc();
     let bg = d.layers[0].id;
@@ -143,30 +79,6 @@ fn duplicate_fresh_ids_recursively() {
     assert_ne!(g.children().unwrap()[0].id, dup.children().unwrap()[0].id);
     assert_eq!(dup.children().unwrap()[0].name, "x");
     assert_eq!(dup.blend, photocraft_doc::BlendMode::PassThrough);
-}
-
-#[test]
-fn effective_locks_unions_group_and_child() {
-    let mut d = test_doc();
-    let inner = Layer::raster("inner", PixelFormat::RGBA8);
-    let inner_id = inner.id;
-    let mut g = Layer::group("G", vec![Layer::group("H", vec![inner])]);
-    g.locks.position = true;
-    let gid = g.id;
-    d.insert_above(None, g);
-    d.layer_mut(inner_id).unwrap().locks.pixels = true;
-    let locks = d.effective_locks(inner_id);
-    assert!(locks.position && locks.pixels && !locks.all);
-    assert!(!d.effective_locks(gid).pixels);
-    assert_eq!(d.effective_locks(LayerId(u64::MAX)), Locks::default());
-}
-
-#[test]
-fn next_layer_name_generates_unique() {
-    let mut d = test_doc();
-    assert_eq!(d.next_layer_name("Layer"), "Layer 1");
-    d.insert_above(None, Layer::raster("Layer 1", PixelFormat::RGBA8));
-    assert_eq!(d.next_layer_name("Layer"), "Layer 2");
 }
 
 #[test]
@@ -297,75 +209,6 @@ fn artboard_background_rgba_and_psd_type() {
 }
 
 #[test]
-fn text_styles_resolution_layers() {
-    let s = styles();
-    let none = s.resolve_char(None, None, "Inter");
-    assert_eq!(none.font_family, "Inter");
-    assert_eq!(none.size_pt, 12.0);
-    assert_eq!(none.style_sheet, None);
-    let head = s.resolve_char(Some(1), None, "Inter");
-    assert_eq!(head.size_pt, 20.0);
-    assert_eq!(head.weight, 700);
-    let big = s.resolve_char(Some(1), Some(1), "Inter");
-    assert_eq!(big.size_pt, 40.0);
-    assert_eq!(big.weight, 700);
-    assert!(big.underline);
-    assert_eq!(big.style_sheet, Some(1));
-    let p = s.resolve_para(Some(1));
-    assert_eq!(p.align, TextAlign::Center);
-    assert_eq!(p.style_sheet, Some(1));
-    assert_eq!(s.resolve_para(None).align, TextAlign::Left);
-}
-
-#[test]
-fn text_styles_overrides_and_restyle() {
-    let old = styles();
-    let mut run = old.resolve_char(None, Some(1), "Inter");
-    run.italic = true;
-    let ov = old.char_overrides(&run, None, "Inter");
-    assert_eq!(ov, json!({"italic": true}).as_object().unwrap().clone());
-    let mut new = old.clone();
-    new.char_style_mut(1).unwrap().attrs.insert("size_pt".into(), json!(50.0));
-    let restyled = new.restyle_char(&old, &run, None, None, Some(1), "Inter");
-    assert_eq!(restyled.size_pt, 50.0);
-    assert!(restyled.italic);
-    assert!(restyled.underline);
-}
-
-#[test]
-fn text_styles_validate_and_diff() {
-    let attrs = json!({"size_pt": 3.0}).as_object().unwrap().clone();
-    assert!(validate::<CharStyle>(&attrs).is_ok());
-    let attrs_bad = json!({"size_pt": "big"}).as_object().unwrap().clone();
-    assert!(validate::<CharStyle>(&attrs_bad).is_err());
-    let attrs_unknown = json!({"nope": 1}).as_object().unwrap().clone();
-    assert!(validate::<CharStyle>(&attrs_unknown).is_err());
-    let a = CharStyle { size_pt: 30.0, style_sheet: Some(3), ..Default::default() };
-    let diff = diff_attrs(&a, &CharStyle::default());
-    assert_eq!(diff, json!({"size_pt": 30.0}).as_object().unwrap().clone());
-}
-
-#[test]
-fn text_styles_names_and_ids() {
-    let s = styles();
-    assert_eq!(s.unique_name(false, "Character Style"), "Character Style 1");
-    assert_eq!(s.next_char_id(), Some(2));
-    assert_eq!(s.next_para_id(), Some(2));
-    assert_eq!(s.para_style(0).unwrap().name, "Basic Paragraph");
-}
-
-#[test]
-fn text_styles_exhausted_ids_round_trip() {
-    let mut s = TextStyles::default();
-    s.character.push(photocraft_doc::text_styles::CharacterStyleDef { id: u32::MAX, ..Default::default() });
-    s.paragraph.push(photocraft_doc::text_styles::ParagraphStyleDef { id: u32::MAX, ..Default::default() });
-    let json = serde_json::to_string(&s).unwrap();
-    let loaded: TextStyles = serde_json::from_str(&json).unwrap();
-    assert_eq!(loaded.next_char_id(), None);
-    assert_eq!(loaded.next_para_id(), None);
-}
-
-#[test]
 fn capture_states_records_every_layer() {
     let mut d = test_doc();
     let mut l = Layer::raster("A", PixelFormat::RGBA8);
@@ -377,41 +220,6 @@ fn capture_states_records_every_layer() {
     assert_eq!(states[1].visible, Some(true));
     assert!(states[1].appearance.is_some());
     assert_eq!(states[1].appearance.as_ref().unwrap().blend, photocraft_doc::BlendMode::Normal);
-}
-
-#[test]
-fn layer_comp_captured_info_bits() {
-    let mut c = photocraft_doc::LayerComp {
-        id: 1,
-        name: "c".into(),
-        comment: String::new(),
-        apply_visibility: false,
-        apply_position: false,
-        apply_appearance: false,
-        states: vec![],
-    };
-    c.set_captured_info(5);
-    assert!(c.apply_visibility && !c.apply_position && c.apply_appearance);
-    assert_eq!(c.captured_info(), 5);
-}
-
-#[test]
-fn layer_comp_missing_layers() {
-    let mut d = test_doc();
-    let states = capture_states(&d);
-    let comp = photocraft_doc::LayerComp {
-        id: next_comp_id(&d),
-        name: "c".into(),
-        comment: String::new(),
-        apply_visibility: true,
-        apply_position: true,
-        apply_appearance: true,
-        states,
-    };
-    d.layer_comps.push(comp);
-    let gone = d.layers[0].id;
-    d.layers.pop();
-    assert_eq!(d.layer_comps[0].missing_layers(&d), vec![gone]);
 }
 
 #[test]

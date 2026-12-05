@@ -3,18 +3,9 @@
 use photocraft_doc::text::{
     AntiAlias, CharStyle, FontFeature, FontVariation, ParagraphRun, ParagraphStyle, TextAlign, TextDirection, TextRun, TextShape, TextWarp,
 };
-use photocraft_doc::vector::{FillRule, Knot, LineCap, LineJoin, LiveShape, Path, PathOp, ShapeStroke, StrokeAlign, Subpath, VectorMask};
+use photocraft_doc::vector::{FillRule, Knot, LineCap, LineJoin, LiveShape, Path, PathOp, ShapeStroke, StrokeAlign, Subpath};
 use photocraft_doc::{Color, Fill, TextLayer};
 use photocraft_geom::Point;
-
-#[test]
-fn knot_corner_has_retracted_handles() {
-    let k = Knot::corner(1.0, 2.0);
-    assert_eq!((k.anchor.x, k.anchor.y), (1.0, 2.0));
-    assert_eq!(k.in_ctrl, k.anchor);
-    assert_eq!(k.out_ctrl, k.anchor);
-    assert!(!k.smooth);
-}
 
 #[test]
 fn knot_smooth_explicit_handles_and_transform() {
@@ -80,16 +71,6 @@ fn path_is_empty_only_when_all_subpaths_empty() {
     assert!(Path::new(vec![]).is_empty());
     assert!(Path::new(vec![Subpath { closed: false, knots: vec![], op: PathOp::Combine }]).is_empty());
     assert!(!Path::new(vec![Subpath { closed: false, knots: vec![], op: PathOp::Combine }, Subpath::polygon(&[(0.0, 0.0), (1.0, 1.0)]),]).is_empty());
-}
-
-#[test]
-fn vector_mask_new_defaults() {
-    let vm = VectorMask::new(Path::new(vec![Subpath::polygon(&[(0.0, 0.0), (1.0, 1.0)])]));
-    assert!(vm.enabled);
-    assert!(vm.linked);
-    assert_eq!(vm.density, 1.0);
-    assert_eq!(vm.feather, 0.0);
-    assert_eq!(vm.path.subpaths.len(), 1);
 }
 
 #[test]

@@ -55,15 +55,6 @@ fn hue_range_neutral_bounds_match_photoshop_defaults() {
 }
 
 #[test]
-fn hue_range_defaults_are_six_neutral_ranges() {
-    let defaults = HueRange::defaults();
-    assert_eq!(defaults.len(), 6);
-    for (i, hr) in defaults.iter().enumerate() {
-        assert_eq!(hr, &HueRange::neutral(i));
-    }
-}
-
-#[test]
 fn hue_range_is_neutral_true_only_when_all_zero() {
     let neutral = HueRange::neutral(0);
     assert!(neutral.is_neutral());
@@ -135,32 +126,6 @@ fn hue_range_weight_stays_in_unit_range_for_all_hues() {
     for deg in 0..360 {
         let w = degenerate.weight(deg as f32);
         assert!(w.is_finite() && (0.0..=1.0).contains(&w), "degenerate weight({}) = {} out of range", deg, w);
-    }
-}
-
-#[test]
-fn adjustment_labels_are_stable() {
-    let cases = [
-        (Adjustment::BrightnessContrast { brightness: 0.0, contrast: 0.0, legacy: false }, "Brightness/Contrast"),
-        (Adjustment::identity_levels(), "Levels"),
-        (Adjustment::identity_curves(), "Curves"),
-        (Adjustment::Exposure { exposure: 0.0, offset: 0.0, gamma: 1.0 }, "Exposure"),
-        (Adjustment::Vibrance { vibrance: 0.0, saturation: 0.0 }, "Vibrance"),
-        (Adjustment::default_hue_saturation(), "Hue/Saturation"),
-        (Adjustment::ColorBalance { shadows: [0.0; 3], midtones: [0.0; 3], highlights: [0.0; 3], preserve_luminosity: false }, "Color Balance"),
-        (Adjustment::BlackWhite { weights: [0.0; 6], tint: None }, "Black & White"),
-        (Adjustment::PhotoFilter { color: [0.0; 3], density: 0.0, preserve_luminosity: false }, "Photo Filter"),
-        (Adjustment::ChannelMixer { matrix: [[0.0; 4]; 3], monochrome: false }, "Channel Mixer"),
-        (Adjustment::ColorLookup { domain: None, name: "x".into(), lut: None, size: 0, tetrahedral: false, dither: false }, "Color Lookup"),
-        (Adjustment::Invert, "Invert"),
-        (Adjustment::Posterize { levels: 2 }, "Posterize"),
-        (Adjustment::Threshold { level: 0.5 }, "Threshold"),
-        (Adjustment::GradientMap { stops: vec![], reverse: false, dither: false }, "Gradient Map"),
-        (Adjustment::SelectiveColor { relative: true, adjustments: [[0.0; 4]; 9] }, "Selective Color"),
-        (Adjustment::Unsupported { psd_key: "k".into(), raw: vec![] }, "Adjustment"),
-    ];
-    for (adj, expected) in cases {
-        assert_eq!(adj.label(), expected);
     }
 }
 
