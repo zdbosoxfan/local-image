@@ -66,42 +66,42 @@ fn solve_membrane_reproduces_linear_solution() {
     assert!(max_err < 2e-3, "max error vs truth: {max_err}");
 }
 
-#[test]
-fn solve_membrane_nan_boundary_propagates_without_panic() {
-    let (w, h) = (6, 6);
-    let mut unknown = vec![false; w * h];
-    // Put a small hole in the middle.
-    for y in 2..4 {
-        for x in 2..4 {
-            unknown[y * w + x] = true;
-        }
-    }
-    let mut v = vec![0.0f32; w * h];
-    // Set a known boundary pixel to NaN.
-    v[0] = f32::NAN;
-    poisson::solve_membrane(w, h, &unknown, &mut v);
-    // Known NaN should remain NaN; no panic.
-    assert!(v[0].is_nan(), "known NaN was modified");
-    // The NaN propagates into at least one unknown pixel (real behaviour of this solver).
-    let any_unknown_nan = (0..w * h).any(|i| unknown[i] && v[i].is_nan());
-    assert!(any_unknown_nan, "NaN did not propagate to unknown pixels");
+/// `w × h` grid of constant known value `c` with a square hole `lo..hi` on both axes.
+fn constant_with_square_hole(w: usize, h: usize, lo: usize, hi: usize, c: f32) -> (Vec<bool>, Vec<f32>) {
+    let unknown: Vec<bool> = (0..w * h).map(|i| (lo..hi).contains(&(i % w)) && (lo..hi).contains(&(i / w))).collect();
+    (unknown, vec![c; w * h])
 }
 
 #[test]
-fn solve_membrane_infinite_boundary_propagates_without_panic() {
+fn solve_membrane_nan_boundary_does_not_reach_filled_pixels() {
     let (w, h) = (6, 6);
-    let mut unknown = vec![false; w * h];
-    for y in 2..4 {
-        for x in 2..4 {
-            unknown[y * w + x] = true;
-        }
-    }
-    let mut v = vec![0.0f32; w * h];
-    v[0] = f32::INFINITY;
+    let (unknown, mut v) = constant_with_square_hole(w, h, 2, 4, 0.5);
+    // One NaN far from the hole and one on its boundary.
+    let (far, edge) = (0, w + 2);
+    v[far] = f32::NAN;
+    v[edge] = f32::NAN;
     poisson::solve_membrane(w, h, &unknown, &mut v);
-    assert_eq!(v[0], f32::INFINITY, "known infinity was modified");
-    let any_unknown_nonfinite = (0..w * h).any(|i| unknown[i] && !v[i].is_finite());
-    assert!(any_unknown_nonfinite, "infinity did not affect unknown pixels");
+    assert!(v[far].is_nan() && v[edge].is_nan(), "known NaN was modified");
+    // Non-finite known pixels are not Dirichlet data; the remaining boundary is a constant 0.5.
+    for i in (0..w * h).filter(|&i| unknown[i]) {
+        assert_eq!(v[i], 0.5, "filled pixel {i}");
+    }
+}
+
+#[test]
+fn solve_membrane_infinite_boundary_does_not_reach_filled_pixels() {
+    // 144 unknowns on a 24×24 grid takes the multigrid path.
+    let (w, h) = (24, 24);
+    let (unknown, mut v) = constant_with_square_hole(w, h, 6, 18, 0.5);
+    let (far, edge) = (0, 5 * w + 10);
+    v[far] = f32::INFINITY;
+    v[edge] = f32::NEG_INFINITY;
+    poisson::solve_membrane(w, h, &unknown, &mut v);
+    assert_eq!(v[far], f32::INFINITY, "known infinity was modified");
+    assert_eq!(v[edge], f32::NEG_INFINITY, "known infinity was modified");
+    for i in (0..w * h).filter(|&i| unknown[i]) {
+        assert_eq!(v[i], 0.5, "filled pixel {i}");
+    }
 }
 
 #[test]
