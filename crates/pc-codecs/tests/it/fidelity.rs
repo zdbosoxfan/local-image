@@ -171,24 +171,24 @@ fn avif_default_build_write_unsupported() {
 #[test]
 fn every_warning_has_a_message() {
     let all = [
-        W::WriteUnsupported { format: Format::Avif },
-        W::DepthReduced { from: SampleType::F32, to: SampleType::F16 },
-        W::RangeClipped,
-        W::AlphaDiscarded,
-        W::AlphaBinarized,
-        W::CmykConverted { to: ChannelLayout::Rgb },
-        W::ColorToGray,
-        W::PaletteQuantized,
-        W::LossyCompression,
-        W::IccDropped,
-        W::ExifDropped,
-        W::XmpDropped,
-        W::DpiDropped,
-        W::TextDropped,
-        W::DimensionsExceeded { max_width: 1, max_height: 1 },
+        (W::WriteUnsupported { format: Format::Avif }, "AVIF cannot be written in this build"),
+        (W::DepthReduced { from: SampleType::F32, to: SampleType::F16 }, "32-bit float will be reduced to 16-bit float"),
+        (W::RangeClipped, "HDR values outside 0..1 will be clipped"),
+        (W::AlphaDiscarded, "alpha will be discarded"),
+        (W::AlphaBinarized, "alpha will be reduced to on/off transparency"),
+        (W::CmykConverted { to: ChannelLayout::Rgb }, "CMYK will be converted to Rgb (not colour-managed)"),
+        (W::ColorToGray, "colour will be converted to grayscale"),
+        (W::PaletteQuantized, "colours will be quantized to a 256-colour palette"),
+        (W::LossyCompression, "lossy compression"),
+        (W::IccDropped, "ICC profile not supported; it will be dropped"),
+        (W::ExifDropped, "EXIF not supported; it will be dropped"),
+        (W::XmpDropped, "XMP not supported; it will be dropped"),
+        (W::DpiDropped, "resolution (DPI) not supported; it will be dropped"),
+        (W::TextDropped, "text metadata not supported; it will be dropped"),
+        (W::DimensionsExceeded { max_width: 1, max_height: 1 }, "image exceeds the format maximum of 1x1"),
     ];
-    for w in all {
-        assert!(w.to_string().len() > 5);
+    for (w, text) in all {
+        assert_eq!(w.to_string(), text);
     }
 }
 
