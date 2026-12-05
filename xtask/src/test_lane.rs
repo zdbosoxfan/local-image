@@ -1,7 +1,12 @@
 //! Explicit portable smoke lane. Full tests remain a separate, unfiltered gate.
+//!
+//! The lane has three parts so CI can run each only where it pays: `core` on every pull request,
+//! `updates` (which compiles both UI crates and the AI stack) as a parallel job when those crates
+//! change, and `upstream` (git-fixture tests of the updater tooling) when the tooling changes.
+//! With no arguments every part runs, so a local `cargo xtask test-fast` covers the whole lane.
 use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 const CORE: &[&str] = &[
     "lightcraft-geom",
@@ -15,34 +20,63 @@ const CORE: &[&str] = &[
     "xtask",
 ];
 
-pub fn fast() -> Result<()> {
-    let start = std::time::Instant::now();
-    let mut core = command();
-    for package in CORE {
-        core.args(["-p", package]);
+const PARTS: &[&str] = &["core", "updates", "upstream"];
+
+/// The xtask test-module prefix of the upstream tooling tests that the `upstream` part owns.
+const UPSTREAM_TESTS: &str = "upstream::";
+
+pub fn fast(args: &[String]) -> Result<()> {
+    let parts: Vec<&str> = if args.is_empty() { PARTS.to_vec() } else { args.iter().map(String::as_str).collect() };
+    if let Some(unknown) = parts.iter().find(|part| !PARTS.contains(part)) {
+        bail!("unknown test-fast part `{unknown}`: expected any of {}", PARTS.join(", "));
     }
-    crate::run("fast: portable core suites", &mut core)?;
-    let mut ui = command();
-    ui.args([
-        "--lib",
-        "-p",
-        "photocraft-ui-egui",
-        "-p",
-        "lightcraft-ui-egui",
-        "-p",
-        "li-ai",
-        "--",
-        "updates_ui::tests::release_",
-        "updates::tests::release_",
-        "tests_updates::release_",
-    ]);
-    crate::run("fast: release service and UI interactions", &mut ui)?;
-    // The develop render goldens assert only on x86_64 Linux, so this lane is where they run.
-    let mut goldens = command();
-    goldens.args(["--lib", "-p", "lightcraft-pipeline", "--", "--exact", "tests_toolset::old_settings_load_and_match_detail_goldens"]);
-    crate::run("fast: develop render goldens", &mut goldens)?;
-    println!("fast lane passed in {:.1}s (including incremental compilation)", start.elapsed().as_secs_f64());
+    let start = std::time::Instant::now();
+    for part in PARTS.iter().filter(|part| parts.contains(part)) {
+        for (what, mut command) in commands(part) {
+            crate::run(what, &mut command)?;
+        }
+    }
+    println!("fast lane ({}) passed in {:.1}s (including incremental compilation)", parts.join(", "), start.elapsed().as_secs_f64());
     Ok(())
+}
+
+fn commands(part: &str) -> Vec<(&'static str, Command)> {
+    match part {
+        "core" => {
+            let mut core = command();
+            for package in CORE {
+                core.args(["-p", package]);
+            }
+            core.args(["--", "--skip", UPSTREAM_TESTS]);
+            // The develop render goldens assert only on x86_64 Linux, so this lane is where they run.
+            let mut goldens = command();
+            goldens.args(["--lib", "-p", "lightcraft-pipeline", "--", "--exact", "tests_toolset::old_settings_load_and_match_detail_goldens"]);
+            vec![("fast: portable core suites", core), ("fast: develop render goldens", goldens)]
+        }
+        "updates" => {
+            let mut updates = command();
+            updates.args([
+                "--lib",
+                "-p",
+                "photocraft-ui-egui",
+                "-p",
+                "lightcraft-ui-egui",
+                "-p",
+                "li-ai",
+                "--",
+                "updates_ui::tests::release_",
+                "updates::tests::release_",
+                "tests_updates::release_",
+            ]);
+            vec![("fast: release service and UI interactions", updates)]
+        }
+        "upstream" => {
+            let mut upstream = command();
+            upstream.args(["-p", "xtask", "--", UPSTREAM_TESTS]);
+            vec![("fast: upstream tooling", upstream)]
+        }
+        _ => unreachable!("parts are validated against PARTS"),
+    }
 }
 
 fn command() -> Command {
@@ -70,6 +104,7 @@ mod tests {
             assert!(!name.contains("gpu"));
         }
         assert!(command.get_envs().next().is_none(), "inherit the owner's build concurrency");
+        assert!(super::fast(&["nightly".into()]).is_err(), "an unknown part must fail before any test runs");
     }
 
     /// The fuzz crates are standalone workspaces, so the root lockfile, `--locked` and Dependabot
