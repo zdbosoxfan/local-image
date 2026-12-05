@@ -203,7 +203,8 @@ fn tab_close_others_prompts_for_unsaved_nonactive_document() {
 #[test]
 fn wayland_start_screen_hint_does_not_claim_file_drop_works() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    assert_ne!(start_screen_drop_hint(true), start_screen_drop_hint(false));
+    assert!(!start_screen_drop_hint(true).to_lowercase().contains("drop"), "{}", start_screen_drop_hint(true));
+    assert!(start_screen_drop_hint(false).to_lowercase().contains("drop"), "{}", start_screen_drop_hint(false));
 }
 
 #[test]
