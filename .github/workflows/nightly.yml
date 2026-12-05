@@ -118,6 +118,10 @@ jobs:
           cargo test --offline --locked -p lightcraft-gpu --lib
           render::remaining_tests::haze_selection_numerical_vulkan_matches_sorted_quantile
           -- --ignored --exact --nocapture --test-threads=1
+      - name: Require a hardware adapter in the editor and app GPU tests
+        run: |
+          cargo test --offline --locked -p photocraft-ui-egui --lib canvas::tests::gpu_display_luts_are_per_display -- --ignored --exact --test-threads=1
+          cargo test --offline --locked -p local-image --bin local-image library_host::tests::roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels -- --ignored --exact --test-threads=1
       - name: Asset audit after test outputs
         run: cargo xtask assets
   fuzz:
