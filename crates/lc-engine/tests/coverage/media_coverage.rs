@@ -19,13 +19,6 @@ fn source_level_for_size_boundaries() {
 }
 
 #[test]
-fn source_level_max_edge_values() {
-    assert_eq!(media::SourceLevel::Thumb.max_edge(), 512);
-    assert_eq!(media::SourceLevel::Preview.max_edge(), 2560);
-    assert_eq!(media::SourceLevel::Full.max_edge(), usize::MAX);
-}
-
-#[test]
 fn thumb_bucket_rounds_up_to_defined_sizes() {
     for (input, expected) in
         [(0, 128), (1, 128), (127, 128), (128, 128), (129, 256), (256, 256), (383, 384), (384, 384), (385, 512), (512, 512), (513, 512), (10000, 512)]

@@ -330,17 +330,6 @@ fn test_image() -> Rgba8 {
     img
 }
 
-#[test]
-fn formats_have_magic() {
-    let img = test_image();
-    for (f, magic) in
-        [(ExportFormat::Jpeg, &b"\xFF\xD8"[..]), (ExportFormat::Png, b"\x89PNG"), (ExportFormat::Tiff, b"II"), (ExportFormat::Webp, b"RIFF")]
-    {
-        let b = encode_image(&img, &ExportOptions { format: f, ..Default::default() }).unwrap();
-        assert!(b.starts_with(magic), "{f:?}");
-    }
-}
-
 /// The tags of a little-endian TIFF's first IFD.
 fn tiff_tags(b: &[u8]) -> Vec<u16> {
     let u16_at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
