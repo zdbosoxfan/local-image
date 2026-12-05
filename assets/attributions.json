@@ -4395,7 +4395,7 @@
         {
           "name": "PhotoCraft",
           "used_for": "Optical kerning (Photoshop's Character panel › Kerning › Optical): pair spacing computed from the glyph outlines instead of the font's kerning table.",
-          "upstream": "crates/text/src/optical.rs (local deviation: the optical_dump test doc names the fitted constants)",
+          "upstream": "crates/text/src/optical.rs (local deviation: the ignored optical_dump test, which wrote glyph profiles for fitting the constants, is removed)",
           "commit": "c08322b7bc159385a2f5773e46200bb82338e7ac",
           "ours": "crates/pc-text/src/optical.rs",
           "licence": "MIT OR Apache-2.0",
