@@ -52,21 +52,10 @@ fn rng_unit_values_are_in_unit_interval() {
 }
 
 #[test]
-fn fit_model_translation_empty_returns_none() {
-    let result = fit_model(Model::Translation, &[], &[]);
-    assert!(result.is_none());
-}
-
-#[test]
-fn fit_model_similarity_empty_returns_none() {
-    let result = fit_model(Model::Similarity, &[], &[]);
-    assert!(result.is_none());
-}
-
-#[test]
-fn fit_model_homography_empty_returns_none() {
-    let result = fit_model(Model::Homography, &[], &[]);
-    assert!(result.is_none());
+fn fit_model_of_no_points_is_none_for_every_model() {
+    for model in [Model::Translation, Model::Similarity, Model::Homography] {
+        assert!(fit_model(model, &[], &[]).is_none(), "{model:?}");
+    }
 }
 
 #[test]
