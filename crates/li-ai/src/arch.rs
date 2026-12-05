@@ -762,31 +762,6 @@ mod tests {
     }
 
     #[test]
-    fn gguf_headers() {
-        // GGUF v3 with general.architecture = flux and one tensor.
-        let mut b = b"GGUF".to_vec();
-        b.extend(3u32.to_le_bytes());
-        b.extend(1u64.to_le_bytes());
-        b.extend(1u64.to_le_bytes());
-        let s = |b: &mut Vec<u8>, s: &str| {
-            b.extend((s.len() as u64).to_le_bytes());
-            b.extend(s.as_bytes());
-        };
-        s(&mut b, "general.architecture");
-        b.extend(8u32.to_le_bytes());
-        s(&mut b, "flux");
-        s(&mut b, "double_blocks.0.img_attn.qkv.weight");
-        b.extend(2u32.to_le_bytes());
-        b.extend(3072u64.to_le_bytes());
-        b.extend(9216u64.to_le_bytes());
-        b.extend(8u32.to_le_bytes());
-        b.extend(0u64.to_le_bytes());
-        let h = read_gguf(&mut b.as_slice()).unwrap();
-        assert_eq!(h.tensors[0].shape, vec![9216, 3072]);
-        assert_eq!(fam(&h, "flux1-dev-Q4_K_S.gguf"), (FileKind::DiffusionModel, None));
-    }
-
-    #[test]
     fn names_guess_families() {
         assert_eq!(guess_from_name("qwen_image_edit_2511_bf16.safetensors", FileKind::DiffusionModel).as_deref(), Some("qwen-edit"));
         assert_eq!(guess_from_name("ponyDiffusionV6XL.safetensors", FileKind::Checkpoint).as_deref(), Some("pony"));

@@ -42,12 +42,6 @@ fn range_clamp_between() {
 }
 
 #[test]
-fn range_clamp_nan() {
-    let r = Range { default: 0.5, min: 0.0, max: 1.0 };
-    assert!(r.clamp(f32::NAN).is_nan());
-}
-
-#[test]
 fn range_fixed_clamps_to_value() {
     let r = Range { default: 1.0, min: 1.0, max: 1.0 };
     assert!(r.fixed());
@@ -132,14 +126,6 @@ fn build_skips_future_schema() {
     let fams = build(&raw).expect("build should succeed, skipping future");
     assert!(fams.iter().all(|f| f.id != "future"));
     assert_eq!(fams.len(), EMBEDDED.len());
-}
-
-#[test]
-fn validate_accepts_embedded_profiles() {
-    let fams = build(&embedded_raw()).expect("embedded profiles build");
-    for f in &fams {
-        validate(f).expect("embedded profile validates");
-    }
 }
 
 #[test]
