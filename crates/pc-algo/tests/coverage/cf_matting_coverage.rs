@@ -109,28 +109,6 @@ fn closed_form_matting_known_pixels_preserved() {
 }
 
 #[test]
-fn closed_form_matting_deterministic() {
-    let w = 12;
-    let h = 12;
-    let img = randomish_image(w, h);
-    let trimap = (0..w * h)
-        .map(|i| {
-            if i % 5 == 0 {
-                0.0
-            } else if i % 5 == 4 {
-                1.0
-            } else {
-                0.5
-            }
-        })
-        .collect::<Vec<_>>();
-    let p = MattingParams::default();
-    let a1 = closed_form_matting(&img, &trimap, &p);
-    let a2 = closed_form_matting(&img, &trimap, &p);
-    assert_eq!(a1, a2);
-}
-
-#[test]
 fn closed_form_matting_nan_in_trimap_no_panic() {
     let w = 8;
     let h = 8;

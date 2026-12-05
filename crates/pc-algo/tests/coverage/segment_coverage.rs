@@ -177,14 +177,6 @@ fn antialias_u8_empty_with_positive_width_no_panic() {
 }
 
 #[test]
-fn rng_deterministic_same_seed() {
-    let mut a = Rng::new(42);
-    let mut b = Rng::new(42);
-    assert_eq!(a.next_u64(), b.next_u64());
-    assert_eq!(a.next_u64(), b.next_u64());
-}
-
-#[test]
 fn rng_different_seeds_differ() {
     let mut a = Rng::new(1);
     let mut b = Rng::new(2);

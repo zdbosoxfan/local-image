@@ -1290,37 +1290,4 @@ mod tests {
         e.set("relief", 500.0);
         assert_eq!(e.get("relief"), 50.0);
     }
-
-    /// Release timing on 24 MP: `cargo test -p photocraft-algo --release bench_gallery -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn bench_gallery() {
-        let (w, h) = (6000, 4000);
-        let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, true));
-        let b = Rect::new(0, 0, w, h);
-        s.fill_rect(b, &[0.5, 0.4, 0.3, 1.0]);
-        for y in (0..h).step_by(9) {
-            s.fill_rect(Rect::new(0, y, w, y + 3), &[0.9, 0.8, 0.2, 1.0]);
-        }
-        let t = std::time::Instant::now();
-        std::hint::black_box(crate::apply_in(
-            &s,
-            &FilterParams::AddNoise { amount: 10.0, distribution: crate::Distribution::Uniform, monochromatic: true, seed: 1 },
-            b,
-            b,
-            None,
-            b,
-        ));
-        println!("{:>18}: {:>7.0} ms", "(addNoise baseline)", t.elapsed().as_secs_f64() * 1000.0);
-        let mut total = 0.0;
-        for f in crate::GalleryFilter::ALL {
-            let fp = FilterParams::FilterGallery { effects: vec![GalleryEffect::new(*f)] };
-            let t = std::time::Instant::now();
-            std::hint::black_box(crate::apply_in(&s, &fp, b, b, None, b));
-            let ms = t.elapsed().as_secs_f64() * 1000.0;
-            total += ms;
-            println!("{:>18}: {ms:>7.0} ms", f.key());
-        }
-        println!("{:>18}: {total:>7.0} ms", "total");
-    }
 }
