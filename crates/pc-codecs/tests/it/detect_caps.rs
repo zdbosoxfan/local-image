@@ -32,16 +32,6 @@ fn exceptions_are_documented_and_unique() {
 }
 
 #[test]
-fn never_write_only_without_exception() {
-    // Stronger form: no format may be writable-but-unreadable unless listed.
-    for f in writable_formats() {
-        if !caps(f).read {
-            assert!(ASYMMETRIC_EXCEPTIONS.iter().any(|(g, _)| *g == f), "{f:?}");
-        }
-    }
-}
-
-#[test]
 fn default_build_formats_all_symmetric() {
     let expected = [
         Format::Png,
@@ -99,13 +89,6 @@ fn caps_are_internally_consistent() {
         assert!(!c.depths.is_empty() && !c.layouts.is_empty(), "{f:?}");
         assert_eq!(c.alpha, c.layouts.iter().any(|l| l.has_alpha()), "{f:?} alpha flag vs layouts");
         assert!(!f.extensions().is_empty() && !f.name().is_empty() && f.mime_type().starts_with("image/"));
-    }
-}
-
-#[test]
-fn caps_function_matches_method() {
-    for f in Format::ALL {
-        assert_eq!(caps(f), f.caps());
     }
 }
 

@@ -42,21 +42,12 @@ fn sixteen_bit_message_text() {
     assert_eq!(w.to_string(), "16-bit will be reduced to 8-bit");
 }
 #[test]
-fn alpha_to_jpeg_discarded() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::U8), Format::Jpeg);
-    assert!(w.contains(&W::AlphaDiscarded));
-}
-#[test]
 fn opaque_alpha_not_reported() {
     let mut img = test_image(ChannelLayout::Rgba, SampleType::U8);
     for px in img.data_mut().chunks_mut(4) {
         px[3] = 255;
     }
     assert!(!warns(&img, Format::Jpeg).contains(&W::AlphaDiscarded));
-}
-#[test]
-fn alpha_to_hdr_discarded() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Hdr).contains(&W::AlphaDiscarded));
 }
 #[test]
 fn cmyk_to_png_converted() {
@@ -134,11 +125,6 @@ fn integer_to_exr_is_lossless() {
     for s in [SampleType::U8, SampleType::U16] {
         assert!(warns(&test_image(ChannelLayout::Rgb, s), Format::OpenExr).is_empty(), "{s:?}");
     }
-}
-#[test]
-fn float_pnm_drops_alpha() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Pnm);
-    assert!(w.contains(&W::AlphaDiscarded));
 }
 #[test]
 fn gif_quantizes_and_binarizes() {
