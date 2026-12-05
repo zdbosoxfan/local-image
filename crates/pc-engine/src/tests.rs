@@ -607,6 +607,15 @@ fn type_edit_rerenders_cache_to_new_text() {
     s.execute("type.edit", json!({"layer": id, "replace": {"start": 0, "end": 11, "text": "Photocraft"}, "coalesce": "k"})).unwrap();
     let w1 = width(&s);
     assert!(w0 > 150 && w1 > 150, "cache widths {w0} → {w1}");
+    let mut fresh = Session::new();
+    fresh.execute("file.new", json!({"width": 800, "height": 400})).unwrap();
+    let r = fresh.execute("type.create", json!({"x": 50, "y": 200, "text": "Photocraft", "size": 48})).unwrap();
+    let pixels = |s: &Session, id: u64| {
+        let st = s.active().unwrap();
+        let surf = st.doc.layer(photocraft_doc::LayerId(id)).unwrap().surface().unwrap();
+        (surf.content_bounds(), surf.read_region(st.doc.bounds()))
+    };
+    assert!(pixels(&s, id) == pixels(&fresh, r["layer"].as_u64().unwrap()), "edited text renders as a fresh layer of the new text");
 }
 
 #[test]

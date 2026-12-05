@@ -66,6 +66,8 @@ fn scene_negative_focal_length_ignored() {
     let sc = scene(&p, canvas).unwrap();
     assert!(sc.focal.is_finite());
     assert_eq!(sc.planes.len(), 1);
+    let default = scene(&json!({"planes": p["planes"]}), canvas).unwrap();
+    assert_eq!(sc.focal, default.focal, "a negative focal length falls back to the derived one");
 }
 
 #[test]

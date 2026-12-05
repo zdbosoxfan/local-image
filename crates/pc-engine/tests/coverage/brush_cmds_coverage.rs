@@ -1,5 +1,5 @@
 use photocraft_engine::brush_cmds;
-use photocraft_engine::{BrushSettings, Session};
+use photocraft_engine::{BrushSettings, EngineError, Session};
 use serde_json::json;
 
 #[test]
@@ -166,6 +166,6 @@ fn brush_patch_diffs_nested_objects() {
 #[test]
 fn paint_stroke_without_document_returns_error() {
     let mut s = Session::new();
-    let res = s.execute("paint.pencil", json!({"points": [[0.0, 0.0]]}));
-    assert!(res.is_err());
+    let e = s.execute("paint.pencil", json!({"points": [[0.0, 0.0]]})).unwrap_err();
+    assert!(matches!(&e, EngineError::Disabled(id, why) if id == "paint.pencil" && why == "no document open"), "{e}");
 }
