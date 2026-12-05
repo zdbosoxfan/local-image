@@ -2,27 +2,25 @@ use lightcraft_develop::DevelopSettings;
 use lightcraft_pipeline::primary;
 
 #[test]
-fn smooth_left_boundary_is_zero() {
-    assert_eq!(primary::smooth(0.0, 1.0, 0.0), 0.0);
-}
-
-#[test]
-fn smooth_right_boundary_is_one() {
-    assert_eq!(primary::smooth(0.0, 1.0, 1.0), 1.0);
-}
-
-#[test]
-fn smooth_clamps_below_and_above() {
-    assert_eq!(primary::smooth(0.0, 1.0, -0.5), 0.0);
-    assert_eq!(primary::smooth(0.0, 1.0, 1.5), 1.0);
-    assert_eq!(primary::smooth(-2.0, 3.0, -10.0), 0.0);
-    assert_eq!(primary::smooth(-2.0, 3.0, 10.0), 1.0);
-}
-
-#[test]
-fn smooth_midpoint_is_half() {
-    let v = primary::smooth(0.0, 1.0, 0.5);
-    assert!((v - 0.5).abs() < 1e-6);
+fn smooth_steps_from_zero_to_one_between_its_bounds() {
+    // (label, a, b, x, expected, tolerance); a tolerance of 0 means exactly equal, otherwise strictly within
+    let cases = [
+        ("left boundary", 0.0, 1.0, 0.0, 0.0, 0.0),
+        ("right boundary", 0.0, 1.0, 1.0, 1.0, 0.0),
+        ("clamps below", 0.0, 1.0, -0.5, 0.0, 0.0),
+        ("clamps above", 0.0, 1.0, 1.5, 1.0, 0.0),
+        ("clamps below wide bounds", -2.0, 3.0, -10.0, 0.0, 0.0),
+        ("clamps above wide bounds", -2.0, 3.0, 10.0, 1.0, 0.0),
+        ("midpoint", 0.0, 1.0, 0.5, 0.5, 1e-6),
+        ("reversed bounds at a", 1.0, 0.0, 0.0, 1.0, 0.0),
+        ("reversed bounds at b", 1.0, 0.0, 1.0, 0.0, 0.0),
+        ("reversed bounds midpoint", 1.0, 0.0, 0.5, 0.5, 1e-6),
+    ];
+    for (label, a, b, x, expected, tolerance) in cases {
+        let v: f32 = primary::smooth(a, b, x);
+        let ok = if tolerance == 0.0 { v == expected } else { (v - expected).abs() < tolerance };
+        assert!(ok, "{label}: smooth({a}, {b}, {x}) = {v}, expected {expected}");
+    }
 }
 
 #[test]
@@ -34,14 +32,6 @@ fn smooth_is_monotonic_increasing() {
         assert!(v >= prev);
         prev = v;
     }
-}
-
-#[test]
-fn smooth_handles_reversed_bounds() {
-    assert_eq!(primary::smooth(1.0, 0.0, 0.0), 1.0);
-    assert_eq!(primary::smooth(1.0, 0.0, 1.0), 0.0);
-    let mid = primary::smooth(1.0, 0.0, 0.5);
-    assert!((mid - 0.5).abs() < 1e-6);
 }
 
 #[test]
