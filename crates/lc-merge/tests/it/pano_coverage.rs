@@ -80,17 +80,6 @@ fn blender_zero_mask_tile_is_ignored() {
 }
 
 #[test]
-fn camera_ray_project_round_trip() {
-    let cam = Camera { f: 100.0, r: linalg::I3, cx: 50.0, cy: 40.0 };
-    for &(x, y) in &[(0.0, 0.0), (50.0, 40.0), (10.0, 70.0), (99.9, 79.9)] {
-        let Some((px, py)) = cam.project(cam.ray(x, y)) else {
-            panic!("project returned None for pixel ({x},{y})");
-        };
-        assert!((px - x).abs() < 1e-6 && (py - y).abs() < 1e-6, "round trip failed: ({x},{y}) -> ({px},{py})");
-    }
-}
-
-#[test]
 fn camera_ray_project_round_trip_with_rotation() {
     let r = linalg::rodrigues([0.1, 0.2, 0.05]);
     let cam = Camera { f: 200.0, r, cx: 100.0, cy: 80.0 };

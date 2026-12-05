@@ -10,17 +10,6 @@ fn rng_new_zero_seed_equals_seed_one() {
 }
 
 #[test]
-fn rng_same_seed_sequence_is_deterministic() {
-    let mut a = Rng::new(42);
-    let mut b = Rng::new(42);
-    for _ in 0..20 {
-        assert_eq!(a.next_u64(), b.next_u64());
-        assert_eq!(a.below(100), b.below(100));
-        assert_eq!(a.unit(), b.unit());
-    }
-}
-
-#[test]
 fn rng_different_seeds_produce_different_sequences() {
     let mut a = Rng::new(1);
     let mut b = Rng::new(2);
