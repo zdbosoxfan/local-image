@@ -10,12 +10,19 @@ fn warns(img: &Image, f: Format) -> Vec<FidelityWarning> {
 }
 
 #[test]
-fn png_u8_rgb_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::U8), Format::Png).is_empty());
-}
-#[test]
-fn png_u16_rgba_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::U16), Format::Png).is_empty());
+fn lossless_targets_report_no_warnings() {
+    for (l, s, f) in [
+        (ChannelLayout::Rgb, SampleType::U8, Format::Png),
+        (ChannelLayout::Rgba, SampleType::U16, Format::Png),
+        (ChannelLayout::Rgb, SampleType::F32, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Tiff),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Pnm),
+        (ChannelLayout::Rgba, SampleType::F16, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U8, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U16, Format::OpenExr),
+    ] {
+        assert!(warns(&test_image(l, s), f).is_empty(), "{l:?} {s:?} -> {f:?}");
+    }
 }
 #[test]
 fn tiff_is_clean_for_all_integer_and_f32_layouts() {
@@ -109,22 +116,6 @@ fn float_to_png_reduces_and_clips() {
 fn in_range_float_not_clipped() {
     let w = warns(&test_image(ChannelLayout::Rgb, SampleType::F32), Format::Png);
     assert!(!w.contains(&W::RangeClipped));
-}
-#[test]
-fn float_to_exr_and_tiff_is_clean() {
-    for f in [Format::OpenExr, Format::Tiff, Format::Pnm] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::F32), f).is_empty(), "{f:?}");
-    }
-}
-#[test]
-fn f16_to_exr_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F16), Format::OpenExr).is_empty());
-}
-#[test]
-fn integer_to_exr_is_lossless() {
-    for s in [SampleType::U8, SampleType::U16] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, s), Format::OpenExr).is_empty(), "{s:?}");
-    }
 }
 #[test]
 fn gif_quantizes_and_binarizes() {
