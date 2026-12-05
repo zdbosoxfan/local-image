@@ -88,7 +88,8 @@ to a local desktop app. These do:
 - Every parser (RAW, PSD, TIFF, SVG, PDF, Affinity, `.pcraft`, XMP/EXIF/IPTC, CSV) treats input as
   hostile. Enforce size, dimension and allocation limits before allocating. Use checked or saturating
   arithmetic where a value feeds a length or index; the release profile has no overflow checks.
-- No panics on malformed files. Add a fuzz target (`crates/*/fuzz`) for new parsers.
+- No panics on malformed files. New parsers get a fuzz target (`crates/*/fuzz`) with a committed
+  seed corpus; tests keep what fuzzing can't assert (the specific error, rejection before allocation).
 - Text is UTF-8 end to end: emoji, accents, right-to-left text and apostrophes in every field and
   path. CSV import strips the BOM and handles quoted newlines. CSV export guards against formula
   injection.
@@ -170,12 +171,33 @@ reintroduce them.
 - No new dependencies to save a few lines.
 
 **Tests**
-- A test must assert behaviour. Delete tests that duplicate another test, assert only `is_ok()` on a
-  call that can't fail, test derives, constants or getters, or have no assertion (deliberate no-panic
-  tests on hostile input are fine).
-- Name tests after the behaviour they check, not the job or agent that wrote them.
-- GPU tests fail (or are explicitly ignored) when no GPU is present; they never silently return. Only
-  GPU runners execute them.
+- A test must assert behaviour: it fails when the behaviour breaks and stays green through a
+  refactor that keeps it. Test through the crate's public boundary, not private layout, call order
+  or how a mock or fake behaves. Assert the exact value where one is known: `is_some()`,
+  `!is_empty()`, `> 0` or `is_finite()` alone pass a broken implementation.
+- Expected values come from the spec, a hand-worked example or an independent reference, never from
+  the code's current output or a copy of its formula. If that output looks wrong (NaN or infinity
+  leaking through, unknown input accepted as something valid), flag the code; don't pin it.
+- No coverage or test-count targets, and no tests or files named for coverage (`*_coverage.rs`,
+  `covers_*`). Name tests after the behaviour they check, not the job, agent or work package that
+  wrote them (`dsfix_*`, `blend18_*`).
+- Prefer one table, property, round-trip or reference test to a run of tests that differ only in
+  literals. Keep a case for each distinct boundary (empty, maximum, overflow, Unicode) and commit
+  `proptest-regressions`.
+- Delete tests that assert only `is_ok()` on a call that can't fail, test derives, constants,
+  getters or test doubles, compute the expected value with the code under test, or have no
+  assertion (deliberate no-panic tests on hostile input are fine). Delete a duplicate only when a
+  named test fails on every breakage it catches, by reading both or by a mutation run; a different
+  branch or input class is not one. Deletions go in their own commit naming the tests and the reason.
+- Tests that need a GPU, a model, a fixture set or an environment variable fail, or carry
+  `#[ignore = "<what it needs>"]`, when it is missing; they never print "skipped" and return. Only
+  GPU runners execute GPU tests.
+- Screenshot dumps, timing prints and benchmarks are not tests: put them in `examples/` or
+  `benches/`. A passing test leaves nothing behind outside a temp dir, not even under `target/`.
+- New integration tests are modules of the crate's existing integration binary (`tests/it/` where
+  it exists), not a new `tests/*.rs` file: each file is another binary to compile and link.
+- Keep slow tests (large images, real models, every mode by depth, sleeps) out of the PR lane
+  (`xtask/src/test_lane.rs`); the nightly full suite runs them ([docs/RELEASE.md](docs/RELEASE.md)).
 - Golden tests must be portable. Never fingerprint exact `f32`/`f64` output bits: `powf`, `cbrt`,
   `sin` and similar differ in the last bit between macOS and Linux libm. Compare against a
   higher-precision reference within a stated tolerance, or compare two implementations on the same
@@ -183,7 +205,8 @@ reintroduce them.
 - Never change what an existing test checks to make it pass: its assertions, expected values,
   tolerances, goldens or `#[ignore]` status. If a test looks wrong, agents stop and flag it with
   the evidence (expected, actual, why) unless the task names that test; then change it in its own
-  commit whose message says why. Never weaken a check to make CI green.
+  commit whose message says why. Folding tests into a table keeps every assertion and boundary.
+  Never weaken a check to make CI green.
 
 **Tools**
 - Review mode follows the ai-slop-cleaner method (yeachan-heo/oh-my-claudecode,
@@ -198,6 +221,9 @@ reintroduce them.
   JavaScript, so treat it as a first pass, not proof of clean Rust.
 - Comment-only cleanups must be verified as comment-only: strip comments from the old and new file
   and compare the remaining tokens.
+- `cargo mutants` shows whether any test fails when the code is wrong. It copies the source tree
+  by default, which the disk rules forbid: run only `cargo mutants --in-place -j1 -p <pkg>`, in your
+  assigned worktree, from a clean committed tree. A missed mutant is a lead to judge, not a quota.
 
 ## 5. Upstream
 
