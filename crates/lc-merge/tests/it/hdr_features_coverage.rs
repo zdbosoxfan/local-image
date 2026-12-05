@@ -142,7 +142,19 @@ fn deghost_high_produces_overlay_for_moving_patch() {
     let opts = HdrOptions { align: false, deghost: Deghost::High };
     let res = merge_hdr(vec![f1, f2], &opts, &no_progress).unwrap();
     assert_eq!(res.ghost.width, 32);
-    assert!(res.ghost.data.iter().any(|&v| v > 0.0));
+    // High dilates the 5 × 5 mismatch by 5 px (to x, y <= 9) and feathers it with sigma 5, whose
+    // kernel reaches 3 sigma = 15 px: the patch stays well inside the mask and nothing reaches
+    // x >= 25 or y >= 25.
+    for y in 0..32 {
+        for x in 0..32 {
+            let g = res.ghost.data[y * 32 + x];
+            if x < 5 && y < 5 {
+                assert!(g > 0.5, "inside the patch at ({x}, {y}): {g}");
+            } else if x >= 25 || y >= 25 {
+                assert!(g < 1e-3, "past the feather at ({x}, {y}): {g}");
+            }
+        }
+    }
 }
 
 #[test]
