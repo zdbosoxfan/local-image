@@ -22,8 +22,9 @@ impl GpuStages {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            // the bytes an uploaded egui image holds: sRGB-encoded, sampled as linear light
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            // the sRGB-encoded bytes an uploaded egui image holds; egui-wgpu samples native
+            // textures as already gamma-encoded, so an `*Srgb` format would decode them twice
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
