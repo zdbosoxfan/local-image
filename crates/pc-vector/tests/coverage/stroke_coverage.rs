@@ -70,34 +70,17 @@ fn stroke_single_point_butt_cap_empty() {
 }
 
 #[test]
-fn stroke_two_point_line_round_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Round, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 3);
-    for p in &polys {
-        assert!(signed_area(p) > 0.0);
+fn stroke_two_point_line_pieces_per_cap() {
+    // (cap, expected polygon count)
+    for (cap, pieces) in [(LineCap::Round, 3), (LineCap::Square, 3), (LineCap::Butt, 1)] {
+        let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
+        let style = StrokeStyle { width: 2.0, cap, ..Default::default() };
+        let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
+        assert_eq!(polys.len(), pieces, "{cap:?}");
+        for p in &polys {
+            assert!(signed_area(p) > 0.0, "{cap:?}");
+        }
     }
-}
-
-#[test]
-fn stroke_two_point_line_square_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Square, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 3);
-    for p in &polys {
-        assert!(signed_area(p) > 0.0);
-    }
-}
-
-#[test]
-fn stroke_two_point_line_butt_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Butt, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 1);
-    assert!(signed_area(&polys[0]) > 0.0);
 }
 
 #[test]
