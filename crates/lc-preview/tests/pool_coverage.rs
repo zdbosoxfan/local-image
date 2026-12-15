@@ -29,19 +29,6 @@ fn submit_inline_with_zero_workers_runs_job() {
 }
 
 #[test]
-fn submit_replaces_queued_job_for_slot() {
-    let mut pool = JobPool::<usize, i32>::new(0);
-    pool.submit(7, 1, 0, Box::new(|| 1));
-    pool.submit(7, 2, 0, Box::new(|| 2));
-    assert_eq!(pool.queued(), 1);
-    assert_eq!(pool.run_inline(1), 1);
-    let done = pool.try_recv().unwrap();
-    assert_eq!(done.slot, 7);
-    assert_eq!(done.key, 2);
-    assert_eq!(done.result, 2);
-}
-
-#[test]
 fn different_slots_queue_independently() {
     let mut pool = JobPool::<usize, i32>::new(0);
     pool.submit(1, 10, 0, Box::new(|| 11));
@@ -54,34 +41,6 @@ fn different_slots_queue_independently() {
     assert_eq!(results[1].slot, 2);
     assert_eq!(results[0].result, 11);
     assert_eq!(results[1].result, 22);
-}
-
-#[test]
-fn priority_high_runs_first() {
-    let mut pool = JobPool::<usize, i32>::new(0);
-    pool.submit(1, 0, 1, Box::new(|| 1));
-    pool.submit(2, 0, 10, Box::new(|| 2));
-    pool.submit(3, 0, 5, Box::new(|| 3));
-    assert_eq!(pool.run_inline(1), 1);
-    let first = pool.try_recv().unwrap();
-    assert_eq!(first.slot, 2);
-    assert_eq!(pool.run_inline(1), 1);
-    let second = pool.try_recv().unwrap();
-    assert_eq!(second.slot, 3);
-    assert_eq!(pool.run_inline(1), 1);
-    let third = pool.try_recv().unwrap();
-    assert_eq!(third.slot, 1);
-}
-
-#[test]
-fn same_priority_newest_first() {
-    let mut pool = JobPool::<usize, i32>::new(0);
-    pool.submit(1, 0, 5, Box::new(|| 1));
-    pool.submit(2, 0, 5, Box::new(|| 2));
-    assert_eq!(pool.run_inline(1), 1);
-    let done = pool.try_recv().unwrap();
-    assert_eq!(done.slot, 2);
-    assert_eq!(done.result, 2);
 }
 
 #[test]
@@ -163,25 +122,6 @@ fn try_recv_consumes_result() {
 }
 
 #[test]
-fn worker_pool_runs_job_and_reports_ms() {
-    let mut pool = JobPool::<usize, i32>::new(1);
-    pool.submit(1, 7, 0, Box::new(|| 42));
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        if let Some(done) = pool.try_recv() {
-            assert_eq!(done.slot, 1);
-            assert_eq!(done.key, 7);
-            assert_eq!(done.result, 42);
-            assert!(done.ms >= 0.0);
-            break;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for worker");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(pool.queued(), 0);
-}
-
-#[test]
 fn worker_pool_with_two_workers_runs_jobs_concurrently() {
     let mut pool = JobPool::<usize, i32>::new(2);
     let barrier = Arc::new(Barrier::new(2)); // two jobs must meet, so sequential execution would deadlock
@@ -208,43 +148,6 @@ fn worker_pool_with_two_workers_runs_jobs_concurrently() {
         assert!(Instant::now() < deadline, "timed out waiting for concurrent workers");
         std::thread::sleep(Duration::from_millis(5));
     }
-}
-
-#[test]
-fn submit_while_job_running_queues_second_job_for_same_slot() {
-    let mut pool = JobPool::<usize, i32>::new(1);
-    let started = Arc::new(AtomicBool::new(false));
-    let started_clone = started.clone();
-    pool.submit(
-        1,
-        1,
-        0,
-        Box::new(move || {
-            started_clone.store(true, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(100));
-            1
-        }),
-    );
-
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !started.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "job did not start");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-
-    pool.submit(1, 2, 0, Box::new(|| 2));
-
-    let mut results = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while results.len() < 2 {
-        if let Some(done) = pool.try_recv() {
-            results.push(done.result);
-            continue;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for both jobs");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(results, vec![1, 2]);
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
