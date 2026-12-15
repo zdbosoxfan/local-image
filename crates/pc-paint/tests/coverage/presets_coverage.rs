@@ -33,50 +33,27 @@ fn find_missing_name_returns_none() {
 }
 
 #[test]
-fn brush_settings_are_finite() {
+fn builtin_brush_settings_are_in_range() {
     let presets = presets::builtin();
     for p in &presets {
         let b = &p.brush;
-        assert!(b.size.is_finite(), "{} size", p.name);
-        assert!(b.spacing.is_finite(), "{} spacing", p.name);
-        assert!(b.hardness.is_finite(), "{} hardness", p.name);
-        assert!(b.angle.is_finite(), "{} angle", p.name);
-        assert!(b.roundness.is_finite(), "{} roundness", p.name);
-        assert!(b.flow.is_finite(), "{} flow", p.name);
-        assert!(b.opacity.is_finite(), "{} opacity", p.name);
-        assert!(b.build_up_rate.is_finite(), "{} build_up_rate", p.name);
-    }
-}
-
-#[test]
-fn brush_settings_sizes_positive() {
-    let presets = presets::builtin();
-    for p in &presets {
-        assert!(p.brush.size > 0.0, "{} size <=0", p.name);
-    }
-}
-
-#[test]
-fn brush_settings_hardness_in_range() {
-    let presets = presets::builtin();
-    for p in &presets {
-        assert!((0.0..=1.0).contains(&p.brush.hardness), "{} hardness {}", p.name, p.brush.hardness);
-    }
-}
-
-#[test]
-fn brush_settings_spacing_nonnegative() {
-    let presets = presets::builtin();
-    for p in &presets {
-        assert!(p.brush.spacing >= 0.0, "{} spacing {}", p.name, p.brush.spacing);
-    }
-}
-
-#[test]
-fn brush_settings_roundness_in_range() {
-    let presets = presets::builtin();
-    for p in &presets {
-        assert!((0.0..=1.0).contains(&p.brush.roundness), "{} roundness {}", p.name, p.brush.roundness);
+        let finite = [
+            ("size", b.size),
+            ("spacing", b.spacing),
+            ("hardness", b.hardness),
+            ("angle", b.angle),
+            ("roundness", b.roundness),
+            ("flow", b.flow),
+            ("opacity", b.opacity),
+            ("build_up_rate", b.build_up_rate),
+        ];
+        for (field, value) in finite {
+            assert!(value.is_finite(), "{} {field}", p.name);
+        }
+        assert!(b.size > 0.0, "{} size <=0", p.name);
+        assert!((0.0..=1.0).contains(&b.hardness), "{} hardness {}", p.name, b.hardness);
+        assert!(b.spacing >= 0.0, "{} spacing {}", p.name, b.spacing);
+        assert!((0.0..=1.0).contains(&b.roundness), "{} roundness {}", p.name, b.roundness);
     }
 }
 
