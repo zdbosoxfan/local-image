@@ -122,6 +122,8 @@ fn scene_frame_valid_returns_some() {
     let scene = Scene::new(floor_quad(500.0, c), c, None, 800.0);
     let (h, lu, lv) = scene.frame(0).expect("frame");
     assert!(lu > 0.0 && lv > 0.0);
+    // `floor_quad` projects a 2 × 1 rectangle, so the recovered metric aspect is 2:1.
+    assert!((lu / lv - 2.0).abs() < 1e-9, "aspect {}", lu / lv);
     let (x, y) = h.apply(0.0, 0.0);
     assert!(x.is_finite() && y.is_finite());
 }

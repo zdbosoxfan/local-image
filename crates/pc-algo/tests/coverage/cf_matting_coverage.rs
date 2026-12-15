@@ -212,10 +212,12 @@ fn estimate_foreground_alpha_all_one_matches_image() {
     let fg = estimate_foreground(&img, &alpha);
     assert_eq!(fg.w, w);
     assert_eq!(fg.h, h);
+    // With alpha 1 each pixel solves f = (I + reg·Σf_nb) / (1 + n·reg) with reg = 1e-5 and n <= 4
+    // neighbours, so on [0, 1] data f stays within 4e-5 of the image.
     for i in 0..w * h {
         for c in 0..3 {
             let diff = (fg.px[i][c] - img.px[i][c]).abs();
-            assert!(diff < 0.2, "pixel {} channel {} diff too large: {}", i, c, diff);
+            assert!(diff < 1e-4, "pixel {} channel {} diff too large: {}", i, c, diff);
         }
     }
 }

@@ -232,7 +232,7 @@ fn subsample_max_one_returns_first_element() {
 }
 
 #[test]
-fn subsample_max_zero_does_not_panic() {
+fn subsample_max_zero_returns_empty() {
     let v = vec![1, 2, 3];
-    let _ = subsample(&v, 0);
+    assert_eq!(subsample(&v, 0), Vec::<i32>::new());
 }
