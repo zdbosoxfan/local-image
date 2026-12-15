@@ -30,6 +30,8 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      updates: ${{ steps.filter.outputs.updates }}
+      upstream: ${{ steps.filter.outputs.upstream }}
     steps:
       - id: filter
         env:
@@ -39,15 +41,19 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -u
-          if [ "$EVENT" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
+          all() {
+            printf 'code=true\nupdates=true\nupstream=true\n' >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          # Pushes to main and manual runs test every part, so a PR that skipped a part is
+          # still checked once it merges.
+          if [ "$EVENT" != pull_request ]; then
+            all
           fi
           # Renames list the old path too: moving a source file to a .md name must still run CI.
           if ! files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
             echo "Could not list changed files; running the full lanes."
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            all
           fi
           printf '%s\n' "$files"
           # Markdown at the repo root and under docs/, minus the files that code or gates read:
@@ -59,8 +65,23 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "Documentation-only change: skipping the build and test lanes."
-            echo "code=false" >> "$GITHUB_OUTPUT"
+            printf 'code=false\nupdates=false\nupstream=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # The release-update tests compile both UI crates and the AI stack (most of the lane's
+          # build time): run them when the update code, the UI crates or the dependency graph change.
+          lane_inputs='^(Cargo\.(toml|lock)|xtask/src/test_lane\.rs|\.github/workflows/ci\.yml)$'
+          updates='^(crates/(pc-ui-egui|lc-ui-egui|li-ai|li-seg|li-ui-kit|li-i18n)/|assets/)'
+          upstream='^(xtask/|scripts/auto-port|docs/upstream/|docs/PORTS\.md$)'
+          for part in updates upstream; do
+            eval "pattern=\$$part"
+            if printf '%s\n' "$files" | grep -qE "$pattern|$lane_inputs"; then
+              echo "$part=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "No $part inputs changed: skipping that part of the fast lane."
+              echo "$part=false" >> "$GITHUB_OUTPUT"
+            fi
+          done
   deny:
     # Advisories, licenses, bans and sources per deny.toml. The action needs Linux.
     runs-on: ubuntu-22.04
@@ -137,14 +158,60 @@ jobs:
           cargo xtask assets
           cargo xtask deps-native
       - name: Fast portable lane
-        run: cargo xtask test-fast
+        run: cargo xtask test-fast core
+      - name: Upstream tooling tests
+        if: needs.changes.outputs.upstream == 'true'
+        run: cargo xtask test-fast upstream
+  fast-updates:
+    # The release-update service and UI tests, in parallel with the core lane: they compile both
+    # UI crates and the AI stack, so they run only when those inputs change (and on every push).
+    needs: changes
+    if: needs.changes.outputs.updates == 'true'
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: 3d9ab3a132ed0eff457e424226a435a901da30d3
+          path: .cache/craft-fonts
+          persist-credentials: false
+      - name: Verify Apple Silicon
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+      # Its own per-OS cache, written only by main pushes like the core lane's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fast-updates-lane
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+          cache-bin: false
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - name: Fetch locked dependencies (all following Cargo work is offline)
+        run: cargo fetch --locked
+      - name: Release service and UI interactions
+        run: cargo xtask test-fast updates
   result:
     # Stable single check for branch protection: green when the lanes passed or were skipped
     # for a documentation-only change, red if any of them failed or was cancelled. Branch
     # protection also requires deslop.yml's slop-check and deslop-review, which re-run on label
     # changes and so cannot be jobs this one waits on.
     if: always()
-    needs: [changes, deny, fast]
+    needs: [changes, deny, fast, fast-updates]
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
