@@ -460,7 +460,7 @@ pub(super) fn poll_live_stroke(app: &mut PhotocraftApp, ctx: &egui::Context) {
             completed = frame.finished;
         }
         Ok(Err(error)) => return drop_failed_stroke(app, error),
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => return drop_failed_stroke(app, LOST_STROKE.into()),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => return drop_failed_stroke(app, tl!(LOST_STROKE).into()),
         Err(std::sync::mpsc::TryRecvError::Empty) => {}
     }
     if let Some(mut stroke) = completed {
@@ -540,7 +540,7 @@ pub(super) fn poll_live_stroke(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 l.pending_since = Some(work.queued_at);
                 l.pending = work.points;
             }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return drop_failed_stroke(app, LOST_STROKE.into()),
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return drop_failed_stroke(app, tl!(LOST_STROKE).into()),
         }
     }
     if worker.busy {
@@ -549,7 +549,7 @@ pub(super) fn poll_live_stroke(app: &mut PhotocraftApp, ctx: &egui::Context) {
 }
 
 /// The stroke thread is gone without a result (it panicked).
-const LOST_STROKE: &str = "The brush stroke failed and was not applied";
+pub(crate) const LOST_STROKE: &str = "The brush stroke failed and was not applied. Try the stroke again.";
 
 fn drop_failed_stroke(app: &mut PhotocraftApp, status: String) {
     app.ui.status = status;

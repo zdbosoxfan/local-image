@@ -1024,8 +1024,7 @@ fn open_panel(app: &mut PhotocraftApp, ctx: &egui::Context) -> bool {
     match crate::menus::invoke(app, ctx, "li.panel.generate", json!({})) {
         Ok(_) => true,
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
             false
         }
     }

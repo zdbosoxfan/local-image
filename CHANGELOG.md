@@ -194,8 +194,11 @@ All notable changes to Local Image are recorded here. The format follows
 - The status bar, Color Range, Comps, Paste, Channels and Fill dialog labels are translated.
 - Edit > Purge > All also empties the shape stroke cache. Brush preset names longer than 255
   characters are refused on save. The missing-HEIF error names Local Image.
-- Removed the pen tablet compatibility preference, which did nothing, and a Properties Document
-  Fill dropdown that changed nothing.
+
+### Removed
+
+- The pen tablet compatibility preference, which did nothing, and a Properties Document Fill
+  dropdown that changed nothing.
 
 ### Fixed
 

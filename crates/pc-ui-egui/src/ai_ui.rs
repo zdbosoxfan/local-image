@@ -159,13 +159,16 @@ fn shared() -> &'static Arc<Shared> {
             && let Ok(mut st) = s.status.lock()
         {
             st.checked = true;
-            st.error = format!("Could not start the AI status check: {e}");
+            st.error = li_i18n::fmt(tl!(THREAD_START_FAILED), &[("task", tl!("the AI status check")), ("error", &e.to_string())]);
         }
         s
     })
 }
 
 /// Starts a named background thread; spawning fails only when the system is out of threads or memory.
+/// Said when a background thread can't start (the system is out of threads or memory).
+const THREAD_START_FAILED: &str = "Could not start {task} ({error}). Close other apps and try again.";
+
 fn spawn_worker(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     #[cfg(test)]
     if TEST_SPAWN_FAILS.get() {
@@ -605,7 +608,11 @@ fn start_custom(dir: std::path::PathBuf, group: li_seg::Group, src: std::path::P
         }
     });
     if let Err(e) = started {
-        set_custom_job(&job_dir, group, Some(CustomJob::Failed(e.to_string())));
+        set_custom_job(
+            &job_dir,
+            group,
+            Some(CustomJob::Failed(li_i18n::fmt(tl!(THREAD_START_FAILED), &[("task", tl!("the custom model install")), ("error", &e.to_string())]))),
+        );
     }
 }
 
@@ -2040,8 +2047,8 @@ mod tests {
         assert!(node.accesskit_node().is_disabled());
     }
 
-    /// When no worker thread can start, a download, a removal and an unload each report the
-    /// error instead of staying in progress and refusing a retry.
+    /// When no worker thread can start, a removal and an unload each report the error instead
+    /// of staying in progress and refusing a retry.
     #[test]
     fn worker_spawn_failure_reports_instead_of_hanging() {
         // Full-app tests consume REMOVE_NOTE: run in a child process so the outcome stays observable.

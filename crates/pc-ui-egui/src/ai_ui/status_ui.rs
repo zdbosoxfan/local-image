@@ -120,7 +120,7 @@ pub(crate) fn unload_models(app: &mut PhotocraftApp, ctx: &egui::Context) {
         ctx.request_repaint();
     });
     if let Err(e) = started {
-        app.ui.status = e.to_string();
+        app.ui.status = li_i18n::fmt(tl!(THREAD_START_FAILED), &[("task", tl!("unloading the AI models")), ("error", &e.to_string())]);
         app.ui.status_error = true;
     }
 }

@@ -520,7 +520,8 @@ fn bigbrush_worker_that_dies_reports_the_lost_stroke() {
         h.run_steps(1);
         assert!(h.state().live_stroke.is_none());
         assert!(h.state().drag.is_none());
-        assert!(h.state().ui.status_error && !h.state().ui.status.is_empty(), "output closed: {output_closed}");
+        assert!(h.state().ui.status_error, "output closed: {output_closed}");
+        assert_eq!(h.state().ui.status, super::stroke::LOST_STROKE, "output closed: {output_closed}");
         assert_eq!(strokes(&h), before);
         drop(open_output);
     }

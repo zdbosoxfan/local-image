@@ -106,14 +106,11 @@ mod tests {
         let header = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
         assert_eq!(crate::detect(header), Some(F), "still recognised");
         let r = crate::decode(header);
-        assert!(matches!(&r, Err(CodecError::Unsupported { format: Format::Heif, reason }) if reason.contains("isn't included in this build")), "{r:?}");
+        assert!(
+            matches!(&r, Err(CodecError::Unsupported { format: Format::Heif, reason }) if reason.contains("isn't included in this build of Local Image")),
+            "{r:?}"
+        );
         assert!(!crate::caps(F).read);
-    }
-
-    #[cfg(not(feature = "heif"))]
-    #[test]
-    fn the_missing_heif_reason_names_this_app() {
-        assert_eq!(NOT_IN_BUILD, "HEIC/HEIF support isn't included in this build of Local Image");
     }
 
     #[cfg(feature = "heif")]

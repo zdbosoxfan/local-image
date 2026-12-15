@@ -1,5 +1,10 @@
 // Translations are paused; English keys for the vector features.
 &[
+    "The brush stroke failed and was not applied. Try the stroke again.",
+    "Could not start {task} ({error}). Close other apps and try again.",
+    "the AI status check",
+    "the custom model install",
+    "unloading the AI models",
     // Update checks; English until translations resume.
     "Check for Updates…",
     "Check for updates at startup",
