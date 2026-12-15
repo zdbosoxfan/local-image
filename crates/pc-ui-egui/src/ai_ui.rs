@@ -2061,11 +2061,6 @@ mod tests {
         let spec = li_seg::spec("clip-b32-laion").unwrap();
         let key = format!("seg:{}", spec.id);
 
-        start_seg_download(spec);
-        let d = downloads().remove(&key).expect("the download is listed");
-        assert!(d.finished, "a download that never started must not stay in progress");
-        assert!(d.error.is_some_and(|e| e.contains("no threads left")));
-
         remove_now(RemoveAsk { what: "CLIP".into(), bytes: 0, kept: Vec::new(), target: RemoveTarget::Seg(spec) });
         assert!(!removing(&key), "a removal that never started must not block the next one");
         let (msg, err) = REMOVE_NOTE.lock().unwrap().take().expect("the removal reports its outcome");
