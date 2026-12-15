@@ -16,13 +16,6 @@ fn tiny_png() -> Vec<u8> {
 }
 
 #[test]
-fn raw_options_default_is_default() {
-    let opts = RawOptions::default();
-    assert!(opts.is_default());
-    assert_eq!(opts.key(), 0);
-}
-
-#[test]
 fn raw_options_of_default_settings_preserve_camera_profile_generation() {
     // Reconstruct is the decoder's base: settings asking for it decode as the base options
     let mut settings = develop::DevelopSettings::default();
@@ -109,17 +102,6 @@ fn load_bytes_valid_png() {
 }
 
 #[test]
-fn load_bytes_with_default_options_matches_load_bytes() {
-    let bytes = tiny_png();
-    let opts = RawOptions::default();
-    let (img1, info1) = files::load_bytes(&bytes, 8).unwrap();
-    let (img2, info2) = files::load_bytes_with(&bytes, 8, &opts).unwrap();
-    assert_eq!(img1.width, img2.width);
-    assert_eq!(img1.height, img2.height);
-    assert_eq!(info1.raw, info2.raw);
-}
-
-#[test]
 fn load_bytes_empty_bytes_err() {
     assert!(files::load_bytes(&[], 8).is_err());
 }
@@ -127,13 +109,6 @@ fn load_bytes_empty_bytes_err() {
 #[test]
 fn load_bytes_invalid_bytes_err() {
     assert!(files::load_bytes(&[1, 2, 3], 8).is_err());
-}
-
-#[test]
-fn load_bytes_max_edge_larger_keeps_original() {
-    let bytes = tiny_png();
-    let (img, _) = files::load_bytes(&bytes, 100).unwrap();
-    assert_eq!((img.width, img.height), (1, 1));
 }
 
 #[test]

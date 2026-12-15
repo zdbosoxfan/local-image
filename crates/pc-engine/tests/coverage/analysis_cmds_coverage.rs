@@ -1,6 +1,6 @@
-use photocraft_engine::Session;
 use photocraft_engine::analysis_cmds::{DataPoints, Feature, LogRow, available, log_columns, log_csv, measure_features, now_iso, ruler_info, straighten_angle};
 use photocraft_engine::doc::{MeasurementScale, Ruler};
+use photocraft_engine::{EngineError, Session};
 use serde_json::{Map, Value, json};
 
 fn approx_eq(a: f64, b: f64, eps: f64) -> bool {
@@ -231,5 +231,6 @@ fn measurement_log_delete_by_ids() {
 #[test]
 fn measurement_log_delete_missing_errors() {
     let mut s = Session::new();
-    assert!(s.execute("measurementLog.delete", json!({"all": true})).is_err());
+    let e = s.execute("measurementLog.delete", json!({"all": true})).unwrap_err();
+    assert!(matches!(&e, EngineError::Disabled(id, why) if id == "measurementLog.delete" && why == "the Measurement Log is empty"), "{e}");
 }

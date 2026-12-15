@@ -900,13 +900,12 @@ fn ground_scene(w: usize, h: usize) -> Vec<u8> {
 /// The depth model runs under tract and sees the near ground as nearer than the horizon
 /// (`LI_SEG_TEST_MODELS` holding the Depth Anything V2 Small file).
 #[test]
+#[ignore = "needs the Depth Anything V2 Small model in LI_SEG_TEST_MODELS"]
 fn depth_model_finds_the_near_ground() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
     let spec = spec("depth-anything-v2-small").unwrap();
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
+    let path = dir.join(spec.file);
+    assert!(path.is_file(), "{} is not in LI_SEG_TEST_MODELS", spec.file);
     let seg = Segmenter::load(spec, &path).unwrap();
     // landscape and portrait, each seen in its own aspect ratio
     for (w, h) in [(384, 288), (288, 384)] {

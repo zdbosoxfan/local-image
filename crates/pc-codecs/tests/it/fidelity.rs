@@ -10,12 +10,19 @@ fn warns(img: &Image, f: Format) -> Vec<FidelityWarning> {
 }
 
 #[test]
-fn png_u8_rgb_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::U8), Format::Png).is_empty());
-}
-#[test]
-fn png_u16_rgba_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::U16), Format::Png).is_empty());
+fn lossless_targets_report_no_warnings() {
+    for (l, s, f) in [
+        (ChannelLayout::Rgb, SampleType::U8, Format::Png),
+        (ChannelLayout::Rgba, SampleType::U16, Format::Png),
+        (ChannelLayout::Rgb, SampleType::F32, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Tiff),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Pnm),
+        (ChannelLayout::Rgba, SampleType::F16, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U8, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U16, Format::OpenExr),
+    ] {
+        assert!(warns(&test_image(l, s), f).is_empty(), "{l:?} {s:?} -> {f:?}");
+    }
 }
 #[test]
 fn tiff_is_clean_for_all_integer_and_f32_layouts() {
@@ -42,21 +49,12 @@ fn sixteen_bit_message_text() {
     assert_eq!(w.to_string(), "16-bit will be reduced to 8-bit");
 }
 #[test]
-fn alpha_to_jpeg_discarded() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::U8), Format::Jpeg);
-    assert!(w.contains(&W::AlphaDiscarded));
-}
-#[test]
 fn opaque_alpha_not_reported() {
     let mut img = test_image(ChannelLayout::Rgba, SampleType::U8);
     for px in img.data_mut().chunks_mut(4) {
         px[3] = 255;
     }
     assert!(!warns(&img, Format::Jpeg).contains(&W::AlphaDiscarded));
-}
-#[test]
-fn alpha_to_hdr_discarded() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Hdr).contains(&W::AlphaDiscarded));
 }
 #[test]
 fn cmyk_to_png_converted() {
@@ -120,27 +118,6 @@ fn in_range_float_not_clipped() {
     assert!(!w.contains(&W::RangeClipped));
 }
 #[test]
-fn float_to_exr_and_tiff_is_clean() {
-    for f in [Format::OpenExr, Format::Tiff, Format::Pnm] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::F32), f).is_empty(), "{f:?}");
-    }
-}
-#[test]
-fn f16_to_exr_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F16), Format::OpenExr).is_empty());
-}
-#[test]
-fn integer_to_exr_is_lossless() {
-    for s in [SampleType::U8, SampleType::U16] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, s), Format::OpenExr).is_empty(), "{s:?}");
-    }
-}
-#[test]
-fn float_pnm_drops_alpha() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Pnm);
-    assert!(w.contains(&W::AlphaDiscarded));
-}
-#[test]
 fn gif_quantizes_and_binarizes() {
     let w = warns(&test_image(ChannelLayout::Rgba, SampleType::U8), Format::Gif);
     assert!(w.contains(&W::PaletteQuantized));
@@ -171,24 +148,24 @@ fn avif_default_build_write_unsupported() {
 #[test]
 fn every_warning_has_a_message() {
     let all = [
-        W::WriteUnsupported { format: Format::Avif },
-        W::DepthReduced { from: SampleType::F32, to: SampleType::F16 },
-        W::RangeClipped,
-        W::AlphaDiscarded,
-        W::AlphaBinarized,
-        W::CmykConverted { to: ChannelLayout::Rgb },
-        W::ColorToGray,
-        W::PaletteQuantized,
-        W::LossyCompression,
-        W::IccDropped,
-        W::ExifDropped,
-        W::XmpDropped,
-        W::DpiDropped,
-        W::TextDropped,
-        W::DimensionsExceeded { max_width: 1, max_height: 1 },
+        (W::WriteUnsupported { format: Format::Avif }, "AVIF cannot be written in this build"),
+        (W::DepthReduced { from: SampleType::F32, to: SampleType::F16 }, "32-bit float will be reduced to 16-bit float"),
+        (W::RangeClipped, "HDR values outside 0..1 will be clipped"),
+        (W::AlphaDiscarded, "alpha will be discarded"),
+        (W::AlphaBinarized, "alpha will be reduced to on/off transparency"),
+        (W::CmykConverted { to: ChannelLayout::Rgb }, "CMYK will be converted to Rgb (not colour-managed)"),
+        (W::ColorToGray, "colour will be converted to grayscale"),
+        (W::PaletteQuantized, "colours will be quantized to a 256-colour palette"),
+        (W::LossyCompression, "lossy compression"),
+        (W::IccDropped, "ICC profile not supported; it will be dropped"),
+        (W::ExifDropped, "EXIF not supported; it will be dropped"),
+        (W::XmpDropped, "XMP not supported; it will be dropped"),
+        (W::DpiDropped, "resolution (DPI) not supported; it will be dropped"),
+        (W::TextDropped, "text metadata not supported; it will be dropped"),
+        (W::DimensionsExceeded { max_width: 1, max_height: 1 }, "image exceeds the format maximum of 1x1"),
     ];
-    for w in all {
-        assert!(w.to_string().len() > 5);
+    for (w, text) in all {
+        assert_eq!(w.to_string(), text);
     }
 }
 

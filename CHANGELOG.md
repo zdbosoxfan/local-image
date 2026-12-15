@@ -164,6 +164,16 @@ All notable changes to Local Image are recorded here. The format follows
 - A group's layer effects update when a text layer inside it is rasterized.
 - A 100 % Dissolve fill or vector appearance no longer leaves about one pixel in 65,536 unpainted.
 - Brightness/Contrast beyond +/-110 Brightness matches Photoshop up to +/-150.
+- Develop's preview no longer goes near-black while a slider is dragged with the GPU pipeline.
+- The Library grid's selection ring uses the theme accent, so the selected photos show on the light
+  theme too, including photos still waiting for a thumbnail.
+- Library messages no longer leave a "Details / History" button over the canvas. Their history is
+  in the status bar's notices in every module.
+- Open Folder shows the folder in the Library as well as opening its first image.
+- One NaN or infinite pixel near a healed area no longer turns the Healing Brush, Patch,
+  Content-Aware Fill or Develop spot removal result into NaN.
+- An automation merge command with an unknown id returns an "unknown command" error instead of
+  running an HDR panorama.
 
 ### Fixed
 

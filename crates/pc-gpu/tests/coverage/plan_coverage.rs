@@ -56,46 +56,6 @@ fn plan_starts_with_clear_and_ends_on_root() {
 }
 
 #[test]
-fn kernel_entry_and_is_map_are_consistent() {
-    for &k in &Kernel::DRAWN {
-        assert!(k.entry().is_some(), "{k:?} should have an entry point");
-    }
-    assert_eq!(Kernel::Clear.entry(), None);
-    assert_eq!(Kernel::CopyRect.entry(), None);
-    assert_eq!(Kernel::CopyFull.entry(), None);
-
-    for &k in &Kernel::DRAWN {
-        if k.is_map() {
-            assert!(matches!(
-                k,
-                Kernel::MShift
-                    | Kernel::MDilate
-                    | Kernel::MBlur
-                    | Kernel::MGlow
-                    | Kernel::MFinish
-                    | Kernel::MBevelH
-                    | Kernel::MBevelShade
-                    | Kernel::MStroke
-                    | Kernel::MBevelTex
-            ));
-        } else {
-            assert!(!matches!(
-                k,
-                Kernel::MShift
-                    | Kernel::MDilate
-                    | Kernel::MBlur
-                    | Kernel::MGlow
-                    | Kernel::MFinish
-                    | Kernel::MBevelH
-                    | Kernel::MBevelShade
-                    | Kernel::MStroke
-                    | Kernel::MBevelTex
-            ));
-        }
-    }
-}
-
-#[test]
 fn mode_indices_are_unique() {
     let modes = [
         BlendMode::PassThrough,

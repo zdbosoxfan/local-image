@@ -73,60 +73,31 @@ pub fn resizable_side(
     Some(w.round().clamp(limits.min, max))
 }
 
-/// The shared HUD and its persistent session History action, overlaid on the canvas.
+/// The shared HUD, overlaid on the canvas while a message is live. Its history is kept for the
+/// host, whose status bar Details / History lists it.
 pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     app.ui.toast_history.observe(app.ui.toast.as_ref());
     if app.ui.toast.as_ref().is_some_and(|(_, until)| now > *until) {
         app.ui.toast = None;
     }
-    let labels = li_ui_kit::notices::Labels {
-        profile: li_ui_kit::widgets::Profile::Library,
-        history: li_i18n::library::t("Details / History"),
-        title: li_i18n::library::t("Operation details and history"),
-        copy: li_i18n::library::t("Copy details"),
-        dismiss: li_i18n::library::t("Dismiss"),
-        error: li_i18n::library::t("Error"),
-        warnings: li_i18n::library::t("warnings"),
-    };
-    if !app.ui.toast_history.history.is_empty() {
-        // the canvas's bottom can fall on an open dialog's buttons: the HUD then goes to the
-        // window's bottom, under the centred dialog
-        let canvas = app.canvas_rect.filter(|_| app.ui.dialog.is_none()).unwrap_or_else(|| ctx.content_rect());
-        let dismissed = li_ui_kit::notices::toast_overlay(
-            ctx,
-            canvas,
-            "library",
-            app.ui.toast.as_ref().map(|(text, _)| text.as_str()),
-            &mut app.ui.toast_history.open,
-            &labels,
-        );
-        if dismissed {
-            app.ui.toast = None;
-        }
-        for (name, old) in [("history", "toast:history"), ("dismiss", "toast:dismiss"), ("text", "toast:text"), ("body", "toast:body")] {
-            if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", name) {
-                crate::widgets::register(ctx, old, rect);
-            }
-        }
-    }
-    let omitted = (app.ui.toast_history.omitted > 0).then(|| {
-        li_i18n::tr_format!("Showing recent results; {n} older notices were removed from this session history.", n = app.ui.toast_history.omitted)
-    });
-    li_ui_kit::notices::history_window(
+    // the canvas's bottom can fall on an open dialog's buttons: the HUD then goes to the window's
+    // bottom, under the centred dialog
+    let canvas = app.canvas_rect.filter(|_| app.ui.dialog.is_none()).unwrap_or_else(|| ctx.content_rect());
+    let dismissed = li_ui_kit::notices::toast_overlay(
         ctx,
+        canvas,
         "library",
-        &app.ui.toast_history.history,
-        omitted.as_deref(),
-        &mut app.ui.toast_history.open,
-        &labels,
-        |_| false,
+        app.ui.toast.as_ref().map(|(text, _)| text.as_str()),
+        li_ui_kit::widgets::Profile::Library,
+        li_i18n::library::t("Dismiss"),
     );
-    if app.ui.toast_history.open {
-        for notice in &app.ui.toast_history.history {
-            if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", &format!("copy:{}", notice.id)) {
-                crate::widgets::register(ctx, format!("toast:copy:{}", notice.id), rect);
-            }
+    if dismissed {
+        app.ui.toast = None;
+    }
+    for (name, old) in [("dismiss", "toast:dismiss"), ("text", "toast:text"), ("body", "toast:body")] {
+        if let Some(rect) = li_ui_kit::notices::control_rect(ctx, "library", name) {
+            crate::widgets::register(ctx, old, rect);
         }
     }
     if let Some((_, until)) = app.ui.toast.as_ref() {
@@ -151,35 +122,12 @@ mod toast_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn shared_notice_library_expired_history_is_clickable_in_both_themes_and_widths() {
-        fn frame(view: &mut HeadlessView, app: &mut LightcraftApp, size: egui::Vec2, time: f64, events: Vec<egui::Event>) {
-            view.run(HeadlessView::raw_input(size, 1.0, time, events), |ui| {
+    fn shared_notice_library_hud_fits_while_live_and_leaves_nothing_after_expiry_in_both_themes_and_widths() {
+        fn frame(view: &mut HeadlessView, app: &mut LightcraftApp, size: egui::Vec2, time: f64) {
+            view.run(HeadlessView::raw_input(size, 1.0, time, vec![]), |ui| {
                 app.canvas_rect = Some(ui.max_rect());
                 toast(app, ui.ctx());
-                let copied = ui.ctx().output(|output| {
-                    output.commands.iter().find_map(
-                        |command| {
-                            if let egui::OutputCommand::CopyText(text) = command { Some(text.clone()) } else { None }
-                        },
-                    )
-                });
-                if let Some(text) = copied {
-                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-toast-copy"), text));
-                }
             });
-        }
-        fn click(view: &mut HeadlessView, app: &mut LightcraftApp, size: egui::Vec2, time: f64, at: egui::Pos2) {
-            frame(view, app, size, time, vec![egui::Event::PointerMoved(at)]);
-            for pressed in [true, false] {
-                frame(
-                    view,
-                    app,
-                    size,
-                    time,
-                    vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }],
-                );
-            }
-            frame(view, app, size, time, vec![]);
         }
         for light in [false, true] {
             for width in [250.0, 400.0] {
@@ -194,7 +142,7 @@ mod toast_tests {
                 app.toast(&view.ctx, "Import warning: unsupported metadata was retained in operation details for review.");
                 app.toast_error(&view.ctx, "Save failed: full diagnostic details remain available after the HUD expires.");
                 for _ in 0..4 {
-                    frame(&mut view, &mut app, size, 0.0, vec![]);
+                    frame(&mut view, &mut app, size, 0.0);
                 }
                 let hud = li_ui_kit::notices::control_rect(&view.ctx, "library", "text").unwrap();
                 let body = li_ui_kit::notices::control_rect(&view.ctx, "library", "body").unwrap();
@@ -210,29 +158,14 @@ mod toast_tests {
                 };
                 save(&view, "hud");
                 for _ in 0..4 {
-                    frame(&mut view, &mut app, size, 7.0, vec![]);
+                    frame(&mut view, &mut app, size, 7.0);
                 }
                 assert!(app.ui.toast.is_none());
                 assert!(li_ui_kit::notices::control_rect(&view.ctx, "library", "body").is_none(), "expired HUD has no stale body bounds");
+                assert!(li_ui_kit::notices::control_rect(&view.ctx, "library", "dismiss").is_none(), "nothing floats over the canvas after expiry");
                 assert_eq!(app.ui.toast_history.history.len(), 2, "replacement and expiry both preserve diagnostics");
-                let history = li_ui_kit::notices::control_rect(&view.ctx, "library", "history").unwrap();
-                assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(history));
-                click(&mut view, &mut app, size, 7.0, history.center());
-                assert!(app.ui.toast_history.open, "real History click opens shared details");
-                for _ in 0..4 {
-                    frame(&mut view, &mut app, size, 7.0, vec![]);
-                }
-                let id = app.ui.toast_history.history.last().unwrap().id;
-                let copy = li_ui_kit::notices::control_rect(&view.ctx, "library", &format!("copy:{id}")).unwrap();
-                assert!(copy.width() > 0.0 && copy.height() > 0.0);
-                click(&mut view, &mut app, size, 7.0, copy.center());
-                let copied = view
-                    .ctx
-                    .data(|data| data.get_temp::<String>(egui::Id::new("test-toast-copy")))
-                    .expect("actual Copy details click emits a clipboard command");
-                assert!(copied.contains("Save failed: full diagnostic details"));
-                save(&view, "history");
                 assert!(app.ui.toast_history.history[1].error);
+                save(&view, "expired");
             }
         }
     }

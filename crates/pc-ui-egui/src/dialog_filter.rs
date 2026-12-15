@@ -19,7 +19,8 @@
 /// Linux (`linux`): `rfd` formats each entry as `*.{entry}`, which GTK 3 and the portal match as a
 /// glob, so an entry may carry glob syntax. Each extension gives the lower-case form first (the one
 /// a save dialog may append), the UPPER-case form (kept in case a portal backend does not do
-/// `[...]` classes) and a bracket form such as `[nN][eE][fF]` that matches every mix (`.Nef`).
+/// `[...]` classes) and a bracket form such as `[nN][eE][fF]` that matches every mix (`.Nef`). An
+/// entry that is already glob syntax (`[` `]` `*` `?` `\`) is passed through as written.
 pub fn dialog_extensions_for(exts: &[&str], linux: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |s: String| {
@@ -29,14 +30,18 @@ pub fn dialog_extensions_for(exts: &[&str], linux: bool) -> Vec<String> {
     };
     for ext in exts {
         let ext = ext.trim_start_matches('.');
+        // Changing the case of a glob would change what it matches (`[nN]ef` to `[nn]ef`).
+        if linux && ext.contains(['[', ']', '*', '?', '\\']) {
+            push(ext.to_string());
+            continue;
+        }
         let lower = ext.to_lowercase();
         push(lower.clone());
         if !linux {
             continue;
         }
         push(ext.to_uppercase());
-        // `[` `]` `*` `?` in an extension would already be glob syntax: leave those alone.
-        if lower.chars().any(char::is_alphabetic) && !lower.contains(['[', ']', '*', '?', '\\']) {
+        if lower.chars().any(char::is_alphabetic) {
             push(
                 lower
                     .chars()
@@ -167,7 +172,7 @@ mod tests {
 
     #[test]
     fn dialog_filter_linux_glob_syntax_is_not_wrapped_again() {
-        assert_eq!(dialog_extensions_for(&["[nN]ef"], true), ["[nn]ef", "[NN]EF"]);
+        assert_eq!(dialog_extensions_for(&["[nN]ef"], true), ["[nN]ef"]);
     }
 
     #[test]

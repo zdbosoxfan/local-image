@@ -1,9 +1,10 @@
 //! Build tasks for Local Image, in Rust (`cargo xtask <task>`):
 //!
 //! ```text
-//! cargo xtask test-fast
-//!     the portable core test suites and the release-update UI tests, offline; not a substitute
-//!     for the full test run.
+//! cargo xtask test-fast [core] [updates] [upstream]
+//!     the portable core test suites, the release-update service and UI tests, and the upstream
+//!     tooling tests, offline (all three parts unless some are named); not a substitute for the
+//!     full test run.
 //! cargo xtask package macos [--skip-build]
 //!     dist/release/local-image-<version>-macos-arm64.pkg (+ .sha256) and its .dSYM.zip, built
 //!     natively on an Apple Silicon Mac. The app is ad-hoc signed unless MACOS_SIGN_IDENTITY is
@@ -682,7 +683,7 @@ fn find_file(dir: &Path, name: &str, under: &str) -> Option<PathBuf> {
 // main
 
 const USAGE: &str = "usage: cargo xtask <task>
-  test-fast
+  test-fast [core] [updates] [upstream]
   package macos [--skip-build]
   package linux [--skip-build]
   package windows [--arch x64|x86|arm64] [--skip-build]
@@ -764,7 +765,7 @@ fn dispatch(args: &[String]) -> Result<()> {
         Some("upstream-guards") => upstream::guards::run(&root(), &args[1..]),
         Some("pins-check") => upstream::pins::run(&root(), &args[1..]),
         Some("craft-libs-sync") => upstream::craftlibs::run(&root(), &args[1..]),
-        Some("test-fast") => test_lane::fast(),
+        Some("test-fast") => test_lane::fast(&args[1..]),
         Some("assets") => assets::run(&root()),
         Some("icons") => icons::run(&root()),
         Some("tool-icons") => run("render tool icon contact sheet", &mut tool_icon_command(&root())),

@@ -682,43 +682,6 @@ fn capture_sharpening_before_source_analysis_matches() {
     }
 }
 
-/// Fresh full render reruns capture; exposure on the same view reuses its device
-/// source. Run: `cargo test --release -p lightcraft-gpu --test it toolset::bench_capture_sharpening_24mp -- --ignored --exact --nocapture`
-#[test]
-#[ignore = "24 MP benchmark: run with --release --ignored"]
-fn bench_capture_sharpening_24mp() {
-    let _gpu = crate::support::lock();
-    let has_gpu = gpu();
-    let (w, h) = (6000, 4000);
-    let src = scene(3, w, h);
-    let info = raw();
-    let req = RenderRequest::fit(w, h);
-    let mut s = DevelopSettings::default();
-    capture(&mut s, 0.8, 25.0, 8.0);
-    s.raw.capture.corner_boost = 30.0;
-    let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
-    let stages = StageCache::default();
-    if has_gpu {
-        let _ = gpu_render(&src, &info, &s, &req, Some(&stages)); // warm device/pool
-        let t = std::time::Instant::now();
-        let _ = gpu_render(&src, &info, &s, &req, None);
-        eprintln!("24 MP capture r0.8 / 8 it / boost30, fresh GPU: {:.1} ms", ms(t));
-        s.light.exposure = 0.3;
-        let t = std::time::Instant::now();
-        let _ = gpu_render(&src, &info, &s, &req, Some(&stages));
-        eprintln!("24 MP capture cached + exposure GPU: {:.1} ms", ms(t));
-        s.raw.capture.radius = 1.0;
-        let t = std::time::Instant::now();
-        let _ = gpu_render(&src, &info, &s, &req, Some(&stages));
-        eprintln!("24 MP capture radius change GPU (upload reused): {:.1} ms", ms(t));
-    }
-    capture(&mut s, 0.8, 25.0, 8.0);
-    s.light.exposure = 0.0;
-    let t = std::time::Instant::now();
-    std::hint::black_box(render(&src, &info, &s, &req));
-    eprintln!("24 MP capture r0.8 / 8 it / boost30, fresh CPU: {:.1} ms", ms(t));
-}
-
 // Depth masks: stored logits sampled and feathered on the GPU.
 
 fn depth_map(side: usize) -> SegMask {

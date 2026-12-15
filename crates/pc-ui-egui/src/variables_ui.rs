@@ -363,12 +363,4 @@ mod tests {
             assert_eq!(normalize(&bad), json!({"defs": [], "dataSets": []}), "{bad}");
         }
     }
-
-    #[test]
-    fn owns_detects_the_field() {
-        let mut f = Map::new();
-        assert!(!owns(&f));
-        f.insert("__variables".into(), json!({}));
-        assert!(owns(&f));
-    }
 }

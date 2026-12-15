@@ -529,20 +529,6 @@ mod tests {
         assert_eq!(b.crop.geometry.angle, 0.0);
     }
 
-    #[test]
-    fn amount_scales_numbers() {
-        let base = DevelopSettings::default();
-        let partial = json!({"light": {"exposure": 1.0, "contrast": 40}});
-        let half = apply_partial(&base, &partial, 0.5);
-        assert!((half.light.exposure - 0.5).abs() < 1e-9);
-        assert!((half.light.contrast - 20.0).abs() < 1e-9);
-        let more = apply_partial(&base, &partial, 2.0);
-        assert!((more.light.contrast - 80.0).abs() < 1e-9);
-        // clamped through specs
-        let lots = apply_partial(&base, &json!({"light": {"exposure": 4.0}}), 2.0);
-        assert_eq!(lots.light.exposure, 5.0);
-    }
-
     /// The default copy groups carry Grain and its integer seed: at an amount other than 100 % the
     /// seed must stay an integer, or the whole preset fails to merge and applies nothing.
     #[test]

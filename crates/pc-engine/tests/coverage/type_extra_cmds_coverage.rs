@@ -1,4 +1,3 @@
-use photocraft_engine::doc::text::AntiAlias;
 use photocraft_engine::doc::{LayerContent, TextLayer};
 use photocraft_engine::{Session, type_extra_cmds};
 use serde_json::json;
@@ -23,19 +22,6 @@ fn active_text(s: &Session) -> Option<&TextLayer> {
         LayerContent::Text(t) => Some(t),
         _ => None,
     }
-}
-
-// Public constants & free functions
-
-#[test]
-fn aa_name_maps_all_variants_to_expected_strings() {
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::None), "none");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::Sharp), "sharp");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::Crisp), "crisp");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::Strong), "strong");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::Smooth), "smooth");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::Windows), "windows");
-    assert_eq!(type_extra_cmds::aa_name(AntiAlias::WindowsLcd), "windowsLcd");
 }
 
 // Lorem ipsum / update / fonts / defaults

@@ -10,7 +10,7 @@ with cubic-kappa approximation tolerance; rectangular shapes with opposite windi
 rotated/explicit starts and extra collinear node; 20×20 outer with 10×10 hole reordered;
 independent raster coverage verifies the hole and total area. Missing hole area at
 midpoint is 400−25=375. Two-segment straight spine (20,20)→(50,60)→(80,20), total length 100, distance 25,
-first tangent atan2(4,3); symmetric cubic controls (0,100),(100,100) has length 200 and midpoint (50,75).
+first tangent atan2(4,3).
 Additional paint opacity uses the independent expected alpha 0.4t on both sides of
 the midpoint; strokes interpolate width 2→6, opacity .4→.8, dashes [2,2]→[6,2],
 offset 0→8 and asymmetric profile widths [1,3]→[3,5].

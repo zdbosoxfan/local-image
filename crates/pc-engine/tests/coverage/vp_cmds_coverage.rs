@@ -22,41 +22,29 @@ fn scene_valid_corners_returns_one_plane() {
 }
 
 #[test]
-fn scene_empty_planes_array_returns_bad_params() {
+fn scene_rejects_invalid_planes_with_bad_params() {
     let canvas = Rect::new(0, 0, 100, 100);
-    let p = json!({"planes": []});
-    let err = scene(&p, canvas).unwrap_err();
-    assert!(matches!(err, EngineError::BadParams { .. }));
-}
-
-#[test]
-fn scene_invalid_edge_returns_bad_params() {
-    let canvas = Rect::new(0, 0, 100, 100);
-    let p = json!({"planes": [
-        {"corners": [[0.0,0.0],[100.0,0.0],[100.0,100.0],[0.0,100.0]]},
-        {"from": 0, "edge": "diagonal"}
-    ]});
-    let err = scene(&p, canvas).unwrap_err();
-    assert!(matches!(err, EngineError::BadParams { .. }));
-}
-
-#[test]
-fn scene_from_out_of_bounds_returns_bad_params() {
-    let canvas = Rect::new(0, 0, 100, 100);
-    let p = json!({"planes": [
-        {"corners": [[0.0,0.0],[100.0,0.0],[100.0,100.0],[0.0,100.0]]},
-        {"from": 5, "edge": "top"}
-    ]});
-    let err = scene(&p, canvas).unwrap_err();
-    assert!(matches!(err, EngineError::BadParams { .. }));
-}
-
-#[test]
-fn scene_degenerate_plane_returns_bad_params() {
-    let canvas = Rect::new(0, 0, 100, 100);
-    let p = json!({"planes": [{"corners": [[0.0,0.0],[50.0,0.0],[100.0,0.0],[150.0,0.0]]}]});
-    let err = scene(&p, canvas).unwrap_err();
-    assert!(matches!(err, EngineError::BadParams { .. }));
+    for (case, p) in [
+        ("empty planes array", json!({"planes": []})),
+        (
+            "invalid edge",
+            json!({"planes": [
+                {"corners": [[0.0,0.0],[100.0,0.0],[100.0,100.0],[0.0,100.0]]},
+                {"from": 0, "edge": "diagonal"}
+            ]}),
+        ),
+        (
+            "from out of bounds",
+            json!({"planes": [
+                {"corners": [[0.0,0.0],[100.0,0.0],[100.0,100.0],[0.0,100.0]]},
+                {"from": 5, "edge": "top"}
+            ]}),
+        ),
+        ("degenerate plane", json!({"planes": [{"corners": [[0.0,0.0],[50.0,0.0],[100.0,0.0],[150.0,0.0]]}]})),
+    ] {
+        let err = scene(&p, canvas).unwrap_err();
+        assert!(matches!(err, EngineError::BadParams { .. }), "{case}: {err:?}");
+    }
 }
 
 #[test]
@@ -66,6 +54,8 @@ fn scene_negative_focal_length_ignored() {
     let sc = scene(&p, canvas).unwrap();
     assert!(sc.focal.is_finite());
     assert_eq!(sc.planes.len(), 1);
+    let default = scene(&json!({"planes": p["planes"]}), canvas).unwrap();
+    assert_eq!(sc.focal, default.focal, "a negative focal length falls back to the derived one");
 }
 
 #[test]

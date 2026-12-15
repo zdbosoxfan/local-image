@@ -62,12 +62,11 @@ pub fn complete(notice: &mut Notice, title: String, detail: String, error: bool)
 }
 
 /// The Library HUD's notice history. Library code writes the `(text, expiry)` HUD tuple; observing
-/// it each frame records those messages here as well.
+/// it each frame records those messages here as well, for the host's status bar to list.
 #[derive(Clone, Debug, Default)]
 pub struct ToastHistory {
     pub history: Vec<Notice>,
     pub omitted: usize,
-    pub open: bool,
     next_id: u64,
     observed: Option<(String, f64)>,
 }
@@ -108,7 +107,6 @@ fn button(ui: &mut egui::Ui, scope: &str, name: &str, label: &str, profile: crat
 /// Translated labels supplied by the frontend.
 pub struct Labels<'a> {
     pub profile: crate::widgets::Profile,
-    pub history: &'a str,
     pub title: &'a str,
     pub copy: &'a str,
     pub dismiss: &'a str,
@@ -116,15 +114,16 @@ pub struct Labels<'a> {
     pub warnings: &'a str,
 }
 
-/// Accessible HUD plus persistent History action. This is an overlay, so it never moves the photo.
-/// Returns whether the current transient message was dismissed.
-pub fn toast_overlay(ctx: &egui::Context, canvas: egui::Rect, scope: &str, toast: Option<&str>, open: &mut bool, labels: &Labels<'_>) -> bool {
+/// Accessible HUD for the live transient message, drawn only while there is one. This is an
+/// overlay, so it never moves the photo. Returns whether the message was dismissed.
+pub fn toast_overlay(ctx: &egui::Context, canvas: egui::Rect, scope: &str, toast: Option<&str>, profile: crate::widgets::Profile, dismiss: &str) -> bool {
     ctx.data_mut(|data| {
-        for name in ["history", "dismiss", "text", "body"] {
+        for name in ["dismiss", "text", "body"] {
             data.remove::<egui::Rect>(egui::Id::new(("shared-notice-control", scope, name)));
         }
     });
-    let t = labels.profile.tokens(ctx);
+    let Some(text) = toast else { return false };
+    let t = profile.tokens(ctx);
     let spacing = ctx.global_style().spacing.clone();
     let mut dismissed = false;
     let gap = spacing.item_spacing;
@@ -140,22 +139,13 @@ pub fn toast_overlay(ctx: &egui::Context, canvas: egui::Rect, scope: &str, toast
                 .corner_radius(t.radius)
                 .inner_margin(egui::Margin::symmetric(gap.x.round() as i8, gap.y.round() as i8))
                 .show(ui, |ui| {
-                    if let Some(text) = toast {
-                        let response = ui.add(egui::Label::new(egui::RichText::new(text).color(t.library.overlay_fg)).wrap());
-                        ctx.data_mut(|data| data.insert_temp(egui::Id::new(("shared-notice-control", scope, "text")), response.rect));
+                    let response = ui.add(egui::Label::new(egui::RichText::new(text).color(t.library.overlay_fg)).wrap());
+                    ctx.data_mut(|data| data.insert_temp(egui::Id::new(("shared-notice-control", scope, "text")), response.rect));
+                    if button(ui, scope, "dismiss", dismiss, profile).clicked() {
+                        dismissed = true;
                     }
-                    ui.horizontal_wrapped(|ui| {
-                        if button(ui, scope, "history", labels.history, labels.profile).clicked() {
-                            *open = true;
-                        }
-                        if toast.is_some() && button(ui, scope, "dismiss", labels.dismiss, labels.profile).clicked() {
-                            dismissed = true;
-                        }
-                    });
                 });
-            if toast.is_some() {
-                ctx.data_mut(|data| data.insert_temp(egui::Id::new(("shared-notice-control", scope, "body")), frame.response.rect.intersect(ui.clip_rect())));
-            }
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new(("shared-notice-control", scope, "body")), frame.response.rect.intersect(ui.clip_rect())));
         });
     dismissed
 }

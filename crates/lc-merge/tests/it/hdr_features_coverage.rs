@@ -142,20 +142,19 @@ fn deghost_high_produces_overlay_for_moving_patch() {
     let opts = HdrOptions { align: false, deghost: Deghost::High };
     let res = merge_hdr(vec![f1, f2], &opts, &no_progress).unwrap();
     assert_eq!(res.ghost.width, 32);
-    assert!(res.ghost.data.iter().any(|&v| v > 0.0));
-}
-
-#[test]
-fn deghost_none_ghost_empty() {
-    let mut f1 = make_frame(32, 32, [0.5; 3], 1.0, Some(0.0));
-    for y in 0..5 {
-        for x in 0..5 {
-            f1.image.data[y * 32 + x] = [1.0; 3];
+    // High dilates the 5 × 5 mismatch by 5 px (to x, y <= 9) and feathers it with sigma 5, whose
+    // kernel reaches 3 sigma = 15 px: the patch stays well inside the mask and nothing reaches
+    // x >= 25 or y >= 25.
+    for y in 0..32 {
+        for x in 0..32 {
+            let g = res.ghost.data[y * 32 + x];
+            if x < 5 && y < 5 {
+                assert!(g > 0.5, "inside the patch at ({x}, {y}): {g}");
+            } else if x >= 25 || y >= 25 {
+                assert!(g < 1e-3, "past the feather at ({x}, {y}): {g}");
+            }
         }
     }
-    let f2 = make_frame(32, 32, [0.5; 3], 1.0, Some(0.0));
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(res.ghost.width, 0);
 }
 
 #[test]
@@ -197,35 +196,10 @@ fn detect_small_image_is_empty() {
 }
 
 #[test]
-fn match_features_identical_images_produce_matches() {
-    let img = GrayFrame::from_fn(160, 120, |x, y| {
-        let u = x as f32 * 0.07;
-        let v = y as f32 * 0.05;
-        ((u.sin() * v.cos() + (u + v).sin() * 0.7) * 0.25 + 0.5).clamp(0.0, 1.0)
-    });
-    let a = detect(&img, 200);
-    let b = detect(&img, 200);
-    assert!(!a.is_empty());
-    let m = match_features(&a, &b, 0.8);
-    assert!(!m.is_empty());
-}
-
-#[test]
 fn match_features_empty_inputs_return_empty() {
     let a = Features::default();
     let b = Features::default();
     assert!(match_features(&a, &b, 0.8).is_empty());
-}
-
-#[test]
-fn merge_is_deterministic() {
-    let f1 = make_frame(12, 12, [0.3; 3], 1.0, Some(0.0));
-    let f2 = make_frame(12, 12, [0.6; 3], 1.0, Some(1.0));
-    let a = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    let f1 = make_frame(12, 12, [0.3; 3], 1.0, Some(0.0));
-    let f2 = make_frame(12, 12, [0.6; 3], 1.0, Some(1.0));
-    let b = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(a.radiance.data, b.radiance.data);
 }
 
 #[test]

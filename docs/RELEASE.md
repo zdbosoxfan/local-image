@@ -13,24 +13,30 @@ Use Rust 1.98.1 and the pinned fonts from [DEVELOPMENT.md](DEVELOPMENT.md).
 cargo +1.98.1 xtask test-fast
 ```
 
-This portable smoke lane runs the complete library suites of both geometry and colour crates,
-metadata, catalog/document data, document formats and xtask, then the update service and UI
-interaction tests in both UI crates and li-ai. Qualified module filters keep hardware tests
+This portable smoke lane has three parts, all of which run when none is named: `core` (the
+complete library suites of both geometry and colour crates, metadata, catalog/document data,
+document formats and xtask, plus the develop render goldens), `updates` (the update service and
+UI interaction tests in both UI crates and li-ai) and `upstream` (xtask's upstream tooling tests). Qualified module filters keep hardware tests
 out of this portable lane; the offscreen GPU screenshot test is run separately. It fails on any failure
 and uses `--offline --locked`. Its target is under five minutes with an
 incremental cache; a cold build of the app's UI/dependency graph is outside that target. The
 printed duration includes incremental compilation. It does not replace affected-crate tests,
 full nightly validation, lint or hardware acceptance. `.github/workflows/ci.yml` runs it on
-Ubuntu 22.04 and the arm64 `macos-15` runner for pushes and PRs. CI fetches locked inputs first,
+Ubuntu 22.04 and the arm64 `macos-15` runner. Pushes to main run every part; a pull request
+always runs `core`, and runs `updates` (as a parallel job) and `upstream` only when their inputs
+change. CI fetches locked inputs first,
 then builds/tests offline. Font inputs are pinned to an audited commit.
 
 ## Full and GPU nights
 
 `.github/workflows/nightly.yml` runs an unfiltered `cargo test --workspace --no-fail-fast`,
-strict lint, native compositor parity, Develop numerical conformance, and an asset audit after
-screenshots exist. No failing test may be allow-listed.
+strict lint and an asset audit on GitHub-hosted Ubuntu 22.04 and `macos-15` every night, and
+fuzzes every target of every fuzz crate on hosted Ubuntu. Its `hardware` job adds native
+compositor parity and Develop numerical conformance on self-hosted GPU machines; it runs only
+while the repository variable `LOCAL_IMAGE_HARDWARE_RUNNERS` is `true`, so a night without
+those machines skips it instead of queueing it for a day. No failing test may be allow-listed.
 
-Nightly machines must explicitly opt in through the `local-image-nightly` label in addition
+Hardware machines must explicitly opt in through the `local-image-nightly` label in addition
 to `vulkan` (Linux X64) or `metal` (macOS ARM64). Only trusted branches may dispatch there.
 Install the same prerequisites, independent rendering oracles (Inkscape and Poppler), pinned
 fonts and licensed fixtures described in [GPU-VALIDATION.md](GPU-VALIDATION.md) and

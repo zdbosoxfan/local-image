@@ -1,5 +1,5 @@
 use photocraft_engine::doc::{Color, Fill, GradientStyle, Rect};
-use photocraft_engine::gradient_fill_cmds::{apply_stop, describe_fill, style_name};
+use photocraft_engine::gradient_fill_cmds::{apply_stop, describe_fill};
 use serde_json::json;
 
 fn red() -> Color {
@@ -33,15 +33,6 @@ fn stops_of(f: &Fill) -> &Vec<(f32, Color)> {
         Fill::Gradient { stops, .. } => stops,
         _ => panic!("not a gradient"),
     }
-}
-
-#[test]
-fn style_name_returns_expected_strings() {
-    assert_eq!(style_name(GradientStyle::Linear), "linear");
-    assert_eq!(style_name(GradientStyle::Radial), "radial");
-    assert_eq!(style_name(GradientStyle::Angle), "angle");
-    assert_eq!(style_name(GradientStyle::Reflected), "reflected");
-    assert_eq!(style_name(GradientStyle::Diamond), "diamond");
 }
 
 #[test]

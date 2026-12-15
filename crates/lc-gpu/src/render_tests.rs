@@ -165,6 +165,8 @@ fn view_draft_texture_matches_readback() {
     assert!(kept.vectorscope == read.vectorscope, "the draft's vectorscope is the readback's");
 
     let tex = stages.view_texture().expect("view texture");
+    // egui-wgpu draws native textures without sRGB decoding: an sRGB format darkens the draft
+    assert_eq!(tex.format(), wgpu::TextureFormat::Rgba8Unorm, "egui-wgpu samples the view texture as stored");
     let (tw, th) = (tex.width() as usize, tex.height() as usize);
     let stride = tw.next_multiple_of(64);
     let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {

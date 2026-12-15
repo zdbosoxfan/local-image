@@ -612,7 +612,8 @@ pub struct PhotocraftApp {
     /// local-image: a module the user picked in the title bar (Library, Develop, Compositing); the
     /// host switches to it.
     pub switch_module: Option<Module>,
-    /// local-image: a folder for the Library to show (the filmstrip's Review in Library).
+    /// local-image: a folder for the Library to show the next time it is on screen (Open Folder…,
+    /// the filmstrip's Review in Library).
     pub browse_in_library: Option<String>,
     pub automation_browse: Option<AutomationBrowse>,
     /// local-image: a Develop layer was double-clicked: the host shows Develop on this Library photo.

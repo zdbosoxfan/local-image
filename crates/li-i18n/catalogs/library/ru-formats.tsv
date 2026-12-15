@@ -186,4 +186,3 @@
 	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	Не удалось записать на диск 1 изменение: {e}\nЕсли выйти сейчас, оно будет потеряно.
 	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	Не удалось записать на диск изменения ({n}): {e}\nЕсли выйти сейчас, они будут потеряны.
 	{name} — show their photos	{name} — показать фотографии
-	Showing recent results; {n} older notices were removed from this session history.	Показаны последние результаты; из истории этого сеанса удалено старых уведомлений: {n}.

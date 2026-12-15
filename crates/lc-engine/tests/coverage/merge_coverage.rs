@@ -65,9 +65,9 @@ fn parse_hdr_panorama_custom() {
 }
 
 #[test]
-fn parse_unknown_id_treated_as_hdr_panorama() {
-    let (kind, _) = parse("merge.bogus", &json!({})).unwrap();
-    assert!(matches!(kind, MergeKind::HdrPanorama { .. }));
+fn parse_unknown_id_is_unknown_command() {
+    let err = parse("merge.bogus", &json!({})).unwrap_err();
+    assert!(matches!(&err, EngineError::UnknownCommand(id) if id == "merge.bogus"), "got {err:?}");
 }
 
 #[test]

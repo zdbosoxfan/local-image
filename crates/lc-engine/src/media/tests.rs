@@ -136,7 +136,10 @@ fn work_gate_waits_for_room() {
     assert_eq!(t.join().unwrap(), 50);
     assert_eq!(g.usage().0, 0);
     // a single holder may exceed the limit
-    drop(g.acquire(1000));
+    let over = g.acquire(1000);
+    assert_eq!(g.usage().0, 1000);
+    drop(over);
+    assert_eq!(g.usage().0, 0);
 }
 
 #[test]

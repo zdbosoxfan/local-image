@@ -186,4 +186,3 @@
 	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	Non è stato possibile scrivere 1 modifica sul disco: {e}\nSe esci ora, andrà persa.
 	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	Non è stato possibile scrivere {n} modifiche sul disco: {e}\nSe esci ora, andranno perse.
 	{name} — show their photos	{name} — mostra le sue foto
-	Showing recent results; {n} older notices were removed from this session history.	Vengono mostrati i risultati recenti; {n} avvisi meno recenti sono stati rimossi dalla cronologia di questa sessione.

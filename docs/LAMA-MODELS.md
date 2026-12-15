@@ -71,7 +71,6 @@ LOCAL_IMAGE_SEG_MODELS=MODELS_DIR \
   cargo +1.98.1 run --offline -p photocraft-engine --example lama_real -- IMAGE OUTPUT
 LOCAL_IMAGE_SEG_MODELS=MODELS_DIR \
   cargo +1.98.1 test --offline -p photocraft-engine lama_real_rtx5090 -- --ignored --nocapture
-cargo +1.98.1 test --offline -p photocraft-ui-egui lama_model_manager_rtx5090_screens -- --ignored
 ```
 
 The Add/Subtract → Remove interaction follows

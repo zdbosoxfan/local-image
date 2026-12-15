@@ -96,7 +96,6 @@ pub fn inspect(app: &LightcraftApp, ctx: &egui::Context) -> Value {
         "notices": app.notices,
         "noticeHistory": app.ui.toast_history.history,
         "noticeHistoryOmitted": app.ui.toast_history.omitted,
-        "noticeHistoryOpen": app.ui.toast_history.open,
         "quitPrompt": app.quit_prompt,
         "unsaved": app.session.unsaved().map(|(n, e)| json!({"ops": n, "error": e})),
         "libraryProblem": app.library_problem.as_ref().map(crate::panels::library_problem::LibraryProblem::to_json),

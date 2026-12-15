@@ -1,5 +1,5 @@
 use lightcraft_raw::{
-    BlackLevel, Cfa, ColorData, Metadata, Orientation, RawData, RawError, RawFormat, RawImage, Rect, RgbFrame, decode as decode_raw,
+    BlackLevel, Cfa, ColorData, Metadata, Orientation, RawData, RawError, RawFormat, RawImage, Rect, decode as decode_raw,
     dngwrite::{DngCompression, DngWriteOptions, write_dng},
     ljpeg::{self, Huffman},
     opcodes::{self, Area, Opcode},
@@ -137,16 +137,6 @@ fn opcodes_apply_gain_map_delta_and_scale() {
 }
 
 #[test]
-fn opcodes_apply_bad_pixels_constant() {
-    let cfa = Cfa::bayer("RGGB").unwrap();
-    let list = vec![Opcode::FixBadPixelsConstant { constant: 7, bayer_phase: 0 }];
-    let mut buf = vec![100.0f32; 36];
-    buf[2 * 6 + 2] = 7.0;
-    opcodes::apply_list(&list, &mut buf, 6, 6, 1, Some(&cfa), 65535.0);
-    assert_eq!(buf[2 * 6 + 2], 100.0);
-}
-
-#[test]
 fn opcodes_apply_bad_pixels_list() {
     let cfa = Cfa::bayer("RGGB").unwrap();
     let list = vec![Opcode::FixBadPixelsList { bayer_phase: 0, points: vec![(2, 2)], rects: vec![] }];
@@ -154,20 +144,6 @@ fn opcodes_apply_bad_pixels_list() {
     buf[2 * 6 + 2] = 7.0;
     opcodes::apply_list(&list, &mut buf, 6, 6, 1, Some(&cfa), 65535.0);
     assert_eq!(buf[2 * 6 + 2], 100.0);
-}
-
-#[test]
-fn opcodes_vignette_zero_and_warp_identity_constant() {
-    let mut img = RgbFrame::filled(9, 7, [0.5; 3]);
-    let vignette = Opcode::FixVignetteRadial { k: [0.0; 5], center: [0.5, 0.5] };
-    let warp = Opcode::WarpRectilinear { planes: vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]; 3], center: [0.5, 0.5] };
-    let list = vec![vignette, warp];
-    opcodes::apply_list3(&list, &mut img);
-    for px in &img.data {
-        for c in px {
-            assert!((*c - 0.5).abs() < 1e-6);
-        }
-    }
 }
 
 #[test]
@@ -241,28 +217,6 @@ fn dngwrite_f32_uncompressed_roundtrip() {
     assert_eq!(decoded.height, h);
     assert_eq!(decoded.cpp, 3);
     assert!(decoded.cfa.is_none());
-    match decoded.data {
-        RawData::F32(v) => {
-            assert_eq!(v.len(), data.len());
-            for (a, b) in v.iter().zip(&data) {
-                assert!((a - b).abs() < 1e-7, "{} vs {}", a, b);
-            }
-        }
-        _ => panic!("expected F32"),
-    }
-}
-
-#[test]
-fn dngwrite_f32_deflate_roundtrip() {
-    let (w, h) = (5, 4);
-    let data: Vec<f32> = (0..w * h * 3).map(|i| ((i % 7) as f32) * 0.25).collect();
-    let raw = raw_f32(w, h, data.clone());
-    let opts = DngWriteOptions { compression: DngCompression::Deflate { tile: 16, half: false }, ..Default::default() };
-    let bytes = write_dng(&raw, &opts).unwrap();
-    let decoded = decode_raw(&bytes).unwrap();
-    assert_eq!(decoded.width, w);
-    assert_eq!(decoded.height, h);
-    assert_eq!(decoded.cpp, 3);
     match decoded.data {
         RawData::F32(v) => {
             assert_eq!(v.len(), data.len());

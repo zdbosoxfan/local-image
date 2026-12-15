@@ -990,8 +990,23 @@ mod tests {
     fn classic_mode_paints_pixels() {
         let mut app = app_with_gradient("linear");
         app.ui.tool_options.gradient_classic = true;
+        app.ui.tool_options.gradient_dither = false;
+        app.session.tools.foreground = [1.0, 0.0, 0.0, 1.0];
+        app.session.tools.background = [0.0, 0.0, 1.0, 1.0];
+        let before = app.session.active().unwrap().history.past_len();
         drag(&mut app, [20.0, 60.0], [180.0, 60.0]);
-        assert_eq!(app.session.active().unwrap().doc.layers.len(), 1, "no fill layer in classic mode");
+        let st = app.session.active().unwrap();
+        assert_eq!(st.doc.layers.len(), 1, "no fill layer in classic mode");
+        assert_eq!(st.history.past_len(), before + 1, "one history step");
+        // Foreground to background on the white background: before the start the foreground,
+        // past the end the background.
+        let surface = st.doc.layers[0].surface().unwrap();
+        for (x, want) in [(10, [1.0, 0.0, 0.0]), (190, [0.0, 0.0, 1.0])] {
+            let px = surface.pixel(x, 60);
+            for (actual, want) in px.iter().zip(want) {
+                assert!((actual - want).abs() < 1.0 / 255.0, "x {x}: {px:?}");
+            }
+        }
     }
 
     #[test]

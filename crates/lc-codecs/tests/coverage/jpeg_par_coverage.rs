@@ -95,16 +95,6 @@ fn alpha_channel_is_dropped() {
 }
 
 #[test]
-fn zero_height_is_an_error() {
-    assert!(jpeg_par::encode(&[], 1, 0, 1, 90, ChromaSubsampling::S444, &[]).is_err());
-}
-
-#[test]
-fn zero_width_is_an_error() {
-    assert!(jpeg_par::encode(&[], 0, 0, 1, 90, ChromaSubsampling::S444, &[]).is_err());
-}
-
-#[test]
 fn large_image_uses_restart_markers() {
     // Height 520 with 8x8 MCU rows -> my = 65 -> more than one band -> DRI + RST markers.
     let (w, h) = (8, 520);

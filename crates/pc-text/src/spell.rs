@@ -294,20 +294,6 @@ mod tests {
         assert_eq!(&text[mm.start..mm.end], "wrld");
     }
 
-    /// `cargo test --release -p photocraft-text -- --ignored --nocapture spell_timing`
-    #[test]
-    #[ignore]
-    fn spell_timing() {
-        let t = std::time::Instant::now();
-        let d = Dictionary::english();
-        let load = t.elapsed();
-        let t = std::time::Instant::now();
-        for w in ["recieve", "teh", "photograpy", "definately", "seperate", "wierd", "acommodate", "begining", "occurence", "untill"] {
-            let _ = d.suggest(w, 8);
-        }
-        eprintln!("load {load:?}, suggest {:?}/word", t.elapsed() / 10);
-    }
-
     #[test]
     fn tokenizer_and_distance() {
         let t = "it's well-known 'quoted' café";

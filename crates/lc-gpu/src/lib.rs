@@ -525,7 +525,7 @@ pub fn trim_stages(stages: &StageCache) -> bool {
 }
 
 /// The texture holding a view's last draft rendered with
-/// [`lightcraft_pipeline::RenderRequest::to_texture`] (an `Rgba8UnormSrgb` texture on the shared
+/// [`lightcraft_pipeline::RenderRequest::to_texture`] (an `Rgba8Unorm` texture on the shared
 /// device), for a result whose [`Rendered::on_gpu`] is set.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn view_texture(stages: &StageCache) -> Option<wgpu::Texture> {

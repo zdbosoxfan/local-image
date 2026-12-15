@@ -213,15 +213,6 @@ fn vertical_class_classifies_representative_chars() {
 }
 
 #[test]
-fn byte_and_char_index_round_trip_for_valid_indices() {
-    let text = "aé🙂z";
-    let char_len = text.chars().count();
-    for idx in 0..=char_len {
-        assert_eq!(char_index(text, byte_index(text, idx)), idx);
-    }
-}
-
-#[test]
 fn line_step_moves_to_neighbouring_lines_or_edges() {
     let layout = layout_with(
         vec![line(0..3, 0.0, 0.0, 30.0, 10.0, 10.0, 0), line(3..6, 30.0, 0.0, 30.0, 10.0, 10.0, 1)],

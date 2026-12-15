@@ -793,7 +793,8 @@ pub fn parse(id: &str, p: &Value) -> Result<(MergeKind, MergeFinish)> {
         "merge.pixelShift" => MergeKind::PixelShift,
         "merge.hdr" => MergeKind::Hdr { hdr },
         "merge.panorama" => MergeKind::Panorama { pano },
-        _ => MergeKind::HdrPanorama { hdr, pano, bracket: p.get("bracket").and_then(Value::as_u64).unwrap_or(0) as usize },
+        "merge.hdrPanorama" => MergeKind::HdrPanorama { hdr, pano, bracket: p.get("bracket").and_then(Value::as_u64).unwrap_or(0) as usize },
+        _ => return Err(EngineError::UnknownCommand(id.into())),
     };
     let finish = MergeFinish {
         auto_settings: p.get("autoSettings").and_then(Value::as_bool).unwrap_or(true),

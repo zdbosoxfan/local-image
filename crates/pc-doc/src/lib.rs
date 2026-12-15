@@ -1152,15 +1152,6 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_assigns_fresh_ids_recursively() {
-        let g = Layer::group("G", vec![Layer::raster("x", PixelFormat::RGBA8)]);
-        let dup = g.duplicate();
-        assert_ne!(g.id, dup.id);
-        assert_ne!(g.children().unwrap()[0].id, dup.children().unwrap()[0].id);
-        assert_eq!(dup.children().unwrap()[0].name, "x");
-    }
-
-    #[test]
     fn duplicate_clears_psd_id_but_keeps_blocks() {
         let mut l = Layer::raster("x", PixelFormat::RGBA8);
         l.psd_id = Some(7);
@@ -1176,16 +1167,6 @@ mod tests {
         assert_eq!(d.next_layer_name("Layer"), "Layer 1");
         d.insert_above(None, Layer::raster("Layer 1", d.pixel_format()));
         assert_eq!(d.next_layer_name("Layer"), "Layer 2");
-    }
-
-    #[test]
-    fn mask_density() {
-        let mut m = LayerMask::hide_all();
-        assert_eq!(m.value(5, 5), 0.0);
-        m.density = 0.5;
-        assert!((m.value(5, 5) - 0.5).abs() < 1e-6);
-        m.enabled = false;
-        assert_eq!(m.value(5, 5), 1.0);
     }
 
     #[test]

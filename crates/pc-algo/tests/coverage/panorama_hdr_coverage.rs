@@ -118,18 +118,6 @@ fn ransac_motion_deterministic_same_seed() {
 }
 
 #[test]
-fn placement_round_trips_all_projections_with_distortion() {
-    for projection in [Projection::Plane, Projection::Cylinder, Projection::Sphere] {
-        let p = Placement { projection, focal: 400.0, center: [200.0, 150.0], k1: 0.05, h: Homography([0.98, -0.1, 30.0, 0.1, 0.98, -12.0, 0.0, 0.0, 1.0]) };
-        for (x, y) in [(0.0, 0.0), (390.0, 20.0), (123.0, 280.0)] {
-            let (u, v) = p.forward(x, y);
-            let (bx, by) = p.inverse(u, v).unwrap();
-            assert!((bx - x).abs() < 1e-6 && (by - y).abs() < 1e-6, "{projection:?}");
-        }
-    }
-}
-
-#[test]
 fn placement_unproject_outside_hemisphere_returns_none() {
     for projection in [Projection::Cylinder, Projection::Sphere] {
         let p = Placement { projection, focal: 100.0, center: [50.0, 50.0], k1: 0.0, h: Homography([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]) };

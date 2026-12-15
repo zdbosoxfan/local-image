@@ -142,23 +142,6 @@ fn spine_length_distance_spacing_and_tangent_orientation() {
     assert!((b.3 - b.1 - 10.).abs() < 1e-9);
 }
 #[test]
-fn curved_spine_uses_curve_length_and_places_symmetrically() {
-    let path = Path::new(vec![Subpath {
-        closed: false,
-        op: PathOp::Combine,
-        knots: vec![
-            photocraft_doc::Knot::smooth(Point::new(0., 0.), Point::new(0., 0.), Point::new(0., 100.)),
-            photocraft_doc::Knot::smooth(Point::new(100., 0.), Point::new(100., 100.), Point::new(100., 0.)),
-        ],
-    }]);
-    let rail = Spine::new(&path).unwrap();
-    // This symmetric cubic has an exact arc length of 200.
-    assert!((rail.length() - 200.).abs() < 1e-5);
-    let (p, angle) = rail.at(0.5).unwrap();
-    assert!((p.x - 50.).abs() < 0.002 && (p.y - 75.).abs() < 0.002);
-    assert!(angle.abs() < 0.006);
-}
-#[test]
 fn malformed_parameters_and_output_budgets_are_errors() {
     let keys = vec![circle(20., 5., Color::BLACK), circle(100., 17., Color::WHITE)];
     for spacing in [

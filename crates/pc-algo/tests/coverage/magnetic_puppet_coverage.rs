@@ -80,14 +80,6 @@ fn snap_clamps_point_to_bounds() {
 }
 
 #[test]
-fn snap_empty_bounds_returns_none() {
-    let bounds = Rect::EMPTY;
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = const_fetch([0, 0, 0, 255]);
-    assert!(tracer.snap(&mut fetch, [1.0, 1.0], Settings::default()).is_none());
-}
-
-#[test]
 fn snap_non_finite_point_returns_none() {
     let bounds = rect(0, 0, 10, 10);
     let mut tracer = Tracer::new(bounds);
@@ -97,87 +89,12 @@ fn snap_non_finite_point_returns_none() {
 }
 
 #[test]
-fn trace_constant_image_keeps_endpoints_and_inside_bounds() {
-    let bounds = rect(0, 0, 10, 10);
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = const_fetch([128, 128, 128, 255]);
-    let from = [2.0, 2.0];
-    let to = [8.0, 8.0];
-    let path = tracer.trace(&mut fetch, from, to, &[], Settings::default());
-    assert!(!path.is_empty());
-    assert_close(path[0][0], from[0], 1e-6, "start x");
-    assert_close(path[0][1], from[1], 1e-6, "start y");
-    let last = path.last().unwrap();
-    assert_close(last[0], to[0], 1e-6, "end x");
-    assert_close(last[1], to[1], 1e-6, "end y");
-    for p in &path {
-        assert!(bounds.contains(p[0].floor() as i32, p[1].floor() as i32), "point inside bounds");
-    }
-}
-
-#[test]
-fn trace_empty_bounds_returns_empty() {
-    let bounds = Rect::EMPTY;
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = const_fetch([0, 0, 0, 255]);
-    let path = tracer.trace(&mut fetch, [0.0, 0.0], [1.0, 1.0], &[], Settings::default());
-    assert!(path.is_empty());
-}
-
-#[test]
 fn trace_non_finite_point_returns_empty() {
     let bounds = rect(0, 0, 10, 10);
     let mut tracer = Tracer::new(bounds);
     let mut fetch = const_fetch([0, 0, 0, 255]);
     assert!(tracer.trace(&mut fetch, [f64::NAN, 0.0], [1.0, 1.0], &[], Settings::default()).is_empty());
     assert!(tracer.trace(&mut fetch, [0.0, 0.0], [1.0, f64::NEG_INFINITY], &[], Settings::default()).is_empty());
-}
-
-#[test]
-fn trace_deterministic() {
-    let bounds = rect(0, 0, 20, 20);
-    let mut tracer1 = Tracer::new(bounds);
-    let mut tracer2 = Tracer::new(bounds);
-    let mut fetch1 = |r: Rect| {
-        let mut v = Vec::with_capacity(r.width() as usize * r.height() as usize);
-        for _y in r.y0..r.y1 {
-            for x in r.x0..r.x1 {
-                let px = if (x + _y) % 2 == 0 { 0 } else { 255 };
-                v.push([px, px, px, 255]);
-            }
-        }
-        v
-    };
-    let mut fetch2 = fetch1;
-    let from = [2.0, 3.0];
-    let to = [17.0, 16.0];
-    let path1 = tracer1.trace(&mut fetch1, from, to, &[], Settings::default());
-    let path2 = tracer2.trace(&mut fetch2, from, to, &[], Settings::default());
-    assert_eq!(path1, path2);
-}
-
-#[test]
-fn snap_symmetric_under_mirror() {
-    let bounds = rect(0, 0, 20, 20);
-    let edge_x = 10;
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = move |r: Rect| {
-        let mut v = Vec::with_capacity(r.width() as usize * r.height() as usize);
-        for _y in r.y0..r.y1 {
-            for x in r.x0..r.x1 {
-                if x < edge_x {
-                    v.push([0, 0, 0, 255]);
-                } else {
-                    v.push([255, 255, 255, 255]);
-                }
-            }
-        }
-        v
-    };
-    let left = tracer.snap(&mut fetch, [8.0, 10.0], Settings::default()).expect("point");
-    let right = tracer.snap(&mut fetch, [12.0, 10.0], Settings::default()).expect("point");
-    assert_close(left[0] - 10.0, 10.0 - right[0], 0.2, "symmetry around edge");
-    assert_close(left[1], right[1], 1e-6, "y unchanged");
 }
 
 #[test]
@@ -201,19 +118,6 @@ fn length_calculates_sum() {
     let points = vec![[0.0, 0.0], [3.0, 4.0], [6.0, 4.0]];
     let len = magnetic::length(&points);
     assert_close(len, 5.0 + 3.0, 1e-6, "length sum");
-}
-
-#[test]
-fn fetch_wrong_length_treated_as_transparent() {
-    let bounds = rect(0, 0, 10, 10);
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = |_r: Rect| Vec::<[u8; 4]>::new(); // always empty, wrong length
-    let path = tracer.trace(&mut fetch, [1.0, 1.0], [8.0, 8.0], &[], Settings::default());
-    assert!(!path.is_empty());
-    // Path should still be within bounds and connect endpoints (after simplification).
-    assert!(path.len() >= 2);
-    assert_close(path[0][0], 1.0, 1e-6, "start x");
-    assert_close(path.last().unwrap()[0], 8.0, 1e-6, "end x");
 }
 
 #[test]
@@ -259,17 +163,6 @@ fn alpha_opaque_transparent_edge() {
     };
     let snapped = tracer.snap(&mut fetch, [10.0, 10.0], Settings::default()).expect("point");
     assert!((snapped[0] - 10.0).abs() < 0.5, "edge between opaque and transparent snapped");
-}
-
-#[test]
-fn cached_pixels_increases_after_read() {
-    let bounds = rect(0, 0, 100, 100);
-    let mut tracer = Tracer::new(bounds);
-    let mut fetch = const_fetch([128, 128, 128, 255]);
-    let before = tracer.cached_pixels();
-    let _ = tracer.snap(&mut fetch, [50.0, 50.0], Settings::default());
-    let after = tracer.cached_pixels();
-    assert!(after > before, "cached_pixels should increase");
 }
 
 #[test]

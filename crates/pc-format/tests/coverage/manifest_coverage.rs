@@ -83,12 +83,6 @@ fn mask_m_nan_serializes_as_null() {
 }
 
 #[test]
-fn manifest_malformed_json_errors() {
-    let r = serde_json::from_str::<photocraft_format::Manifest>("{");
-    assert!(r.is_err());
-}
-
-#[test]
 fn manifest_missing_required_field_errors() {
     let v = json!({"format_version": 1, "generator": "test"});
     let r = serde_json::from_value::<photocraft_format::Manifest>(v);

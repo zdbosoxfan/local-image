@@ -1,5 +1,5 @@
 use photocraft_engine::brush_cmds;
-use photocraft_engine::{BrushSettings, Session};
+use photocraft_engine::{BrushSettings, EngineError, Session};
 use serde_json::json;
 
 #[test]
@@ -45,29 +45,22 @@ fn parse_points_accepts_object_form() {
 }
 
 #[test]
-fn parse_points_rejects_missing_points() {
-    let p = json!({});
-    assert!(brush_cmds::parse_points(&p, "test").is_err());
-}
-
-#[test]
-fn parse_points_rejects_too_few_elements() {
-    let p = json!({"points": [[1.0]]});
-    assert!(brush_cmds::parse_points(&p, "test").is_err());
+fn parse_points_rejects_malformed_point_lists() {
+    // NaN cannot be represented in JSON; serde_json turns it into Null,
+    // which parse_points sees as a missing coordinate and skips the point,
+    // leaving an empty list -> Err.
+    for (case, p) in [
+        ("missing points", json!({})),
+        ("too few elements", json!({"points": [[1.0]]})),
+        ("non-finite JSON becomes null", json!({"points": [[f64::NAN, 0.0]]})),
+    ] {
+        assert!(brush_cmds::parse_points(&p, "test").is_err(), "{case}");
+    }
 }
 
 #[test]
 fn parse_points_rejects_huge_coordinate() {
     let p = json!({"points": [[1_000_001.0, 0.0]]});
-    assert!(brush_cmds::parse_points(&p, "test").is_err());
-}
-
-#[test]
-fn parse_points_rejects_non_finite_json_becomes_null_and_errors() {
-    // NaN cannot be represented in JSON; serde_json turns it into Null,
-    // which parse_points sees as a missing coordinate and skips the point,
-    // leaving an empty list -> Err.
-    let p = json!({"points": [[f64::NAN, 0.0]]});
     assert!(brush_cmds::parse_points(&p, "test").is_err());
 }
 
@@ -166,6 +159,6 @@ fn brush_patch_diffs_nested_objects() {
 #[test]
 fn paint_stroke_without_document_returns_error() {
     let mut s = Session::new();
-    let res = s.execute("paint.pencil", json!({"points": [[0.0, 0.0]]}));
-    assert!(res.is_err());
+    let e = s.execute("paint.pencil", json!({"points": [[0.0, 0.0]]})).unwrap_err();
+    assert!(matches!(&e, EngineError::Disabled(id, why) if id == "paint.pencil" && why == "no document open"), "{e}");
 }

@@ -407,51 +407,6 @@ fn depth_is_respected() {
     assert!(r.surface.format().alpha);
 }
 
-/// Visual check: `PHOTOCRAFT_TEXT_DUMP=/tmp/t.ppm cargo test -p photocraft-text dump -- --ignored`.
-#[test]
-#[ignore]
-fn dump_sample() {
-    use photocraft_doc::text::{Caps, TextAlign};
-    let Some(path) = std::env::var_os("PHOTOCRAFT_TEXT_DUMP") else {
-        return;
-    };
-    let mut e = if std::env::var_os("PHOTOCRAFT_TEXT_SYSTEM").is_some() { TextEngine::with_system_fonts() } else { TextEngine::new() };
-    let s = CharStyle { size_pt: 28.0, ..Default::default() };
-    let text =
-        "Photocraft Type\nBold faux, italic faux, underline\nשלום عربي mixed ✓\nJustified paragraph text wraps inside the box nicely and evenly across lines.";
-    let runs = vec![
-        TextRun { len: 16, style: CharStyle { size_pt: 40.0, color: Color::rgb(0.1, 0.3, 0.9), caps: Caps::Normal, ..s.clone() } },
-        TextRun { len: 5, style: CharStyle { faux_bold: true, ..s.clone() } },
-        TextRun { len: 13, style: CharStyle { faux_italic: true, color: Color::rgb(0.8, 0.1, 0.1), ..s.clone() } },
-        TextRun { len: 11, style: CharStyle { underline: true, strikethrough: false, ..s.clone() } },
-        TextRun { len: 1000, style: CharStyle { size_pt: 20.0, tracking: 20.0, ..s.clone() } },
-    ];
-    let t = TextLayer {
-        text: text.into(),
-        runs,
-        paragraphs: vec![
-            ParagraphRun { len: 45, style: ParagraphStyle { align: TextAlign::Left, ..Default::default() } },
-            ParagraphRun { len: 1000, style: ParagraphStyle { align: TextAlign::JustifyLeft, space_before_pt: 6.0, ..Default::default() } },
-        ],
-        shape: TextShape::Box { x: 0.0, y: 0.0, width: 560.0, height: 400.0 },
-        transform: Affine::translate(20.0, 20.0),
-        ..Default::default()
-    };
-    let (_, r) = e.render(&t, 72.0, PixelFormat::RGBA8);
-    let (w, h) = (600u32, 360u32);
-    let mut out = format!("P6 {w} {h} 255\n").into_bytes();
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let p = r.surface.pixel(x, y);
-            let a = p[3];
-            for c in &p[..3] {
-                out.push(((c * a + (1.0 - a)) * 255.0).round() as u8);
-            }
-        }
-    }
-    std::fs::write(path, out).unwrap();
-}
-
 /// Variable-font axes reach the outlines (uses a system variable font when one is present).
 #[test]
 fn variable_font_axes() {

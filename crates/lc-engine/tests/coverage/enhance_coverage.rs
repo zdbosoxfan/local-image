@@ -149,7 +149,7 @@ fn job_lookup_by_id_works() {
     let mut e = Enhance::default();
     let j = e.spawn(PhotoId(3), JobKind::Regenerate { spot: 0 }, "lookup", true, Box::new(|_| Ok(done_outcome())));
 
-    assert!(e.job(j.id).is_some());
+    assert!(std::sync::Arc::ptr_eq(e.job(j.id).unwrap(), &j));
     assert!(e.job(9999).is_none());
 }
 

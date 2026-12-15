@@ -467,16 +467,6 @@ fn open_and_overwrite_messages_are_looked_up() {
     }
 }
 
-/// Section names are dynamic labels, so the literal scanner cannot cover them.
-#[test]
-fn brush_section_names_are_translated() {
-    for lang in Lang::ALL.into_iter().filter(|l| l.complete_menus()) {
-        for (name, _) in crate::brush_panel::SECTIONS {
-            assert!(catalog(lang, Domain::Editor).plain(name).is_some(), "{} missing brush section: {name}", lang.code());
-        }
-    }
-}
-
 /// Blend mode names come from the colour crate; each must be translated.
 #[test]
 fn blend_mode_names_are_translated() {

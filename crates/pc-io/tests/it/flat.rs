@@ -164,6 +164,10 @@ fn alpha_to_jpeg_warns() {
     let d = single(ColorMode::Rgb, SampleType::U8, true);
     let r = export(&d, "a.jpg", &ExportOptions::default()).unwrap();
     assert!(r.warnings.len() >= 2, "{:?}", r.warnings);
+    // JPEG has no alpha and is lossy; an 8-bit document keeps its depth.
+    assert!(r.warnings.iter().any(|w| w == "transparency composited over white for Jpeg"), "{:?}", r.warnings);
+    assert!(r.warnings.iter().any(|w| w == "lossy compression"), "{:?}", r.warnings);
+    assert!(!r.warnings.iter().any(|w| w.contains("will be reduced to")), "{:?}", r.warnings);
 }
 
 #[test]
