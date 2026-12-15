@@ -211,23 +211,26 @@ mod tests {
     }
 
     #[test]
-    fn gap_10_minutes_does_not_split() {
-        let times = [Some("2026-04-01T10:00:00"), Some("2026-04-01T10:10:00"), Some("2026-04-01T10:20:00")];
-        let (c, ids) = cat(&times);
-        let s = split_sessions(&c, &ids, &settings(true, 20));
-        assert_eq!(s.sessions.len(), 1);
-        assert_eq!(s.sessions[0].photos, ids);
-        assert!(s.no_time.is_empty());
-    }
-
-    #[test]
-    fn exactly_20_minutes_does_not_split() {
-        let times = [Some("2026-04-01T10:00:00"), Some("2026-04-01T10:20:00"), Some("2026-04-01T10:40:00")];
-        let (c, ids) = cat(&times);
-        let s = split_sessions(&c, &ids, &settings(true, 20));
-        assert_eq!(s.sessions.len(), 1);
-        assert_eq!(s.sessions[0].photos, ids);
-        assert!(s.no_time.is_empty());
+    fn sessions_split_only_on_gaps_over_the_clamped_limit() {
+        // (label, capture times, gap setting in minutes, photo indices of each expected session)
+        let cases: [(&str, &[&str], u32, &[&[usize]]); 4] = [
+            ("10 min gaps under a 20 min limit", &["2026-04-01T10:00:00", "2026-04-01T10:10:00", "2026-04-01T10:20:00"], 20, &[&[0, 1, 2]]),
+            ("exactly 20 min gaps at a 20 min limit", &["2026-04-01T10:00:00", "2026-04-01T10:20:00", "2026-04-01T10:40:00"], 20, &[&[0, 1, 2]]),
+            // a 2 min gap is over the 1 min that 0 is clamped up to
+            ("gap 0 clamps to 1 min", &["2026-04-01T10:00:00", "2026-04-01T10:02:00"], 0, &[&[0], &[1]]),
+            // 25 h = 1500 min is over the 1440 min that 2000 is clamped down to
+            ("gap 2000 clamps to 1440 min", &["2026-01-01T00:00:00", "2026-01-02T01:00:00"], 2000, &[&[0], &[1]]),
+        ];
+        for (label, times, gap, expected) in cases {
+            let times: Vec<Option<&str>> = times.iter().copied().map(Some).collect();
+            let (c, ids) = cat(&times);
+            let s = split_sessions(&c, &ids, &settings(true, gap));
+            assert_eq!(s.sessions.len(), expected.len(), "{label}");
+            for (session, want) in s.sessions.iter().zip(expected) {
+                assert_eq!(session.photos, want.iter().map(|&i| ids[i]).collect::<Vec<_>>(), "{label}");
+            }
+            assert!(s.no_time.is_empty(), "{label}");
+        }
     }
 
     #[test]
@@ -275,27 +278,5 @@ mod tests {
         assert_eq!(s.sessions.len(), 1);
         assert_eq!(s.sessions[0].photos, vec![ids[0], ids[1]]);
         assert!(s.no_time.is_empty());
-    }
-
-    #[test]
-    fn gap_clamp_low() {
-        let times = [
-            Some("2026-04-01T10:00:00"),
-            Some("2026-04-01T10:02:00"), // 2 min gap > clamped 1 min
-        ];
-        let (c, ids) = cat(&times);
-        let s = split_sessions(&c, &ids, &settings(true, 0)); // clamped to 1 min
-        assert_eq!(s.sessions.len(), 2);
-    }
-
-    #[test]
-    fn gap_clamp_high() {
-        let times = [
-            Some("2026-01-01T00:00:00"),
-            Some("2026-01-02T01:00:00"), // 25 h = 1500 min, > clamped 1440 min
-        ];
-        let (c, ids) = cat(&times);
-        let s = split_sessions(&c, &ids, &settings(true, 2000)); // clamped to 1440 min
-        assert_eq!(s.sessions.len(), 2);
     }
 }
