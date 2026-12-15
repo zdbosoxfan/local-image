@@ -76,8 +76,8 @@ impl DevelopSettings {
                             }
                         }
                     }
-                    MaskShape::Object { hint, exclude, seg, detail, .. } => {
-                        for p in hint.iter_mut().chain(exclude) {
+                    MaskShape::Object { hint, exclude, boxes, seg, detail, .. } => {
+                        for p in hint.iter_mut().chain(exclude).chain(boxes.iter_mut().flatten()) {
                             point(p, turn);
                         }
                         if let Some(seg) = seg {
@@ -95,7 +95,29 @@ impl DevelopSettings {
                             segmentation(seg, turn);
                         }
                     }
-                    MaskShape::Subject { seg } | MaskShape::Sky { seg } | MaskShape::Background { seg } | MaskShape::DepthRange { seg, .. } => {
+                    MaskShape::People { seg, detail, pick, .. } => {
+                        if let Some(pick) = pick {
+                            point(&mut pick.at, turn);
+                        }
+                        if let Some(seg) = seg {
+                            segmentation(seg, turn);
+                        }
+                        for seg in detail {
+                            segmentation(seg, turn);
+                        }
+                    }
+                    MaskShape::Sky { seg, hint, exclude } => {
+                        for p in hint.iter_mut().chain(exclude) {
+                            point(p, turn);
+                        }
+                        if let Some(seg) = seg {
+                            segmentation(seg, turn);
+                        }
+                    }
+                    MaskShape::Subject { seg }
+                    | MaskShape::Landscape { seg, .. }
+                    | MaskShape::Background { seg }
+                    | MaskShape::DepthRange { seg, .. } => {
                         if let Some(seg) = seg {
                             segmentation(seg, turn);
                         }
@@ -142,7 +164,7 @@ mod tests {
             MaskShape::Brush { strokes: vec![BrushStroke { points: vec![Point::new(0.2, 0.3)], ..Default::default() }] },
         ];
         settings.masks = vec![Mask {
-            components: shapes.into_iter().map(|shape| MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }).collect(),
+            components: shapes.into_iter().map(|shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }).collect(),
             ..Default::default()
         }];
         settings.red_eye.push(RedEye { center: Point::new(0.2, 0.3), rx: 0.1, ry: 0.2, ..Default::default() });
@@ -155,5 +177,55 @@ mod tests {
         assert_eq!(strokes[0].points[0], Point::new(0.7, 0.2));
         assert_eq!(settings.red_eye[0].center, Point::new(0.7, 0.2));
         assert_eq!((settings.red_eye[0].rx, settings.red_eye[0].ry), (0.2, 0.1));
+    }
+
+    /// People selections, their person, sky picks and object boxes turn with the photo, and four
+    /// turns bring them back (dyadic coordinates, so the turns are exact).
+    #[test]
+    fn rotate_content_turns_people_sky_picks_and_object_boxes() {
+        let seg = SegMask::from_logits_in(2, &[1., 2., 3., 4.], [0.125, 0.25, 0.75, 0.875]);
+        let shapes = vec![
+            MaskShape::People {
+                person: 0,
+                parts: vec!["hair".into()],
+                seg: Some(seg.clone()),
+                pick: Some(crate::PersonPick { at: Point::new(0.25, 0.375), signature: None, picture: None }),
+                detail: vec![seg.clone()],
+            },
+            MaskShape::Sky { seg: Some(seg.clone()), hint: vec![Point::new(0.25, 0.375)], exclude: vec![Point::new(0.5, 0.125)] },
+            MaskShape::Object {
+                hint: vec![],
+                exclude: vec![],
+                boxes: vec![[Point::new(0.25, 0.375), Point::new(0.625, 0.5)]],
+                seg: None,
+                detail: vec![],
+                edge: 0.0,
+            },
+        ];
+        let mut settings = DevelopSettings {
+            masks: vec![Mask {
+                components: shapes
+                    .into_iter()
+                    .map(|shape| MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let before = settings.masks.clone();
+        settings.rotate_content(true);
+        let shapes: Vec<_> = settings.masks[0].components.iter().map(|c| &c.shape).collect();
+        let MaskShape::People { seg: Some(seg), pick: Some(pick), detail, .. } = shapes[0] else { panic!() };
+        assert_eq!(seg.logits().unwrap(), vec![3., 1., 4., 2.]);
+        assert_eq!(detail[0], *seg);
+        assert_eq!(pick.at, Point::new(0.625, 0.25));
+        let MaskShape::Sky { hint, exclude, .. } = shapes[1] else { panic!() };
+        assert_eq!((hint[0], exclude[0]), (Point::new(0.625, 0.25), Point::new(0.875, 0.5)));
+        let MaskShape::Object { boxes, .. } = shapes[2] else { panic!() };
+        assert_eq!(boxes[0], [Point::new(0.625, 0.25), Point::new(0.5, 0.625)]);
+        for _ in 0..3 {
+            settings.rotate_content(true);
+        }
+        assert_eq!(settings.masks, before);
     }
 }

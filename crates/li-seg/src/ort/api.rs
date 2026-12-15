@@ -39,10 +39,20 @@ pub(crate) type PathChar = c_char;
 
 /// `ORT_LOGGING_LEVEL_ERROR`.
 pub(crate) const LOG_ERROR: c_int = 3;
+/// `ORT_ENABLE_BASIC`.
+pub(crate) const OPTIMIZE_BASIC: c_int = 1;
 /// `ORT_ENABLE_ALL`.
 pub(crate) const OPTIMIZE_ALL: c_int = 99;
 /// `ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT`.
 pub(crate) const FLOAT: c_int = 1;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8`.
+pub(crate) const UINT8: c_int = 2;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64`.
+pub(crate) const INT64: c_int = 7;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL`.
+pub(crate) const BOOL: c_int = 9;
+/// `ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16`.
+pub(crate) const FLOAT16: c_int = 10;
 /// `OrtArenaAllocator`.
 pub(crate) const ARENA: c_int = 1;
 /// `OrtMemTypeDefault`.

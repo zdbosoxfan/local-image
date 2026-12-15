@@ -80,8 +80,9 @@ fn side_panels_resize_by_their_inner_edge_and_remember_it() {
 }
 
 /// Every widget drawn over the right panel lies within it (issue #47: selecting a mask added a
-/// row wider than the panel, which pushed the panel's contents left, clipping them).
-fn assert_inside_right_panel(h: &Headless, what: &str) {
+/// row wider than the panel, which pushed the panel's contents left, clipping them), and there are
+/// more than `least` of them.
+fn assert_inside_right_panel(h: &Headless, what: &str, least: usize) {
     let panel = widget(h, "panel:right_panel");
     let mut n = 0;
     for (id, r) in &h.app.widgets {
@@ -97,7 +98,7 @@ fn assert_inside_right_panel(h: &Headless, what: &str) {
         n += 1;
         assert!(r.left() >= panel.left() - 0.5 && r.right() <= panel.right() + 0.5, "{what}: {id} {r:?} sticks out of the panel {panel:?}");
     }
-    assert!(n > 10, "{what}: only {n} widgets in the panel");
+    assert!(n > least, "{what}: only {n} widgets in the panel");
 }
 
 #[test]
@@ -127,9 +128,10 @@ fn masking_contents_fit_the_right_panel_at_any_width() {
             let what = format!("width {width}, mask selected {selected}, tool {tool:?}");
             assert_eq!(widget(&h, "panel:right_panel").width(), width, "{what}");
             if selected {
-                assert!(h.app.widgets.iter().any(|(id, _)| id == "button:maskInvert"), "{what}: no mask actions");
+                assert!(h.app.widgets.iter().any(|(id, _)| id == "check:maskInverted"), "{what}: no mask card");
             }
-            assert_inside_right_panel(&h, &what);
+            // (with Background chosen the panel holds only the list, New Mask and a hint)
+            assert_inside_right_panel(&h, &what, if selected { 10 } else { 5 });
         }
     }
 }
@@ -266,9 +268,9 @@ fn alt_while_dragging_an_edit_slider_shows_its_preview() {
     h.app.ui.dragging_control = Some("light.whites".into());
     h.app.ui.alt_preview = false;
     assert_eq!(view(&h), Overlay::None);
-    // the Masking panel's local Blacks slider is not a global clipping preview
+    // the Masking panel shows a mask's sections as Edit does, and previews them the same way
     h.app.ui.alt_preview = true;
     h.app.ui.right = RightPanel::Masking;
     h.app.ui.dragging_control = Some("light.blacks".into());
-    assert_eq!(view(&h), Overlay::None);
+    assert_eq!(view(&h), Overlay::ClipShadows);
 }

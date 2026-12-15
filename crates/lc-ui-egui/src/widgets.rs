@@ -423,6 +423,23 @@ pub fn segmented(ui: &mut Ui, id: &str, items: &[(&str, &str)], active: Option<u
     li_ui_kit::widgets::segmented(ui, id, items, active, per_row, li_i18n::library::t)
 }
 
+/// An on/off dot (a mask shown or hidden, a mask component on or off): filled when on, a ring
+/// when off, in a 16 pt square. `tooltip` is translated here and is also its accessible name.
+pub fn dot_toggle(ui: &mut Ui, id: &str, on: bool, tooltip: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let tooltip = li_i18n::library::t(tooltip);
+    let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, tooltip));
+    register(ui.ctx(), id, r);
+    let c = if resp.hovered() || resp.has_focus() { t.text } else { t.icon };
+    if on {
+        ui.painter().circle_filled(r.center(), 4.0, c);
+    } else {
+        ui.painter().circle_stroke(r.center(), 3.25, Stroke::new(1.5, c));
+    }
+    resp.on_hover_text(tooltip)
+}
+
 /// An icon-only button. `active` draws the selected background (tool strip).
 pub fn icon_button(ui: &mut Ui, id: &str, icon: Icon, size: egui::Vec2, active: bool, enabled: bool, tooltip: &str) -> Response {
     icon_button_inner(ui, &format!("icon:{id}"), icon, None, size, active, enabled, tooltip)

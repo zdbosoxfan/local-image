@@ -17,7 +17,7 @@
 //!   bounded form ([`encode_scene`]), [`tone_px`] scales the colour to it and AgX forms the result.
 //!   AgX keeps its own hue handling, so Hue Preservation does not apply, and it has its own
 //!   shoulder, so the Linear base renders as Standard under it.
-//! * **Profile Curve** ([`BaseCurve::Profile`], the default): the `ProfileToneCurve` of the camera
+//! * **DCP Curve** ([`BaseCurve::Profile`], the default): the `ProfileToneCurve` of the camera
 //!   profile the user picked, read through its own samples; Adobe-like when there is none.
 //!
 //! For scene-referred (raw) sources Contrast, Whites and Blacks reshape the scene's log exposure
@@ -27,7 +27,7 @@
 //! sources keep their own tones (identity at neutral) and get the same sliders as gentle curves in
 //! a perceptual domain ([`display_tone`]).
 //!
-//! Sigmoid, Soft Film and Profile Curve use darktable sigmoid's per-channel method ([`tone_px`]):
+//! Sigmoid, Soft Film and DCP Curve use darktable sigmoid's per-channel method ([`tone_px`]):
 //! the curve on each channel, then the middle channel corrected towards the input's hue with the
 //! channels' sum kept (`_preserve_hue_and_energy`), blended by the photo's Hue Preservation.
 //! Bright saturated colours then bleach smoothly towards white as their brightest channel reaches
@@ -383,7 +383,7 @@ fn profile_picked(s: &lightcraft_develop::DevelopSettings) -> bool {
     !matches!(s.camera_profile.as_str(), "" | "matrix" | "bundled")
 }
 
-/// The base curve of `s`'s look on a source with `info` (global). Profile Curve uses the tone
+/// The base curve of `s`'s look on a source with `info` (global). DCP Curve uses the tone
 /// curve (`ProfileToneCurve`) of a picked camera profile at its own samples, else Soft Film's. An
 /// identity curve counts as none: most bundled profiles carry one in place of a rendition of their
 /// own. The Camera look uses a picked profile's curve, else the camera's curve (fitted to its JPEG,

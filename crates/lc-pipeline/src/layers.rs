@@ -25,10 +25,10 @@ use crate::colorops::ColorOps;
 use crate::finish::Vig;
 use crate::tone::ToneMap;
 
-/// The masks that are evaluated (visible, with components), in order: their position here is
+/// The masks that are evaluated (visible, with live components), in order: their position here is
 /// their index in the evaluated list (`Prepared::masks`).
 fn evaluated(s: &DevelopSettings) -> impl Iterator<Item = &Mask> {
-    s.masks.iter().filter(|m| m.visible && !m.components.is_empty())
+    s.masks.iter().filter(|m| m.visible && !m.is_empty_live())
 }
 
 /// Whether any evaluated mask holds layer tools.

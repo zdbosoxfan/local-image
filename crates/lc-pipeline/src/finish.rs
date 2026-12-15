@@ -1089,12 +1089,24 @@ mod colour_tone_tests {
         let s = DevelopSettings {
             masks: vec![
                 Mask {
-                    components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Sky { seg: None } }],
+                    components: vec![MaskComponent {
+                        enabled: true,
+                        name: None,
+                        op: MaskOp::Add,
+                        invert: false,
+                        shape: MaskShape::Sky { seg: None, hint: vec![], exclude: vec![] },
+                    }],
                     adjust: LocalAdjustments { exposure: -0.5, dehaze: 40.0, amount: 70.0, ..Default::default() },
                     ..Default::default()
                 },
                 Mask {
-                    components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: true, shape: MaskShape::Background { seg: None } }],
+                    components: vec![MaskComponent {
+                        enabled: true,
+                        name: None,
+                        op: MaskOp::Add,
+                        invert: true,
+                        shape: MaskShape::Background { seg: None },
+                    }],
                     adjust: LocalAdjustments { saturation: -60.0, ..Default::default() },
                     invert: true,
                     ..Default::default()

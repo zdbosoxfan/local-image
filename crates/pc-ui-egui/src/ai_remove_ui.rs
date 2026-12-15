@@ -322,11 +322,11 @@ pub(crate) fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
 }
 
 fn engine(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
-    let mut opts = vec![("auto".to_owned(), "Automatic"), ("lama".to_owned(), "On-device · LaMa")];
+    let mut opts: Vec<(String, &str)> = crate::ai_ui::on_device_remove_engines().into_iter().map(|(k, label)| (k.to_owned(), label)).collect();
     opts.extend(crate::ai_ui::REMOVE_ENGINES.iter().map(|(k, label, _, _)| ((*k).to_owned(), *label)));
-    // a value this build doesn't offer (older preferences) shows as Automatic, which it runs as
+    // a value this build doesn't offer (older preferences) shows as Greycard Remove, which it runs as
     if !opts.iter().any(|(k, _)| *k == app.ui.ai.remove_engine) {
-        app.ui.ai.remove_engine = "auto".into();
+        app.ui.ai.remove_engine = li_ai::RemoveEngine::GREYCARD.into();
     }
     widgets::dropdown(ui, "remove-engine", &mut app.ui.ai.remove_engine, &opts, 130.0);
 }

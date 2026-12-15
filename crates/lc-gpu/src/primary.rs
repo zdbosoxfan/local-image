@@ -721,7 +721,7 @@ pub(crate) fn process(
     let (next, mut ik) = colour(cx, img, s, plan, cache, ik, "global");
     img = next;
     let layout = crate::render::alpha_layout(s, n);
-    for (mi, m) in s.masks.iter().filter(|m| m.visible && !m.components.is_empty()).enumerate() {
+    for (mi, m) in s.masks.iter().filter(|m| m.visible && !m.is_empty_live()).enumerate() {
         let scope = format!("layer/{mi}");
         let mut d = m.tools.view(lightcraft_pipeline::local::effective_wb(info, s));
         d.light.highlights += m.adjust.highlights;
@@ -1157,6 +1157,7 @@ pub(crate) mod tests {
             opacity: 65.,
             adjust: lightcraft_develop::LocalAdjustments { temp: 15., tint: -20., amount: 150., ..Default::default() },
             components: vec![MaskComponent {
+                enabled: true,
                 name: None,
                 op: MaskOp::Add,
                 invert: false,
@@ -1175,6 +1176,7 @@ pub(crate) mod tests {
             ..Default::default()
         });
         s.masks[0].components.push(MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Intersect,
             invert: false,

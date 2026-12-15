@@ -43,6 +43,12 @@ const PENDING_OVERWRITE_TRANSLATIONS: &[&str] = &[
 const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &["Library & Develop", "Pet Eye", "Add Catchlight", "Click a pet's glowing pupil"];
 
 const PENDING_AI_TRANSLATIONS: &[&str] = &[
+    "Download all masking models",
+    "{size} in all",
+    "Old model files",
+    "Earlier versions downloaded these models; the current ones replaced them.",
+    "Remove old model files",
+    "old model files",
     "Needs a newer Local Image: {names}",
     "Not used (the previous copy stays): {names}",
     "Your own profiles stay in use: {names}",
@@ -67,7 +73,8 @@ const PENDING_AI_TRANSLATIONS: &[&str] = &[
     "Download AI Remove in Preferences › AI › On-device Tools first.",
     "Repair brushed areas on this computer, without an AI server.",
     "Repairs brushed areas with LaMa on this computer. No AI server needed; photos stay on this device.",
-    "Repairs brushed areas locally using the surrounding texture and structure. Runs on the CPU, including Macs; no GPU or AI server needed. Large areas use a resized context crop.",
+    "Repairs brushed areas from the surrounding texture and structure, at the photo's own pixels, on ONNX Runtime. No AI server needed; photos stay on this device.",
+    "Needs ONNX Runtime",
     "Keep full speed on battery",
     "CPU estimate: about {min}–{max} s (first run may take longer)",
     "CPU estimate: about {min}–{max} s (based on recent runs)",

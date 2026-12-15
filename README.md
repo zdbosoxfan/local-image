@@ -37,7 +37,7 @@ Switch to the Vector persona for paths, nodes, shapes, corners, strokes, appeara
 
 ### On-device assistance and automation
 
-Function-labelled model setup covers Subject & Background, Sky, Depth, Smart Sort, Faces, Raw Denoise, RGB Denoise and local AI Remove. Models are separate downloads with their own licences. Native RAW and RGB AI denoise require a supported GPU. Core editing needs no AI server or cloud account; supported on-device operations keep image processing on the computer.
+Function-labelled model setup covers Subject & Background, Sky, Object Selection, People, Depth, Smart Sort, Faces, Raw Denoise, RGB Denoise and local AI Remove. Models are separate downloads with their own licences. Native RAW and RGB AI denoise require a supported GPU. Core editing needs no AI server or cloud account; supported on-device operations keep image processing on the computer.
 
 The bundled CLI handles conversions, commands, actions, batch jobs and Library workflows. MCP supports headless sessions and a bridge to the desktop app with explicit filesystem permissions; irreversible commands and cloud generation stay off unless explicitly allowed.
 
@@ -51,7 +51,7 @@ The workspaces share a host and common services, but retain the controls suited 
 
 ## Tools and workflows
 
-The lists below describe the app's interface. Some commands require an appropriate document, selection, model or connected server; optional SAM 3 support is off in normal packages.
+The lists below describe the app's interface. Some commands require an appropriate document, selection, model or connected server.
 
 <details>
 <summary>Catalog and Library</summary>
@@ -77,7 +77,7 @@ Implementation: [Library interface](crates/lc-ui-egui/src/menus.rs) · [Library 
 
 - **Retouch:** Remove (pixel-based); Heal; Clone; AI Remove; regenerate AI removal; Find Dust Spots; Visualize Spots; source refresh and spot editing. AI/Remove/Heal/Clone are separate choices in the Remove panel.
 
-- **Local layers/masks:** New Filled Layer; New Empty Layer; Brush; Linear Gradient; Radial Gradient; Color Range; Luminance Range; Subject; Background; Sky; Depth Range; add/subtract/intersect components; invert; Refine Edges; duplicate/rename/reorder/delete mask or components; per-layer opacity; local adjustment sliders and layer-capable Develop sections; mask overlays and pins. Subject/Background/Sky/Depth use installed selection models for learned results; classical fallbacks exist for some automatic shapes. Object (click prompting) and Describe (text prompting) require an optional SAM-enabled build and separately installed/licensed SAM 3 model: normal builds do not enable SAM.
+- **Local layers/masks:** New Filled Layer; New Empty Layer; Brush; Linear Gradient; Radial Gradient; Color Range; Luminance Range; Subject; Background; Sky; Depth Range; add/subtract/intersect components; invert; Refine Edges; duplicate/rename/reorder/delete mask or components; per-layer opacity; local adjustment sliders and layer-capable Develop sections; mask overlays and pins. Subject/Background/Sky/Depth use installed selection models for learned results; classical fallbacks exist for some automatic shapes. Object (clicks and boxes) uses SAM 2.1 and People and Describe use SAM 3 (Greycard's export), all on ONNX Runtime in every build; each is a separate download under its own licence.
 
 - **AI Denoise:** native RAW and RGB AI denoise require a supported GPU, installed models and compatible input. Preview and DNG/TIFF output workflows are available. The CPU implementations are validation references, not a production fallback. Faithful/Rescue enlargement can also be used from export through a compatible ComfyUI server.
 
@@ -250,7 +250,7 @@ Implementation: [Vector feature packages](crates/pc-engine/src/vector_packages) 
 
 - **Batch Remove Backgrounds:** choose inputs and a destination folder, output naming/template, PNG/TIFF/PSD output, progress/status and cancellation. Outputs go to a folder; this tool has no separate reviewed-export or ZIP stage.
 
-- **Setup boundaries:** generative models need a configured local or remote ComfyUI server plus the selected model/files/nodes, or an optional cloud provider with the user’s own API key. Available providers: OpenAI, Google and Stability AI. Cloud sends the prompt/images to that provider and is billed there. Cloud use is optional. Optional SAM 3 Object/Describe masking is feature-gated and not shipped in normal builds. Installed family profiles do not mean every downloadable model/checkpoint is usable on every Mac or backend. Apple Silicon support does not imply Neural Engine/Core ML execution.
+- **Setup boundaries:** generative models need a configured local or remote ComfyUI server plus the selected model/files/nodes, or an optional cloud provider with the user’s own API key. Available providers: OpenAI, Google and Stability AI. Cloud sends the prompt/images to that provider and is billed there. Cloud use is optional. Installed family profiles do not mean every downloadable model/checkpoint is usable on every Mac or backend. Apple Silicon support does not imply Neural Engine/Core ML execution.
 
 Implementation: [Generate interface](crates/pc-ui-egui/src/generate_ui.rs) · [AI workflows](crates/li-ai/src) · [On-device models](crates/li-seg/src/lib.rs).
 
@@ -386,7 +386,7 @@ Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-im
 | --- | --- | --- |
 | Apple Silicon macOS 13+ | `local-image-0.8.0-alpha-macos-arm64.dmg` | Drag **Local Image** to Applications. Metal accelerates rendering and supported processing. |
 | | `local-image-0.8.0-alpha-macos-arm64.pkg` | Installer for `/Applications/Local Image.app`, with the `local-image-cli` link inside the bundle. |
-| Linux x86_64 | `local-image-0.8.0-alpha-linux-x86_64.AppImage` | `chmod +x` and run. Vulkan graphics with CPU fallbacks; Ubuntu 22.04 sets the glibc baseline. |
+| Linux x86_64 | `local-image-0.8.0-alpha-linux-x86_64.AppImage` | `chmod +x` and run. Vulkan graphics with CPU fallbacks; Ubuntu 24.04 (glibc 2.39) sets the glibc baseline. |
 | | `local-image-0.8.0-alpha-linux-x86_64.tar.gz` | From the unpacked folder, run `./local-image --install`: it copies the app to `~/.local/bin`, links `local-image-cli` to it and adds the menu entry. Use `sudo ./local-image --install --system` for `/usr/local`, `local-image --uninstall` to remove a user install, or `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install. |
 | Windows | none | Experimental: build from source. Windows releases are not validated. |
 
@@ -396,7 +396,7 @@ Each file has a `.sha256` beside it; check it with `shasum -a 256 -c <file>.sha2
 
 Source and packaging instructions are available in [Development](docs/DEVELOPMENT.md) and [Release targets](docs/RELEASE.md).
 
-Mac packages enable HEIC/HEIF reading and keep optional SAM 3 support off by default. Installed core editing needs no Python, Homebrew or Rust. Selection and tagging models use native CPU inference. Native RAW and RGB AI denoise require a supported GPU; their CPU implementations are reference tests only. The native wgpu denoiser has no NPU dispatcher, and Core ML/Neural Engine execution is not implemented. Model compatibility depends on its backend. Stable releases will be Developer ID signed and notarized. The 0.8.0-alpha Mac packages are not, so macOS blocks them the first time: on macOS 15 or later, open the app once, then choose **System Settings > Privacy & Security > Open Anyway**; on macOS 13 and 14, Control-click the app and choose **Open**. See [MACOS.md](docs/MACOS.md) for the signing steps.
+Mac packages enable HEIC/HEIF reading. Installed core editing needs no Python, Homebrew or Rust. The masking models and AI Remove run on the bundled ONNX Runtime (WebGPU or Core ML where they can, else the CPU); tagging models use native CPU inference. Native RAW and RGB AI denoise require a supported GPU; their CPU implementations are reference tests only. The native wgpu denoiser has no NPU dispatcher; of the on-device models only the sky model runs on Core ML, through ONNX Runtime. Model compatibility depends on its backend. Stable releases will be Developer ID signed and notarized. The 0.8.0-alpha Mac packages are not, so macOS blocks them the first time: on macOS 15 or later, open the app once, then choose **System Settings > Privacy & Security > Open Anyway**; on macOS 13 and 14, Control-click the app and choose **Open**. See [MACOS.md](docs/MACOS.md) for the signing steps.
 
 With Rust **1.98.1** and the [platform prerequisites](docs/DEVELOPMENT.md) installed:
 

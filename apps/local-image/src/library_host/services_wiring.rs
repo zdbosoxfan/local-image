@@ -44,7 +44,8 @@ pub(super) fn services(opens: Opens) -> Services {
         model_installed: Some(Box::new(|id| {
             // Denoise presence is metadata-only; inference workers still verify weights.
             li_seg::spec(id).is_some_and(|spec| {
-                matches!(spec.task, li_seg::Task::Denoise { .. }) && li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec).is_some()
+                matches!(spec.task, li_seg::Task::Denoise { .. } | li_seg::Task::MosaicDenoise)
+                    && li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec).is_some()
             })
         })),
         model_download_status: Some(Box::new(|id| {

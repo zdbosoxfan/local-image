@@ -1469,7 +1469,7 @@
 	Sharpening Off	Nitidez desativada
 	Sharpening for	Nitidez para
 	The edited photo is saved over it at full size as	A foto editada é salva por cima dela em tamanho máximo como
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Esta versão ainda não consegue baixar o modelo. Para instalá-lo manualmente, coloque model.safetensors, vocab.json e merges.txt do facebook/sam3 da Meta na pasta acima: Objeto e Descrever funcionam assim que eles estiverem lá.
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	Esta versão ainda não consegue baixar o modelo. Para instalá-lo manualmente, coloque model.safetensors do facebook/sam3 da Meta na pasta acima: as máscaras de Objeto funcionam assim que ele estiver lá.
 	This can't be undone: the backup is the way back.	Isso não pode ser desfeito: o backup é o caminho de volta.
 	Turn asking back on in Settings ▸ General.	Ative a pergunta novamente em Configurações ▸ Geral.
 	Updated export preset	Predefinição de exportação atualizada

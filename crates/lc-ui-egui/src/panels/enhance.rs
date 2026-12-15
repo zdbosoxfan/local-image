@@ -209,14 +209,23 @@ pub fn spot_info(app: &mut LightcraftApp, ui: &mut egui::Ui, sp: &Spot) {
 /// Each frame: apply finished AI jobs (one undo step each), report failures, keep repainting
 /// while jobs run.
 pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
-    let p = app.session.enhance_poll();
+    let mut p = app.session.enhance_poll();
     if p.changed {
         ctx.request_repaint();
     }
+    // a mask shape's failure is the masking status's to say (its retries are quiet)
+    p.errors.retain(|e| !p.failed.iter().any(|f| e.contains(&f.message)));
+    app.ai_masks_ran(ctx, std::mem::take(&mut p.landed), std::mem::take(&mut p.failed));
+    crate::panels::masking::people::polled(app, ctx, std::mem::take(&mut p.people));
+    app.landscape_poll(ctx, p.offers.take());
     if let Some(e) = p.errors.into_iter().last() {
         app.toast_error(ctx, e);
-    } else if let Some(done) = p.done.iter().rfind(|l| *l != lightcraft_engine::enhance::remove::HEAL_LABEL) {
-        // (a heal shows on the photo when it is done: no toast for each)
+    } else if let Some(done) = p.done.iter().rfind(|l| {
+        // (a heal shows on the photo when it is done, and a mask in the Masking panel's status
+        // line: no toast for each)
+        *l != lightcraft_engine::enhance::remove::HEAL_LABEL
+            && !(*l == lightcraft_engine::quickseg::QUICK_LABEL && app.ui.right == crate::state::RightPanel::Masking)
+    }) {
         app.toast(ctx, format!("{} ✓", li_i18n::library::t(done)));
     }
     if app.session.enhance.busy() {
@@ -226,7 +235,8 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
 
 /// Source-stage AI denoise. A quick proxy and a full result are distinct undoable operations.
 pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
-    use lightcraft_develop::DenoiseModel;
+    use lightcraft_develop::{DenoiseModel, RawDenoiser};
+    use lightcraft_engine::enhance::denoise::greycard_tier;
     let Some(id) = app.session.active() else {
         return;
     };
@@ -251,6 +261,24 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
         });
         if model != d.enhance.denoise_model {
             let _ = app.run("develop.merge", json!({"settings":{"enhance":{"denoise_model":model}},"label":"AI Denoise model"}));
+        }
+        let raw = model == DenoiseModel::Raw || (model == DenoiseModel::Auto && app.session.source_info(id).raw);
+        let raw_model = |m: RawDenoiser| greycard_tier(m).map_or("RawNIND", |spec| spec.label);
+        let mut raw_denoiser = d.enhance.raw_denoiser;
+        if raw {
+            ui.horizontal(|ui| {
+                ui.label("Raw model");
+                let r = egui::ComboBox::from_id_salt("rawDenoiser").selected_text(raw_model(raw_denoiser)).show_ui(ui, |ui| {
+                    for m in [RawDenoiser::RawNind, RawDenoiser::GreycardFast, RawDenoiser::GreycardBalanced, RawDenoiser::GreycardBest] {
+                        let r = ui.selectable_value(&mut raw_denoiser, m, raw_model(m));
+                        register(ui.ctx(), format!("button:rawDenoiser{}", raw_model(m)), r.rect);
+                    }
+                });
+                register(ui.ctx(), "button:rawDenoiser", r.response.rect);
+            });
+        }
+        if raw_denoiser != d.enhance.raw_denoiser {
+            let _ = app.run("develop.merge", json!({"settings":{"enhance":{"raw_denoiser":raw_denoiser}},"label":"AI Denoise raw model"}));
         }
         super::edit::control(app, ui, d, "enhance.denoise", true);
         let jobs: Vec<_> = app
@@ -305,11 +333,7 @@ pub fn denoise_controls(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
                 app.toast_error(ui.ctx(), e);
             }
         }
-        let family = if model == DenoiseModel::Rgb || (model == DenoiseModel::Auto && !app.session.source_info(id).raw) {
-            "denoise-nind"
-        } else {
-            "rawdenoise-nind"
-        };
+        let family = if !raw { "denoise-nind" } else { greycard_tier(raw_denoiser).map_or("rawdenoise-nind", |spec| spec.id) };
         denoise_download(app, ui, family);
     });
 }

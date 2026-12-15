@@ -16,6 +16,10 @@ macro_rules! icon {
     };
 }
 
+/// ONNX Runtime and Dawn as the Linux package carries them beside the executable
+/// (`scripts/ort_runtime.py`), where li-seg looks for them; no Dawn on ARM64.
+const RUNTIME: [&str; 2] = ["libonnxruntime.so", "libwebgpu_dawn.so"];
+
 const ICONS: [(&str, &[u8]); 8] =
     [icon!("16x16"), icon!("24x24"), icon!("32x32"), icon!("48x48"), icon!("64x64"), icon!("128x128"), icon!("256x256"), icon!("512x512")];
 
@@ -82,6 +86,11 @@ fn install_into(p: &Path, exe: &Path) -> Result<String, String> {
             std::fs::remove_file(&exec).map_err(|e| format!("{}: {e}", exec.display()))?;
         }
         write_stream(&exec, true, &mut |writer| std::io::copy(&mut source, writer).map(|_| ()))?;
+        let shipped = exe.parent().map(|dir| RUNTIME.map(|name| dir.join(name))).into_iter().flatten().filter(|lib| lib.is_file());
+        for lib in shipped {
+            let mut source = std::fs::File::open(&lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+            write_stream(&bin.join(lib.file_name().unwrap_or_default()), false, &mut |writer| std::io::copy(&mut source, writer).map(|_| ()))?;
+        }
     }
     link_cli(&bin)?;
     // Desktop string escapes are decoded before Exec's argument quoting and field codes.
@@ -132,7 +141,11 @@ fn uninstall_from(p: &Path) -> Result<String, String> {
         p.join("share/applications").join(format!("{APP_ID}.desktop")),
         p.join("share/mime/packages").join(format!("{APP_ID}.xml")),
     ];
-    for path in files.into_iter().chain(ICONS.iter().map(|(size, _)| p.join("share/icons/hicolor").join(size).join("apps").join(format!("{APP_ID}.png")))) {
+    for path in files
+        .into_iter()
+        .chain(RUNTIME.map(|name| p.join("bin").join(name)))
+        .chain(ICONS.iter().map(|(size, _)| p.join("share/icons/hicolor").join(size).join("apps").join(format!("{APP_ID}.png"))))
+    {
         match std::fs::remove_file(&path) {
             Ok(()) => removed = true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -235,6 +248,22 @@ mod tests {
         for path in removable {
             assert!(!path.exists(), "{} was not removed", path.display());
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn onnx_runtime_is_installed_beside_the_binary_and_removed_with_it() {
+        let dir = test_dir("onnx-runtime");
+        let unpacked = dir.join("unpacked");
+        std::fs::create_dir_all(&unpacked).unwrap();
+        std::fs::write(unpacked.join("local-image"), b"executable").unwrap();
+        std::fs::write(unpacked.join("libonnxruntime.so"), b"runtime").unwrap();
+        let prefix = dir.join("prefix");
+        super::install_into(&prefix, &unpacked.join("local-image")).unwrap();
+        assert_eq!(std::fs::read(prefix.join("bin/libonnxruntime.so")).unwrap(), b"runtime");
+        assert!(!prefix.join("bin/libwebgpu_dawn.so").exists(), "only what the package carries");
+        super::uninstall_from(&prefix).unwrap();
+        assert!(!prefix.join("bin/libonnxruntime.so").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

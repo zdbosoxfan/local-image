@@ -46,7 +46,8 @@ fn setup(width: f32, dark: bool, ppp: f32) -> Headless {
 }
 fn new_layer(h: &mut Headless, kind: &str) {
     click(h, "button:layerNew");
-    click(h, &format!("button:maskNew:{kind}"));
+    // Filled and Empty Layer are buttons; the kinds below them are the Add Shape menu's rows
+    click(h, &if matches!(kind, "full" | "empty") { format!("button:maskNew:{kind}") } else { format!("maskNew:{kind}") });
 }
 fn pointer(h: &mut Headless, events: Value) {
     request(h, "ui.pointer", json!({"events":events}));
@@ -172,36 +173,42 @@ fn develop_a_empty_brush_overlay_reorder_delete_and_legacy() {
     assert!(text(&h).contains("(no mask)"));
     assert!(h.app.widgets.iter().any(|(id, _)| id == "button:layerIntersectLuma"));
     request(&mut h, "ui.key", json!({"key":"escape"}));
+    // K starts a new mask with the brush and opens Masking (spec Z4 (a))
     request(&mut h, "ui.key", json!({"key":"k"}));
-    assert_eq!(h.app.ui.right, RightPanel::Edit);
+    assert_eq!(h.app.ui.right, RightPanel::Masking);
     pointer(
         &mut h,
         json!([{"kind":"down","x":0.3,"y":0.6},{"kind":"drag","x":0.4,"y":0.6},{"kind":"drag","x":0.5,"y":0.6},{"kind":"up","x":0.5,"y":0.6}]),
     );
-    assert_eq!(d(&h).masks.len(), 1);
-    assert!(matches!(d(&h).masks[0].components[0].shape, MaskShape::Brush { .. }));
+    assert_eq!(d(&h).masks.len(), 2);
+    assert!(matches!(d(&h).masks[1].components[0].shape, MaskShape::Brush { .. }));
+    // (in Masking the overlay shows while the brush is in hand: put it down)
+    request(&mut h, "ui.key", json!({"key":"escape"}));
     h.app.ui.mask_overlay_drawing_only = true;
     h.step();
     assert_eq!(crate::panels::detail::view_overlay(&h.app, &d(&h)), lightcraft_pipeline::Overlay::None);
     exec(&mut h, "mask.adjust", json!({"values":{"exposure":0.4}}));
     assert!(text(&h).contains("Lightroom local adjustments"));
+    exec(&mut h, "panel.edit", json!({}));
+    // (the brushed mask is K's own, 2, so the filled layer is 3; the empty layer 1 stays first)
     new_layer(&mut h, "full");
-    let to = rect(&h, "mask:1").center();
-    request(&mut h, "ui.dragWidget", json!({"id":"mask:2","toX":to.x,"toY":to.y,"steps":8}));
-    assert_eq!(d(&h).masks[0].id, 2);
+    let to = rect(&h, "mask:2").center();
+    request(&mut h, "ui.dragWidget", json!({"id":"mask:3","toX":to.x,"toY":to.y,"steps":8}));
+    assert_eq!(d(&h).masks[1].id, 3);
     request(&mut h, "ui.key", json!({"key":"delete"}));
     click(&mut h, "button:layerDeleteConfirm");
-    assert_eq!(d(&h).masks.len(), 1);
+    assert_eq!(d(&h).masks.len(), 2);
     assert_eq!(h.app.session.active_mask, None);
     click(&mut h, "button:layerBackground");
     request(&mut h, "ui.key", json!({"key":"down"}));
     assert_eq!(h.app.session.active_mask, Some(1));
     request(&mut h, "ui.key", json!({"key":"up"}));
     assert_eq!(h.app.session.active_mask, None);
-    exec(&mut h, "mask.select", json!({"id":1}));
+    exec(&mut h, "mask.select", json!({"id":2}));
     exec(&mut h, "panel.masking", json!({}));
-    assert!(!text(&h).contains("Lightroom local adjustments"));
-    assert!(!h.app.widgets.iter().any(|(id, _)| id == "slider:light.exposure"));
+    // the Masking panel shows the chosen mask's own sections under its card
+    assert!(text(&h).contains("Lightroom local adjustments"));
+    assert!(h.app.widgets.iter().any(|(id, _)| id == "section:layer-light"));
 }
 #[test]
 fn develop_a_layer_wb_curve_and_subtract_brush() {
@@ -360,6 +367,7 @@ fn develop_a_layer_drag_interactive_gpu_budget() {
                 id: i,
                 name: format!("Benchmark {i}"),
                 components: vec![MaskComponent {
+                    enabled: true,
                     name: None,
                     op: Default::default(),
                     invert: false,

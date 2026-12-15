@@ -1,5 +1,6 @@
 //! AI Denoise: RawNIND UtNet2 (Bayer and linear Rec.2020) and NIND UNet from darktable-ai.
-//! The GPU runs the models; this module holds their contracts, the tiler and gain matching it
+//! Greycard's learned raw denoise, the other raw choice, is in [`greycard`].
+//! The GPU runs the darktable-ai models; this module holds their contracts, the tiler and gain matching it
 //! uses, model package installs, and a CPU `tract` runner for single tiles that checks custom
 //! models and serves as the reference for GPU output.
 //!
@@ -18,6 +19,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use tract_onnx::prelude::*;
+
+pub mod greycard;
 
 /// Pixels at a tile's inner edge that get no weight at all (the network's border is the least
 /// reliable part of a tile).
@@ -354,7 +357,7 @@ mod tests {
         assert!(!crate::model_path(&dir, &spec).exists());
         assert!(install_bundle(&package, &spec, &dir).is_err());
         assert!(!dest.with_extension("onnx.part").exists());
-        assert!(crate::verified_denoise_bytes(&dir, &spec).is_none());
+        assert!(crate::verified_bytes(&dir, &spec).is_none());
         std::fs::remove_dir(&dest).unwrap();
         install_bundle(&package, &spec, &dir).unwrap();
         install_bundle(&package, &spec, &dir).unwrap(); // repair/reinstall replaces existing files

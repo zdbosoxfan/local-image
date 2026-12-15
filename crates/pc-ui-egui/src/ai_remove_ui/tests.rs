@@ -28,6 +28,8 @@ fn harness_mode(immediate: bool) -> Harness<'static, PhotocraftApp> {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
         let mut app = PhotocraftApp::new(s, crate::Services::default());
         app.ui.tool = Tool::AiRemove;
+        // These tests drive ComfyUI's engine, which runs only when picked.
+        app.ui.ai.remove_engine = li_ai::RemoveEngine::KLEIN.into();
         app.ui.ai.remove_immediately = immediate;
         app.session.tools.brush.size = 24.0;
         app.session.tools.brush.hardness = 1.0;
@@ -719,13 +721,14 @@ fn reasons_ux_selection_context_remove_adjusts_then_confirms_captured_mask() {
 #[test]
 fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
     let mut h = harness();
+    h.state_mut().ui.ai.remove_engine = li_ai::RemoveEngine::GREYCARD.into();
     crate::ai_ui::TEST_STATUS.with(|s| s.borrow_mut().as_mut().unwrap().connected = false);
     crate::ai_ui::TEST_LAMA_READY.with(|r| *r.borrow_mut() = Some(true));
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = calls.clone();
     TEST_REMOVE.with(|m| {
         *m.borrow_mut() = Some(Box::new(move |_, params| {
-            assert_eq!(params["engine"], "lama");
+            assert_eq!(params["engine"], "greycard");
             observed.set(observed.get() + 1);
             Ok(json!({"layer": 999}))
         }))
@@ -741,7 +744,7 @@ fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
     assert_eq!(calls.get(), 1);
     assert!(h.state().ai_remove.is_none());
     // Choosing a generative engine remains explicit and is not silently substituted.
-    h.get_by_value("Automatic").click();
+    h.get_by_value("Greycard Remove").click();
     h.run_steps(2);
     h.get_by_label("FLUX.2 Klein").click();
     h.run_steps(3);
@@ -754,6 +757,7 @@ fn lama_offline_brush_adjust_confirm_and_explicit_klein_choice() {
 #[test]
 fn lama_missing_download_preserves_painted_mask_and_opens_tools() {
     let mut h = harness();
+    h.state_mut().ui.ai.remove_engine = li_ai::RemoveEngine::GREYCARD.into();
     crate::ai_ui::TEST_STATUS.with(|s| s.borrow_mut().as_mut().unwrap().connected = false);
     crate::ai_ui::TEST_LAMA_READY.with(|r| *r.borrow_mut() = Some(false));
     stroke(&mut h, 60.0, 80.0, Modifiers::NONE);
@@ -771,12 +775,16 @@ fn lama_missing_download_preserves_painted_mask_and_opens_tools() {
 #[test]
 fn lama_old_ai_options_load_and_explicit_engine_persists() {
     let empty: crate::ai_ui::AiOptions = serde_json::from_value(json!({})).unwrap();
-    assert_eq!(empty.remove_engine, "auto");
+    assert_eq!(empty.remove_engine, "greycard");
     assert!(!empty.remove_immediately);
-    for key in ["klein", "lama"] {
+    for key in ["klein", "greycard"] {
         let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":key})).unwrap();
         assert_eq!(options.remove_engine, key);
         assert_eq!(crate::ai_ui::effective_remove_key(&options.remove_engine), key);
+    }
+    for retired in ["lama", "auto"] {
+        let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":retired})).unwrap();
+        assert_eq!(crate::ai_ui::effective_remove_key(&options.remove_engine), "greycard", "{retired} runs as Greycard Remove");
     }
     for retired in ["qwen-int8", "qwen-bf16"] {
         let options: crate::ai_ui::AiOptions = serde_json::from_value(json!({"remove_engine":retired})).unwrap();

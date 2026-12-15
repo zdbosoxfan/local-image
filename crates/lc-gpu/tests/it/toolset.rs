@@ -199,6 +199,7 @@ fn lens_profiles_with_crop_rotation_and_perspective_match() {
     s.optics.ca_red = 30.0;
     s.masks = vec![Mask {
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
@@ -704,6 +705,7 @@ fn depth_mask(lo: f64, hi: f64, feather: f64, adjust: LocalAdjustments) -> Mask 
     Mask {
         id: 7,
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,
@@ -732,6 +734,7 @@ fn depth_masks_match() {
     // combined with other components, inverted, an opacity, crop + rotation + orientation
     let mut s = DevelopSettings { masks: vec![depth_mask(0.0, 0.5, 0.15, adj)], ..Default::default() };
     s.masks[0].components.push(MaskComponent {
+        enabled: true,
         name: None,
         op: MaskOp::Intersect,
         invert: true,
@@ -1384,6 +1387,7 @@ fn cropped_refine_mask_keeps_source_scale_on_gpu() {
         refine: 100.,
         adjust: LocalAdjustments { exposure: 1., ..Default::default() },
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,

@@ -443,7 +443,7 @@ pub(crate) fn prepare(
         timed("masks", || masks::evaluate_with_tone(&s.masks, frame, img.width, img.height, sel_img, sel_log, ev, &masks::selection_tone(s, info)));
     let mut layer_sharp = Vec::new();
     let mut wanted = Vec::new();
-    for (mask, m) in s.masks.iter().filter(|m| m.visible && !m.components.is_empty()).enumerate() {
+    for (mask, m) in s.masks.iter().filter(|m| m.visible && !m.is_empty_live()).enumerate() {
         if let Some(d) = m.tools.detail.filter(|d| d.sharpen_amount != 0.0) {
             let sg = d.sharpen_radius.clamp(0.5, 3.0) as f32 * opo;
             if sg < crate::detail::SHARP_MIN_SIGMA {

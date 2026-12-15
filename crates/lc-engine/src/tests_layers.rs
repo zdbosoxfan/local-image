@@ -217,8 +217,11 @@ fn develop_a_sync_copy_layers_whole_and_strip_ai_caches() {
     s.selection = crate::Selection::single(a);
     s.execute("mask.add", &json!({"kind":"sky"})).unwrap();
     let mut settings = active_dev(&s);
-    settings.masks[1].components[0].shape =
-        lightcraft_develop::MaskShape::Sky { seg: Some(lightcraft_develop::SegMask::from_logits(2, &[1.0, -1.0, 1.0, -1.0])) };
+    settings.masks[1].components[0].shape = lightcraft_develop::MaskShape::Sky {
+        seg: Some(lightcraft_develop::SegMask::from_logits(2, &[1.0, -1.0, 1.0, -1.0])),
+        hint: vec![],
+        exclude: vec![],
+    };
     s.set_develop(a, settings, "AI fixture").unwrap();
     s.execute("develop.copy", &json!({"groups":["masks"]})).unwrap();
     assert!(s.clipboard.as_ref().unwrap()["masks"][1]["components"][0]["shape"].get("seg").is_none());

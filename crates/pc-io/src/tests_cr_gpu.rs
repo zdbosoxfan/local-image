@@ -134,6 +134,7 @@ fn cr_gpu_camera_raw_controls_parity_and_recovery() {
     // Unsupported full-settings stage uses the Library's existing CPU policy.
     let mut mask = lightcraft_develop::Mask { refine: 25.0, ..Default::default() };
     mask.components.push(lightcraft_develop::MaskComponent {
+        enabled: true,
         name: None,
         op: lightcraft_develop::MaskOp::Add,
         invert: false,

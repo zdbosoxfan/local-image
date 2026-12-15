@@ -1,9 +1,10 @@
-//! local-image: learned subject segmentation (`li-seg`, IS-Net or a custom model on the CPU) behind
-//! Select › Subject, Remove Background and the Object Selection tool's click mode. It is used when
-//! a segmentation model is installed (Local AI window › Selection models); otherwise those commands
-//! keep PhotoCraft's classical saliency + GrabCut.
+//! local-image: learned segmentation (`li-seg`) behind Select › Subject, Remove Background (the
+//! subject model, BiRefNet or a custom one) and the Object Selection tool (SAM 2.1 for clicks and
+//! boxes, else the subject model for a click). It is used when a model is installed (Settings ›
+//! AI tools); otherwise those commands keep PhotoCraft's classical saliency + GrabCut.
 
-use std::path::PathBuf;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -188,8 +189,49 @@ pub fn subject_with(model: &SubjectModel, doc: &Document, layer: Option<LayerId>
     region(p.0, &p.1)
 }
 
-/// The object under document point `(x, y)` (Object Selection click mode): the connected part of
-/// `model`'s salient map around the click. Repeated clicks on the same pixels reuse the map; `None`
+/// What the Object Selection tool selects with, resolved on the caller's thread like
+/// [`SubjectModel`]: SAM 2.1 (the models folder) when it is installed and no test's mock subject
+/// model is set on this thread, else the subject model, for clicks only.
+#[derive(Clone)]
+pub enum ObjectModel {
+    Sam(PathBuf),
+    Subject(SubjectModel),
+}
+
+impl ObjectModel {
+    /// The model the tool would use now, if any.
+    pub fn current() -> Option<Self> {
+        let dir = models_dir();
+        if MOCK.with(|m| m.borrow().is_none()) && li_seg::Group::Objects.in_use(&dir).is_some() {
+            return Some(Self::Sam(dir));
+        }
+        SubjectModel::current().map(Self::Subject)
+    }
+}
+
+/// The object SAM 2.1 picks with `prompt` on the pixels the tool samples: the decoder's map cut
+/// at one half. `Ok(None)`: nothing picked, or SAM 2.1 is not installed; `Err`: it cannot run here
+/// (the reason), or `cancel` stopped it ([`li_seg::is_cancelled`]). The image is embedded once per
+/// pixel state, so further clicks on the same pixels run only the decoder.
+pub fn sam_object(
+    models_dir: &Path,
+    doc: &Document,
+    layer: Option<LayerId>,
+    all_layers: bool,
+    prompt: li_seg::sam::Prompt,
+    cancel: &AtomicBool,
+) -> anyhow::Result<Option<Region>> {
+    let (area, rgba) = rgba8(doc, layer, all_layers);
+    let (w, h) = (area.width() as usize, area.height() as usize);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (w, h, &rgba).hash(&mut hasher);
+    let Some(prob) = li_seg::sam::select(models_dir, hasher.finish(), &rgba, w, h, &[prompt], cancel)? else { return Ok(None) };
+    let cut: Vec<f32> = prob.iter().map(|&v| if v >= 0.5 { 1.0 } else { 0.0 }).collect();
+    Ok(region(area, &cut))
+}
+
+/// The object under document point `(x, y)` (an Object Selection click without SAM 2.1): the
+/// connected part of `model`'s salient map around the click. Repeated clicks on the same pixels reuse the map; `None`
 /// too when `cancel` stopped the model.
 pub fn object_at_with(model: &SubjectModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, x: i32, y: i32, cancel: &AtomicBool) -> Option<Region> {
     if !doc.bounds().contains(x, y) {
@@ -299,11 +341,14 @@ pub fn mock_sky_model_on_thread(model: Option<Arc<MockModel>>) {
 }
 
 /// Sky probability over the canvas from `model` (resolved earlier, on the thread that started the
-/// job), its edges snapped to the image with a colour-guided filter (the model sees a 256–512 px
-/// copy). Stops the model at its next stage once `cancel` (a job's flag) is set (then `None`).
+/// job). The scene model gives its matte at the canvas's size; a custom model's map has its edges
+/// snapped to the image with a colour-guided filter (the model sees a 256–512 px copy). Stops the
+/// model at its next stage once `cancel` (a job's flag) is set (then `None`).
 pub fn sky_probability_with(model: &SkyModel, doc: &Document, layer: Option<LayerId>, all_layers: bool, cancel: &AtomicBool) -> Option<(Rect, Vec<f32>)> {
     let (area, rgba) = rgba8(doc, layer, all_layers);
     let (w, h) = (area.width() as usize, area.height() as usize);
+    let matted =
+        matches!(&model.0, ModelKind::Installed(snapshot) if matches!(snapshot.in_use(), li_seg::InUse::Official(spec) if spec.task == li_seg::Task::Scene));
     let prob = match &model.0 {
         ModelKind::Mock(mock) => mock.predict(&rgba, w, h, cancel).ok()??,
         ModelKind::Installed(snapshot) => {
@@ -319,6 +364,9 @@ pub fn sky_probability_with(model: &SkyModel, doc: &Document, layer: Option<Laye
     };
     if !model.0.is_current() {
         return None;
+    }
+    if matted {
+        return Some((area, prob));
     }
     let guide = photocraft_algo::segment::RgbImage {
         w,

@@ -244,13 +244,11 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
         } else {
             if f == "tool.erase" {
-                if app.run("tool.brush", json!({})).is_ok() {
-                    app.ui.brush_erase = true;
-                }
+                crate::panels::detail::mask_tools::take_eraser(app, ctx);
                 continue;
             }
             if f == "tool.brush" {
-                app.ui.brush_erase = false;
+                app.ui.mask.brush_mode = crate::mask_ui::BrushMode::Add;
             }
             // in the full-screen preview (no panels) I cycles the info overlay instead
             if f == "panel.info" && app.ui.fullscreen {
@@ -517,7 +515,7 @@ mod catalog_tests {
         app.shortcut_overrides.insert("library::__profile".into(), "Capture One".into());
         let ctx = frame(&mut app, vec![press(Key::E, Modifiers::NONE), press(Key::B, Modifiers::NONE)]);
         assert_eq!(app.ui.tool, "brush");
-        assert!(!app.ui.brush_erase, "B must run after E in event order");
+        assert_ne!(app.ui.mask.brush_mode, crate::mask_ui::BrushMode::Erase, "B must run after E in event order");
         assert!(ctx.input(|i| i.events.is_empty()));
         app.shortcut_overrides.insert("library::view.maskOverlay".into(), "control+shift+semicolon".into());
         let before = app.ui.mask_overlay;

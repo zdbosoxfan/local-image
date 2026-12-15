@@ -148,7 +148,7 @@ fn layer_over(shape: MaskShape, tools: Value, opacity: f64) -> DevelopSettings {
     let mut s = DevelopSettings::default();
     s.masks.push(Mask {
         id: 1,
-        components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape }],
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
         tools,
         opacity,
         ..Default::default()
@@ -441,7 +441,7 @@ fn filled_layer_exposure_matches_global_and_empty_is_inert() {
     global.light.exposure = 1.0;
     let mut layer = DevelopSettings::default();
     layer.masks.push(Mask {
-        components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
         tools: LayerTools { light: Some(Light { exposure: 1.0, ..Default::default() }), ..Default::default() },
         ..Default::default()
     });
@@ -460,7 +460,7 @@ fn filled_alpha_is_scalar_until_a_spatial_component_is_added() {
     let mut m = Mask {
         opacity: 50.0,
         refine: 90.0,
-        components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
         ..Default::default()
     };
     assert_eq!(crate::masks::scalar_alpha(&m), Some(0.5));
@@ -468,6 +468,7 @@ fn filled_alpha_is_scalar_until_a_spatial_component_is_added() {
     assert_eq!(crate::masks::scalar_alpha(&m), Some(0.0));
     m.invert = false;
     m.components.push(MaskComponent {
+        enabled: true,
         name: None,
         op: MaskOp::Subtract,
         invert: false,
@@ -540,6 +541,7 @@ fn background_range_overlay_shows_the_selection_before_the_stack() {
     let range = Mask {
         id: 42,
         components: vec![MaskComponent {
+            enabled: true,
             shape: MaskShape::LuminanceRange { lo: 0.0, hi: 0.4, lo_feather: 0.01, hi_feather: 0.01 },
             name: None,
             op: Default::default(),

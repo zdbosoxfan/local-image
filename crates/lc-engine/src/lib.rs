@@ -236,6 +236,14 @@ pub struct Session {
     /// local-image: where the quick segmentation models live (`li-seg`: Subject, Background, Sky);
     /// set by the host. `None`: those masks use the classical estimate.
     pub quick_seg_dir: Option<std::path::PathBuf>,
+    /// The last Landscape find: the look it labelled, what it offered and its labels.
+    pub(crate) landscape: Option<std::sync::Arc<quickseg::Found>>,
+    /// Answers the quick models' runs in tests, in place of the models ([`Session::with_test_masker`]).
+    #[cfg(any(test, feature = "test-masker"))]
+    pub test_masker: Option<quickseg::TestMasker>,
+    /// The people found for People masks, the shapes that ask which person, and the "use this
+    /// person on all" offer ([`quickseg::people`]).
+    pub(crate) mask_people: quickseg::people::PeopleState,
     /// Selected spot (Remove panel), by index into the active photo's spots.
     pub active_spot: Option<usize>,
     /// The persistent library this session writes to (`None` = in-memory only).
@@ -358,6 +366,10 @@ impl Session {
             active_mask: None,
             segmenter: segment::Segmenter::default(),
             quick_seg_dir: None,
+            landscape: None,
+            #[cfg(any(test, feature = "test-masker"))]
+            test_masker: None,
+            mask_people: Default::default(),
             active_spot: None,
             library: None,
             library_generation: 0,
@@ -396,6 +408,14 @@ impl Session {
     pub fn with_demo() -> Session {
         let mut s = Session::new();
         demo::load(&mut s);
+        s
+    }
+
+    /// The demo session with the [`quickseg::TestMasker`] answering for the quick models.
+    #[cfg(any(test, feature = "test-masker"))]
+    pub fn with_test_masker() -> Session {
+        let mut s = Session::with_demo();
+        s.test_masker = Some(quickseg::TestMasker::default());
         s
     }
 
@@ -1024,6 +1044,8 @@ mod tests_layers;
 mod tests_libops;
 #[cfg(test)]
 mod tests_library;
+#[cfg(test)]
+mod tests_mask_kinds;
 #[cfg(test)]
 mod tests_merge;
 #[cfg(test)]

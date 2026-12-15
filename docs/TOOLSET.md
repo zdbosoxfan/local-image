@@ -104,12 +104,12 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Custom workflows (`li:` markers; editor or API format, subgraphs flattened) and official templates with basic controls | Krita's custom workflows, ComfyUI templates | ✅ |
 | Model Browser (Hugging Face, Civitai, templates, ComfyUI-Manager list; verified installs) | SwarmUI and InvokeAI model managers (ideas) | ✅ |
 | Library tab (0.7-compatible generated library) | Local Image 0.7 | ✅ |
-| AI Cutout tool: Remove Background (on-device Fast / Better Quality), refine Erase/Restore, Add Background (colour, image, generated) | Local Image 0.7, PhotoCraft | ✅ |
+| AI Cutout tool: Remove Background (on-device BiRefNet lite), refine Erase/Restore, Add Background (colour, image, generated) | Local Image 0.7, PhotoCraft | ✅ |
 | Generative Fill, Generate Background, AI Enhance (SeedVR2) | Local Image 0.7 | ✅ |
 | Batch Remove Backgrounds | Local Image 0.7 | ✅ |
 | Cloud generation with your own API key (OpenAI GPT Image, Google Gemini image, Stability AI) | Provider APIs; fills composite through the feathered selection | ✅ |
 | Contextual Task Bar under a new selection or closed pen path: **Remove (AI)**, Generative Fill, Invert, Mask, Deselect | Photoshop | ✅ |
-| Remove Background: the editor's own on-device models, Fast and Better Quality (Cutout tool, Properties) | PhotoCraft + Local Image | ✅ |
+| Remove Background: the editor's own on-device BiRefNet lite on ONNX Runtime (Cutout tool, Properties) | PhotoCraft + Local Image | ✅ |
 
 ## Cataloguing
 

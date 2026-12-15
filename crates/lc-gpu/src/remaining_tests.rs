@@ -78,6 +78,7 @@ fn input(w: usize, h: usize) -> Arc<RgbFrame> {
 fn mask() -> Mask {
     Mask {
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: lightcraft_develop::MaskOp::Add,
             invert: false,
@@ -614,7 +615,7 @@ fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
     let full = Mask {
         id: 1,
         opacity: 50.0,
-        components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
         tools: LayerTools { light: Some(Light { exposure: 1.0, ..Default::default() }), ..Default::default() },
         ..Default::default()
     };
@@ -636,6 +637,7 @@ fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
     let overlay = lightcraft_pipeline::Overlay::Mask { id: 1, view: lightcraft_pipeline::MaskView::WhiteOnBlack, color: [255, 0, 0], opacity: 50 };
     compare(g, &src, &info, &s, &RenderRequest { overlay, ..req.clone() }, &stages);
     s.masks[0].components.push(MaskComponent {
+        enabled: true,
         name: None,
         op: MaskOp::Subtract,
         invert: false,
@@ -649,7 +651,7 @@ fn full_scalar_opacity_mixed_masks_and_skin_overlay_match() {
     compare(g, &src, &info, &s, &RenderRequest { overlay: lightcraft_pipeline::Overlay::SkinToneRange(None), ..req.clone() }, &stages);
     s.masks = vec![Mask {
         id: 7,
-        components: vec![MaskComponent { name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Full }],
         tools: LayerTools { skin_tone: Some(s.skin_tone), ..Default::default() },
         ..Default::default()
     }];
@@ -713,7 +715,7 @@ fn sequential_stack_order_composition_and_prefix_cache() {
     assert!(before.data != after.data, "layer order must change pixels");
     assert_eq!(stages.stack_renders(), (0, 2));
     let mut ev = Mask {
-        components: vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
+        components: vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }],
         tools: LayerTools { light: Some(Light { exposure: 0.5, ..Default::default() }), ..Default::default() },
         ..Default::default()
     };
@@ -820,7 +822,7 @@ fn stacked_full_tool_sets_match_cpu_after_developed_inputs() {
         top.opacity = 80.0;
         s.masks = vec![lower, top];
         compare(g, &src, &info, &s, &req, &stages);
-        s.masks[1].components = vec![MaskComponent { name: None, op: Default::default(), invert: false, shape: MaskShape::Full }];
+        s.masks[1].components = vec![MaskComponent { enabled: true, name: None, op: Default::default(), invert: false, shape: MaskShape::Full }];
         compare(g, &src, &info, &s, &req, &stages);
         let deep_req = RenderRequest { depth: lightcraft_pipeline::OutputDepth::U16, ..req.clone() };
         if index == 9 {

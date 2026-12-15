@@ -342,6 +342,36 @@ fn masking_alt_preview_ends_with_the_drag() {
 }
 
 #[test]
+fn ai_denoise_raw_model_picks_a_greycard_tier_for_raws_only() {
+    use lightcraft_develop::RawDenoiser;
+    let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
+    let mut h = Headless::new(app, [1200., 1800.], 1.);
+    assert_eq!(h.request("ui.set", json!({"view":"detail","right":"edit","leftPanel":false}), T)["ok"], true);
+    for key in ["light", "color", "effects", "optics", "raw", "geometry"] {
+        if h.app.ui.section_open(key) {
+            h.app.ui.toggle_section(key);
+        }
+    }
+    if !h.app.ui.section_open("detail") {
+        h.app.ui.toggle_section("detail");
+    }
+    h.step();
+    let id = h.app.session.active().unwrap();
+    assert_eq!(h.app.session.develop_of(id).unwrap().enhance.raw_denoiser, RawDenoiser::RawNind);
+    click(&mut h, "button:rawDenoiser");
+    h.step();
+    click(&mut h, "button:rawDenoiserGreycard Best");
+    h.step();
+    assert_eq!(h.app.session.develop_of(id).unwrap().enhance.raw_denoiser, RawDenoiser::GreycardBest);
+    click(&mut h, "button:denoiseModel");
+    h.step();
+    click(&mut h, "button:denoiseModelRGB");
+    h.step();
+    h.step();
+    assert!(!widget(&mut h, "button:rawDenoiser"), "the RGB family has no raw model");
+}
+
+#[test]
 fn ai_denoise_ui_clicks_model_preview_apply_and_drags_strength() {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut session = lightcraft_engine::Session::with_demo();

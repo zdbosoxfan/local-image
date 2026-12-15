@@ -331,6 +331,8 @@ fn path_and_selection_ai_and_generated_layer_buttons_work() {
     status.presets.insert(format!("{}:{variant}", model.key()), Ok(()));
     crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
     let mut h = pen_scene();
+    // The mock serves ComfyUI's remove engine, which runs only when picked.
+    h.state_mut().ui.ai.remove_engine = li_ai::RemoveEngine::KLEIN.into();
     let bg = active(&h);
     let layers = h.state().session.active().unwrap().doc.walk().len();
     let at = bar_widget(&h, "AI Fill");

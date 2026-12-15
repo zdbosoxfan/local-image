@@ -44,7 +44,7 @@ Vignette, grain and B&W apply to the whole image.
 
 Subject, Sky and Background masks can be refined before applying local edits. AI Remove keeps
 the same sequence: **brush → adjust → confirm**. Availability depends on the selected engine
-and installed model/server. SAM 3 is off in the default release packages. A ComfyUI server may
+and installed model/server. A ComfyUI server may
 run locally or on a configured trusted LAN machine; source images are sent there only when you
 run its AI operation. Read [MACOS.md](MACOS.md) for remote server setup.
 

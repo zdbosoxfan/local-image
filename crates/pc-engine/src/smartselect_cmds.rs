@@ -263,38 +263,76 @@ fn soften_edge(region: &Region, canvas: Rect) -> Region {
 fn object_selection(s: &mut Session, p: &Value) -> Result<Value> {
     // `"hardEdge"` (default on): off, the found object gets `soften_edge`'s rim.
     let hard = b(p, "hardEdge", true);
-    // local-image: click mode (`"point": [x, y]`): the object under the click, from the learned
-    // model. A background job (the model and the edge refinement take seconds on large images);
-    // repeated clicks on the same pixels reuse the model's map.
+    let all = b(p, "sampleAllLayers", false);
+    let m = mode(p, "replace");
+    // local-image: click mode (`"point": [x, y]`): the object under the click, from SAM 2.1, or
+    // else the subject model. A background job (the model and the edge refinement take seconds on
+    // large images); repeated clicks on the same pixels reuse the image's embedding or map.
     if let Some(pt) = p.get("point").and_then(Value::as_array) {
         let xy = (pt.first().and_then(Value::as_f64), pt.get(1).and_then(Value::as_f64));
         let (Some(x), Some(y)) = xy else { return Err(bad("select.object", "\"point\" must be [x, y]")) };
-        check_object_pixels(s, b(p, "sampleAllLayers", false), Rect::from_xywh(x.floor() as i32, y.floor() as i32, 1, 1))?;
-        let model = crate::seg::SubjectModel::current()
+        check_object_pixels(s, all, Rect::from_xywh(x.floor() as i32, y.floor() as i32, 1, 1))?;
+        let model = crate::seg::ObjectModel::current()
             .ok_or_else(|| bad("select.object", "click mode needs a selection model (Edit › Preferences › Local AI…); drag a rectangle instead"))?;
-        let all = b(p, "sampleAllLayers", false);
-        let m = mode(p, "replace");
-        let (doc, layer) = snapshot(s)?;
-        let canvas = doc.bounds();
         let (x, y) = (x.floor() as i32, y.floor() as i32);
-        return crate::jobs::run(
-            s,
-            "Object Selection",
-            true,
-            move |ctx| {
-                ctx.report(0.0, "Selecting object");
-                learned(&doc, layer, all, ctx, |doc, layer| crate::seg::object_at_with(&model, doc, layer, all, x, y, ctx.cancel_flag()))
-            },
-            move |s, region| apply(s, "Object Selection", region.map(|r| if hard { r } else { soften_edge(&r, canvas) }), m),
-        );
+        return match model {
+            crate::seg::ObjectModel::Sam(dir) => {
+                let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
+                let (w, h) = (canvas.width() as usize, canvas.height() as usize);
+                let prompt = li_seg::sam::Prompt::click((x - canvas.x0) as f32 + 0.5, (y - canvas.y0) as f32 + 0.5, w, h, true);
+                sam_object(s, dir, prompt, all, hard, m)
+            }
+            crate::seg::ObjectModel::Subject(model) => {
+                let (doc, layer) = snapshot(s)?;
+                let canvas = doc.bounds();
+                crate::jobs::run(
+                    s,
+                    "Object Selection",
+                    true,
+                    move |ctx| {
+                        ctx.report(0.0, "Selecting object");
+                        learned(&doc, layer, all, ctx, |doc, layer| crate::seg::object_at_with(&model, doc, layer, all, x, y, ctx.cancel_flag()))
+                    },
+                    move |s, region| apply(s, "Object Selection", region.map(|r| if hard { r } else { soften_edge(&r, canvas) }), m),
+                )
+            }
+        };
     }
     let rect = rect_param(p).ok_or_else(|| bad("select.object", "needs \"rect\": [x, y, w, h] or \"point\": [x, y]"))?;
-    check_object_pixels(s, b(p, "sampleAllLayers", false), rect)?;
-    let region = with_sampler(s, b(p, "sampleAllLayers", false), |smp, doc| {
+    check_object_pixels(s, all, rect)?;
+    // local-image: the dragged box goes to SAM 2.1 when it is installed; else GrabCut.
+    if let Some(crate::seg::ObjectModel::Sam(dir)) = crate::seg::ObjectModel::current() {
+        let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
+        let (w, h) = (canvas.width() as usize, canvas.height() as usize);
+        let corner = |x: i32, y: i32| [(x - canvas.x0) as f32, (y - canvas.y0) as f32];
+        let prompt = li_seg::sam::Prompt::drag(corner(rect.x0, rect.y0), corner(rect.x1, rect.y1), w, h);
+        return sam_object(s, dir, prompt, all, hard, m);
+    }
+    let region = with_sampler(s, all, |smp, doc| {
         let found = grabcut::object_select(smp, doc.bounds(), rect, 160_000);
         if hard { found } else { found.map(|r| soften_edge(&r, doc.bounds())) }
     })?;
-    apply(s, "Object Selection", region, mode(p, "replace"))
+    apply(s, "Object Selection", region, m)
+}
+
+/// local-image: Object Selection with SAM 2.1 from `prompt` (the click or the box), as a job; the
+/// object found is refined against the sampled pixels like the subject model's.
+fn sam_object(s: &mut Session, dir: std::path::PathBuf, prompt: li_seg::sam::Prompt, all: bool, hard: bool, m: SelectionMode) -> Result<Value> {
+    let (doc, layer) = snapshot(s)?;
+    let canvas = doc.bounds();
+    crate::jobs::run(
+        s,
+        "Object Selection",
+        true,
+        move |ctx| {
+            ctx.report(0.0, "Selecting object");
+            let found = crate::seg::sam_object(&dir, &doc, layer, all, prompt, ctx.cancel_flag());
+            ctx.check()?;
+            let found = found.map_err(|e| bad("select.object", &format!("{e:#}")))?;
+            learned(&doc, layer, all, ctx, |_, _| found)
+        },
+        move |s, region| apply(s, "Object Selection", region.map(|r| if hard { r } else { soften_edge(&r, canvas) }), m),
+    )
 }
 
 /// Select › Subject: a background job (the model, or the classical saliency + GrabCut, on the
@@ -449,7 +487,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "select.object",
             "Object Selection",
             [],
-            r##"{"rect":[x,y,w,h] | "point":[x,y] (click mode: the object under the point, needs a selection model),"mode":"replace|add|subtract|intersect"="replace","sampleAllLayers":bool=false,"hardEdge":bool=true (off: a softer rim, one pixel wider on each side)}"##,
+            r##"{"rect":[x,y,w,h] (SAM 2.1 when installed, else GrabCut) | "point":[x,y] (click mode: the object under the point, from SAM 2.1 or else the subject model),"mode":"replace|add|subtract|intersect"="replace","sampleAllLayers":bool=false,"hardEdge":bool=true (off: a softer rim, one pixel wider on each side)}"##,
             has_doc,
             object_selection
         ),
@@ -628,6 +666,30 @@ mod tests {
         // Negative width/height (drag up-left) work too.
         s.execute("select.object", json!({"rect": [160, 140, -120, -120]})).unwrap();
         assert!(cov(&s, 100, 80) >= 0.5);
+    }
+
+    /// SAM 2.1 from `LI_SEG_TEST_MODELS` (a models folder with it in `segmentation/`) picks the
+    /// disc from a click inside it and from a box around it.
+    #[test]
+    #[ignore = "opt-in real SAM 2.1, LI_SEG_TEST_MODELS"]
+    fn sam_picks_the_disc_from_a_click_and_a_box() {
+        let dir = std::path::PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
+        let (s, inside) = disc(8);
+        let doc = s.active().unwrap().doc.clone();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let prompts = [li_seg::sam::Prompt::click(100.5, 80.5, 200, 160, true), li_seg::sam::Prompt::drag([50.0, 30.0], [150.0, 130.0], 200, 160)];
+        for prompt in prompts {
+            let r = crate::seg::sam_object(&dir, &doc, None, true, prompt, &never).unwrap().expect("SAM 2.1 is installed and finds the disc");
+            let (mut i, mut u) = (0, 0);
+            for y in 0..160 {
+                for x in 0..200 {
+                    let picked = r.bbox.contains(x, y) && r.mask[(y - r.bbox.y0) as usize * r.bbox.width() as usize + (x - r.bbox.x0) as usize] >= 128;
+                    i += (picked && inside(x, y)) as i32;
+                    u += (picked || inside(x, y)) as i32;
+                }
+            }
+            assert!(i as f32 / u as f32 > 0.9, "{prompt:?}: IoU {}", i as f32 / u as f32);
+        }
     }
 
     #[test]

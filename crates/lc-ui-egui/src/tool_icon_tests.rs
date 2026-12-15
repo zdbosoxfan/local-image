@@ -202,9 +202,9 @@ fn retouch_icons_and_mask_tiles_select_their_tools_by_click() {
     assert_eq!(h.app.ui.right, RightPanel::Remove, "strip keeps the retouch panel open");
     assert_ne!(h.app.ui.remove_overlay, overlay, "strip still toggles the spot overlay");
     h.request("ui.clickWidget", json!({"id":"icon:masking"}), timeout);
+    crate::tests_masking::click_new_mask(&mut h);
     for tool in ["brush", "linear", "radial"] {
-        let click = h.request("ui.clickWidget", json!({"id":format!("maskNew:{tool}")}), timeout);
-        assert_eq!(click["ok"], true, "{tool}: {click}");
+        crate::tests_masking::pick_shape(&mut h, tool);
         assert_eq!(h.app.ui.tool, tool);
     }
 }

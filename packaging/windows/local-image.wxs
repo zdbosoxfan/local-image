@@ -39,6 +39,7 @@
 
     <Feature Id="Main" Title="Local Image" Level="1">
       <ComponentGroupRef Id="LocalImageFiles" />
+      <ComponentGroupRef Id="LocalImageRuntime" />
       <ComponentGroupRef Id="LocalImageNotices" />
     </Feature>
   </Package>
@@ -106,6 +107,12 @@
       <Component Id="LocalImageCli">
         <File Id="LocalImageCliExe" Source="$(var.BinDir)\local-image-cli.exe" KeyPath="yes" />
       </Component>
+    </ComponentGroup>
+
+    <!-- ONNX Runtime and what it loads (Dawn, DXC, the Visual C++ runtime), beside the
+         executables where li-seg looks for it; none in the x86 and ARM64 packages. -->
+    <ComponentGroup Id="LocalImageRuntime" Directory="INSTALLFOLDER">
+      <Files Include="$(var.BinDir)\*.dll" />
     </ComponentGroup>
 
     <!-- README, licences, assets/attributions.json and every notice it references, at their

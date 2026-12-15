@@ -7,6 +7,8 @@ mod reference;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::mask_ui::Tool;
+use crate::panels::detail::mask_tools::{new_mask_with, tool_down};
 use crate::state::{BeforeAfter, Dialog, RightPanel, SpotOverlay, ViewMode, Zoom};
 use crate::{FileDialogRequest, LightcraftApp};
 
@@ -250,6 +252,9 @@ pub const UI_COMMANDS: &[UiCommand] = &[
 ];
 
 fn panel(app: &mut LightcraftApp, ctx: &egui::Context, p: RightPanel, name: &str) {
+    if crate::mask_ui::held(app) {
+        tool_down(app, ctx);
+    }
     let auxiliary = matches!(p, RightPanel::Versions | RightPanel::Activity);
     if app.ui.right == p {
         app.ui.right = if auxiliary {
@@ -268,9 +273,7 @@ fn panel(app: &mut LightcraftApp, ctx: &egui::Context, p: RightPanel, name: &str
             app.ui.view = ViewMode::Detail;
         }
     }
-    let edit_tool =
-        matches!(app.ui.tool.as_str(), "brush" | "linear" | "radial" | "object" | "wbPicker" | "pointColor" | "skinTone" | "colorRange" | "negDmin")
-            || app.ui.tool.starts_with("tat:");
+    let edit_tool = matches!(app.ui.tool.as_str(), "wbPicker" | "pointColor" | "skinTone" | "negDmin") || app.ui.tool.starts_with("tat:");
     if (p == RightPanel::Edit && !edit_tool) || (!matches!(p, RightPanel::Masking | RightPanel::Edit) && app.ui.tool != "wbPicker") {
         app.ui.tool.clear();
     }
@@ -433,6 +436,8 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             } else if app.ui.fullscreen {
                 app.ui.fullscreen = false;
                 app.ui.slideshow = None;
+            } else if crate::mask_ui::held(app) {
+                tool_down(app, &ctx);
             } else if !app.ui.tool.is_empty() {
                 app.ui.pending_mask_shape = None;
                 app.ui.pending_mask_origin = None;
@@ -826,17 +831,18 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "tool.done" => {
-            // Return finishes both tool panels and the mask tools hosted in Edit.
+            // Return puts a mask tool down; with none in hand it finishes the tool panels.
             use RightPanel::*;
-            if app.ui.dialog.is_none()
-                && (matches!(app.ui.right, Crop | Remove | RedEye | Masking)
-                    || (app.ui.right == Edit && matches!(app.ui.tool.as_str(), "brush" | "linear" | "radial")))
-            {
-                let _ = app.session.end_interaction();
-                app.ui.tool.clear();
-                app.ui.right = Edit;
-                app.ui.pending_mask_shape = std::option::Option::None;
-                app.ui.pending_mask_origin = std::option::Option::None;
+            if app.ui.dialog.is_none() {
+                if crate::mask_ui::held(app) {
+                    tool_down(app, &ctx);
+                } else if matches!(app.ui.right, Crop | Remove | RedEye | Masking) {
+                    let _ = app.session.end_interaction();
+                    app.ui.tool.clear();
+                    app.ui.right = Edit;
+                    app.ui.pending_mask_shape = std::option::Option::None;
+                    app.ui.pending_mask_origin = std::option::Option::None;
+                }
             }
             Ok(Value::Null)
         }
@@ -855,6 +861,9 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         }
         s if s.starts_with("tool.") => {
             let tool = &s["tool.".len()..];
+            if crate::mask_ui::held(app) {
+                tool_down(app, &ctx);
+            }
             app.ui.pending_mask_shape = None;
             app.ui.pending_mask_origin = None;
             let _ = app.session.end_interaction();
@@ -874,25 +883,11 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
                     }
                     app.ui.tool = "guidedUpright".into();
                 }
-                "brush" => {
-                    app.ui.right = RightPanel::Edit;
+                // K, M, Shift+M: a new mask in the Masking panel with the tool in hand (Greycard's keys)
+                "brush" | "linear" | "radial" => {
+                    app.ui.right = RightPanel::Masking;
                     app.ui.view = ViewMode::Detail;
-                    app.ui.tool = "brush".into();
-                }
-                "linear" | "radial" => {
-                    app.ui.right = RightPanel::Edit;
-                    app.ui.view = ViewMode::Detail;
-                    app.ui.tool = tool.into();
-                    let label = app.session.layer_label("Draw Mask", app.session.active_mask);
-                    let _ = app.session.begin_interaction(&label);
-                    let command = if app.session.active_mask.is_some() { "mask.addComponent" } else { "mask.add" };
-                    let result = app.session.execute(command, &json!({"kind":tool})).map_err(|e| e.to_string());
-                    app.ui.pending_mask_shape = app
-                        .session
-                        .active()
-                        .and_then(|id| app.session.develop_of(id))
-                        .and_then(|d| d.masks.iter().find(|m| Some(m.id) == app.session.active_mask).map(|m| (m.id, m.components.len() - 1)));
-                    return Some(result);
+                    return Some(new_mask_with(app, Tool::of(tool)));
                 }
                 "wbPicker" => {
                     app.ui.right = RightPanel::Edit;

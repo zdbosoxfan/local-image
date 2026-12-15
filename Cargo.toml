@@ -27,8 +27,6 @@ photocraft-pathops = { path = "crates/pc-pathops" }
 ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
 anyhow = { version = "1" }
 bytemuck = { version = "1", features = ["derive"] }
-candle-core = { version = "=0.11.1", default-features = false }
-candle-nn = { version = "=0.11.1", default-features = false }
 crc32fast = { version = "1" }
 criterion = { version = "0.5", default-features = false }
 dirs = { version = "6" }
@@ -72,7 +70,6 @@ lightcraft-pipeline = { path = "crates/lc-pipeline" }
 lightcraft-preview = { path = "crates/lc-preview" }
 lightcraft-raw = { path = "crates/lc-raw" }
 lightcraft-scenes = { path = "crates/lc-scenes" }
-lightcraft-segment = { path = "crates/lc-segment" }
 lightcraft-sysmem = { path = "crates/lc-sysmem" }
 # Wraps craft-tiff from the craft-libs fork (see photocraft-heif), pinned to the same rev.
 lightcraft-tiff = { path = "crates/lc-tiff" }

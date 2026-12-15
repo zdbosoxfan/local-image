@@ -1425,7 +1425,7 @@
 	Theme	Motiv
 	They can be restored from Recently Deleted until it is emptied.	Lze je obnovit ze složky Nedávno smazané, dokud není vysypána.
 	Thirds	Třetiny
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	Toto sestavení zatím neumí model stáhnout. Pro ruční instalaci vložte model.safetensors, vocab.json a merges.txt z facebook/sam3 společnosti Meta do složky výše: Objekt a Popsat budou fungovat, jakmile tam soubory budou.
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	Toto sestavení zatím neumí model stáhnout. Pro ruční instalaci vložte model.safetensors z facebook/sam3 společnosti Meta do složky výše: masky Objekt budou fungovat, jakmile tam soubor bude.
 	This can't be undone: the backup is the way back.	Toto nelze vrátit zpět: záloha je cesta zpět.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	Tato složka není dostupná (jednotka odpojena?). Inteligentní náhledy se nebudou vytvářet ani používat, dokud se nevrátí nebo nezvolíte jinou složku.
 	This photo can't be opened	Tuto fotografii nelze otevřít

@@ -55,12 +55,38 @@ pub fn new_seed() -> u64 {
 /// Which model repairs a selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoveEngine {
-    /// FLUX.2 Klein + fal's object-removal LoRA (16 GB).
+    /// Greycard Remove, the default: RORem by `steps` on a GPU through WebGPU, and Greycard's LaMa
+    /// where WebGPU is missing or RORem is not downloaded ([`li_seg::remove`]). No ComfyUI.
+    Greycard { models_dir: std::path::PathBuf, steps: li_seg::remove::Steps },
+    /// FLUX.2 Klein + fal's object-removal LoRA through ComfyUI (16 GB), when the user picks it.
     Klein,
-    /// On-device FP32 big-LaMa, independent of ComfyUI.
-    Lama { models_dir: std::path::PathBuf },
-    /// Klein when connected; on-device LaMa when ComfyUI is unreachable.
-    Auto { models_dir: std::path::PathBuf },
+}
+
+impl RemoveEngine {
+    /// Greycard Remove's key, its four-step one's, and Klein's.
+    pub const GREYCARD: &str = "greycard";
+    pub const FAST: &str = "greycard-fast";
+    pub const KLEIN: &str = "klein";
+
+    /// The key of the engine a stored key names: Klein and the four-step remove as they are, and
+    /// everything else Greycard Remove, so `lama` and `auto` from before it, and keys this build no
+    /// longer offers, run as it.
+    pub fn key_of(stored: &str) -> &'static str {
+        match stored {
+            Self::KLEIN => Self::KLEIN,
+            Self::FAST => Self::FAST,
+            _ => Self::GREYCARD,
+        }
+    }
+
+    /// The engine a stored key names ([`RemoveEngine::key_of`]), on-device models in `models_dir`.
+    pub fn from_key(stored: &str, models_dir: std::path::PathBuf) -> Self {
+        match Self::key_of(stored) {
+            Self::KLEIN => Self::Klein,
+            Self::FAST => Self::Greycard { models_dir, steps: li_seg::remove::Steps::Lcm4 },
+            _ => Self::Greycard { models_dir, steps: li_seg::remove::Steps::Euler25 },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -359,25 +385,29 @@ impl Ai {
             bail!("Paint over what you want to remove first.");
         }
         ctl.set_stage(Stage::Preparing);
-        let local = |models_dir: &std::path::Path| {
-            ctl.set_message("Loading on-device AI Remove");
-            let model = li_seg::lama::shared(catalog::on_device_default(li_seg::Group::Remove), models_dir, &|| ctl.check())?;
-            ctl.check()?;
-            ctl.set_message("Removing on this computer");
-            let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
-            if patch { model.run_patch_frame(image, &mask, &|| ctl.check(), &progress) } else { model.run_frame(image, &mask, &|| ctl.check(), &progress) }
+        let (models_dir, steps) = match engine {
+            RemoveEngine::Klein => return self.remove_klein(image, &mask, seed, &self.inventory()?, ctl),
+            RemoveEngine::Greycard { models_dir, steps } => (models_dir, *steps),
         };
-        let fallback = match engine {
-            RemoveEngine::Lama { models_dir } => return local(models_dir),
-            RemoveEngine::Auto { models_dir } => Some(models_dir),
-            RemoveEngine::Klein => None,
-        };
-        let info = match (self.inventory(), fallback) {
-            (Ok(info), _) => info,
-            (Err(_), Some(models_dir)) => return local(models_dir),
-            (Err(error), None) => return Err(error),
-        };
-        self.remove_klein(image, &mask, seed, &info, ctl)
+        let check = || ctl.check();
+        let progress = |done: usize, total: usize| ctl.set_step(done as u32, total as u32);
+        let lama = || li_seg::lama::shared(catalog::on_device_default(li_seg::Group::Remove), models_dir, &check);
+        match li_seg::remove::choice(models_dir, steps) {
+            Some(steps) => {
+                ctl.set_message("Loading Greycard Remove");
+                let rorem = li_seg::remove::Rorem::load(models_dir, steps)?;
+                ctl.check()?;
+                ctl.set_message("Removing on this computer");
+                li_seg::remove::repair(&rorem, &lama, image, &mask, seed, !patch, &check, &progress)
+            }
+            None => {
+                ctl.set_message("Loading on-device AI Remove");
+                let model = lama()?;
+                ctl.check()?;
+                ctl.set_message("Removing on this computer");
+                if patch { model.run_patch_frame(image, &mask, &check, &progress) } else { model.run_frame(image, &mask, &check, &progress) }
+            }
+        }
     }
 
     fn remove_klein(&self, image: &RgbFrame, mask: &GrayImage, seed: u64, info: &ObjectInfo, ctl: &JobControl) -> Result<RgbFrame> {
@@ -972,24 +1002,16 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
         .collect()
 }
 
-/// CPU cutout on the real service path. No ComfyUI inventory or GPU is involved.
-pub fn cpu_cutout(image: &RgbaImage, better: bool, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
+/// Subject cutout on this computer, through the on-device subject model on ONNX Runtime. No
+/// ComfyUI inventory is involved.
+pub fn cutout(image: &RgbaImage, dir: &std::path::Path, ctl: &JobControl) -> Result<GrayImage> {
     ctl.check()?;
     ctl.set_stage(Stage::Preparing);
-    let start = std::time::Instant::now();
-    let seg = li_seg::shared_tier(dir, better)?.context("Install the selected background-removal model in Local AI")?;
+    let seg = li_seg::shared_subject(dir)?.context("Install the background-removal model in Local AI")?;
     ctl.check()?;
     let p = seg.predict(image.as_raw(), image.width() as usize, image.height() as usize)?.context("No subject found")?;
     ctl.check()?;
-    let elapsed = start.elapsed().as_secs_f32();
-    CUTOUT_SECONDS[usize::from(better)].store(elapsed.to_bits(), std::sync::atomic::Ordering::Relaxed);
     Ok(GrayImage::from_fn(image.width(), image.height(), |x, y| Luma([(p[(y * image.width() + x) as usize] * 255.0).round() as u8])))
-}
-
-static CUTOUT_SECONDS: [std::sync::atomic::AtomicU32; 2] = [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
-pub fn cutout_seconds(better: bool) -> Option<f32> {
-    let v = f32::from_bits(CUTOUT_SECONDS[usize::from(better)].load(std::sync::atomic::Ordering::Relaxed));
-    (v > 0.0).then_some(v)
 }
 
 #[cfg(test)]
@@ -1034,27 +1056,23 @@ mod tests {
     }
 
     #[test]
-    fn bg_cutout_cancelled_tiers_never_load_models() {
+    fn bg_cutout_cancelled_never_loads_models() {
         let ctl = JobControl::new();
         ctl.cancel();
-        for better in [false, true] {
-            let error = cpu_cutout(&RgbaImage::new(4, 4), better, std::path::Path::new("/not-a-local-image-model-directory"), &ctl).unwrap_err();
-            assert!(error.is::<lightcraft_sysmem::jobs::Cancelled>());
-        }
+        let error = cutout(&RgbaImage::new(4, 4), std::path::Path::new("/not-a-local-image-model-directory"), &ctl).unwrap_err();
+        assert!(error.is::<lightcraft_sysmem::jobs::Cancelled>());
     }
     #[test]
-    fn bg_cutout_cpu_missing_model_is_local_error() {
+    fn bg_cutout_missing_model_is_local_error() {
         let dir = std::path::Path::new("/not-a-local-image-model-directory");
-        for better in [false, true] {
-            let error = cpu_cutout(&RgbaImage::new(4, 4), better, dir, &JobControl::new()).unwrap_err();
-            assert!(error.to_string().contains("Install the selected"));
-        }
+        let error = cutout(&RgbaImage::new(4, 4), dir, &JobControl::new()).unwrap_err();
+        assert!(error.to_string().contains("Install the background-removal model"));
     }
 
     #[test]
     fn lama_local_validation_and_cancellation_never_need_comfy() {
         let ai = Ai::new("http://127.0.0.1:1");
-        let engine = RemoveEngine::Lama { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
+        let engine = RemoveEngine::from_key(RemoveEngine::GREYCARD, std::path::PathBuf::from("/nonexistent-lama"));
         let rgb = RgbImage::new(8, 8);
         let mask = GrayImage::from_pixel(8, 8, Luma([255]));
         let ctl = JobControl::new();
@@ -1063,15 +1081,34 @@ mod tests {
         assert!(ai.remove_patch(&rgb, &mask, &engine, 0, &ctl).unwrap_err().is::<lightcraft_sysmem::jobs::Cancelled>());
     }
 
+    /// Greycard Remove runs on this computer whatever ComfyUI does; Klein only when picked.
     #[test]
-    fn auto_remove_uses_on_device_lama_only_when_comfy_is_unreachable() {
+    fn greycard_remove_never_needs_comfy_and_klein_is_only_run_when_picked() {
         let ai = Ai::new("http://127.0.0.1:1");
         let rgb = RgbImage::new(8, 8);
         let mask = GrayImage::from_pixel(8, 8, Luma([255]));
         let ctl = JobControl::new();
-        let auto = RemoveEngine::Auto { models_dir: std::path::PathBuf::from("/nonexistent-lama") };
-        assert!(ai.remove_objects(&rgb, &mask, &auto, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"));
+        for key in [RemoveEngine::GREYCARD, RemoveEngine::FAST, "auto", "lama"] {
+            let engine = RemoveEngine::from_key(key, std::path::PathBuf::from("/nonexistent-lama"));
+            assert!(ai.remove_objects(&rgb, &mask, &engine, 0, &ctl).unwrap_err().to_string().contains("Download AI Remove"), "{key}");
+        }
         let klein = ai.remove_objects(&rgb, &mask, &RemoveEngine::Klein, 0, &ctl).unwrap_err().to_string();
         assert!(klein.contains("Cannot reach ComfyUI"), "{klein}");
+    }
+
+    /// Settings and edits saved with the retired `lama` and `auto`, or a key this build does not
+    /// offer, load as Greycard Remove; the fast remove and Klein keep their choice.
+    #[test]
+    fn stored_remove_keys_map_to_greycard_remove() {
+        use li_seg::remove::Steps;
+        let dir = std::path::PathBuf::from("/models");
+        for stored in ["", "auto", "lama", "qwen-int8", RemoveEngine::GREYCARD] {
+            assert_eq!(RemoveEngine::key_of(stored), RemoveEngine::GREYCARD, "{stored}");
+            assert_eq!(RemoveEngine::from_key(stored, dir.clone()), RemoveEngine::Greycard { models_dir: dir.clone(), steps: Steps::Euler25 });
+        }
+        assert_eq!(RemoveEngine::from_key(RemoveEngine::FAST, dir.clone()), RemoveEngine::Greycard { models_dir: dir.clone(), steps: Steps::Lcm4 });
+        assert_eq!(RemoveEngine::from_key(RemoveEngine::KLEIN, dir), RemoveEngine::Klein);
+        assert_eq!(RemoveEngine::key_of(RemoveEngine::FAST), RemoveEngine::FAST);
+        assert_eq!(RemoveEngine::key_of(RemoveEngine::KLEIN), RemoveEngine::KLEIN);
     }
 }

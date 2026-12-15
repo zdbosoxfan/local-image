@@ -6,6 +6,7 @@ fn subject_matting_runs_only_for_refined_subject_masks() {
     let mut mask = Mask {
         refine: 100.0,
         components: vec![MaskComponent {
+            enabled: true,
             name: None,
             op: MaskOp::Add,
             invert: false,

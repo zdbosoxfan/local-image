@@ -45,13 +45,10 @@ fn has_selection(s: &Session) -> std::result::Result<(), String> {
     if d.doc.selection.as_ref().is_some_and(|sel| !sel.content_bounds().is_empty()) { Ok(()) } else { Err("make a selection first".into()) }
 }
 
-/// `engine` param: `auto` (default), `lama`, `klein`.
+/// `engine` param: `greycard` (default), `greycard-fast`, `klein`; the retired `auto` and `lama`
+/// run as `greycard`.
 fn remove_engine(p: &Value) -> RemoveEngine {
-    match p.get("engine").and_then(Value::as_str).unwrap_or("auto") {
-        "auto" => RemoveEngine::Auto { models_dir: crate::seg::models_dir() },
-        "lama" => RemoveEngine::Lama { models_dir: crate::seg::models_dir() },
-        _ => RemoveEngine::Klein,
-    }
+    RemoveEngine::from_key(p.get("engine").and_then(Value::as_str).unwrap_or(RemoveEngine::GREYCARD), crate::seg::models_dir())
 }
 
 fn seed(p: &Value) -> u64 {
@@ -331,8 +328,8 @@ fn ai_remove(s: &mut Session, p: &Value) -> Result<Value> {
     let engine = remove_engine(p);
     let seed = seed(p);
     let label = match engine {
-        RemoveEngine::Auto { .. } | RemoveEngine::Klein => "AI Remove",
-        RemoveEngine::Lama { .. } => "AI Remove (On-device)",
+        RemoveEngine::Klein => "AI Remove",
+        RemoveEngine::Greycard { .. } => "AI Remove (On-device)",
     };
     crate::jobs::run(
         s,
@@ -593,7 +590,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "AI Remove",
             menu: &[],
             shortcut: None,
-            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "auto"|"lama"|"klein", "seed"?: int} — without points, removes the selection"#,
+            params: r#"{"points"?: [[x,y,pressure]], "size"?: px, "hardness"?: 0-100, "engine"?: "greycard"|"greycard-fast"|"klein", "seed"?: int} — without points, removes the selection"#,
             enabled: has_doc,
             run: ai_remove,
             journal: true,

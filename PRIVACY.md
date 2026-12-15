@@ -175,7 +175,6 @@ For testing or custom setups, these variables redirect requests:
 - `LOCAL_IMAGE_TEST_DOWNLOAD_HOST` (`host:port`) allows model downloads over plain HTTP from that
   one host in debug builds, for demos against the mock server, and lets plain-HTTP cloud test
   requests go to it. Release builds ignore it. The size and SHA-256 checks still apply.
-- `LIGHTCRAFT_SAM3_MIRRORS` adds download sources for the optional SAM 3 model.
 
 ## What is stored on your computer
 

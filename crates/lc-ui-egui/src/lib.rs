@@ -27,6 +27,7 @@ mod keymap_tests;
 pub mod library_labels;
 mod library_safety_ui;
 pub mod links;
+pub mod mask_ui;
 pub mod menubar;
 pub mod menus;
 pub mod merge;
@@ -48,6 +49,8 @@ pub mod widgets;
 
 #[cfg(test)]
 mod tests_ai;
+#[cfg(test)]
+mod tests_ai_masks;
 #[cfg(test)]
 mod tests_curve;
 #[cfg(test)]
@@ -72,6 +75,8 @@ mod tests_lenscorr;
 mod tests_library_problem;
 #[cfg(test)]
 mod tests_masking;
+#[cfg(test)]
+mod tests_masking_canvas;
 #[cfg(test)]
 mod tests_offline;
 #[cfg(test)]
@@ -277,6 +282,8 @@ pub struct LightcraftApp {
     /// The look the loupe shows while the pointer rests on a preset or profile (set by the
     /// panels each frame; nothing is committed, no history entry).
     pub hover_preview: Option<HoverPreview>,
+    /// What the Masking panel's status line says of the AI mask runs.
+    pub ai_status: panels::ai_status::Status,
     /// The window is in full screen (as last reported by the host, or as last requested).
     pub window_is_fullscreen: bool,
     /// The GPU preference last applied, to apply Settings changes once.
@@ -379,6 +386,7 @@ impl LightcraftApp {
             tasks: Default::default(),
             last_export_result: None,
             hover_preview: None,
+            ai_status: Default::default(),
             window_is_fullscreen: false,
             gpu_applied: None,
             memory_applied: None,
@@ -553,17 +561,13 @@ impl LightcraftApp {
         self.ui.toast = Some((text, t + secs));
     }
 
-    /// AI masks: apply finished background requests (clicks, descriptions, detail passes) and
-    /// show their errors; start a zoomed-in detail pass once the clicking stops
-    /// (`ui.detail_due`); watch the model download. Never waits for the model.
-    fn ai_mask_detail(&mut self, ctx: &egui::Context) {
+    /// AI masks: apply finished Object requests and show their errors; retry the shapes whose
+    /// model run failed once the photo's settings change; say once how a model download the app
+    /// started ended, when its dialog is closed. Never waits for the model.
+    fn ai_mask_poll(&mut self, ctx: &egui::Context) {
         let polled = self.session.segment_poll();
-        let now = ctx.input(|i| i.time);
         if polled.changed {
             ctx.request_repaint();
-        }
-        if let Some(mask) = polled.refine {
-            self.ui.detail_due = Some((now + 0.3, mask));
         }
         if let Some(e) = polled.messages.into_iter().last() {
             self.ai_error(ctx, e, None);
@@ -572,56 +576,51 @@ impl LightcraftApp {
         if seg.busy() || seg.pending_clicks().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        let download = seg.download_status();
-        if download.running {
+        self.retry_failed_masks(ctx);
+        let Some(model) = self.ui.model_downloading else { return };
+        let status = self.model_status(model);
+        let download = &status["download"];
+        if download["running"] == true {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            return;
         }
-        // a download finishing while its dialog is closed: say so once
-        if self.ui.sam_downloading && !download.running {
-            self.ui.sam_downloading = false;
-            let open = matches!(self.ui.dialog, Some(state::Dialog::SamModel { .. }));
-            match (&download.error, open) {
-                (_, true) => {}
-                (Some(e), false) if e.contains("cancelled") => {
-                    self.toast(ctx, li_i18n::library::t("SAM 3 download stopped: it resumes where it left off next time."))
-                }
-                (Some(e), false) => self.toast_error(ctx, format!("The SAM 3 download failed: {e}")),
-                (None, false) if download.finished => {
-                    self.toast_error(ctx, li_i18n::library::t("The SAM 3 model is installed: Object and Describe masks are ready."))
-                }
-                (None, false) => {}
+        self.ui.model_downloading = None;
+        if matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. })) {
+            return;
+        }
+        let label = status["label"].as_str().unwrap_or(model);
+        let say = |text: &str| li_i18n::library::t(text).replace("{label}", label);
+        match download["error"].as_str() {
+            Some("Cancelled") => self.toast(ctx, say("The {label} download stopped.")),
+            Some(e) => self.toast_error(ctx, say("The {label} download failed: {error}").replace("{error}", e)),
+            None if status["installed"] == true => {
+                self.toast(ctx, say("{label} is ready"));
+                self.make_declined_masks(ctx);
             }
-        }
-        if let Some((due, mask)) = self.ui.detail_due {
-            if now >= due && !self.session.segmenter.busy() && !self.session.segmenter.detail_busy() {
-                self.ui.detail_due = None;
-                if let Err(e) = self.run("mask.refineDetail", serde_json::json!({"id": mask})) {
-                    log::warn!("detail pass: {e}");
-                }
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(150));
-            }
-        }
-        if self.session.segmenter.detail_busy() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            None => {}
         }
     }
 
-    /// An AI mask error: when the model isn't installed, the dialog that offers to download it
-    /// (`then`: the AI mask to start afterwards); otherwise a toast.
+    /// An AI mask error: when the Object model isn't installed, the dialog that offers to download
+    /// it (`then`: the AI mask to start afterwards); otherwise a toast.
     pub fn ai_error(&mut self, ctx: &egui::Context, e: impl Into<String>, then: Option<(&str, &str)>) {
         let e = e.into();
-        if lightcraft_engine::segment::Segmenter::AVAILABLE && e.starts_with(lightcraft_engine::segment::NOT_INSTALLED) {
-            self.offer_sam_download(then);
+        if e.starts_with(lightcraft_engine::segment::NOT_INSTALLED) {
+            self.offer_model_download(li_seg::Group::Objects.official().id, then);
         } else {
             self.toast_error(ctx, e);
         }
     }
 
-    /// Open the dialog offering the SAM 3 download (never downloads by itself).
-    pub fn offer_sam_download(&mut self, then: Option<(&str, &str)>) {
-        if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::SamModel { .. })) {
-            self.ui.dialog = Some(state::Dialog::SamModel { then: then.map(|(k, o)| (k.to_string(), o.to_string())), error: None });
+    /// Open the dialog offering on-device model `model`'s download (never downloads by itself).
+    pub fn offer_model_download(&mut self, model: &str, then: Option<(&str, &str)>) {
+        if self.ui.dialog.is_none() || matches!(self.ui.dialog, Some(state::Dialog::ModelDownload { .. })) {
+            self.ui.dialog = Some(state::Dialog::ModelDownload {
+                model: model.into(),
+                then: then.map(|(k, o)| (k.to_string(), o.to_string())),
+                part: None,
+                error: None,
+            });
         }
     }
 
@@ -776,7 +775,6 @@ impl LightcraftApp {
             self.ui.pending_mask_shape = None;
             self.ui.pending_mask_origin = None;
             self.ui.dragging_layer = None;
-            self.ui.describe = None;
         }
         self.poll_file_dialog(ctx);
         if self.host_modal {
@@ -1025,8 +1023,9 @@ impl LightcraftApp {
         }
         // panels set it again this frame while the pointer rests on a preset or profile
         self.hover_preview = None;
+        mask_ui::follow_chosen_mask(self);
         if !self.host_modal {
-            self.ai_mask_detail(&ctx);
+            self.ai_mask_poll(&ctx);
         }
         panels::develop_tools::upright_poll(self, &ctx);
         if self.ui.fullscreen {

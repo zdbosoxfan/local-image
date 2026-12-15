@@ -1,5 +1,6 @@
 //! Window regions and panels.
 
+pub mod ai_status;
 pub mod attributions;
 pub mod bottombar;
 pub mod chips;
@@ -80,7 +81,9 @@ pub fn toast(app: &mut LightcraftApp, ctx: &egui::Context) {
     if app.ui.toast.as_ref().is_some_and(|(_, until)| now > *until) {
         app.ui.toast = None;
     }
-    let canvas = app.canvas_rect.unwrap_or_else(|| ctx.content_rect());
+    // the canvas's bottom can fall on an open dialog's buttons: the HUD then goes to the window's
+    // bottom, under the centred dialog
+    let canvas = app.canvas_rect.filter(|_| app.ui.dialog.is_none()).unwrap_or_else(|| ctx.content_rect());
     let dismissed = li_ui_kit::notices::toast_overlay(
         ctx,
         canvas,

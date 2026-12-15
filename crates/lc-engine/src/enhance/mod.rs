@@ -21,13 +21,12 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveEngine {
-    /// Stable key (`auto`, `lama`, `klein`).
+    /// Stable key (`greycard`, `greycard-fast`, `klein`).
     pub key: String,
     pub label: String,
     /// Why it can't run now (the AI engine isn't running, a model is missing…); `None`: ready.
     pub problem: Option<String>,
-    /// Runs on this computer with a downloaded model rather than through the AI engine; for an
-    /// engine that picks one (Automatic), the one it picks now.
+    /// Runs on this computer with a downloaded model rather than through the AI engine.
     pub on_device: bool,
 }
 
@@ -120,6 +119,14 @@ pub enum Outcome {
     Remove(RemoveDone),
     /// Quick-model masks made in the background ([`crate::quickseg`]).
     Masks(Vec<MaskFill>),
+    /// The people found on a photo (`mask.people.find`).
+    People(crate::quickseg::people::Seen),
+    /// A Landscape find, and where and how fast its model ran.
+    Landscape {
+        found: crate::quickseg::Found,
+        provider: Option<String>,
+        secs: Option<f32>,
+    },
 }
 
 /// A quick model's segmentation for component `comp` of mask `mask` (`Ok(None)`: no model serves
@@ -136,9 +143,16 @@ pub struct MaskFill {
     pub mask: u32,
     pub comp: usize,
     pub seg: Result<Option<lightcraft_develop::SegMask>, String>,
-    /// The mask was just added (not pasted, synced or applied from a preset): it takes the
-    /// default Refine Edges of a model mask.
-    pub new_mask: bool,
+    /// Zoomed-in patches over small parts (the iris, the lips, the teeth) that go with `seg`.
+    pub detail: Vec<lightcraft_develop::SegMask>,
+    /// What a People run made of the shape's person.
+    pub person: Option<crate::quickseg::PersonRan>,
+    /// The execution provider the model ran on ("WebGPU", "CPU"…), when it ran on ONNX Runtime.
+    pub provider: Option<String>,
+    /// How long the run took, rendering the photo included.
+    pub secs: Option<f32>,
+    /// Why the run was made.
+    pub made: crate::quickseg::Made,
 }
 
 /// What a job does.
@@ -159,6 +173,17 @@ pub enum JobKind {
     Masks,
 }
 
+/// What a job's outcome lands on, beyond its photo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Target {
+    #[default]
+    Photo,
+    /// The AI removal whose patch is `.0` (Regenerate).
+    Patch(String),
+    /// The shapes a Masks job makes, (mask id, component), in the order it makes them.
+    Shapes(Vec<(u32, usize)>),
+}
+
 /// A background AI job.
 #[derive(Debug)]
 pub struct Job {
@@ -168,7 +193,7 @@ pub struct Job {
     pub label: String,
     /// Progress and cancellation, through the app's one job handle.
     pub ctl: JobCtl,
-    pub(crate) target_patch: Option<String>,
+    pub target: Target,
     result: Mutex<Option<Result<Outcome, String>>>,
     finished: AtomicBool,
 }
@@ -223,18 +248,10 @@ impl Enhance {
     /// Start `work` as a job: on a worker thread, or (with `wait`, and always on the web) right
     /// here. A panic in the work is the job's error.
     pub fn spawn(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work) -> Arc<Job> {
-        self.spawn_target(photo, kind, label, wait, work, None)
+        self.spawn_target(photo, kind, label, wait, work, Target::Photo)
     }
 
-    pub(crate) fn spawn_target(
-        &mut self,
-        photo: PhotoId,
-        kind: JobKind,
-        label: &str,
-        wait: bool,
-        work: Work,
-        target_patch: Option<String>,
-    ) -> Arc<Job> {
+    pub fn spawn_target(&mut self, photo: PhotoId, kind: JobKind, label: &str, wait: bool, work: Work, target: Target) -> Arc<Job> {
         self.next += 1;
         let job = Arc::new(Job {
             id: self.next,
@@ -242,7 +259,7 @@ impl Enhance {
             kind,
             label: label.to_owned(),
             ctl: JobCtl::new(),
-            target_patch,
+            target,
             result: Mutex::new(None),
             finished: AtomicBool::new(false),
         });
@@ -299,6 +316,14 @@ impl Enhance {
             n += 1;
         }
         n
+    }
+
+    /// Asks the running Masks jobs of `photo` that make only `shape` (mask id, component) to
+    /// stop: a newer run of it replaces them.
+    pub(crate) fn cancel_shape(&self, photo: PhotoId, shape: (u32, usize)) {
+        for j in self.running_for(photo).filter(|j| j.kind == JobKind::Masks && j.target == Target::Shapes(vec![shape])) {
+            j.ctl.cancel();
+        }
     }
 
     /// A library's jobs cannot cross into a new catalog, even if photo IDs or files match.

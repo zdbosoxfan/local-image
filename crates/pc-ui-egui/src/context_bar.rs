@@ -586,7 +586,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                             egui::Popup::menu(&choices).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                                 ui.set_min_width(240.0);
                                 crate::background_ui::menu(app, ui);
-                                crate::background_ui::readiness(app, ui);
+                                crate::background_ui::readiness(ui);
                             });
                             if bar_button(ui, "move", tl!("Transform"), false, true, &t).on_hover_text(tl!("Free Transform")).clicked() {
                                 go("transform");

@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::catalog::{FileSpec, Preset};
 use crate::comfy::JobControl;
 
+pub mod jobs;
 #[cfg(test)]
 mod tests_cancel;
 #[cfg(test)]

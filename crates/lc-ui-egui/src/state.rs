@@ -371,17 +371,9 @@ pub struct UiState {
     /// A mask being renamed in the Masks list: its id and the edited name.
     #[serde(skip)]
     pub renaming_mask: Option<(u32, String)>,
-    /// The Describe field (AI mask from a text prompt) while open: how the selection combines
-    /// (`new` mask, or `add`/`subtract`/`intersect` on the selected one) and the text typed.
+    /// The model download started from the app (its id, to report its end once).
     #[serde(skip)]
-    pub describe: Option<(String, String)>,
-    /// A SAM 3 download was started from the app (to report its end once).
-    #[serde(skip)]
-    pub sam_downloading: bool,
-    /// When to start the zoomed-in detail pass of an AI mask (app time) and which mask: set by
-    /// each click or description, so the pass runs once the clicking stops.
-    #[serde(skip)]
-    pub detail_due: Option<(f64, u32)>,
+    pub model_downloading: Option<&'static str>,
     /// A mask component being renamed inline: (mask id, component index, name).
     pub renaming_component: Option<(u32, usize, String)>,
     /// Close the window on the next frame (File → Quit).
@@ -402,7 +394,9 @@ pub struct UiState {
     pub brush_size: f32,
     pub brush_feather: f32,
     pub brush_flow: f32,
-    pub brush_erase: bool,
+    /// The Masking panel's state (the brush mode and the list's fold are kept with the settings).
+    #[serde(flatten)]
+    pub mask: crate::mask_ui::MaskUi,
     /// Brush Auto Mask: dabs stick to areas like the one under the brush centre.
     pub brush_auto_mask: bool,
     /// Remove tool brush: size (fraction of the long edge), feather and opacity (0..100).
@@ -664,11 +658,14 @@ pub enum Dialog {
     Settings {
         tab: String,
     },
-    /// Object and Describe masks need the SAM 3 model, which isn't installed: offer to download
-    /// it (size, licence, progress). `then`: the AI mask to start once it is there (`kind`
-    /// object|prompt, `op` new|add|subtract|intersect).
-    SamModel {
+    /// A mask needs a model that isn't installed: offer to download `model` (size, licence,
+    /// progress). `then`: the shape to start once it is there (`kind`, `op`
+    /// new|add|subtract|intersect), and `part` the People part (its phrase) it is of.
+    ModelDownload {
+        model: String,
         then: Option<(String, String)>,
+        #[serde(default)]
+        part: Option<String>,
         /// Why the download couldn't start (shown in the dialog).
         #[serde(default)]
         error: Option<String>,
@@ -749,9 +746,7 @@ impl Default for UiState {
             search: String::new(),
             focus_search: false,
             renaming_mask: None,
-            describe: None,
-            detail_due: None,
-            sam_downloading: false,
+            model_downloading: None,
             renaming_component: None,
             quit: false,
             dragging_photos: None,
@@ -762,7 +757,7 @@ impl Default for UiState {
             brush_size: 0.04,
             brush_feather: 50.0,
             brush_flow: 60.0,
-            brush_erase: false,
+            mask: Default::default(),
             brush_auto_mask: false,
             remove_size: 0.02,
             remove_feather: 50.0,

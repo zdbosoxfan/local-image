@@ -18,7 +18,6 @@ mod merge_coverage;
 mod preset_import_coverage;
 mod preset_luminar_coverage;
 mod rename_coverage;
-mod segment_coverage;
 mod sidecar_coverage;
 mod smart_sort_bursts_coverage;
 mod smart_sort_examples_coverage;

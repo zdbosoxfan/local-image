@@ -235,8 +235,7 @@ fn a_tap_over_a_tool_toggles_on_release_and_a_long_hold_does_not() {
 #[test]
 fn space_held_over_a_mask_brush_paints_nothing() {
     let mut h = detail(Some("panel.masking"));
-    let r = h.request("ui.clickWidget", json!({"id": "maskNew:brush"}), T);
-    assert_eq!(r["ok"], true, "{r}");
+    crate::tests_masking::add_shape(&mut h, "brush");
     let r = h.request("ui.set", json!({"brushSize": 0.15, "brushFeather": 0.0, "brushFlow": 100.0}), T);
     assert_eq!(r["ok"], true, "{r}");
     zoom_in(&mut h);

@@ -27,7 +27,7 @@ pub fn package(skip_build: bool) -> Result<()> {
         let mut cmd = cargo();
         cmd.current_dir(root())
             .args(["build", "--offline", "--release", "--locked", "-p", "local-image", "--features", "local-image/heif"])
-            .env("MACOSX_DEPLOYMENT_TARGET", "13.0");
+            .env("MACOSX_DEPLOYMENT_TARGET", "13.4");
         build_env(&mut cmd);
         run("build Apple Silicon binary", &mut cmd)?;
     }
@@ -36,6 +36,15 @@ pub fn package(skip_build: bool) -> Result<()> {
     std::fs::copy(&source, &exe).with_context(|| format!("{}: build the release binary first", source.display()))?;
     run("verify arm64 executable", Command::new("lipo").arg(&exe).args(["-verify_arch", "arm64"]))?;
     verify_libraries(&exe)?;
+    // ONNX Runtime and Dawn, which it finds through @loader_path, where li-seg looks in a bundle.
+    let frameworks = contents.join("Frameworks");
+    std::fs::create_dir_all(&frameworks)?;
+    let mut libraries = Vec::new();
+    for lib in crate::onnx_runtime(&target_dir().join("release"))? {
+        let to = frameworks.join(lib.file_name().context("a library file name")?);
+        std::fs::copy(&lib, &to)?;
+        libraries.push(to);
+    }
     // The release profile strips the executable and packs its line tables into a .dSYM beside it
     // (`split-debuginfo = "packed"`); the .dSYM ships next to the installer, not in the bundle.
     // Cargo's `target/release/local-image.dSYM` is a symlink into `deps/`: stage the real bundle.
@@ -56,7 +65,11 @@ pub fn package(skip_build: bool) -> Result<()> {
     // Ad-hoc signing makes arm64 code valid locally. Developer ID signing is available to
     // distributors; a Developer ID installer identity can independently sign the .pkg below.
     let identity = std::env::var("MACOS_SIGN_IDENTITY").unwrap_or_else(|_| "-".into());
-    // The CLI is a symlink, not code: signing the executable and then the bundle seals it.
+    // The CLI is a symlink, not code: signing the libraries, the executable and then the bundle
+    // seals it.
+    for lib in &libraries {
+        sign(lib, &identity)?;
+    }
     sign(&exe, &identity)?;
     sign(&app, &identity)?;
     run("verify app signature", Command::new("codesign").args(["--verify", "--deep", "--strict", "--verbose=2"]).arg(&app))?;
@@ -108,7 +121,7 @@ pub fn package(skip_build: bool) -> Result<()> {
 <installer-gui-script minSpecVersion="2">
 <title>Local Image</title>
 <options customize="never" require-scripts="false" hostArchitectures="arm64" rootVolumeOnly="true"/>
-<volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
+<volume-check><allowed-os-versions><os-version min="13.4"/></allowed-os-versions></volume-check>
 <choices-outline><line choice="app"/></choices-outline>
 <choice id="app" visible="false"><pkg-ref id="{ID}"/></choice>
 <pkg-ref id="{ID}" version="{numeric}" onConclusion="none">LocalImage-component.pkg</pkg-ref>
@@ -208,7 +221,7 @@ fn info_plist(version: &str) -> String {
 <key>CFBundleShortVersionString</key><string>{numeric}</string>
 <key>CFBundleGetInfoString</key><string>Local Image {version}</string>
 <key>CFBundleIconFile</key><string>LocalImage</string>
-<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>LSMinimumSystemVersion</key><string>13.4</string>
 <key>LSArchitecturePriority</key><array><string>arm64</string></array>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -234,7 +247,7 @@ mod tests {
     #[test]
     fn metadata_identifies_native_app_and_document_handler() {
         let plist = super::info_plist("2.0.0-alpha.1");
-        for field in [super::ID, "local-image", "13.0", "arm64", "CFBundleDocumentTypes", "NSLocalNetworkUsageDescription", "heic", "2.0.0-alpha.1"] {
+        for field in [super::ID, "local-image", "13.4", "arm64", "CFBundleDocumentTypes", "NSLocalNetworkUsageDescription", "heic", "2.0.0-alpha.1"] {
             assert!(plist.contains(field), "missing {field}");
         }
     }

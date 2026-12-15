@@ -11,7 +11,7 @@ and metadata kept re-editable, and with a Camera Raw Filter that has the same to
 * **Develop layers follow the Library** (live link): coming back from Develop re-renders every Develop layer of that photo, one undo step per document. When Develop changed the photo's size (crop, rotation, perspective), a document that is still just the photo takes the new canvas size in that step; one with compositing work keeps the photo as it was and says so. The layer stores the settings too, so a document opened without the Library still renders.
 * **darktable: port, don't track.** We do **not** vendor darktable or pull its updates automatically: it is C/GTK/OpenCL built around its own pipeline API, so its code can't be merged into our Rust code mechanically. Porting stays the default: each algorithm is ported to Rust with its upstream path and commit recorded in `docs/PORTS.md`; `cargo xtask upstream-check` lists upstream commits that touched those files since the recorded commit, so improvements are reviewed and re-ported deliberately. Since Rust became the base rather than the only language (2026-11-30), depending on a darktable C library is now an option when it is clearly better, recorded in `docs/native-deps.toml` (see `docs/DEVELOPMENT.md#native-dependencies`).
 * **Film negatives:** darktable's negadoctor, ported (Develop › Negative).
-* **Quick selections:** Subject, Background (U²-Net family) and Sky (PP-MobileSeg, Apache-2.0, 24 MB; TinySkyNet 0.2 MB as a preview) run on the CPU with no AI server, in Compositing (Select › Subject / Sky) and the Library's masks.
+* **Quick selections:** Subject, Background (BiRefNet lite, on ONNX Runtime) and Sky with Water, Foliage, Mountain and Building (EoMT-S, MIT, 96 MB, on ONNX Runtime, its outline traced by SAM 2.1 when installed) run with no AI server, in Compositing (Select › Subject / Sky) and the Library's masks.
 
 ## 1. What we have today (audit)
 
@@ -20,7 +20,7 @@ and metadata kept re-editable, and with a Camera Raw Filter that has the same to
 | Develop engine | LightCraft `lc-pipeline::render(RgbFrame linear Rec.2020, SourceInfo, &DevelopSettings)`: pure, cached by stage (`render_cached`), GPU path in `lc-gpu`, a non-raw entry (`lc-engine/src/files.rs` `to_working`) | Good. RGB only (no alpha); crop/geometry change the frame |
 | Editor's Camera Raw Filter | A **second, simpler engine** (`pc-algo/src/camera_raw.rs`) on sRGB pixels: basic, curves, HSL, grading, detail, effects | No masks, optics, geometry, point colour, profiles; results differ from the Library |
 | Local adjustments | `DevelopSettings.masks`, each with `LocalAdjustments` (a **subset**: temp/tint, light, texture/clarity/dehaze, hue/sat, sharpness, noise, moiré, defringe, colour overlay) | No curve, HSL, grading, point colour per mask; not Capture One-style |
-| AI masks in the Library | Subject / Sky / Background are **classical heuristics**; Object and Describe use SAM 3 (3.4 GB optional) | The editor's Select Subject (li-seg U²-Net/IS-Net, Qwen) is better; three segmentation stacks |
+| AI masks in the Library | On-device models on ONNX Runtime, downloaded on first use: Subject and Background (BiRefNet lite), Sky and Landscape (EoMT-S), Object (SAM 2.1), People's parts (SAM 3), Depth (Depth Anything V2). The Masking panel follows Greycard's layout: New Mask, then one Add Shape menu | Masks made with a model store their selection in the edit, so renders need no model |
 | Removal in the Library | Clone / Heal / Remove (classical), dust finder, red eye | No AI Remove (that is editor-only, via li-ai / ComfyUI) |
 | Library → Editor | `photo.editExternal` renders a **16-bit TIFF** `-Edit.tif`, stacks it; `editOriginal` opens a JPEG directly but **without** its develop settings | TIFF copies; develop is baked in; raw opened in the editor gets default settings and **loses EXIF/XMP** |
 | Editor → Library | The Library reads a PSD/TIFF's flattened composite only | Layers invisible; no develop on a composite |
@@ -103,10 +103,11 @@ restore the earlier displayed image, including when caches are warm.
 ### 3.3 AI masks and AI Remove in the Library (and the same in the Editor)
 
 * **One segmentation service** (`li-seg` grows into it), used by both modes:
-  * Subject and Background: the editor's li-seg (U²-Net / IS-Net ONNX on `tract`, CPU, offline, small) → replaces the Library's heuristics; refined with the existing guided filter (`lc-pipeline/src/local.rs` `guided`).
-  * Sky: a dedicated sky segmentation model (licence check pending) with the current classical sky detector as fallback.
-  * Objects / Describe: SAM 3 (as now, optional download) or SAM 2.1 (Apache-2.0, smaller); darktable's refinement idea (CRF + guided filter, optional vectorisation to an editable path).
-  * People/parts: later (no open model chosen yet).
+  * The models run on ONNX Runtime, which ships with the app ([ADR 0007](adr/0007-onnx-runtime-shipped.md)); each is downloaded on first use and works offline after.
+  * Subject and Background: BiRefNet lite → replaces the Library's heuristics; refined with the existing guided filter (`lc-pipeline/src/local.rs` `guided`).
+  * Sky, Water, Foliage, Mountain and Building: EoMT-S, its outline traced by SAM 2.1 when installed; the classical sky detector stays for documents made before.
+  * Objects: SAM 2.1 (Apache-2.0); darktable's refinement idea (CRF + guided filter, optional vectorisation to an editable path).
+  * People and their parts, and Describe: SAM 3.
   * Editor commands `select.subject` and `select.sky` call the same service; the Library's mask components and the Editor's selections then agree pixel for pixel.
 * **AI Remove in Develop** (Lightroom's Remove tool): modes **Remove (AI)** · Content-Aware · Heal · Clone, brushed or from a mask/selection.
   * The host passes the editor's AI service into the Library (a `Services.ai_remove` callback, like `open_with`), so `lc-*` doesn't depend on ComfyUI; engines are the ones on the AI Remove tool (FLUX.2 Klein, or cloud with the user's key). Offline option: LaMa (Apache-2.0) via ONNX as a fast local engine, later.
@@ -201,7 +202,7 @@ LightCraft already has: AHD/PPG/bilinear/X-Trans demosaic, clip-aware highlight 
 
 | Priority | Tool | Reference (licence) |
 |---|---|---|
-| P1 | AI masks Subject/Sky/Background (real models), mask refine | li-seg U²-Net/IS-Net; darktable refinement (GPL-3) |
+| P1 | AI masks Subject/Sky/Background (real models), mask refine | li-seg BiRefNet lite, EoMT-S and SAM 2.1 on ONNX Runtime (ADR 0007); darktable refinement (GPL-3) |
 | P1 | AI Remove in Develop + patch store (*built*, §3.3) | li-ai engines; LaMa ONNX later (Apache-2.0) |
 | P1 | Develop layers holding the full toolset | Capture One model, darktable blending |
 | P2 | RCD + AMaZE + dual demosaic, capture sharpening (deconvolution, auto radius) (*built*, §4.1) | RawTherapee / ART (GPL-3) |

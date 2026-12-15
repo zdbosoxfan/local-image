@@ -1425,7 +1425,7 @@
 	Theme	테마
 	They can be restored from Recently Deleted until it is emptied.	최근 삭제된 항목이 비워질 때까지 복원할 수 있습니다.
 	Thirds	3분할
-	This build can't download the model yet. To install it by hand, put model.safetensors, vocab.json and merges.txt from Meta's facebook/sam3 in the folder above: Object and Describe work as soon as they are there.	이 빌드는 아직 모델을 다운로드할 수 없습니다. 직접 설치하려면 Meta의 facebook/sam3에서 model.safetensors, vocab.json, merges.txt를 위 폴더에 넣으세요. 파일이 있으면 바로 개체 및 설명 마스크를 사용할 수 있습니다.
+	This build can't download the model yet. To install it by hand, put model.safetensors from Meta's facebook/sam3 in the folder above: Object masks work as soon as it is there.	이 빌드는 아직 모델을 다운로드할 수 없습니다. 직접 설치하려면 Meta의 facebook/sam3에서 model.safetensors를 위 폴더에 넣으세요. 파일이 있으면 바로 개체 마스크를 사용할 수 있습니다.
 	This can't be undone: the backup is the way back.	이 작업은 취소할 수 없습니다: 백업이 복구 방법입니다.
 	This folder is not available (drive disconnected?). Smart previews are not built or used until it is back or you choose another folder.	이 폴더를 사용할 수 없습니다(드라이브 연결이 끊어졌습니까?). 폴더가 다시 연결되거나 다른 폴더를 선택할 때까지 스마트 미리 보기가 만들어지거나 사용되지 않습니다.
 	This photo can't be opened	이 사진을 열 수 없습니다

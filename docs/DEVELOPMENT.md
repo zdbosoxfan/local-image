@@ -52,21 +52,34 @@ time; record those in the same file by hand.
 
 ### ONNX Runtime
 
-The on-device mask models (subject, sky, depth, custom masks), LaMa and Restore run on
-ONNX Runtime when a library is installed, and on tract otherwise (`crates/li-seg/src/ort.rs`).
-Nothing is linked or downloaded: the library is opened the first time a model loads, from
-`LOCAL_IMAGE_ORT_DYLIB` (a path; `off` keeps everything on tract), beside the executable
+ONNX Runtime is the app's runtime for its on-device models (`crates/li-seg/src/ort.rs`). The
+packages ship it beside the executable; the masking models, LaMa and Greycard's raw denoise run on
+it alone and are unavailable, with the reason, without it. Depth, Restore and custom models run on
+it when it loads and on tract otherwise.
+Nothing is linked: the library is opened the first time a model loads, from
+`LOCAL_IMAGE_ORT_DYLIB` (a path; `off` turns it off), beside the executable
 (`Contents/Frameworks` in the macOS bundle), or a system library directory (`/opt/homebrew/lib`,
-`/usr/local/lib`, `/usr/lib64`, `/usr/lib`). Any release from 1.12 works; Core ML is used from 1.20
-on (fixed-shape models, GPU and CPU), CUDA when the Linux library carries it, the CPU otherwise. A
-provider that fails a model moves it to the CPU; a library that will not load or open a model
-leaves it on tract. On battery a model runs on one thread, as on tract; one opened on mains power
-is opened again with one thread at its next run on battery, and back. `LOCAL_IMAGE_SEG_THREADS`
-sets tract's threads only. The log says which library loaded and how long each model took on which
-provider. CLIP and the face models stay on tract, and Raw Denoise on the GPU path.
+`/usr/local/lib`, `/usr/lib64`, `/usr/lib`). On an x86-64 processor without the x86-64-v3
+instructions the shipped build needs, the shipped library is left alone. Any release from 1.12
+works; CUDA is used when the Linux library carries it, Core ML from 1.20 on (fixed-shape models,
+GPU and CPU), then WebGPU when the library carries it, the CPU otherwise. A provider that fails a
+model moves it to the CPU. On battery a model runs on one thread, as on tract; one opened on mains
+power is opened again with one thread at its next run on battery, and back.
+`LOCAL_IMAGE_SEG_THREADS` sets tract's threads only. The log says which library loaded and how long
+each model took on which provider. CLIP and the face models stay on tract, and RawNIND and NIND
+denoise on the GPU path.
+
+`python3 scripts/ort_runtime.py` puts the library a package would ship into `target/debug` and
+`target/release` (or the directories named), where the app, its tests and examples find it; run it
+once after a clone or a `cargo clean`. It fetches pyke's pinned static build of ONNX Runtime 1.28.0
+(with WebGPU and Dawn; with Core ML on Apple silicon; CPU only on ARM64 Linux) into
+`target/ort-runtime/` and links it with the host's C++ toolchain (`c++`, or `link.exe` from a
+Visual Studio x64 developer prompt); the Linux archive needs glibc 2.38 or newer. `cargo xtask
+package` runs it for the release build.
 
 Tests find the library as the app does, so on a machine with one installed the li-seg, li-ai and
-app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps them on tract. The li-seg
+app tests run their models on it; `LOCAL_IMAGE_ORT_DYLIB=off` keeps depth, Restore and custom
+models on tract and makes the masking models, LaMa and the Greycard denoise refuse. The li-seg
 tests of tract's own behaviour (plans per shape, a cancel check per stage, thread counts) build
 their models on tract either way. The ignored `onnx_runtime_masks_match_tract` test (listed in `docs/GPU-VALIDATION.md`) compares the
 two runtimes on every provider (BiRefNet lite and any other official mask model in

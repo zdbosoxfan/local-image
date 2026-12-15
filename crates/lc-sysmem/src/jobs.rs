@@ -14,7 +14,7 @@
 //!   atomics, no callbacks) or from callbacks with [`Interrupt::new`]. [`Interrupt::NONE`] never
 //!   cancels, for synchronous callers.
 //!
-//! APIs that take a plain `&AtomicBool` cancel flag (`lightcraft-segment` model downloads, `li-seg`) are fed with
+//! APIs that take a plain `&AtomicBool` cancel flag (`li-seg`) are fed with
 //! [`JobCtl::cancel_flag`], so one cancel reaches every layer of a job.
 //!
 //! Every stopped operation ends with the one [`Cancelled`] error, so `err.is::<Cancelled>()` /
@@ -140,7 +140,7 @@ impl<S> JobCtl<S> {
         if self.is_cancelled() { Err(Cancelled) } else { Ok(()) }
     }
 
-    /// The cancel flag itself, for APIs that take `&AtomicBool` (`lightcraft-segment` model downloads, `li-seg`).
+    /// The cancel flag itself, for APIs that take `&AtomicBool` (`li-seg`).
     /// Only read it; cancel through [`JobCtl::cancel`].
     pub fn cancel_flag(&self) -> &AtomicBool {
         &self.shared.cancel

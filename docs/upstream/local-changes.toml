@@ -217,20 +217,14 @@ tests = ["lightcraft-raw::drone_lens_opcodes_run_at_the_binned_size"]
 why = "Binned previews of DNGs with an OpcodeList3 bin on the default crop's block grid and evaluate the opcodes at each binned pixel's sensor position, so the preview is framed as the export."
 
 [[change]]
-id = "ai-masks-hidden-without-sam"
-files = ["crates/lc-ui-egui/src/panels/masking.rs", "crates/lc-ui-egui/src/panels/layer_bar.rs", "crates/lc-ui-egui/src/panels/tool_tips.rs"]
-tests = ["lightcraft-ui-egui::a_build_without_ai_masks_offers_no_object_or_describe_component"]
-why = "Object and Describe masks are offered only when SAM 3 is built in (masking::offered); upstream's menus always draw them."
-
-[[change]]
-id = "no-sam-in-default-build"
-files = ["crates/lc-engine/Cargo.toml", "apps/local-image/Cargo.toml"]
-tests = ["xtask::the_default_build_has_no_sam_3"]
-why = "SAM 3 (lightcraft-segment, candle) stays out of every default build (owner decision); upstream's feature lines would merge cleanly."
+id = "object-masks-on-sam-2-1"
+files = ["crates/lc-engine/Cargo.toml", "apps/local-image/Cargo.toml", "crates/lc-engine/src/segment/mod.rs", "crates/lc-engine/src/segment/worker.rs"]
+tests = ["lightcraft-engine::object_clicks_and_boxes_select_and_a_dragged_box_is_one_step", "lightcraft-engine::object_requests_without_the_model_fail_at_once"]
+why = "Object masks run SAM 2.1 on ONNX Runtime in every build (li-seg's Greycard port); upstream's candle SAM 3 (crates/segment) and its `sam` feature are not taken."
 
 [[change]]
 id = "downloads-only-through-li-ai"
-files = ["crates/lc-engine/Cargo.toml", "crates/lc-segment/Cargo.toml", "crates/lc-engine/src/segment/download.rs"]
+files = ["crates/lc-engine/Cargo.toml"]
 tests = ["xtask::network_clients_are_reached_only_through_li_ai", "li-ai::retired_families_are_neither_fetched_nor_loaded_from_disk"]
 why = "Downloads go only through li-ai (host allow-list, mandatory size and SHA-256); upstream's engine reaches rustls through its own downloader."
 

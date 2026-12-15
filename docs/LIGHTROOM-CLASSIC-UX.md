@@ -38,7 +38,7 @@ checked atomic writer, with durable backups and merge/retry protection against c
 profiles are read only from the current Local Image folder (override: `LOCAL_IMAGE_CAMERA_PROFILES`).
 AI, Compositing selections and Develop masks use one effective models root: `ai.model_directory`
 when configured, otherwise `LOCAL_IMAGE_MODELS_DIR` or `LOCAL_IMAGE_SEG_MODELS` if set, else `<config>/models`.
-Changes update already-open Develop sessions; SAM 3 remains optional and disabled by default.
+Changes update already-open Develop sessions; the masking models are optional downloads.
 
 Local Image reads only `preferences.json`; it does not import settings from older Local Image, LightCraft or
 PhotoCraft files. If the `library` section is damaged or unreadable, the app shows the Library-problem
