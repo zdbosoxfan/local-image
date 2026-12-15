@@ -714,3 +714,22 @@ fn an_export_says_which_masks_still_ask_for_their_person() {
             .unwrap();
     assert_eq!((out[0].get("warnings"), &out[1]["warnings"]), (None, &json!(["People 1: choose the person to include it"])));
 }
+
+/// A People part pasted onto two group photos asks on both, and each keeps the people its own
+/// run found: a click on a person's body in the first photo's chooser still picks them.
+#[test]
+fn each_asking_photo_keeps_the_people_its_run_found() {
+    let mut s = Session::with_test_masker();
+    let (b, c) = (lightcraft_catalog::PhotoId(2), lightcraft_catalog::PhotoId(3));
+    people_are(&s, &[LEFT, RIGHT]);
+    s.execute("mask.add", &json!({"kind": "people", "phrase": "hair", "at": [0.75, 0.25]})).unwrap();
+    s.execute("develop.copy", &json!({"groups": ["masks"]})).unwrap();
+    people_are(&s, &[([0.15, 0.2, 0.25, 0.3], [30, 50, 160]), ([0.65, 0.2, 0.75, 0.3], [200, 200, 40])]);
+    s.execute("develop.paste", &json!({"ids": [b.0, c.0]})).unwrap();
+    assert_eq!((s.people_asks(b).len(), s.people_asks(c).len()), (1, 1));
+    s.selection = crate::Selection::single(b);
+    let out = s.execute("mask.people.set", &json!({"component": 0, "at": [0.7, 0.8]})).unwrap();
+    assert_eq!(out.get("ask"), None, "{out}");
+    let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
+    assert!(selects(&seg, 0.7, 0.25) && !selects(&seg, 0.2, 0.25));
+}

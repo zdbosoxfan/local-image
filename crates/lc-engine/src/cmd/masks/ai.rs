@@ -63,9 +63,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         })?;
                         Ok(json!({"pending": false}))
                     }
-                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Asks(ask)) => {
+                    crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Asks(ask, seen)) => {
                         let out = json!({"pending": false, "ask": ask});
-                        s.keep_ask(id, &shape, ask);
+                        s.keep_ask(id, &shape, ask, seen);
                         Ok(out)
                     }
                     crate::quickseg::QuickStart::Now(crate::quickseg::Quick::Failed(why)) => Err(ai_err(why)),

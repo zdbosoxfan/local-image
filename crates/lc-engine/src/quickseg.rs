@@ -105,8 +105,8 @@ pub enum Quick {
     /// The model failed or was refused (why); the classical estimate stays.
     Failed(String),
     /// A People shape whose person is not settled on this photo: it selects nothing until one is
-    /// picked.
-    Asks(PeopleAsk),
+    /// picked; and the people the run found there.
+    Asks(PeopleAsk, Option<people::Seen>),
 }
 
 /// The function a quick model serves.
@@ -501,7 +501,7 @@ impl QuickStart {
     pub(crate) fn report(&self, out: &mut serde_json::Value) {
         match self {
             QuickStart::Now(Quick::Failed(why)) => out["aiWarning"] = serde_json::json!(format!("{why}; the mask uses its estimate")),
-            QuickStart::Now(Quick::Asks(ask)) => out["ask"] = serde_json::json!(ask),
+            QuickStart::Now(Quick::Asks(ask, _)) => out["ask"] = serde_json::json!(ask),
             QuickStart::Later(_) => out["aiPending"] = serde_json::json!(true),
             QuickStart::Now(_) => {}
         }
@@ -512,9 +512,9 @@ impl Session {
     /// Keeps the ask a run made here and now of component `comp` of mask `mask` on photo `id`, for
     /// the shape the component holds.
     pub(crate) fn note_ask(&mut self, id: PhotoId, (mask, comp): (u32, usize), quick: &QuickStart) {
-        let (QuickStart::Now(Quick::Asks(ask)), Some(d)) = (quick, self.develop_of(id)) else { return };
+        let (QuickStart::Now(Quick::Asks(ask, seen)), Some(d)) = (quick, self.develop_of(id)) else { return };
         if let Some(c) = d.masks.iter().find(|m| m.id == mask).and_then(|m| m.components.get(comp)) {
-            self.keep_ask(id, &c.shape, ask.clone());
+            self.keep_ask(id, &c.shape, ask.clone(), seen.clone());
         }
     }
 
@@ -543,7 +543,7 @@ impl Session {
                 } else {
                     match self.quick_segment_with_settings(id, shape, Some(&input_settings)) {
                         Quick::Failed(why) => log::warn!("{QUICK_LABEL}: {why}"),
-                        Quick::Asks(ask) => self.keep_ask(id, shape, ask),
+                        Quick::Asks(ask, seen) => self.keep_ask(id, shape, ask, seen),
                         Quick::Nothing | Quick::Filled => {}
                     }
                 }
@@ -617,12 +617,7 @@ impl Session {
                 }
                 Quick::Filled
             }
-            Ok(Ran::Asks(ask, seen)) => {
-                if let Some(seen) = seen {
-                    self.people_found(seen);
-                }
-                Quick::Asks(ask)
-            }
+            Ok(Ran::Asks(ask, seen)) => Quick::Asks(ask, seen),
             Ok(Ran::Nothing) => Quick::Nothing,
             Err(why) => {
                 log::warn!("{QUICK_LABEL}: {why}");
@@ -778,10 +773,7 @@ impl Session {
         let mut asks = Vec::new();
         for f in fills.iter().filter(|f| unchanged(f)) {
             let Some(PersonRan::Asks(ask, seen)) = &f.person else { continue };
-            if let Some(seen) = seen {
-                self.people_found(seen.clone());
-            }
-            self.keep_ask(id, &f.shape, ask.clone());
+            self.keep_ask(id, &f.shape, ask.clone(), seen.clone());
             let (provider, secs, asked) = (f.provider.clone(), f.secs, f.made.asked());
             asks.push(Landed {
                 photo: id,

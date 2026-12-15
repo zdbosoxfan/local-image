@@ -1,8 +1,8 @@
 //! The person a People shape is of (`li_seg::sam3::people`): the people found on a photo
-//! (`mask.people.find`, kept for the last photo asked), the pick a click makes of one of them,
-//! settling a shape's person on the photo it is run on, the ask when it cannot be settled there
-//! (a paste or a sync onto a photo of someone else, or of a group), and "use this person on all"
-//! after a person is picked for a pasted shape. Ported from Greycard's
+//! (by `mask.people.find`, kept for the last photo asked; by a run that asks, kept with its ask),
+//! the pick a click makes of one of them, settling a shape's person on the photo it is run on, the
+//! ask when it cannot be settled there (a paste or a sync onto a photo of someone else, or of a
+//! group), and "use this person on all" after a person is picked for a pasted shape. Ported from Greycard's
 //! `crates/greycard-engine/src/ai/parts.rs` and `crates/greycard-ui/src/panel/parts_all.rs`
 //! (GPL-3.0-or-later, see `docs/PORTS.md`).
 
@@ -76,6 +76,9 @@ pub(crate) struct Asking {
     photo: PhotoId,
     shape: MaskShape,
     ask: PeopleAsk,
+    /// The people its run found there, so a click in the chooser picks among them; one photo's
+    /// are kept once, with its latest ask.
+    seen: Option<Seen>,
 }
 
 /// The session's people state.
@@ -133,15 +136,20 @@ pub(crate) fn person_for(pick: &PersonPick, picture: &str, people: &[Person], as
     }
 }
 
+/// The people found on photo `id` as it is rendered now (`key`): by the last `mask.people.find`,
+/// or by the run of a shape there that asked which person.
+fn people_on(s: &Session, id: PhotoId, key: u64) -> Option<&Seen> {
+    let state = &s.mask_people;
+    state.seen.iter().chain(state.asks.iter().filter_map(|a| a.seen.as_ref())).find(|seen| seen.photo == id && seen.key == key)
+}
+
 /// The pick a People shape takes from a click at `at` (normalized) on photo `id`: the person under
-/// it, when the people found last (by `mask.people.find`, or by a run that asked which person) are
-/// this photo's as it is now; else the click, the person found by the face nearest it when the
-/// shape is run.
+/// it, when the people on this photo as it is now are known ([`people_on`]); else the click, the
+/// person found by the face nearest it when the shape is run.
 pub(crate) fn pick_at(s: &Session, id: PhotoId, at: Point) -> Result<PersonPick, String> {
     let p = s.catalog.photo(id).ok_or("no such photo")?;
     let picture = crate::enhance::source_hash(p);
-    let key = s.segment_key(id).map(|(key, _)| key);
-    let Some(seen) = s.mask_people.seen.as_ref().filter(|seen| seen.photo == id && Some(seen.key) == key) else {
+    let Some(seen) = s.segment_key(id).and_then(|(key, _)| people_on(s, id, key)) else {
         return Ok(PersonPick { at, signature: None, picture: Some(picture) });
     };
     let i = li_seg::sam3::people::picked(&seen.people, [at.x as f32, at.y as f32]).ok_or("no one there: click a person, or All people")?;
@@ -149,12 +157,12 @@ pub(crate) fn pick_at(s: &Session, id: PhotoId, at: Point) -> Result<PersonPick,
 }
 
 impl Session {
-    /// The people on photo `id` (`mask.people.find`): kept for the photo as it is rendered now;
-    /// else found here, or (in background mode) by a job whose result
+    /// The people on photo `id` (`mask.people.find`): known for the photo as it is rendered now
+    /// ([`people_on`]); else found here, or (in background mode) by a job whose result
     /// [`Session::enhance_poll`] keeps and reports (`None` now).
     pub(crate) fn people_find(&mut self, id: PhotoId) -> Result<Option<Vec<Face>>, String> {
         let (key, mut settings) = self.segment_key(id).ok_or("no such photo")?;
-        if let Some(seen) = self.mask_people.seen.as_ref().filter(|seen| seen.photo == id && seen.key == key) {
+        if let Some(seen) = people_on(self, id, key) {
             return Ok(Some(faces(&seen.people, seen.aspect)));
         }
         let model = self.quick_model(super::Kind::Parts.group()).ok_or_else(|| li_seg::not_installed("SAM 3 people"))?;
@@ -187,10 +195,15 @@ impl Session {
         Some(found)
     }
 
-    /// Keeps `ask` for People shape `shape` on photo `id`, in place of one it had.
-    pub(crate) fn keep_ask(&mut self, id: PhotoId, shape: &MaskShape, ask: PeopleAsk) {
-        self.mask_people.asks.retain(|a| a.photo != id || a.shape != *shape);
-        self.mask_people.asks.push(Asking { photo: id, shape: shape.clone(), ask });
+    /// Keeps `ask` for People shape `shape` on photo `id`, in place of one it had, with the people
+    /// its run found there (`seen`).
+    pub(crate) fn keep_ask(&mut self, id: PhotoId, shape: &MaskShape, ask: PeopleAsk, seen: Option<Seen>) {
+        let asks = &mut self.mask_people.asks;
+        asks.retain(|a| a.photo != id || a.shape != *shape);
+        if seen.is_some() {
+            asks.iter_mut().filter(|a| a.photo == id).for_each(|a| a.seen = None);
+        }
+        asks.push(Asking { photo: id, shape: shape.clone(), ask, seen });
     }
 
     /// The People shapes on photo `id` that ask which person they are of (still without a
