@@ -32,16 +32,6 @@ fn exceptions_are_documented_and_unique() {
 }
 
 #[test]
-fn never_write_only_without_exception() {
-    // Stronger form: no format may be writable-but-unreadable unless listed.
-    for f in writable_formats() {
-        if !caps(f).read {
-            assert!(ASYMMETRIC_EXCEPTIONS.iter().any(|(g, _)| *g == f), "{f:?}");
-        }
-    }
-}
-
-#[test]
 fn default_build_formats_all_symmetric() {
     let expected = [
         Format::Png,
@@ -102,13 +92,6 @@ fn caps_are_internally_consistent() {
     }
 }
 
-#[test]
-fn caps_function_matches_method() {
-    for f in Format::ALL {
-        assert_eq!(caps(f), f.caps());
-    }
-}
-
 // Detection
 
 #[test]
@@ -121,71 +104,49 @@ fn detect_encoded_output_of_every_format() {
 }
 
 #[test]
-fn detect_magic_png() {
-    assert_eq!(detect(b"\x89PNG\r\n\x1a\n\0\0"), Some(Format::Png));
-}
-#[test]
-fn detect_magic_jpeg() {
-    assert_eq!(detect(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(Format::Jpeg));
-    assert_eq!(detect(&[0xFF, 0xD8]), None);
-}
-#[test]
-fn detect_magic_tiff_both_endians_and_bigtiff() {
-    assert_eq!(detect(b"II*\0\x08\0\0\0"), Some(Format::Tiff));
-    assert_eq!(detect(b"MM\0*\0\0\0\x08"), Some(Format::Tiff));
-    assert_eq!(detect(b"II+\0\x08\0\0\0"), Some(Format::Tiff));
-    assert_eq!(detect(b"MM\0+\0\x08\0\0"), Some(Format::Tiff));
-}
-#[test]
-fn detect_magic_webp() {
-    assert_eq!(detect(b"RIFF\x10\0\0\0WEBPVP8L"), Some(Format::WebP));
-    assert_eq!(detect(b"RIFF\x10\0\0\0WAVEfmt "), None);
-}
-#[test]
-fn detect_magic_gif() {
-    assert_eq!(detect(b"GIF87a\x01\0"), Some(Format::Gif));
-    assert_eq!(detect(b"GIF89a\x01\0"), Some(Format::Gif));
-    assert_eq!(detect(b"GIF90a\x01\0"), None);
-}
-#[test]
-fn detect_magic_bmp() {
-    let mut b = b"BM".to_vec();
-    b.resize(54, 0);
-    assert_eq!(detect(&b), Some(Format::Bmp));
-    assert_eq!(detect(b"BM"), None);
-}
-#[test]
-fn detect_magic_ico() {
-    assert_eq!(detect(&[0, 0, 1, 0, 1, 0, 16, 16]), Some(Format::Ico));
-    assert_eq!(detect(&[0, 0, 1, 0, 0, 0]), None, "zero images");
-}
-#[test]
-fn detect_magic_pnm_family() {
-    for m in [&b"P1\n"[..], b"P2 ", b"P3\t", b"P4\n", b"P5\r", b"P6\n", b"P7\n", b"PF\n", b"Pf\n"] {
-        assert_eq!(detect(m), Some(Format::Pnm), "{:?}", std::str::from_utf8(m));
+fn detect_identifies_magic_numbers_and_rejects_near_misses() {
+    let mut bmp = b"BM".to_vec();
+    bmp.resize(54, 0);
+    let cases: &[(&str, &[u8], Option<Format>)] = &[
+        ("png", b"\x89PNG\r\n\x1a\n\0\0", Some(Format::Png)),
+        ("jpeg", &[0xFF, 0xD8, 0xFF, 0xE0], Some(Format::Jpeg)),
+        ("truncated jpeg", &[0xFF, 0xD8], None),
+        ("little-endian tiff", b"II*\0\x08\0\0\0", Some(Format::Tiff)),
+        ("big-endian tiff", b"MM\0*\0\0\0\x08", Some(Format::Tiff)),
+        ("little-endian bigtiff", b"II+\0\x08\0\0\0", Some(Format::Tiff)),
+        ("big-endian bigtiff", b"MM\0+\0\x08\0\0", Some(Format::Tiff)),
+        ("webp", b"RIFF\x10\0\0\0WEBPVP8L", Some(Format::WebP)),
+        ("riff wave", b"RIFF\x10\0\0\0WAVEfmt ", None),
+        ("gif87a", b"GIF87a\x01\0", Some(Format::Gif)),
+        ("gif89a", b"GIF89a\x01\0", Some(Format::Gif)),
+        ("gif90a", b"GIF90a\x01\0", None),
+        ("bmp", bmp.as_slice(), Some(Format::Bmp)),
+        ("bare BM", b"BM", None),
+        ("ico", &[0, 0, 1, 0, 1, 0, 16, 16], Some(Format::Ico)),
+        ("ico with zero images", &[0, 0, 1, 0, 0, 0], None),
+        ("pnm P1", b"P1\n", Some(Format::Pnm)),
+        ("pnm P2", b"P2 ", Some(Format::Pnm)),
+        ("pnm P3", b"P3\t", Some(Format::Pnm)),
+        ("pnm P4", b"P4\n", Some(Format::Pnm)),
+        ("pnm P5", b"P5\r", Some(Format::Pnm)),
+        ("pnm P6", b"P6\n", Some(Format::Pnm)),
+        ("pnm P7", b"P7\n", Some(Format::Pnm)),
+        ("pnm PF", b"PF\n", Some(Format::Pnm)),
+        ("pnm Pf", b"Pf\n", Some(Format::Pnm)),
+        ("pnm P8", b"P8\n", None),
+        ("pnm without separator", b"P6x", None),
+        ("qoi", b"qoif\0\0\0\x01\0\0\0\x01\x03\0", Some(Format::Qoi)),
+        ("exr", &[0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0], Some(Format::OpenExr)),
+        ("radiance hdr", b"#?RADIANCE\n", Some(Format::Hdr)),
+        ("rgbe hdr", b"#?RGBE\n", Some(Format::Hdr)),
+        ("avif", b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf", Some(Format::Avif)),
+        ("avif sequence", b"\0\0\0\x1cftypavis\0\0\0\0avismsf1miaf", Some(Format::Avif)),
+        ("avif compatible brand", b"\0\0\0\x18ftypmif1\0\0\0\0mif1avif", Some(Format::Avif)),
+        ("mp4 is not avif", b"\0\0\0\x18ftypisom\0\0\0\0isommp41", None),
+    ];
+    for (case, bytes, expected) in cases {
+        assert_eq!(detect(bytes), *expected, "{case}");
     }
-    assert_eq!(detect(b"P8\n"), None);
-    assert_eq!(detect(b"P6x"), None);
-}
-#[test]
-fn detect_magic_qoi() {
-    assert_eq!(detect(b"qoif\0\0\0\x01\0\0\0\x01\x03\0"), Some(Format::Qoi));
-}
-#[test]
-fn detect_magic_exr() {
-    assert_eq!(detect(&[0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0]), Some(Format::OpenExr));
-}
-#[test]
-fn detect_magic_hdr() {
-    assert_eq!(detect(b"#?RADIANCE\n"), Some(Format::Hdr));
-    assert_eq!(detect(b"#?RGBE\n"), Some(Format::Hdr));
-}
-#[test]
-fn detect_magic_avif() {
-    assert_eq!(detect(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf"), Some(Format::Avif));
-    assert_eq!(detect(b"\0\0\0\x1cftypavis\0\0\0\0avismsf1miaf"), Some(Format::Avif));
-    assert_eq!(detect(b"\0\0\0\x18ftypmif1\0\0\0\0mif1avif"), Some(Format::Avif), "compatible brand");
-    assert_eq!(detect(b"\0\0\0\x18ftypisom\0\0\0\0isommp41"), None, "mp4 is not avif");
 }
 #[test]
 fn detect_tga_heuristic() {

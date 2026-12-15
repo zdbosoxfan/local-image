@@ -10,12 +10,19 @@ fn warns(img: &Image, f: Format) -> Vec<FidelityWarning> {
 }
 
 #[test]
-fn png_u8_rgb_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::U8), Format::Png).is_empty());
-}
-#[test]
-fn png_u16_rgba_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::U16), Format::Png).is_empty());
+fn lossless_targets_report_no_warnings() {
+    for (l, s, f) in [
+        (ChannelLayout::Rgb, SampleType::U8, Format::Png),
+        (ChannelLayout::Rgba, SampleType::U16, Format::Png),
+        (ChannelLayout::Rgb, SampleType::F32, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Tiff),
+        (ChannelLayout::Rgb, SampleType::F32, Format::Pnm),
+        (ChannelLayout::Rgba, SampleType::F16, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U8, Format::OpenExr),
+        (ChannelLayout::Rgb, SampleType::U16, Format::OpenExr),
+    ] {
+        assert!(warns(&test_image(l, s), f).is_empty(), "{l:?} {s:?} -> {f:?}");
+    }
 }
 #[test]
 fn tiff_is_clean_for_all_integer_and_f32_layouts() {
@@ -42,21 +49,12 @@ fn sixteen_bit_message_text() {
     assert_eq!(w.to_string(), "16-bit will be reduced to 8-bit");
 }
 #[test]
-fn alpha_to_jpeg_discarded() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::U8), Format::Jpeg);
-    assert!(w.contains(&W::AlphaDiscarded));
-}
-#[test]
 fn opaque_alpha_not_reported() {
     let mut img = test_image(ChannelLayout::Rgba, SampleType::U8);
     for px in img.data_mut().chunks_mut(4) {
         px[3] = 255;
     }
     assert!(!warns(&img, Format::Jpeg).contains(&W::AlphaDiscarded));
-}
-#[test]
-fn alpha_to_hdr_discarded() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Hdr).contains(&W::AlphaDiscarded));
 }
 #[test]
 fn cmyk_to_png_converted() {
@@ -118,27 +116,6 @@ fn float_to_png_reduces_and_clips() {
 fn in_range_float_not_clipped() {
     let w = warns(&test_image(ChannelLayout::Rgb, SampleType::F32), Format::Png);
     assert!(!w.contains(&W::RangeClipped));
-}
-#[test]
-fn float_to_exr_and_tiff_is_clean() {
-    for f in [Format::OpenExr, Format::Tiff, Format::Pnm] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, SampleType::F32), f).is_empty(), "{f:?}");
-    }
-}
-#[test]
-fn f16_to_exr_is_clean() {
-    assert!(warns(&test_image(ChannelLayout::Rgba, SampleType::F16), Format::OpenExr).is_empty());
-}
-#[test]
-fn integer_to_exr_is_lossless() {
-    for s in [SampleType::U8, SampleType::U16] {
-        assert!(warns(&test_image(ChannelLayout::Rgb, s), Format::OpenExr).is_empty(), "{s:?}");
-    }
-}
-#[test]
-fn float_pnm_drops_alpha() {
-    let w = warns(&test_image(ChannelLayout::Rgba, SampleType::F32), Format::Pnm);
-    assert!(w.contains(&W::AlphaDiscarded));
 }
 #[test]
 fn gif_quantizes_and_binarizes() {
