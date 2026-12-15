@@ -24221,7 +24221,7 @@
         },
         {
           "name": "owned_ttf_parser",
-          "version": "0.25.1",
+          "version": "0.25.3",
           "used_for": "ttf-parser plus support for owned data",
           "licence": "Apache-2.0",
           "url": "https://github.com/alexheretic/owned-ttf-parser"
@@ -24368,7 +24368,7 @@
         },
         {
           "name": "pin-project-lite",
-          "version": "0.2.17",
+          "version": "0.2.19",
           "used_for": "A lightweight version of pin-project written with declarative macros.",
           "licence": "Apache-2.0 OR MIT",
           "url": "https://github.com/taiki-e/pin-project-lite"
@@ -25026,21 +25026,21 @@
         },
         {
           "name": "serde",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "used_for": "A generic serialization/deserialization framework",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/serde-rs/serde"
         },
         {
           "name": "serde_core",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "used_for": "Serde traits only, with no support for derive -- use the `serde` crate instead",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/serde-rs/serde"
         },
         {
           "name": "serde_derive",
-          "version": "1.0.229",
+          "version": "1.0.230",
           "used_for": "Macros 1.1 implementation of #[derive(Serialize, Deserialize)]",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/serde-rs/serde"
@@ -25054,7 +25054,7 @@
         },
         {
           "name": "serde_json",
-          "version": "1.0.154",
+          "version": "1.0.157",
           "used_for": "A JSON serialization file format",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/serde-rs/json"
