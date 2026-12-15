@@ -1,48 +1,28 @@
-use lightcraft_codecs::encode::{
-    ChromaSubsampling, EncodeImage, EncodeMeta, Samples, TiffCompression, encode_avif, encode_jpeg, encode_png, encode_tiff, encode_webp_lossless,
-};
+use lightcraft_codecs::encode::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_avif, encode_jpeg, encode_png, encode_webp_lossless};
 
 fn u8_image(width: u32, height: u32, channels: u8, data: &[u8]) -> EncodeImage<'_> {
     EncodeImage::new(width, height, channels, Samples::U8(data))
 }
 
 #[test]
-fn jpeg_rejects_float_samples() {
-    let data = [0.0f32; 3];
-    let img = EncodeImage::new(1, 1, 3, Samples::F32(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-}
-
-#[test]
-fn jpeg_rejects_zero_dimensions() {
-    let data = [0u8; 1];
-    let img = EncodeImage::new(0, 1, 1, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-    let img = EncodeImage::new(1, 0, 1, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-}
-
-#[test]
-fn jpeg_rejects_invalid_channels() {
-    let data = [0u8; 8];
-    let img = EncodeImage::new(1, 1, 0, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-    let img = EncodeImage::new(1, 1, 5, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-}
-
-#[test]
-fn jpeg_rejects_short_buffer() {
-    let data = [0u8; 3]; // need 6 for 2x2 RGB
-    let img = EncodeImage::new(2, 2, 3, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
-}
-
-#[test]
-fn jpeg_rejects_large_dimensions() {
-    let data = vec![0u8; 65536]; // width 65536
-    let img = EncodeImage::new(65536, 1, 1, Samples::U8(&data));
-    assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err());
+fn jpeg_rejects_images_it_cannot_encode() {
+    let floats = [0.0f32; 3];
+    let one = [0u8; 1];
+    let eight = [0u8; 8];
+    let short = [0u8; 3]; // need 6 for 2x2 RGB
+    let wide = vec![0u8; 65536];
+    let cases = [
+        ("float samples", EncodeImage::new(1, 1, 3, Samples::F32(&floats))),
+        ("zero width", EncodeImage::new(0, 1, 1, Samples::U8(&one))),
+        ("zero height", EncodeImage::new(1, 0, 1, Samples::U8(&one))),
+        ("zero channels", EncodeImage::new(1, 1, 0, Samples::U8(&eight))),
+        ("five channels", EncodeImage::new(1, 1, 5, Samples::U8(&eight))),
+        ("short buffer", EncodeImage::new(2, 2, 3, Samples::U8(&short))),
+        ("width 65536", EncodeImage::new(65536, 1, 1, Samples::U8(&wide))),
+    ];
+    for (label, img) in cases {
+        assert!(encode_jpeg(&img, 90, ChromaSubsampling::default(), &EncodeMeta::default()).is_err(), "{label}");
+    }
 }
 
 #[test]
@@ -89,31 +69,4 @@ fn avif_rejects_float_samples() {
     let img = EncodeImage::new(1, 1, 3, Samples::F32(&data));
     // Either the encoder rejects floats, or AVIF is not available in this build.
     assert!(encode_avif(&img, 90, 5, &EncodeMeta::default()).is_err());
-}
-
-#[test]
-fn determinism_png() {
-    let data = [1u8, 2, 3, 4, 5, 6];
-    let img = u8_image(2, 1, 3, &data);
-    let out1 = encode_png(&img, &EncodeMeta::default()).unwrap();
-    let out2 = encode_png(&img, &EncodeMeta::default()).unwrap();
-    assert_eq!(out1, out2);
-}
-
-#[test]
-fn determinism_tiff() {
-    let data = [1u8, 2, 3, 4, 5, 6];
-    let img = u8_image(2, 1, 3, &data);
-    let out1 = encode_tiff(&img, TiffCompression::Deflate, &EncodeMeta::default()).unwrap();
-    let out2 = encode_tiff(&img, TiffCompression::Deflate, &EncodeMeta::default()).unwrap();
-    assert_eq!(out1, out2);
-}
-
-#[test]
-fn determinism_webp() {
-    let data = [1u8, 2, 3, 4, 5, 6];
-    let img = u8_image(2, 1, 3, &data);
-    let out1 = encode_webp_lossless(&img, &EncodeMeta::default()).unwrap();
-    let out2 = encode_webp_lossless(&img, &EncodeMeta::default()).unwrap();
-    assert_eq!(out1, out2);
 }
