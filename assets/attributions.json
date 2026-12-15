@@ -23276,7 +23276,7 @@
         },
         {
           "name": "getrandom",
-          "version": "0.4.3",
+          "version": "0.4.4",
           "used_for": "A small cross-platform library for retrieving random data from system source",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/rust-random/getrandom"
@@ -23626,7 +23626,7 @@
         },
         {
           "name": "image-webp",
-          "version": "0.2.4",
+          "version": "0.2.5",
           "used_for": "WebP encoding and decoding in pure Rust",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/image-rs/image-webp"
@@ -24984,7 +24984,7 @@
         },
         {
           "name": "r-efi",
-          "version": "6.0.0",
+          "version": "7.2.0",
           "used_for": "UEFI Reference Specification Protocol Constants and Definitions",
           "licence": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
           "url": "https://github.com/r-efi/r-efi"
@@ -25236,14 +25236,14 @@
         },
         {
           "name": "rmcp",
-          "version": "3.12.0",
+          "version": "3.13.0",
           "used_for": "Rust SDK for Model Context Protocol",
           "licence": "Apache-2.0",
           "url": "https://github.com/modelcontextprotocol/rust-sdk/"
         },
         {
           "name": "rmcp-macros",
-          "version": "3.12.0",
+          "version": "3.15.0",
           "used_for": "Rust SDK for Model Context Protocol macros library",
           "licence": "Apache-2.0",
           "url": "https://github.com/modelcontextprotocol/rust-sdk/"
@@ -25264,7 +25264,7 @@
         },
         {
           "name": "roxmltree",
-          "version": "0.21.2",
+          "version": "0.21.3",
           "used_for": "Represent an XML as a read-only tree.",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/RazrFalcon/roxmltree"
@@ -25544,7 +25544,7 @@
         },
         {
           "name": "siphasher",
-          "version": "1.0.4",
+          "version": "1.0.5",
           "used_for": "SipHash-2-4 and SipHash-1-3 keyed hash functions in pure Rust, with 64-bit and 128-bit output and no_std support",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/jedisct1/rust-siphash"
@@ -25866,7 +25866,7 @@
         },
         {
           "name": "tokio",
-          "version": "1.54.1",
+          "version": "1.54.2",
           "used_for": "An event-driven, non-blocking I/O platform for writing asynchronous I/O backed applications.",
           "licence": "MIT",
           "url": "https://github.com/tokio-rs/tokio"
@@ -26153,7 +26153,7 @@
         },
         {
           "name": "ureq-proto",
-          "version": "0.7.1",
+          "version": "0.7.2",
           "used_for": "ureq support crate",
           "licence": "MIT OR Apache-2.0",
           "url": "https://github.com/algesten/ureq-proto"
@@ -26279,28 +26279,28 @@
         },
         {
           "name": "wasmi",
-          "version": "2.0.4",
+          "version": "2.0.6",
           "used_for": "WebAssembly interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_collections",
-          "version": "2.0.4",
+          "version": "2.0.6",
           "used_for": "Specialized data structures for the Wasmi interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_core",
-          "version": "2.0.4",
+          "version": "2.0.6",
           "used_for": "Core primitives for the wasmi WebAssembly interpreter",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
         },
         {
           "name": "wasmi_ir",
-          "version": "2.0.4",
+          "version": "2.0.6",
           "used_for": "WebAssembly interpreter internal bytecode representation",
           "licence": "MIT/Apache-2.0",
           "url": "https://github.com/wasmi-labs/wasmi"
@@ -26944,7 +26944,7 @@
         },
         {
           "name": "zune-core",
-          "version": "0.5.3",
+          "version": "0.5.4",
           "used_for": "Core utilities for image processing in the zune family of crates",
           "licence": "MIT OR Apache-2.0 OR Zlib",
           "url": "https://github.com/etemesi254/zune-image"
