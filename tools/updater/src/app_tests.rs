@@ -137,3 +137,20 @@ fn an_upstream_that_could_not_be_walked_shows_its_error() {
     harness.get_by_label("New changes: unknown");
     harness.get_by_label("bad object 0000");
 }
+
+#[test]
+fn a_dismissed_message_stays_in_the_history_window() {
+    let (mut harness, _) = window(500, false);
+    assert!(harness.query_by_label("History").is_none(), "no messages, no History button");
+    harness.state_mut().notify("Could not open the pull request".to_owned(), true);
+    harness.run();
+    harness.get_by_label("Dismiss").click();
+    harness.run();
+    assert!(harness.state().toast.is_none());
+    assert!(harness.query_by_label("Dismiss").is_none(), "the HUD goes with its message");
+
+    harness.get_by_label("History").click();
+    harness.run();
+    harness.get_by_label("Updater messages");
+    assert!(harness.query_all_by_label("Could not open the pull request").next().is_some());
+}

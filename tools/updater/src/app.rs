@@ -108,6 +108,7 @@ pub struct Updater {
     confirm: bool,
     toast: Option<String>,
     notices: ToastHistory,
+    history_open: bool,
 }
 
 impl Updater {
@@ -129,6 +130,7 @@ impl Updater {
             confirm: false,
             toast: None,
             notices: ToastHistory::default(),
+            history_open: false,
         };
         match preview {
             Some(preview) => app.set_preview(preview),
@@ -349,6 +351,9 @@ impl Updater {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.notices.history.is_empty() && widgets::secondary_button(ui, "History", 0.0).clicked() {
+                    self.history_open = true;
+                }
                 let free = self.free_gb.map_or_else(|| "Free space: unknown".to_owned(), |gb| format!("Free space: {gb} GB"));
                 let low = self.free_gb.is_none_or(|gb| gb < MIN_FREE_GB);
                 ui.label(RichText::new(free).color(if low { t.warning } else { t.text_dim }));
@@ -447,10 +452,10 @@ impl Updater {
             error: "Error",
             warnings: "warnings",
         };
-        if self.toast.is_some() && notices::toast_overlay(ctx, canvas, "updater", self.toast.as_deref(), &mut self.notices.open, &labels) {
+        if notices::toast_overlay(ctx, canvas, "updater", self.toast.as_deref(), labels.profile, labels.dismiss) {
             self.toast = None;
         }
-        notices::history_window(ctx, "updater", &self.notices.history, None, &mut self.notices.open, &labels, |_| false);
+        notices::history_window(ctx, "updater", &self.notices.history, None, &mut self.history_open, &labels, |_| false);
     }
 }
 
