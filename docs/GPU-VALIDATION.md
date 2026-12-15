@@ -187,6 +187,25 @@ Three tests in the ordinary `-p lightcraft-ui-egui` run also need an adapter and
 `render::thumbnail_tests::full_size_renders_take_their_turn_on_the_gpu` and
 `tests_slider_speed::develop_slider_gpu_step_timings`.
 
+Two editor and app tests need a hardware adapter and fail without one. The nightly hardware job
+runs them:
+
+```sh
+cargo test --locked -p photocraft-ui-egui --lib \
+  canvas::tests::gpu_display_luts_are_per_display -- --ignored --exact --test-threads=1
+cargo test --locked -p local-image --bin local-image \
+  library_host::tests::roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels \
+  -- --ignored --exact --test-threads=1
+```
+
+The macOS display-profile reader asks NSScreen through `osascript`, so it needs a login session
+with a display, not a headless runner. Run it by hand on a Mac when `monitor_profile.rs` changes:
+
+```sh
+cargo test --locked -p local-image --bin local-image \
+  monitor_profile::tests::detected_displays_parse -- --ignored --exact
+```
+
 ## Tone equalizer diagnostic dump (not a gate)
 
 `native_toneeq_extreme_fixture_dump` renders the extreme-tone fixture of
@@ -231,6 +250,19 @@ when `crates/li-seg/src/ort.rs` or a mask model changes (`docs/DEVELOPMENT.md`, 
 ```sh
 LOCAL_IMAGE_ORT_DYLIB=<libonnxruntime> LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
   tests::onnx_runtime_masks_match_tract -- --ignored --exact --nocapture
+```
+
+Three `li-seg` model tests need the matching model in `LI_SEG_TEST_MODELS` and fail with a
+message without it. Run them by hand when a segmentation model or its pre- or post-processing
+changes:
+
+```sh
+LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::the_fast_tier_finds_a_centred_subject -- --ignored --exact
+LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::sky_model_finds_the_sky -- --ignored --exact
+LI_SEG_TEST_MODELS=<models folder> cargo test --locked -p li-seg --lib \
+  tests::depth_model_finds_the_near_ground -- --ignored --exact
 ```
 
 The colour chart report scores a real ColorChecker 24 raw in CIEDE2000 after the whole raw
