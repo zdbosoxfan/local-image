@@ -258,6 +258,18 @@ fn camera_wb_preset_renders_the_values_it_shows() {
 }
 
 #[test]
+fn merged_auto_wb_is_measured_on_the_photo() {
+    use lightcraft_develop::WbMode;
+    let (mut reference, _, cool) = two_lights(Vec::new());
+    let cool_auto = auto_of(&mut reference, cool);
+    let (mut s, _, cool) = two_lights(Vec::new());
+    s.execute("library.select", &json!({"ids": [cool.0], "active": cool.0})).unwrap();
+    s.execute("develop.merge", &json!({"settings": {"wb": {"mode": "auto"}}})).unwrap();
+    let wb = active_dev(&s).wb;
+    assert_eq!((wb.mode, wb.temp, wb.tint), (WbMode::Auto, cool_auto.0, cool_auto.1));
+}
+
+#[test]
 fn deferred_auto_wb_is_measured_off_the_command() {
     use lightcraft_develop::WbMode;
     use std::sync::Arc;

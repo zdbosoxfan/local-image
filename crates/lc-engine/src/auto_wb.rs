@@ -137,6 +137,26 @@ impl Session {
         }
     }
 
+    /// Measure the Auto white balance of the `ids` still set to Auto, such as photos an import
+    /// default preset set to Auto: queued for the app's task with [`Session::defer_auto_wb`],
+    /// otherwise measured now as one undo step.
+    pub(crate) fn measure_auto_wb_of(&mut self, ids: &[PhotoId]) -> Result<()> {
+        let generation = self.library_generation;
+        for &id in ids {
+            let entry = (generation, id);
+            if self.develop_of(id).is_some_and(|d| d.wb.mode == WbMode::Auto) && !self.pending_auto_wb.contains(&entry) {
+                self.pending_auto_wb.push(entry);
+            }
+        }
+        if !self.defer_auto_wb
+            && let Some(work) = self.take_auto_wb_work()
+        {
+            let measured = work.run_job(&lightcraft_sysmem::JobCtl::new());
+            self.apply_auto_wb(measured)?;
+        }
+        Ok(())
+    }
+
     /// The queued Auto white balance measurements of photos still set to Auto, for a worker;
     /// `None` when nothing waits.
     pub fn take_auto_wb_work(&mut self) -> Option<AutoWbWork> {

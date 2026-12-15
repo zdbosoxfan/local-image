@@ -12,6 +12,3 @@ Known issues and follow-ups that are not yet fixed.
 
 ## Consolidation leftovers
 - Develop brush dab generation (`lc-pipeline::masks::brush_dabs`) is still a separate, simpler copy of `pc-paint::dynamics`; moving it over would give Develop the pressure, smoothing and spacing dynamics so tablet feel matches the editor.
-
-## Develop colour follow-ups
-- Auto white balance from import-default presets, `develop.merge` partials and CLI partials that only say `wb.mode: auto` keeps the stored (as-shot) numbers under the Auto label. Paste, Sync, Auto Sync and presets measure it (`lc-engine/src/auto_wb.rs`); these paths should queue the photo the same way, or the first decode should resolve a pending Auto.
