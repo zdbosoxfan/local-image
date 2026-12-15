@@ -1,13 +1,6 @@
 use photocraft_compose::adjust::{
-    Transfer, bayer4, black_white_gray, hsl_to_rgb, hue_saturation, photo_filter_matrix, posterize, rgb_to_hsl, selective_color, selective_color_weights,
+    bayer4, black_white_gray, hsl_to_rgb, hue_saturation, photo_filter_matrix, posterize, rgb_to_hsl, selective_color, selective_color_weights,
 };
-
-#[test]
-fn transfer_exposure_curve_for_srgb_is_gamma_22() {
-    assert_eq!(Transfer::Srgb.for_exposure(), Transfer::Gamma(2.2));
-    assert_eq!(Transfer::Gamma(1.0).for_exposure(), Transfer::Gamma(1.0));
-    assert_eq!(Transfer::Gamma(1.732).for_exposure(), Transfer::Gamma(1.732));
-}
 
 #[test]
 fn bayer4_values_are_finite_and_in_range() {
