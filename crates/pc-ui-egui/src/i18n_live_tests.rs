@@ -75,6 +75,52 @@ fn dynamic_brush_sections_have_translations_and_draw_in_the_selected_language() 
 }
 
 #[test]
+fn status_menu_color_range_and_channel_rows_draw_in_the_selected_language() {
+    use egui_kittest::kittest::Queryable;
+    let fr = lang("fr");
+    with_language(Lang::En, || {
+        let mut h = harness();
+        h.state_mut().run("prefs.set", json!({"path": "interface.language", "value": "fr"})).expect("language");
+        h.run_steps(4);
+
+        // Status bar › Show: the chevron right of the status text opens the menu.
+        let status = crate::chrome_ui::status_info_text(&h.state().session.active().expect("document").doc, "dimensions", "", "");
+        let r = h.get_by_label(&status).rect();
+        let at = egui::pos2(r.right() + h.ctx.global_style().spacing.item_spacing.x + 9.0, r.center().y);
+        h.hover_at(at);
+        h.run_steps(1);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(3);
+        let text = drawn_text(&h);
+        assert!(text.iter().any(|s| s == tr(fr, "Document Sizes")), "the Show menu is translated: {text:?}");
+        assert!(!text.iter().any(|s| s == "Document Sizes"));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+
+        // Select › Color Range with Shadows: the tonal slider label.
+        let id = crate::color_range_ui::open(h.state_mut());
+        h.state_mut().ui.dialog_mut(id).expect("Color Range dialog").fields.insert("select".into(), json!("shadows"));
+        h.run_steps(4);
+        assert!(h.query_by_label(tr(fr, "Shadows up to:")).is_some());
+        assert!(h.query_by_label("Shadows up to:").is_none());
+
+        // Channels: the colour and Quick Mask rows.
+        h.state_mut().run("select.editInQuickMaskMode", json!({"on": true})).expect("Quick Mask");
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |ui| crate::channels_panel::show(h.state_mut(), ui)).textures_delta.clear();
+        }
+        let rows: Vec<String> = crate::channels_panel::recorded(&ctx).into_iter().map(|(name, _)| name).collect();
+        for name in ["Red", "Quick Mask"] {
+            assert!(rows.iter().any(|row| row == tr(fr, name)), "{name} row is translated: {rows:?}");
+        }
+    });
+}
+
+#[test]
 fn cjk_font_order_follows_the_selected_language() {
     use photocraft_text::cjk::CjkScript;
     for (code, script) in [("zh-hans", CjkScript::SimplifiedChinese), ("ja", CjkScript::Japanese), ("ko", CjkScript::Korean)] {

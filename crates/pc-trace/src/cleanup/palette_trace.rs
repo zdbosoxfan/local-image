@@ -46,11 +46,11 @@ pub(super) fn trace(
     params: &Params,
     palette: &[[u8; 3]],
     scale: u32,
+    mut budget: usize,
     cancel: &impl Fn() -> bool,
 ) -> Result<Trace, Error> {
     let (w, h) = ((source.width * scale) as usize, (source.height * scale) as usize);
     let (sw, sh) = (source.width as usize, source.height as usize);
-    let mut budget = crate::BOUNDARY_BUDGET;
     let mut layers = Vec::new();
     // Most populous stable colour is first, preserving the usual background-under-logo order.
     for (color_index, &color) in palette.iter().enumerate() {
@@ -119,19 +119,18 @@ pub(super) fn trace(
             super::contour::contours(&working, w, h, &mut budget, cancel)?
         };
         let mut path = Path::default();
-        for contour in loops {
+        for points in &loops {
             check(cancel)?;
-            // PixelArt explicitly keeps exact lattice corners even with the palette toggle.
-            let points = contour.clone();
             let fit = match params.fitter {
                 Fitter::Potrace => {
                     // Potrace calc_lon requires unit lattice steps. Fractional AA contours
                     // instead use the already-locked optimal kurbo simplifier locally.
                     let opts = kurbo::simplify::SimplifyOptions::default().opt_level(kurbo::simplify::SimplifyOptLevel::Optimize).angle_thresh(0.75);
-                    kurbo::simplify::simplify_bezpath(crate::boundary::polygon(&points), params.detail, &opts)
+                    kurbo::simplify::simplify_bezpath(crate::boundary::polygon(points), params.detail, &opts)
                 }
-                Fitter::Spline => crate::spline::fit(&points, params.detail),
-                Fitter::Pixel => crate::boundary::polygon(&points),
+                Fitter::Spline => crate::spline::fit(points, params.detail),
+                // PixelArt explicitly keeps exact lattice corners even with the palette toggle.
+                Fitter::Pixel => crate::boundary::polygon(points),
             };
             let mut part = crate::adapter::bezpath_to_path(&fit)?;
             for sub in &mut part.subpaths {
@@ -160,7 +159,7 @@ pub(super) fn trace(
                 }
             }
             if crate::topology::crosses(&part, cancel)? {
-                part = crate::adapter::bezpath_to_path(&crate::boundary::polygon(&crate::boundary::remove_collinear(&points)))?;
+                part = crate::adapter::bezpath_to_path(&crate::boundary::polygon(&crate::boundary::remove_collinear(points)))?;
             }
             for sub in &mut part.subpaths {
                 sub.op = if path.subpaths.is_empty() { PathOp::Combine } else { PathOp::Join };
@@ -169,12 +168,8 @@ pub(super) fn trace(
         }
         if crate::topology::crosses(&path, cancel)? {
             path = Path::default();
-            for contour in if params.fitter == Fitter::Pixel {
-                crate::boundary::contours(&mask, &mut budget, cancel)?
-            } else {
-                super::contour::contours(&working, w, h, &mut budget, cancel)?
-            } {
-                let mut part = crate::adapter::bezpath_to_path(&crate::boundary::polygon(&crate::boundary::remove_collinear(&contour)))?;
+            for points in &loops {
+                let mut part = crate::adapter::bezpath_to_path(&crate::boundary::polygon(&crate::boundary::remove_collinear(points)))?;
                 for sub in &mut part.subpaths {
                     sub.op = if path.subpaths.is_empty() { PathOp::Combine } else { PathOp::Join };
                 }
@@ -199,8 +194,35 @@ mod tests {
         let prepared = Prepared { pixels: pixels.clone(), continuous: vec![] };
         let source = Image { width: 8, height: 8, rgba: &pixels };
         let params = Params { fitter: Fitter::Pixel, ..Default::default() };
-        let result = trace(source, &prepared, &params, &[[255, 0, 0]], 1, &|| false).unwrap();
+        let result = trace(source, &prepared, &params, &[[255, 0, 0]], 1, crate::BOUNDARY_BUDGET, &|| false).unwrap();
         assert_eq!(result.layers.len(), 1);
         assert_eq!(result.nodes, 4);
+    }
+
+    #[test]
+    fn crossing_fallback_reuses_contours_within_one_boundary_budget() {
+        // The loose spline fits of a thin ring's two loops cross, so the polygon fallback runs.
+        let n = 24;
+        let mut pixels = vec![0; n * n * 4];
+        for y in 0..n {
+            for x in 0..n {
+                let r = (x as f64 - 11.5).hypot(y as f64 - 11.5);
+                if (8.0..9.5).contains(&r) {
+                    pixels[(y * n + x) * 4..][..4].copy_from_slice(&[255, 0, 0, 255]);
+                }
+            }
+        }
+        let palette = [[255, 0, 0]];
+        let field: Vec<f64> = pixels.as_chunks::<4>().0.iter().map(|p| mixture(p, palette[0], &palette)).collect();
+        let mut left = usize::MAX;
+        crate::cleanup::contour::contours(&field, n, n, &mut left, &|| false).unwrap();
+        let one_pass = usize::MAX - left;
+        let prepared = Prepared { pixels: pixels.clone(), continuous: pixels.clone() };
+        let source = Image { width: n as u32, height: n as u32, rgba: &pixels };
+        let params = Params { fitter: Fitter::Spline, detail: 16., ..Default::default() };
+        let result = trace(source, &prepared, &params, &palette, 1, one_pass, &|| false).unwrap();
+        let knots: Vec<_> = result.layers.iter().flat_map(|l| &l.path.subpaths).flat_map(|s| &s.knots).collect();
+        assert!(!knots.is_empty());
+        assert!(knots.iter().all(|k| k.in_ctrl == k.anchor && k.out_ctrl == k.anchor), "expected the polygon fallback");
     }
 }

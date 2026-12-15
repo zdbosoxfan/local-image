@@ -51,6 +51,20 @@ fn reproduced_engine_errors_keep_raw_history() {
     assert_eq!(command_feedback::message("A specific file failure"), "A specific file failure");
 }
 
+#[test]
+fn failed_panel_command_keeps_the_plain_status_and_one_history_entry() {
+    let mut app = app();
+    let gone = "This layer is no longer available. Select another layer.";
+    crate::layer_pick_ui::choose(&mut app, u64::MAX);
+    assert_eq!(app.ui.status, gone);
+    assert!(app.ui.status_error);
+    let before = app.ui.notice_history.len();
+    crate::brush_panel::run_or_status(&mut app, "layer.duplicate", json!({"layer": u64::MAX - 1}));
+    assert_eq!(app.ui.status, gone);
+    assert_eq!(app.ui.notice_history.len(), before + 1);
+    assert_eq!(app.ui.notice_history.last().unwrap().title, gone);
+}
+
 fn fonts_ready(ui: &egui::Ui) -> bool {
     let id = egui::Id::new("reasons-fonts");
     if ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {

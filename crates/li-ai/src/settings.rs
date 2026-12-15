@@ -100,8 +100,13 @@ impl AiSettings {
     /// Remote mode can also use loopback via an SSH tunnel. A non-loopback host is always
     /// remote so a non-local host can never start or download into a local installation.
     pub fn is_remote(&self) -> bool {
-        let host = self.comfy_host.trim().trim_start_matches('[').trim_end_matches(']');
-        self.setup_mode == "remote" || !(host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()))
+        self.setup_mode == "remote" || !crate::resources::local(&self.comfy_host)
+    }
+
+    /// Whether `host` (a client's `host:port`) is the configured ComfyUI on this computer, so the
+    /// folders it reports can be read here.
+    pub fn is_local_server(&self, host: &str) -> bool {
+        !self.is_remote() && self.host() == host
     }
 
     pub fn model_dir(&self) -> PathBuf {

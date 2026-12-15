@@ -1,5 +1,10 @@
 // Translations are paused; English keys for the vector features.
 &[
+    "The brush stroke failed and was not applied. Try the stroke again.",
+    "Could not start {task} ({error}). Close other apps and try again.",
+    "the AI status check",
+    "the custom model install",
+    "unloading the AI models",
     // Update checks; English until translations resume.
     "Check for Updates…",
     "Check for updates at startup",
@@ -1387,4 +1392,19 @@
     "{name} slider",
     "Nothing in this document is locked.",
     "Nothing in this document is hidden.",
+    // Status bar, Color Range, Layer Comps, Red Eye, Paste colour profile and Channels labels.
+    "1 pixel = 1.0000 pixels",
+    "Preview unavailable:",
+    "Color Range preview unavailable: {error}",
+    "Apply {setting}: on",
+    "Apply {setting}: off",
+    "No pet eye glow found there: click on the glowing pupil.",
+    "No red eye found there: click on the red pupil.",
+    "Paste into {document}",
+    "Copied colours: {profile}",
+    "Destination: {profile}",
+    "Convert to preserve appearance",
+    "Keep colour numbers (appearance may change)",
+    "Cancel leaves the document unchanged.",
+    "{layer} Mask",
 ]

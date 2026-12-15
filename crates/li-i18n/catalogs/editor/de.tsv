@@ -3867,8 +3867,7 @@ ai	New	Neu
 	Healing Brush	Korrektur-Pinsel
 	Spot Healing Brush	Punktkorrektur-Pinsel
 	Smudge	Wischfinger
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Stifttablet: Kompatibilitätsmodus verwenden (XWayland)
+# Shared colour controls
 	On	Ein
 	Colour hue	Farbton der Zeichenfarbe
 	Colour saturation	Farbsättigung
@@ -3922,3 +3921,9 @@ ai	New	Neu
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Harte Kante
 	Last folder	Letzter Ordner
+# Edit › Fill… dialog labels and contents
+	Contents:	Inhalt:
+	Custom Pattern:	Eigenes Muster:
+	Foreground Color	Vordergrundfarbe
+	Color…	Farbe…
+	50% Gray	50 % Grau

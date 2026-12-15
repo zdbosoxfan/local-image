@@ -139,7 +139,7 @@ fn send(app: &mut PhotocraftApp, before: &BrushSettings, after: &BrushSettings, 
         p["coalesce"] = json!(k);
     }
     if let Err(e) = app.run("tools.setBrush", p) {
-        app.ui.status = e;
+        crate::command_feedback::report(app, e);
     }
     true
 }
@@ -211,7 +211,7 @@ pub(crate) fn new_preset_name(presets: &[paint::BrushPreset]) -> String {
 
 pub(crate) fn run_or_status(app: &mut PhotocraftApp, id: &str, p: Value) {
     if let Err(e) = app.run(id, p) {
-        app.ui.status = e;
+        crate::command_feedback::report(app, e);
     }
 }
 

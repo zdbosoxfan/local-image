@@ -16,7 +16,9 @@
 mod enhance_settings;
 mod lan_discovery;
 mod owned_engine;
+mod removal;
 mod status_ui;
+pub use removal::*;
 pub(crate) use status_ui::short_gpu;
 #[cfg(test)]
 use status_ui::status_controls_with;
@@ -153,10 +155,30 @@ fn shared() -> &'static Arc<Shared> {
             ctx: Mutex::new(None),
         });
         let w = s.clone();
-        let _ = std::thread::Builder::new().name("ai-status".into()).spawn(move || poll_loop(w));
+        if let Err(e) = spawn_worker("ai-status", move || poll_loop(w))
+            && let Ok(mut st) = s.status.lock()
+        {
+            st.checked = true;
+            st.error = li_i18n::fmt(tl!(THREAD_START_FAILED), &[("task", tl!("the AI status check")), ("error", &e.to_string())]);
+        }
         s
     })
 }
+
+/// Starts a named background thread; spawning fails only when the system is out of threads or memory.
+/// Said when a background thread can't start (the system is out of threads or memory).
+const THREAD_START_FAILED: &str = "Could not start {task} ({error}). Close other apps and try again.";
+
+fn spawn_worker(name: &str, f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if TEST_SPAWN_FAILS.get() {
+        return Err(std::io::Error::other("no threads left"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(f).map(drop)
+}
+
+#[cfg(test)]
+thread_local! { static TEST_SPAWN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// The current engine status (cheap).
 pub fn status() -> EngineStatus {
@@ -567,7 +589,7 @@ fn start_custom(dir: std::path::PathBuf, group: li_seg::Group, src: std::path::P
     // the drawing language is per thread: translate the reason in the UI's language
     let lang = li_i18n::current();
     let job_dir = dir.clone();
-    let started = std::thread::Builder::new().name("seg-custom".into()).spawn(move || {
+    let started = spawn_worker("seg-custom", move || {
         // a model file is untrusted: a panic while testing it fails the test, it doesn't hang it
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| li_seg::add_custom(&dir, group, &src, opts, &dispose)));
         let job = match result {
@@ -586,7 +608,11 @@ fn start_custom(dir: std::path::PathBuf, group: li_seg::Group, src: std::path::P
         }
     });
     if let Err(e) = started {
-        set_custom_job(&job_dir, group, Some(CustomJob::Failed(e.to_string())));
+        set_custom_job(
+            &job_dir,
+            group,
+            Some(CustomJob::Failed(li_i18n::fmt(tl!(THREAD_START_FAILED), &[("task", tl!("the custom model install")), ("error", &e.to_string())]))),
+        );
     }
 }
 
@@ -862,181 +888,6 @@ impl RemoveTarget {
 fn split_presets(ids: &[String]) -> (Vec<&'static catalog::Preset>, Vec<catalog::Preset>) {
     let all = catalog::presets();
     (all.iter().filter(|p| ids.contains(&p.id())).collect(), all.iter().filter(|p| !ids.contains(&p.id())).cloned().collect())
-}
-
-/// A removal waiting for the user's confirmation.
-#[derive(Clone, Debug)]
-pub struct RemoveAsk {
-    pub what: String,
-    /// What it frees.
-    pub bytes: u64,
-    /// Files kept because other installed models use them.
-    pub kept: Vec<String>,
-    pub target: RemoveTarget,
-}
-
-static REMOVING: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// The last removal's outcome for the status bar: (message, is an error).
-static REMOVE_NOTE: Mutex<Option<(String, bool)>> = Mutex::new(None);
-
-fn removing(key: &str) -> bool {
-    REMOVING.lock().is_ok_and(|v| v.iter().any(|k| k == key))
-}
-
-/// Puts a file out of the way: into the system Trash where there is one, else deletes it (the
-/// confirmation says which). The unit-test build always deletes: tests must not fill the real Trash.
-pub fn dispose(path: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(not(test))]
-    if li_fs::trash::available() {
-        return li_fs::trash::move_to_trash(path).map(|_| ());
-    }
-    std::fs::remove_file(path)
-}
-
-/// What removing `target` would free and keep (cheap: sizes only, no hashing).
-pub fn plan_removal(mut what: String, target: RemoveTarget) -> RemoveAsk {
-    if let RemoveTarget::Seg(spec) = &target {
-        let shared = li_seg::shared_models(spec);
-        if shared.len() > 1 {
-            what = shared.iter().map(|s| s.label).collect::<Vec<_>>().join(" / ");
-        }
-    }
-    let model_dir = AiSettings::load().model_dir();
-    let (bytes, kept) = match &target {
-        RemoveTarget::Seg(spec) => (li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec).unwrap_or(0), Vec::new()),
-        RemoveTarget::Presets(ids) => {
-            let (these, others) = split_presets(ids);
-            let mut files = BTreeMap::new();
-            let mut kept = Vec::new();
-            for p in these {
-                let plan = li_ai::download::removal_plan(&model_dir, p, &others);
-                files.extend(plan.remove);
-                kept.extend(plan.shared.into_iter().filter(|n| !kept.contains(n)).collect::<Vec<_>>());
-            }
-            (files.values().sum(), kept)
-        }
-        RemoveTarget::Listed { folders, name } => {
-            (li_ai::download::listed_file(&model_dir, folders, name).and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()), Vec::new())
-        }
-        RemoveTarget::Retired(dir) => (li_seg::retired::found(dir).iter().map(|(_, bytes)| bytes).sum(), Vec::new()),
-    };
-    RemoveAsk { what, bytes, kept, target }
-}
-
-/// Asks to remove `target` (the confirmation shows what it frees).
-pub fn ask_remove(what: String, target: RemoveTarget) {
-    let ask = plan_removal(what, target);
-    dialogs_mut(|d| d.remove = Some(ask));
-}
-
-/// Removes in the background; the outcome goes to the status bar and the engine re-checks.
-fn remove_now(ask: RemoveAsk) {
-    let key = ask.target.key();
-    if let Ok(mut v) = REMOVING.lock() {
-        if v.contains(&key) {
-            return;
-        }
-        v.push(key.clone());
-    }
-    let lang = li_i18n::current();
-    let _ = std::thread::Builder::new().name("model-remove".into()).spawn(move || {
-        li_i18n::set_current(lang);
-        let model_dir = AiSettings::load().model_dir();
-        let r: anyhow::Result<(u64, Vec<String>)> = match &ask.target {
-            RemoveTarget::Seg(spec) => li_seg::remove_bundle_with(&photocraft_engine::seg::models_dir(), spec, &dispose).map(|b| (b, Vec::new())),
-            RemoveTarget::Presets(ids) => {
-                let (these, others) = split_presets(ids);
-                these.into_iter().try_fold((0u64, Vec::<String>::new()), |(freed, mut kept), p| {
-                    let r = li_ai::download::remove_preset(&model_dir, p, &others, &dispose)?;
-                    for n in r.shared.into_iter().chain(r.mismatched) {
-                        if !kept.contains(&n) {
-                            kept.push(n);
-                        }
-                    }
-                    Ok((freed + r.freed, kept))
-                })
-            }
-            RemoveTarget::Listed { folders, name } => li_ai::download::remove_listed_file(&model_dir, folders, name, &dispose).map(|b| (b, Vec::new())),
-            RemoveTarget::Retired(dir) => li_seg::retired::remove(dir, &dispose).map(|b| (b, Vec::new())),
-        };
-        let note = match r {
-            Ok((freed, kept)) => {
-                let mut m = li_i18n::fmt(tl!("Removed {name} ({size} freed)"), &[("name", &ask.what), ("size", &li_ai::download::human_bytes(freed))]);
-                if !kept.is_empty() {
-                    m = format!("{m} · {}", li_i18n::fmt(tl!("kept {files}"), &[("files", &kept.join(", "))]));
-                }
-                (m, false)
-            }
-            Err(e) => (li_i18n::fmt(tl!("Couldn't remove {name}: {error}"), &[("name", &ask.what), ("error", &format!("{e:#}"))]), true),
-        };
-        if let Ok(mut n) = REMOVE_NOTE.lock() {
-            *n = Some(note);
-        }
-        if let Ok(mut d) = shared().downloads.lock() {
-            d.remove(&key);
-        }
-        if let Ok(mut v) = REMOVING.lock() {
-            v.retain(|k| *k != key);
-        }
-        refresh();
-        if let Some(ctx) = shared().ctx.lock().ok().and_then(|c| c.clone()) {
-            ctx.request_repaint();
-        }
-    });
-}
-
-/// The removal confirmation (states what it frees, and whether it goes to the Trash).
-fn remove_confirm(app: &mut PhotocraftApp, ctx: &egui::Context) {
-    if let Some((msg, err)) = REMOVE_NOTE.lock().ok().and_then(|mut n| n.take()) {
-        app.ui.status = msg;
-        app.ui.status_error = err;
-    }
-    let Some(ask) = dialogs_mut(|d| d.remove.clone()) else { return };
-    let t = Tokens::get(ctx);
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let mut go = false;
-    use widgets::{ButtonRole, DialogButton};
-    egui::Modal::new(egui::Id::new("li-remove-model")).backdrop_color(Color32::TRANSPARENT).show(ctx, |ui| {
-        ui.set_width(420.0);
-        ui.label(RichText::new(li_i18n::fmt(tl!("Remove {name}?"), &[("name", &ask.what)])).size(15.0).strong().color(t.text));
-        ui.add_space(6.0);
-        let size = li_ai::download::human_bytes(ask.bytes);
-        let what = if ask.bytes == 0 {
-            tl!("None of its files are in the model folder.").to_owned()
-        } else if li_fs::trash::available() {
-            li_i18n::fmt(tl!("This frees {size}. The files go to the Trash, so you can restore them from there."), &[("size", &size)])
-        } else {
-            li_i18n::fmt(tl!("This frees {size}. The files are deleted permanently."), &[("size", &size)])
-        };
-        ui.label(RichText::new(what).color(t.text_dim));
-        if !ask.kept.is_empty() {
-            ui.label(
-                RichText::new(li_i18n::fmt(tl!("Kept because other installed models use them: {files}"), &[("files", &ask.kept.join(", "))]))
-                    .size(11.5)
-                    .color(t.text_faint),
-            );
-        }
-        ui.add_space(10.0);
-        let label = if li_fs::trash::available() { tl!("Move to Trash") } else { tl!("Delete") };
-        let r = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            widgets::dialog_buttons(
-                ui,
-                &[DialogButton::new(ButtonRole::Default, label, 80.0).enabled(ask.bytes > 0), DialogButton::new(ButtonRole::Cancel, tl!("Cancel"), 80.0)],
-            )
-        });
-        match r.inner {
-            Some(ButtonRole::Default) => go = true,
-            Some(_) => close = true,
-            None => {}
-        }
-    });
-    if go {
-        remove_now(ask);
-        close = true;
-    }
-    if close {
-        dialogs_mut(|d| d.remove = None);
-    }
 }
 
 pub fn downloads() -> BTreeMap<String, Download> {
@@ -2194,6 +2045,45 @@ mod tests {
         h.run_steps(2);
         let node = h.get_by_label("Unload AI models from GPU memory (the AI engine is off)");
         assert!(node.accesskit_node().is_disabled());
+    }
+
+    /// When no worker thread can start, a removal and an unload each report the error instead
+    /// of staying in progress and refusing a retry.
+    #[test]
+    fn worker_spawn_failure_reports_instead_of_hanging() {
+        // Full-app tests consume REMOVE_NOTE: run in a child process so the outcome stays observable.
+        if std::env::var_os("PC_AI_SPAWN_FAIL_TEST_CHILD").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "ai_ui::tests::worker_spawn_failure_reports_instead_of_hanging", "--nocapture"])
+                .env("PC_AI_SPAWN_FAIL_TEST_CHILD", "1")
+                .output()
+                .unwrap();
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.status.success(), "spawn failure child failed: {}", String::from_utf8_lossy(&output.stdout));
+            return;
+        }
+        let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = shared();
+        TEST_SPAWN_FAILS.set(true);
+        let spec = li_seg::spec("clip-b32-laion").unwrap();
+        let key = format!("seg:{}", spec.id);
+
+        remove_now(RemoveAsk { what: "CLIP".into(), bytes: 0, kept: Vec::new(), target: RemoveTarget::Seg(spec) });
+        assert!(!removing(&key), "a removal that never started must not block the next one");
+        let (msg, err) = REMOVE_NOTE.lock().unwrap().take().expect("the removal reports its outcome");
+        assert!(err && msg.contains("no threads left"), "{msg}");
+
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let connected = EngineStatus { checked: true, connected: true, ..Default::default() };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 40.0))
+            .build_ui_state(move |ui, app: &mut PhotocraftApp| status_controls_with(app, ui, &connected), app);
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Studio);
+        h.run_steps(2);
+        h.get_by_label("Unload AI models from GPU memory").click();
+        h.run_steps(2);
+        assert!(h.state().ui.status_error, "status: {}", h.state().ui.status);
+        assert!(h.state().ui.status.contains("no threads left"), "status: {}", h.state().ui.status);
     }
 }
 

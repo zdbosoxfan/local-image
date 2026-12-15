@@ -148,15 +148,19 @@ pub(super) fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         crate::layer_transfer::over_tab(app, ui.ctx(), i);
     }
     if let Some(i) = close {
-        let _ = crate::menus::invoke(app, ui.ctx(), "file.close", json!({"document": i}));
+        tab_command(app, ui.ctx(), "file.close", json!({"document": i}));
     }
-    if let Some((id, params)) = tab_action
-        && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params)
-    {
-        app.ui.status = e;
-        app.ui.status_error = true;
+    if let Some((id, params)) = tab_action {
+        tab_command(app, ui.ctx(), id, params);
     }
     TabStrip { rect: frame.response.rect, tabs: doc_tabs }
+}
+
+/// Runs a tab's File command; a refusal shows in the status bar.
+fn tab_command(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: serde_json::Value) {
+    if let Err(e) = crate::menus::invoke(app, ctx, id, params) {
+        crate::command_feedback::report(app, e);
+    }
 }
 
 /// All tab actions go through the same guarded File commands as the menu bar, including the
@@ -289,13 +293,10 @@ pub(super) fn pro_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         crate::layer_transfer::over_tab(app, ui.ctx(), i);
     }
     if let Some(i) = close {
-        let _ = crate::menus::invoke(app, ui.ctx(), "file.close", json!({"document": i}));
+        tab_command(app, ui.ctx(), "file.close", json!({"document": i}));
     }
-    if let Some((id, params)) = tab_action
-        && let Err(e) = crate::menus::invoke(app, ui.ctx(), id, params)
-    {
-        app.ui.status = e;
-        app.ui.status_error = true;
+    if let Some((id, params)) = tab_action {
+        tab_command(app, ui.ctx(), id, params);
     }
     TabStrip { rect: strip, tabs: doc_tabs }
 }
@@ -422,14 +423,15 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     let fields = crate::new_doc_ui::fields(app);
                     app.ui.open_dialog(crate::state::DialogKind::NewDocument, fields);
                 }
-                if crate::widgets::secondary_button(ui, &open_label, bw).clicked() {
-                    let _ = app.open_dialog_file();
+                if crate::widgets::secondary_button(ui, &open_label, bw).clicked()
+                    && let Err(e) = app.open_dialog_file()
+                {
+                    crate::command_feedback::report(app, e);
                 }
                 if crate::widgets::secondary_button(ui, tl!("Open Folder…"), bw).clicked() {
                     let ctx = ui.ctx().clone();
                     if let Err(e) = crate::menus::invoke(app, &ctx, "li.openFolder", serde_json::json!({})) {
-                        app.ui.status = e;
-                        app.ui.status_error = true;
+                        crate::command_feedback::report(app, e);
                     }
                 }
             });

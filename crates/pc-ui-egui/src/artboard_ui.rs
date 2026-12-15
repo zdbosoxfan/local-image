@@ -146,8 +146,7 @@ pub fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: &Layer) {
     if let Some(p) = edit
         && let Err(e) = app.run("layer.artboard.set", p)
     {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

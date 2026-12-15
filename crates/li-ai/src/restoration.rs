@@ -275,7 +275,7 @@ pub fn restore(client: &ComfyClient, settings: &AiSettings, task: Task, source: 
         bail!("Restoration needs a non-empty image");
     }
     let path = verified_path(task, &settings.model_dir())?;
-    if settings.host() != client.host() || !matches!(settings.comfy_host.as_str(), "127.0.0.1" | "localhost" | "::1") {
+    if !settings.is_local_server(client.host()) {
         bail!("Restoration needs the configured local ComfyUI so its main spandrel architecture can be verified");
     }
     let installation = crate::setup::installation(Path::new(&settings.comfy_directory), Some(Path::new(&settings.comfy_python)))

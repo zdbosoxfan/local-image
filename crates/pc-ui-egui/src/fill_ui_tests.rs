@@ -109,6 +109,53 @@ fn bad_fields_fail_gracefully() {
     assert!(app.ui.dialogs.is_empty(), "OK closes the dialog even when the fill fails");
 }
 
+/// The text the dialog body draws in `lang` with `contents` chosen.
+fn drawn_body(app: &PhotocraftApp, lang: li_i18n::Lang, contents: &str) -> Vec<String> {
+    fn collect(shape: &egui::Shape, text: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => text.push(t.galley.job.text.clone()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, text)),
+            _ => {}
+        }
+    }
+    let mut f = fields(app);
+    f.insert("contents".into(), json!(contents));
+    li_i18n::with_language(lang, || {
+        // The first frame runs before the app's fonts are installed.
+        let mut h = Harness::new_ui(|ui| {
+            if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                body(app, ui, &mut f);
+            }
+        });
+        PhotocraftApp::setup_context(&h.ctx, Default::default());
+        h.run_steps(2);
+        let mut text = Vec::new();
+        h.output().shapes.iter().for_each(|c| collect(&c.shape, &mut text));
+        text
+    })
+}
+
+#[test]
+fn labels_and_contents_are_drawn_in_the_ui_language() {
+    let app = app();
+    let shown = [
+        ("foreground", ["Contents:", "Foreground Color", "Mode:", "Opacity:"].as_slice()),
+        ("color", &["Color…", "Color:"]),
+        ("pattern", &["Pattern", "Custom Pattern:"]),
+        ("gray", &["50% Gray"]),
+    ];
+    for lang in li_i18n::Lang::ALL.into_iter().filter(|l| l.complete_menus()) {
+        for (contents, english) in shown {
+            let text = drawn_body(&app, lang, contents);
+            for s in english {
+                assert!(li_i18n::has(lang, s), "{}: no catalog entry for {s:?}", lang.code());
+                let want = li_i18n::tr(lang, s);
+                assert!(text.iter().any(|t| t == want), "{}: {s:?} should be drawn as {want:?}: {text:?}", lang.code());
+            }
+        }
+    }
+}
+
 fn harness() -> Harness<'static, PhotocraftApp> {
     let mut h = Harness::builder().with_size(vec2(1280.0, 800.0)).with_max_steps(64).build_eframe(|cc| {
         PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());

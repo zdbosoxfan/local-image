@@ -1,5 +1,10 @@
 use super::*;
 
+thread_local! {
+    /// A dab-area budget (pixels) for this thread's strokes, so a short stroke can use it up.
+    pub(super) static DAB_AREA_BUDGET: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn session(w: u32, h: u32) -> Session {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": w, "height": h, "background": "transparent"})).unwrap();
@@ -185,6 +190,25 @@ fn presets_save_load_delete_round_trip() {
 }
 
 #[test]
+fn preset_names_longer_than_rename_allows_are_refused() {
+    let mut s = session(40, 40);
+    s.edit("setup", |doc, active| {
+        doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap().fill_rect(Rect::new(10, 12, 16, 16), &[0.0, 0.0, 0.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("select.rect", json!({"x": 5, "y": 5, "width": 20, "height": 20})).unwrap();
+    let before = s.tools.presets.clone();
+    let long = "x".repeat(crate::brush_preset_cmds::MAX_NAME + 1);
+    assert!(s.execute("brush.presets.save", json!({"name": long})).is_err());
+    assert!(s.execute("brush.defineFromSelection", json!({"name": long})).is_err());
+    assert_eq!(s.tools.presets, before);
+    let longest = "x".repeat(crate::brush_preset_cmds::MAX_NAME);
+    s.execute("brush.presets.save", json!({"name": longest})).unwrap();
+    s.execute("brush.presets.rename", json!({"name": longest, "newName": "Short"})).unwrap();
+}
+
+#[test]
 fn set_brush_merges_fields() {
     let mut s = session(10, 10);
     s.execute("tools.setBrush", json!({"size": 55, "shapeDynamics": {"enabled": true, "size": {"jitter": 0.5}}})).unwrap();
@@ -335,6 +359,28 @@ fn live_stroke_matches_the_committed_stroke() {
     assert!(LiveStroke::begin(&s, &json!({"points": []})).is_err());
     assert!(LiveStroke::begin(&s, &json!({"points": [[1, 1]], "target": {"channel": 9}})).is_err());
     assert!(LiveStroke::begin(&Session::new(), &json!({"points": [[1, 1]]})).is_err());
+}
+
+#[test]
+fn a_stroke_cut_short_by_the_dab_area_budget_says_so() {
+    // About 40 dabs of a hard 20 px brush fit; a 380 px line at 25 % spacing needs about 76.
+    DAB_AREA_BUDGET.set(Some(20_000));
+    let line = |to: f64| json!({"points": [[10, 50], [to, 50]], "brush": {"size": 20, "hardness": 1.0, "spacing": 0.25}});
+    let mut s = session(400, 100);
+    let short = s.execute("paint.stroke", line(40.0)).unwrap();
+    assert!(short.get("warnings").is_none(), "{short}");
+    let r = s.execute("paint.stroke", line(390.0)).unwrap();
+    assert_eq!(r["warnings"].as_array().map(Vec::len), Some(1), "{r}");
+    assert!(rgba(&s, 100, 50)[3] > 0.99 && rgba(&s, 380, 50)[3] == 0.0, "the first dabs paint, the rest do not");
+    // The same when the commit reuses the live stroke's pixels.
+    let mut s = session(400, 100);
+    let mut p = line(390.0);
+    let live = LiveStroke::begin(&s, &p).unwrap();
+    p["seed"] = json!(live.seed);
+    s.prepare_live_commit(live);
+    let reused = s.execute("paint.stroke", p).unwrap();
+    assert_eq!(s.live_commits_reused(), 1);
+    assert_eq!(reused, r);
 }
 
 #[test]

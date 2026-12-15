@@ -70,12 +70,6 @@ pub struct Snapshot {
     pub info: ObjectInfo,
 }
 
-/// Whether `host` is this computer.
-pub fn is_local(host: &str) -> bool {
-    let h = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-    matches!(h, "127.0.0.1" | "localhost" | "[::1]" | "::1") || h.starts_with("127.")
-}
-
 /// The ComfyUI version `/system_stats` reports, as setup stores it (`0.42.5`, or the text it gave).
 pub fn version_of(stats: &Value) -> String {
     let text = stats["system"]["comfyui_version"].as_str().unwrap_or("");
@@ -89,7 +83,7 @@ impl Snapshot {
         let gpu = crate::setup::gpus_from_stats(stats).into_iter().next().map(|g| Gpu { name: g.name, vram_total: g.vram_total });
         Self {
             host: host.to_owned(),
-            remote: !is_local(host),
+            remote: !crate::resources::local(host),
             comfyui_version: Version::parse(&text("comfyui_version")),
             version_text: text("comfyui_version"),
             templates_version: text("installed_templates_version"),
@@ -943,7 +937,7 @@ pub fn report(opts: &Options, scan: &Scan) -> Report {
     let server = ServerReport {
         host: opts.host.clone(),
         reachable: s.is_some(),
-        remote: !is_local(&opts.host),
+        remote: !crate::resources::local(&opts.host),
         comfyui_version: s.map(|s| s.version_label()),
         templates_version: s.map(|s| s.templates_version.clone()).filter(|v| !v.is_empty()),
         required_templates_version: s.map(|s| s.required_templates_version.clone()).filter(|v| !v.is_empty()),

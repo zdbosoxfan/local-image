@@ -901,8 +901,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     {
         let to = if is_vertical(app, LayerId(layer)) { "horizontal" } else { "vertical" };
         if let Err(e) = app.run(&format!("type.orientation.{to}"), json!({"layer": layer})) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
     if font_picker(ui, &mut fam, 170.0) {
@@ -1493,8 +1492,7 @@ fn type_options(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if let Some(id) = run
         && let Err(e) = app.run(&id, json!({}))
     {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

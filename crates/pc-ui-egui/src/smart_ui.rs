@@ -103,16 +103,14 @@ pub fn open_editor(app: &mut PhotocraftApp, ctx: &egui::Context, layer: u64, sm:
     // local-image: the Camera Raw Filter opens the Develop module (or its dialog without it).
     if f.command == photocraft_engine::develop_filter_cmds::DEVELOP {
         if let Err(e) = crate::develop_filter_ui::open_smart_filter(app, ctx, photocraft_doc::LayerId(layer), index) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         return;
     }
     // Camera Raw has its own full-window dialog rather than a generic parameter form.
     if f.command == photocraft_engine::lens_cmds::RAW {
         if let Err(e) = crate::camera_raw_ui::open_smart_filter(app, ctx, photocraft_doc::LayerId(layer), index) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         return;
     }

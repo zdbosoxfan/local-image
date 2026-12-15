@@ -154,8 +154,7 @@ pub fn inventory(client: &ComfyClient, settings: &crate::AiSettings) -> Vec<Inst
     // Do not mistake a file in the app's different model root for that dependency.
     let mut files = scan(&[settings.model_dir()]);
     files.retain(|f| !matches!(f.folder.as_str(), "facedetection" | "facedetection_models"));
-    if matches!(settings.comfy_host.as_str(), "localhost" | "127.0.0.1" | "::1")
-        && settings.host() == client.host()
+    if settings.is_local_server(client.host())
         && let Ok(stats) = client.system_stats()
         && let Some(args) = stats["system"]["argv"].as_array()
     {
@@ -662,6 +661,25 @@ mod tests {
             std::fs::remove_file(path).unwrap();
             std::fs::remove_dir_all(dir).unwrap();
         });
+    }
+
+    #[test]
+    fn inventory_skips_the_server_models_folder_of_an_ssh_tunnel() {
+        let server = crate::mock::MockComfy::start().unwrap();
+        let client = ComfyClient::new(server.host());
+        let root = temp().with_extension("");
+        std::fs::create_dir_all(root.join("models/upscale_models")).unwrap();
+        std::fs::write(root.join("models/upscale_models/LED_model.pth"), b"weights").unwrap();
+        server.set_system_stats(json!({"system": {"argv": [root.join("main.py")]}, "devices": []}));
+        let (host, port) = server.host().rsplit_once(':').unwrap();
+        let mut settings = crate::AiSettings::default();
+        settings.comfy_host = host.into();
+        settings.comfy_port = port.parse().unwrap();
+        settings.model_directory = root.join("app-models").to_string_lossy().into();
+        assert_eq!(inventory(&client, &settings).len(), 1, "a local server's models folder is scanned");
+        settings.setup_mode = "remote".into();
+        assert!(inventory(&client, &settings).is_empty(), "a tunnelled server's argv names a folder on the remote machine");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

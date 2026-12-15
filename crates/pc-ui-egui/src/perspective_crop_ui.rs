@@ -113,8 +113,7 @@ pub fn commit(app: &mut PhotocraftApp) {
             cancel();
         }
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
     }
 }

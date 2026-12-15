@@ -843,7 +843,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     match action {
         Some("ok") => {
             if let Err(e) = commit(app) {
-                app.ui.status = e;
+                crate::command_feedback::report(app, e);
             }
         }
         Some("cancel") => cancel(app),

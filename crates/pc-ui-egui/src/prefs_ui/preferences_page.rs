@@ -8,9 +8,6 @@ pub(super) fn humanize(key: &str) -> String {
     if key == "checkForUpdatesAtStartup" {
         return "Check for updates at startup".into();
     }
-    if key == "tabletCompatibilityMode" {
-        return "Pen tablet: use compatibility mode (XWayland)".into();
-    }
     let mut s = String::new();
     for (i, ch) in key.chars().enumerate() {
         if i == 0 {
@@ -359,13 +356,6 @@ pub(super) fn section_fields(ui: &mut egui::Ui, section: &str, obj: &mut Map<Str
                     let mut b = *b;
                     crate::widgets::checkbox(ui, &mut b, &label);
                     obj.insert(k, json!(b));
-                }
-                Value::String(s) if path == "tools.tabletCompatibilityMode" => {
-                    ui.label(tl!("Pen tablet: use compatibility mode (XWayland)"))
-                        .on_hover_text("Auto detects an attached pen and uses XWayland for pressure, tilt and eraser. On forces compatibility; Off keeps native Wayland. XWayland forces 8-bit display output (dithered); native Wayland can use 10-bit. XWayland can look softer at fractional display scaling. Restart to apply. LOCAL_IMAGE_NATIVE_WAYLAND=1 keeps native Wayland.");
-                    let mut cur = s.clone();
-                    crate::widgets::dropdown(ui, "pref-tools.tabletCompatibilityMode", &mut cur, &[("auto".into(), "Auto"), ("on".into(), "On"), ("off".into(), "Off")], 220.0);
-                    obj.insert(k, json!(cur));
                 }
                 Value::String(s) if path == "interface.language" => {
                     ui.label(RichText::new(tl!(&label)).color(t.text_dim));

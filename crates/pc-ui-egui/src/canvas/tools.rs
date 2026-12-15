@@ -257,8 +257,7 @@ pub(super) fn tool_event_with_pose(
                     && app.session.active().is_some_and(|st| photocraft_engine::float_cmds::floating(st).is_none())
                     && let Err(e) = app.run("select.float", json!({"dx": 0, "dy": 0}))
                 {
-                    app.ui.status = e;
-                    app.ui.status_error = true;
+                    crate::command_feedback::report(app, e);
                     return;
                 }
                 let mut d = Drag::new(tool, [x, y], vec![[x, y, pressure as f64]], mods, false);
@@ -293,16 +292,15 @@ pub(super) fn tool_event_with_pose(
                     match app.run("paint.redEye", p) {
                         Ok(r) if r["changed"] == false => {
                             app.ui.status = if pet {
-                                "No pet eye glow found there: click on the glowing pupil."
+                                tl!("No pet eye glow found there: click on the glowing pupil.")
                             } else {
-                                "No red eye found there: click on the red pupil."
+                                tl!("No red eye found there: click on the red pupil.")
                             }
                             .into();
                             app.ui.status_error = false;
                         }
                         Err(e) => {
-                            app.ui.status = e;
-                            app.ui.status_error = true;
+                            crate::command_feedback::report(app, e);
                         }
                         _ => {}
                     }
@@ -460,8 +458,7 @@ pub(super) fn finish_selection_drag(app: &mut PhotocraftApp, floating: bool, sta
         (false, false) => app.run("select.transformSelection", json!({"dx": dx, "dy": dy})),
     };
     if let Err(e) = r {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

@@ -26,8 +26,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: egui::Modifiers) ->
                 return false;
             }
             if let Err(e) = app.run("layer.pickAt", json!({"x": x, "y": y, "target": "layer", "mode": "replace"})) {
-                app.ui.status = e;
-                app.ui.status_error = true;
+                crate::command_feedback::report(app, e);
             }
             app.quick_pick = true;
             true

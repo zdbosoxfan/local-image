@@ -266,8 +266,7 @@ fn reveal_properties(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
 fn report(app: &mut PhotocraftApp, r: Result<Value, String>) {
     if let Err(e) = r {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

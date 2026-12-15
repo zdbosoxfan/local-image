@@ -56,7 +56,7 @@ pub fn open(app: &mut PhotocraftApp, at: [f32; 2], x: f64, y: f64) -> bool {
 pub fn choose(app: &mut PhotocraftApp, layer: u64) {
     app.ui.layer_menu = None;
     if let Err(e) = app.run("layer.select", json!({"layer": layer, "mode": "replace"})) {
-        app.ui.status = e;
+        crate::command_feedback::report(app, e);
     }
 }
 

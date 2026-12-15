@@ -211,8 +211,7 @@ pub fn open(app: &mut PhotocraftApp, path: &Path) {
     let target = if edited.is_file() { edited } else { path.to_path_buf() };
     let key = target.display().to_string();
     if let Err(e) = app.open_path(&key) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
     strip(|s| s.follow = Some(path.to_path_buf()));
 }
@@ -264,7 +263,9 @@ fn settle(app: &mut PhotocraftApp, ctx: &egui::Context) {
         && Some(i) != app.session.active_index()
     {
         let active = app.session.active().map(|d| d.doc.id.0);
-        let _ = crate::menus::invoke(app, ctx, "file.close", serde_json::json!({ "document": i }));
+        if let Err(e) = crate::menus::invoke(app, ctx, "file.close", serde_json::json!({ "document": i })) {
+            crate::command_feedback::report(app, e);
+        }
         // Closing a tab must not move the focus off the image just opened.
         if let Some(j) = active.and_then(|a| app.session.documents().iter().position(|d| d.doc.id.0 == a)) {
             app.session.set_active(j);
@@ -758,8 +759,13 @@ mod tests {
         assert_eq!(app.session.active().unwrap().doc, working);
         assert!(app.session.active().unwrap().is_dirty());
         assert_eq!(active_file(&app), Some(dir.join("b.png")));
-        // The last image says so instead of wrapping.
-        assert!(!step(&mut app, -1) || active_file(&app) == Some(a.clone()));
+        // The first image says so instead of wrapping.
+        assert!(step(&mut app, -1));
+        settle(&mut app, &ctx);
+        assert_eq!(active_file(&app), Some(a.clone()));
+        assert!(!step(&mut app, -1), "stepping back from the first image does nothing");
+        assert_eq!(active_file(&app), Some(a));
+        assert_eq!(app.ui.status, "That was the first image in the folder.");
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -848,5 +854,21 @@ mod tests {
             assert!(strip(|state| state.saved.contains_key(&b)), "save observation continues while hidden");
             strip(|state| *state = Strip::default());
         }
+    }
+
+    #[test]
+    fn a_failed_close_of_the_image_left_behind_is_reported() {
+        let (mut h, _, a, b) = modal_strip_harness();
+        assert!(step(h.state_mut(), 1));
+        h.state_mut().automation_input = true;
+        h.state_mut().services.automation_command = Some(Box::new(|id, _| if id == "file.close" { Err("close denied".into()) } else { Ok(()) }));
+        let ctx = h.ctx.clone();
+        settle(h.state_mut(), &ctx);
+        let app = h.state();
+        assert_eq!(app.session.active().unwrap().doc.id.0, b);
+        assert!(app.session.documents().iter().any(|state| state.doc.id.0 == a), "the close was refused");
+        assert!(app.ui.status_error, "a refused close is not silent");
+        assert_eq!(app.ui.status, "close denied");
+        strip(|state| *state = Strip::default());
     }
 }

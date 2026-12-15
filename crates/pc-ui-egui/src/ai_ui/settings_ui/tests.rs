@@ -275,3 +275,49 @@ fn ai_tools_offer_every_masking_model_and_remove_retired_files() {
     TEST_TOOLS_ROOT.with(|root| *root.borrow_mut() = None);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn preferences_free_gpu_memory_unloads_off_the_ui_thread() {
+    // Other full-app tests consume the status note and replace the AI service: run alone in a child.
+    if std::env::var_os("PC_AI_PREFS_UNLOAD_TEST_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ai_ui::settings_ui::tests::preferences_free_gpu_memory_unloads_off_the_ui_thread", "--nocapture"])
+            .env("PC_AI_PREFS_UNLOAD_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "Preferences unload child failed: {}", String::from_utf8_lossy(&output.stdout));
+        return;
+    }
+    let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let server = li_ai::mock::MockComfy::start().unwrap();
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            li_ai::set_service_override(None);
+        }
+    }
+    let _reset = Reset;
+    li_ai::set_service_override(Some(server.host().into()));
+    let mut h = harness(CONNECTION, vec2(1100.0, 850.0), 1.0, crate::theme::ThemeKind::Studio);
+    dialogs_mut(|d| {
+        let draft = d.settings.as_mut().unwrap();
+        draft.setup_mode = "discover".into();
+        draft.comfy_host = "127.0.0.1".into();
+    });
+    TEST_STATUS.with(|s| *s.borrow_mut() = Some(EngineStatus { checked: true, connected: true, ..Default::default() }));
+    h.run_steps(2);
+
+    h.get_by_label("Free GPU Memory").click();
+    h.run_steps(1);
+    assert_eq!(h.state().ui.status, "Unloading AI models…", "the click must hand the unload to a worker");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.state().ui.status != "Models unloaded." && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    assert_eq!(h.state().ui.status, "Models unloaded.", "the worker's outcome reaches the status bar");
+    assert_eq!(server.frees(), 1);
+    reset();
+    TEST_STATUS.with(|s| *s.borrow_mut() = None);
+}

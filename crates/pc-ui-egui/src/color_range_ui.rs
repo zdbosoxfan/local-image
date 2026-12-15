@@ -378,8 +378,8 @@ pub fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String, Valu
             }
         };
         match select.as_str() {
-            "shadows" => level(ui, "shadowsLevel", "Shadows up to:", 65.0),
-            "highlights" => level(ui, "highlightsLevel", "Highlights from:", 190.0),
+            "shadows" => level(ui, "shadowsLevel", tl!("Shadows up to:"), 65.0),
+            "highlights" => level(ui, "highlightsLevel", tl!("Highlights from:"), 190.0),
             _ => {
                 level(ui, "midtonesLow", tl!("Midtones from:"), 105.0);
                 level(ui, "midtonesHigh", tl!("Midtones to:"), 150.0);
@@ -409,17 +409,14 @@ pub fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String, Valu
         // A preview that can't be drawn says why (#145) instead of staying blank.
         if let Some(e) = app.color_range.as_ref().and_then(|p| p.error.clone()) {
             ui.painter().rect_filled(frame, 0.0, t.canvas);
-            let msg = format!(
-                "Preview unavailable:
-{e}"
-            );
+            let msg = format!("{}\n{e}", tl!("Preview unavailable:"));
             let secondary = if t.dark() { t.text_faint } else { t.text_secondary_on_fill };
             let g = ui.painter().layout(msg, egui::FontId::proportional(11.0), secondary, frame.width() - 16.0);
             ui.painter().galley(frame.center() - g.size() / 2.0, g, secondary);
         }
         ui.painter().rect_stroke(frame, 0.0, Stroke::new(1.0, t.field_border), StrokeKind::Outside);
         let label = match app.color_range.as_ref().and_then(|p| p.error.as_deref()) {
-            Some(e) => format!("Color Range preview unavailable: {e}"),
+            Some(e) => li_i18n::fmt(tl!("Color Range preview unavailable: {error}"), &[("error", e)]),
             None => tl!("Color Range preview").to_string(),
         };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, ui.is_enabled(), &label));

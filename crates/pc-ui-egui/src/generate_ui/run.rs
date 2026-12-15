@@ -136,8 +136,7 @@ pub(super) fn start_inner(app: &mut PhotocraftApp, ctx: &egui::Context) {
         }
         let seed = s.seed.unwrap_or_else(li_ai::ops::new_seed);
         if let Err(e) = app.run("ai.enhance", json!({"scale": s.upscale, "seed": seed, "method": s.enhance_method, "backend": s.enhance_backend})) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         ctx.request_repaint();
         return;
@@ -151,8 +150,7 @@ pub(super) fn start_inner(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let doc = match request_document(app, &s) {
         Ok(doc) => doc,
         Err(e) => {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
             return;
         }
     };
@@ -201,8 +199,7 @@ pub(super) fn start_inner(app: &mut PhotocraftApp, ctx: &egui::Context) {
         }
         let seed = s.seed.unwrap_or_else(li_ai::ops::new_seed);
         if let Err(e) = app.run("ai.enhance", json!({ "scale": s.upscale, "seed": seed, "model": m.key(), "method": if info.id == ModelId::SeedVr2 { li_ai::enhance::Method::Generative } else if info.family == "bsrgan" { li_ai::enhance::Method::Rescue } else { li_ai::enhance::Method::Faithful }, "backend": s.enhance_backend })) {
-            app.ui.status = e;
-            app.ui.status_error = true;
+            crate::command_feedback::report(app, e);
         }
         ctx.request_repaint();
         return;

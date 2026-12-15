@@ -22,7 +22,8 @@ fn always(_: &Session) -> std::result::Result<(), String> {
 /// Longest preset or group name accepted.
 pub const MAX_NAME: usize = 255;
 
-fn text(p: &Value, k: &str, cmd: &str) -> Result<String> {
+/// A required preset or group name param, trimmed, at most [`MAX_NAME`] characters.
+pub(crate) fn text(p: &Value, k: &str, cmd: &str) -> Result<String> {
     let v = p.get(k).and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(cmd, format!("missing `{k}`")))?;
     if v.chars().count() > MAX_NAME {
         return Err(bad(cmd, format!("`{k}` is longer than {MAX_NAME} characters")));

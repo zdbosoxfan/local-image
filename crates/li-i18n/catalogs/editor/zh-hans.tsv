@@ -3878,8 +3878,7 @@ ai	New	最新
 	Healing Brush	修复画笔
 	Spot Healing Brush	污点修复画笔
 	Smudge	涂抹
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	数位笔：使用兼容模式（XWayland）
+# Shared colour controls
 	On	开
 	Colour hue	颜色色相
 	Colour saturation	颜色饱和度
@@ -3933,3 +3932,9 @@ ai	New	最新
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	硬边
 	Last folder	上次的文件夹
+# Edit › Fill… dialog labels and contents
+	Contents:	内容：
+	Custom Pattern:	自定图案：
+	Foreground Color	前景色
+	Color…	颜色…
+	50% Gray	50% 灰色

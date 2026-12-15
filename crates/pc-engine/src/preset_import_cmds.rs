@@ -493,16 +493,6 @@ mod pack_tests {
         assert_eq!(s.tools.presets.iter().filter(|p| !p.builtin).map(|p| p.group.as_str()).collect::<Vec<_>>(), ["Pack"]);
     }
     #[test]
-    fn brush_batch_tablet_preference_defaults_and_validation() {
-        let tools: crate::prefs::Tools = serde_json::from_value(json!({"useTabletPressure":true})).unwrap();
-        assert_eq!(tools.tablet_compatibility_mode, "auto");
-        let mut s = Session::new();
-        for mode in ["auto", "on", "off"] {
-            s.execute("prefs.set", json!({"path":"tools.tabletCompatibilityMode","value":mode})).unwrap();
-        }
-        assert!(s.execute("prefs.set", json!({"path":"tools.tabletCompatibilityMode","value":"bad"})).is_err());
-    }
-    #[test]
     fn brush_batch_pressure_curve_checks_missing_upstream_limits() {
         let mut s = Session::new();
         for value in [json!([]), json!([[0, 0]]), json!([[0, 0], [1, 1.1]]), json!([[0, 0], [1, null]]), json!(vec![[0.0, 0.0]; 17])] {

@@ -94,7 +94,7 @@ pub(crate) fn page(app: &mut PhotocraftApp, ui: &mut egui::Ui, section: &str) ->
                 if let Some(gpu) = &st.gpu {
                     ui.label(RichText::new(&gpu.name).color(t.text_dim));
                 }
-                connection::draw(ui, &mut settings, &st, &t);
+                connection::draw(app, ui, &mut settings, &st, &t);
             }
             "ai.tools" => tools(ui, &t, &settings, &st),
             "ai.models" => models(app, ui, &mut settings, &st, &t),

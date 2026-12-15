@@ -660,7 +660,7 @@ pub fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 if let Err(e) = export_log(app, (!ids.is_empty()).then_some(ids))
                     && e != crate::file_dialog::CANCELLED
                 {
-                    app.ui.status = e;
+                    crate::command_feedback::report(app, e);
                 }
             }
             Some((id, p)) => {

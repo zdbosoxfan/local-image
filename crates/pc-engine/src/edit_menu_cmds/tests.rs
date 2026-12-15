@@ -17,6 +17,9 @@ fn active(s: &Session) -> &Layer {
     st.doc.layer(st.active_layer.unwrap()).unwrap()
 }
 
+/// Purge All empties process-wide caches: tests that purge, or need a cache filled, take turns.
+static PURGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn fade_blends_last_step_at_all_depths() {
     for depth in [8, 16, 32] {
@@ -59,6 +62,7 @@ fn fade_with_blend_mode_and_invalidation() {
 
 #[test]
 fn purge_commands() {
+    let _purging = PURGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut s = session(8);
     assert!(!s.is_enabled("edit.purge.undo"));
     assert!(s.is_enabled("edit.purge.videoCache"));
@@ -83,6 +87,25 @@ fn purge_commands() {
     assert!(!s.is_enabled("edit.purge.histories"));
     assert_eq!(s.execute("edit.purge.videoCache", json!({})).unwrap()["bytes"], 0);
     let _ = s.execute("edit.purge.all", json!({}));
+}
+
+#[test]
+fn purge_all_releases_the_shape_stroke_cache() {
+    let _purging = PURGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    use photocraft_doc::vector::{ShapeLayer, ShapeStroke};
+    let shape = ShapeLayer {
+        path: Path::new(vec![Subpath::polygon(&[(4.0, 4.0), (40.0, 4.0), (40.0, 30.0), (4.0, 30.0)])]),
+        fill: Some(photocraft_doc::Fill::Solid(photocraft_color::Color::WHITE)),
+        stroke: Some(ShapeStroke { width: 3.0, ..ShapeStroke::default() }),
+        live: None,
+        cache: None,
+        psd_raw: None,
+    };
+    photocraft_compose::shape_split::split(&shape, Rect::new(0, 0, 64, 48), photocraft_color::SampleType::U8).expect("stroked");
+    let mut s = Session::new();
+    assert!(s.is_enabled("edit.purge.all"), "a cached split is something to purge");
+    let r = s.execute("edit.purge.all", json!({})).unwrap();
+    assert!(r["purged"].as_array().unwrap().contains(&json!("shape stroke cache")), "{r}");
 }
 
 /// White canvas with vertical black stripes, a red blob to remove, and a selection around it.

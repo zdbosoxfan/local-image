@@ -3898,8 +3898,7 @@ ai	New	Nuevos
 	Healing Brush	Pincel corrector
 	Spot Healing Brush	Pincel corrector puntual
 	Smudge	Dedo
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	Tableta gráfica: usar modo de compatibilidad (XWayland)
+# Shared colour controls
 	On	Activado
 	Colour hue	Tono del color
 	Colour saturation	Saturación del color
@@ -3953,3 +3952,9 @@ ai	New	Nuevos
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	Borde duro
 	Last folder	Última carpeta
+# Edit › Fill… dialog labels and contents
+	Contents:	Contenido:
+	Custom Pattern:	Patrón personalizado:
+	Foreground Color	Color frontal
+	Color…	Color…
+	50% Gray	Gris al 50%

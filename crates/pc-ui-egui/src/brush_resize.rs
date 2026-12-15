@@ -131,7 +131,7 @@ fn update(app: &mut PhotocraftApp, r: Resize, x: f64, y: f64) {
     }
     let p = json!({ "brush": { "size": size, "hardness": hardness }, "coalesce": format!("brush-resize:{}", r.key) });
     if let Err(e) = app.run("tools.setBrush", p) {
-        app.ui.status = e;
+        crate::command_feedback::report(app, e);
     }
 }
 

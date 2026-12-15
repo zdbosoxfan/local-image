@@ -197,8 +197,7 @@ fn drop(app: &mut PhotocraftApp, ctx: &egui::Context, dest: usize, at: Option<[f
         None => p["center"] = json!(!same_size),
     }
     if let Err(e) = app.run("layer.copyToDocument", p) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

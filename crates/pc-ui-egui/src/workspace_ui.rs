@@ -551,8 +551,7 @@ fn dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 match crate::menus::invoke(app, ctx, id, p) {
                     Ok(_) => app.ui.shell.dialog = None,
                     Err(e) => {
-                        app.ui.status = e;
-                        app.ui.status_error = true;
+                        crate::command_feedback::report(app, e);
                         app.ui.shell.dialog = Some((kind, f));
                     }
                 }

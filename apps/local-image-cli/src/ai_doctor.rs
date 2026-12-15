@@ -51,7 +51,7 @@ pub(crate) fn doctor(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> i32 
     let host = host_of(a);
     let model_dir = match a.get("--model-dir") {
         Some(d) => Some(PathBuf::from(d)),
-        None if modelsetup::is_local(&host) => Some(li_ai::AiSettings::load().model_dir()),
+        None if li_ai::resources::local(&host) => Some(li_ai::AiSettings::load().model_dir()),
         None => None,
     };
     let opts = Options { templates_dir: a.get("--templates-dir").map(PathBuf::from), ..Options::for_host(&host, model_dir) };

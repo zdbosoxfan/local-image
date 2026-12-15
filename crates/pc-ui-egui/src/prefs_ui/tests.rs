@@ -1097,33 +1097,6 @@ mod prefs_repair_tests {
 }
 
 #[cfg(test)]
-mod tablet_compatibility_tests {
-    use super::*;
-    #[test]
-    fn tablet_compatibility_dropdown_clicks_auto_on_off() {
-        use egui_kittest::{Harness, kittest::Queryable};
-        let values = json!({"tabletCompatibilityMode":"auto"}).as_object().unwrap().clone();
-        let mut h = Harness::builder().with_size(egui::vec2(900.0, 200.0)).build_ui_state(
-            |ui, values: &mut Map<String, Value>| {
-                section_fields(ui, "tools", values, &["tabletCompatibilityMode".into()], li_i18n::Lang::En);
-            },
-            values,
-        );
-        h.run_steps(2);
-        h.get_by_value("Auto").click();
-        h.run_steps(2);
-        h.get_by_label("On").click();
-        h.run_steps(2);
-        assert_eq!(h.state()["tabletCompatibilityMode"], "on");
-        h.get_by_value("On").click();
-        h.run_steps(2);
-        h.get_by_label("Off").click();
-        h.run_steps(2);
-        assert_eq!(h.state()["tabletCompatibilityMode"], "off");
-    }
-}
-
-#[cfg(test)]
 mod display_info_tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};

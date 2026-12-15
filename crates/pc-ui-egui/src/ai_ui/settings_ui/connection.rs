@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn draw(ui: &mut egui::Ui, settings: &mut AiSettings, st: &EngineStatus, t: &Tokens) {
+pub(super) fn draw(app: &mut PhotocraftApp, ui: &mut egui::Ui, settings: &mut AiSettings, st: &EngineStatus, t: &Tokens) {
     let mut remote_mode = settings.is_remote();
     let response = widgets::checkbox(ui, &mut remote_mode, tl!("Use a remote ComfyUI server"));
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, remote_mode, tl!("Use a remote ComfyUI server")));
@@ -80,11 +80,7 @@ pub(super) fn draw(ui: &mut egui::Ui, settings: &mut AiSettings, st: &EngineStat
                 stop_engine();
             }
             if st.connected && widgets::secondary_button(ui, tl!("Free GPU Memory"), 0.0).clicked() {
-                let m = match li_ai::service().client.free_memory() {
-                    Ok(()) => tl!("Models unloaded.").to_owned(),
-                    Err(e) => format!("{e:#}"),
-                };
-                dialogs_mut(|d| d.message = m);
+                status_ui::unload_models(app, ui.ctx());
             }
         });
         if let Some(found) = dialogs_mut(|d| d.detected.clone()) {

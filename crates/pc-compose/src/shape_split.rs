@@ -43,6 +43,20 @@ fn entry_bytes(e: &Entry) -> usize {
     tiles(&e.parts.0) + tiles(&e.parts.1)
 }
 
+/// Pixel bytes held by the cached split parts.
+pub fn cache_bytes() -> usize {
+    cache().lock().unwrap_or_else(|e| e.into_inner()).0.values().map(entry_bytes).sum()
+}
+
+/// Drop every cached split (Edit › Purge › All), returning the parts' pixel bytes. Callers may
+/// still hold returned surfaces, so this is not a measure of freed process memory.
+pub fn purge_cache() -> usize {
+    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = c.0.values().map(entry_bytes).sum();
+    c.0.clear();
+    bytes
+}
+
 #[cfg(test)]
 thread_local! {
     static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

@@ -173,8 +173,7 @@ fn advance(app: &mut PhotocraftApp, ctx: &egui::Context) {
         params["discardDocuments"] = json!(discarded);
     }
     if let Err(e) = crate::menus::invoke_unguarded(app, ctx, &id, params) {
-        app.ui.status = e;
-        app.ui.status_error = true;
+        crate::command_feedback::report(app, e);
     }
 }
 

@@ -180,6 +180,25 @@ All notable changes to Local Image are recorded here. The format follows
 - Building the macOS installer works with the Python 3.9 that ships with macOS, and on a first run.
 - A ComfyUI that Local Image started stops when the app crashes or is killed, not only on a
   normal quit, so it no longer keeps holding memory and VRAM.
+- A failed command from a panel, tool or document tab keeps its plain-English message in the
+  status bar, with the raw error in Details / History, instead of showing the raw engine text.
+- The app says so, instead of hanging or failing silently, when an AI worker thread can't start,
+  a brush stroke is lost because its worker stopped, a stroke is cut short by the brush's size
+  limit, a document tab or filmstrip close is refused, or Open or Import Brushes can't show a
+  file dialog.
+- Free GPU Memory in Preferences unloads the AI models without blocking the window.
+- Freed memory is handed back to macOS after imports and decodes, so the app's memory use drops
+  back once the work is done.
+- An SSH tunnel to a remote ComfyUI is no longer treated as a local server when choosing the model
+  folder.
+- The status bar, Color Range, Comps, Paste, Channels and Fill dialog labels are translated.
+- Edit > Purge > All also empties the shape stroke cache. Brush preset names longer than 255
+  characters are refused on save. The missing-HEIF error names Local Image.
+
+### Removed
+
+- The pen tablet compatibility preference, which did nothing, and a Properties Document Fill
+  dropdown that changed nothing.
 
 ### Fixed
 

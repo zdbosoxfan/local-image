@@ -3890,8 +3890,7 @@ ai	New	新着
 	Healing Brush	修復ブラシ
 	Spot Healing Brush	スポット修復ブラシ
 	Smudge	指先
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	ペンタブレット：互換モード（XWayland）を使用
+# Shared colour controls
 	On	オン
 	Colour hue	描画色の色相
 	Colour saturation	描画色の彩度
@@ -3945,3 +3944,9 @@ ai	New	新着
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	ハードエッジ
 	Last folder	最後のフォルダー
+# Edit › Fill… dialog labels and contents
+	Contents:	内容:
+	Custom Pattern:	カスタムパターン:
+	Foreground Color	描画色
+	Color…	カラー…
+	50% Gray	50% グレー

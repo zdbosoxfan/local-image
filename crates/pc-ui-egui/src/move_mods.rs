@@ -176,7 +176,7 @@ pub fn nudge(app: &mut PhotocraftApp, dx: f64, dy: f64, duplicate_first: bool) {
         return;
     }
     if let Err(e) = app.run("layer.translate", json!({"dx": dx, "dy": dy, "copy": duplicate_first})) {
-        app.ui.status = e;
+        crate::command_feedback::report(app, e);
     }
 }
 

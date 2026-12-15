@@ -3878,8 +3878,7 @@ ai	New	새 항목
 	Healing Brush	복구 브러시
 	Spot Healing Brush	스팟 복구 브러시
 	Smudge	손가락
-# Tablet compatibility and shared colour controls
-	Pen tablet: use compatibility mode (XWayland)	펜 태블릿: 호환 모드 사용 (XWayland)
+# Shared colour controls
 	On	켜짐
 	Colour hue	색의 색조
 	Colour saturation	색의 채도
@@ -3933,3 +3932,9 @@ ai	New	새 항목
 # Object Selection Hard Edge option (PhotoCraft b8b7129c) and the last export folder preference (PhotoCraft 13f84218)
 	Hard Edge	선명한 가장자리
 	Last folder	마지막 폴더
+# Edit › Fill… dialog labels and contents
+	Contents:	내용:
+	Custom Pattern:	사용자 정의 패턴:
+	Foreground Color	전경색
+	Color…	색상…
+	50% Gray	50% 회색
