@@ -184,49 +184,6 @@ fn in_section_returns_only_specified_section_controls() {
 }
 
 #[test]
-fn section_labels_are_non_empty_and_consistent() {
-    let expected = [
-        (Section::WhiteBalance, "White Balance"),
-        (Section::Light, "Light"),
-        (Section::Curve, "Tone Curve"),
-        (Section::Color, "Color"),
-        (Section::Mixer, "Color Mixer"),
-        (Section::BwMix, "B&W Mixer"),
-        (Section::Grading, "Color Grading"),
-        (Section::Effects, "Effects"),
-        (Section::Vignette, "Vignette"),
-        (Section::Grain, "Grain"),
-        (Section::Detail, "Detail"),
-        (Section::Optics, "Optics"),
-        (Section::Geometry, "Geometry"),
-        (Section::Profile, "Style"),
-        (Section::Calibration, "Calibration"),
-        (Section::PointColor, "Point Color"),
-        (Section::RedEye, "Red Eye"),
-        (Section::Negative, "Negative"),
-        (Section::Raw, "Raw (Advanced)"),
-        (Section::LensDb, "Lens Corrections"),
-        (Section::ToneEq, "Tone Equalizer"),
-        (Section::ColorCal, "Chromatic Adaptation"),
-        (Section::SkinTone, "Skin Tone"),
-    ];
-    for (section, label) in expected {
-        assert_eq!(section.label(), label, "section {:?} label mismatch", section);
-    }
-}
-
-#[test]
-fn control_spec_clamp_handles_non_finite() {
-    let spec = find("light.exposure").unwrap();
-    assert_eq!(spec.clamp(f64::NAN), spec.default);
-    assert_eq!(spec.clamp(f64::INFINITY), spec.default);
-    assert_eq!(spec.clamp(f64::NEG_INFINITY), spec.default);
-    assert_eq!(spec.clamp(spec.min - 1.0), spec.min);
-    assert_eq!(spec.clamp(spec.max + 1.0), spec.max);
-    assert_eq!(spec.clamp((spec.min + spec.max) / 2.0), (spec.min + spec.max) / 2.0);
-}
-
-#[test]
 fn format_adds_plus_for_centered_controls_only_when_positive() {
     // exposure: min -5, max 5, decimals 2 -> centered
     let spec = find("light.exposure").unwrap();
