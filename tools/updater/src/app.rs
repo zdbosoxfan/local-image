@@ -443,15 +443,8 @@ impl Updater {
     }
 
     fn notices_view(&mut self, ctx: &egui::Context, canvas: egui::Rect) {
-        let labels = notices::Labels {
-            profile: Profile::Editor,
-            history: "History",
-            title: "Updater messages",
-            copy: "Copy",
-            dismiss: "Dismiss",
-            error: "Error",
-            warnings: "warnings",
-        };
+        let labels =
+            notices::Labels { profile: Profile::Editor, title: "Updater messages", copy: "Copy", dismiss: "Dismiss", error: "Error", warnings: "warnings" };
         if notices::toast_overlay(ctx, canvas, "updater", self.toast.as_deref(), labels.profile, labels.dismiss) {
             self.toast = None;
         }
