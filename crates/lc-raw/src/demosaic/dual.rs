@@ -107,35 +107,6 @@ fn upstream_detail_mask(img: &RgbFrame, threshold: f32, wb: [f32; 3]) -> GrayFra
 mod refvec_tests {
     use super::*;
     #[test]
-    #[ignore = "offline chart measurement; run with --ignored --nocapture"]
-    fn full_vng_vs_linear_dual_quality() {
-        for (kind, name) in ["zone plate", "Siemens star", "colour edges"].into_iter().enumerate() {
-            let truth = crate::quality_support::scene(kind, 256, 256);
-            let cfa = crate::Cfa::bayer("RGGB").unwrap();
-            let n = super::super::mosaic_from_rgb(&truth, &cfa);
-            let m = Mosaic { w: n.width, h: n.height, data: &n.data, cfa: &cfa };
-            for method in [crate::Method::Rcd, crate::Method::Amaze] {
-                let high = crate::demosaic(&n, method);
-                let linear = dual_vng(&m, high.clone(), 0.2, [1.0; 3]);
-                let mask = upstream_detail_mask(&high, 0.2, [1.0; 3]);
-                let mut low = super::super::vng::vng(&m, false);
-                super::super::vng::color_smoothing(&mut low, 2);
-                let full = RgbFrame::from_fn(n.width, n.height, |x, y| {
-                    let i = y * n.width + x;
-                    std::array::from_fn(|c| mask.data[i] * (high.data[i][c] - low.data[i][c]) + low.data[i][c])
-                });
-                for (low, out) in [("linear+median", linear), ("full+median", full)] {
-                    eprintln!(
-                        "dual-choice,{name},{method:?},{low},{:.6},{:.9}",
-                        super::super::psnr(&truth, &out, 16),
-                        crate::quality_support::chroma_error(&truth, &out, 16)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn upstream_mask_and_legacy_difference() {
         let img = RgbFrame::from_fn(64, 64, |x, y| {
             std::array::from_fn(|c| {

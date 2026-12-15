@@ -45,6 +45,7 @@ mod preview;
 pub mod profile;
 #[cfg(test)]
 #[path = "../examples/quality_support/mod.rs"]
+#[expect(dead_code, reason = "the library tests use only scene; chroma_error is for the quality examples")]
 mod quality_support;
 mod rawler_adapter;
 mod saturation;
