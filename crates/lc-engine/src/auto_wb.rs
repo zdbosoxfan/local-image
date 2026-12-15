@@ -139,7 +139,7 @@ impl Session {
 
     /// Measure the Auto white balance of the `ids` still set to Auto, such as photos an import
     /// default preset set to Auto: queued for the app's task with [`Session::defer_auto_wb`],
-    /// otherwise measured now as one undo step.
+    /// otherwise measured now as an undo step of its own.
     pub(crate) fn measure_auto_wb_of(&mut self, ids: &[PhotoId]) -> Result<()> {
         let generation = self.library_generation;
         for &id in ids {

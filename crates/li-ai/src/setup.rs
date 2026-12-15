@@ -161,6 +161,7 @@ const WATCHDOG: &str = "import os, runpy, sys, threading\n\
 def watch():\n    sys.stdin.buffer.read()\n    os._exit(0)\n\
 threading.Thread(target=watch, daemon=True).start()\n\
 sys.argv = sys.argv[1:]\n\
+sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))\n\
 runpy.run_path(sys.argv[0], run_name='__main__')\n";
 
 fn watched(python: &Path, script: &Path) -> Command {
@@ -258,17 +259,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("main.py");
         let ran = dir.join("ran.txt");
-        std::fs::write(&script, "import sys, time\nopen(sys.argv[2], 'w').write(__name__ + ' ' + sys.argv[1])\nwhile True:\n    time.sleep(0.05)\n").unwrap();
+        std::fs::write(dir.join("beside.py"), "NAME = '__main__'\n").unwrap();
+        std::fs::write(&script, "import sys, time, beside\nassert beside.NAME == __name__\nopen(sys.argv[2], 'w').write(__name__ + ' ' + sys.argv[1])\nwhile True:\n    time.sleep(0.05)\n").unwrap();
         // killed when the test ends, passing or not, so a failure leaves no interpreter behind
-        struct Reaped(std::process::Child);
+        struct Reaped(std::process::Child, PathBuf);
         impl Drop for Reaped {
             fn drop(&mut self) {
                 let _ = self.0.kill();
                 let _ = self.0.wait();
+                std::fs::remove_dir_all(&self.1).ok();
             }
         }
         let mut child = Reaped(
             watched(Path::new("python3"), &script)
+                .current_dir(std::env::temp_dir())
                 .arg("--listen")
                 .arg(&ran)
                 .stdin(Stdio::piped())
@@ -276,6 +280,7 @@ mod tests {
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("python3 on PATH"),
+            dir.clone(),
         );
         let child = &mut child.0;
         let started = Instant::now();
@@ -294,7 +299,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert!(status.success(), "{status}");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
