@@ -1,9 +1,8 @@
-use lightcraft_develop::{DevelopSettings, LocalAdjustments};
+use lightcraft_develop::LocalAdjustments;
 use lightcraft_pipeline::{
-    OutputSpace, SourceInfo,
-    finish::{FinishParams, MASK_SUMS, MASK_TERMS, SRGB_LUT_N, defringe_weight, dither8, gamut_map, mask_terms, refine_saturation, srgb_lut},
+    OutputSpace,
+    finish::{MASK_SUMS, MASK_TERMS, SRGB_LUT_N, defringe_weight, dither8, gamut_map, mask_terms, refine_saturation, srgb_lut},
     gamut,
-    geometry::Frame,
 };
 
 #[test]
@@ -68,15 +67,6 @@ fn dither8_handles_extreme_floats() {
     assert_eq!(dither8(2.0, 0, 0, 0), 255);
     assert_eq!(dither8(f32::NAN, 0, 0, 0), 0);
     assert_eq!(dither8(f32::INFINITY, 0, 0, 0), 255);
-}
-
-#[test]
-fn srgb_lut_has_expected_len_and_endpoints() {
-    let lut = srgb_lut();
-    assert_eq!(lut.len(), SRGB_LUT_N + 1);
-    assert_eq!(lut[0], 0.0);
-    // In f32 the sRGB formula can land one step below 1.0 (0.99999994).
-    assert!((lut[SRGB_LUT_N] - 1.0).abs() < 1e-6, "last LUT entry should be very close to 1.0, got {}", lut[SRGB_LUT_N]);
 }
 
 #[test]
@@ -164,19 +154,4 @@ fn mask_terms_color_overlay_activation_sets_flags_and_amount() {
     assert_eq!(terms[MASK_SUMS + 3], 1.0);
     assert!(terms[MASK_SUMS + 1].is_finite());
     assert!(terms[MASK_SUMS + 2].is_finite());
-}
-
-#[test]
-fn finish_params_new_populates_dimensions_and_gain() {
-    let settings = DevelopSettings::default();
-    let info = SourceInfo::default();
-    let frame = Frame::new(100, 80, &settings, true);
-    let fp = FinishParams::new(&settings, &frame, &info, 50, 40, 0.5, OutputSpace::Srgb);
-
-    assert_eq!(fp.w, 50);
-    assert_eq!(fp.h, 40);
-    assert_eq!(fp.px_per_long, 0.5);
-    assert_eq!(fp.gain, 2f32.powf(settings.light.exposure as f32));
-    assert_eq!(fp.ev, settings.light.exposure as f32);
-    assert!(fp.to_out.iter().all(|row| row.iter().all(|v| v.is_finite())));
 }

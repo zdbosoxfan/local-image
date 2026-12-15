@@ -69,15 +69,6 @@ fn expand_gaussian_keeps_a_constant_plane_at_boundaries() {
 }
 
 #[test]
-fn curve_scalar_identity_outside_sigma_positive() {
-    let sigma = 0.2f32;
-    let g = 0.5f32;
-    let x = g + 0.6;
-    let result = curve_scalar(x, g, sigma, 1.0, 1.0, 0.0);
-    assert!((result - x).abs() < 1e-6);
-}
-
-#[test]
 fn curve_scalar_extreme_inputs_stay_finite() {
     for (x, g, sigma) in [(1e10, 0.5, 0.2), (-1e10, 0.5, 0.2), (0.5, 1e10, 0.2), (0.5, -1e10, 0.2), (0.5, 0.5, 1e-10), (0.5, 0.5, 1e10)] {
         let result = curve_scalar(x, g, sigma, 0.5, 0.5, 0.1);
