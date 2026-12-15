@@ -1661,11 +1661,12 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     if opts.inherited_organization.is_some() && s.xmp.auto_write {
         s.auto_write_sidecars_for(&imported);
     }
-    if !placed.is_empty() {
-        finish_moves(s, placed, log0, &mut report);
-    }
+    // measured before a move is finished, so its save and sidecars include the result
     if let Err(e) = s.measure_auto_wb_of(&imported) {
         log::warn!("import: Auto white balance kept the preset values: {e}");
+    }
+    if !placed.is_empty() {
+        finish_moves(s, placed, log0, &mut report);
     }
     Ok(report)
 }
