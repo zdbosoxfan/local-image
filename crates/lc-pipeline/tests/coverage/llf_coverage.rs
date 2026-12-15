@@ -56,13 +56,15 @@ fn expand_gaussian_constant_coarse_gives_same_value() {
 }
 
 #[test]
-fn expand_gaussian_does_not_panic_on_boundaries() {
+fn expand_gaussian_keeps_a_constant_plane_at_boundaries() {
     let wd = 10;
     let cw = (wd - 1) / 2 + 1; // 5
     let coarse = vec![0.25f32; (cw + 2) * (cw + 2)];
     for (i, j) in [(1, 1), (wd - 2, wd - 2), (2, 1), (1, 2), (wd - 2, 1), (1, wd - 2)] {
+        // Each parity's weights sum to 1, so a constant plane expands to the same constant
+        // (exactly: every partial sum of 0.25s is a small dyadic rational).
         let result = expand_gaussian(&coarse, i, j, wd);
-        assert!(result.is_finite());
+        assert_eq!(result, 0.25, "({i}, {j})");
     }
 }
 

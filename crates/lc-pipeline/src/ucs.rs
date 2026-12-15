@@ -123,6 +123,10 @@ pub const L_STAR_UPPER: f32 = 2.09885;
 #[inline]
 pub fn y_to_l_star(y: f32) -> f32 {
     let yh = y.max(0.0).powf(0.631_651_35);
+    // inf / inf would be NaN; the curve's limit as Y grows is L_STAR_RANGE.
+    if yh == f32::INFINITY {
+        return L_STAR_RANGE;
+    }
     L_STAR_RANGE * yh / (yh + 1.124_267_7)
 }
 
