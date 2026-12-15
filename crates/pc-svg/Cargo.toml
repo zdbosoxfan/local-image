@@ -22,7 +22,7 @@ serde.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true
 flate2.workspace = true
-usvg = { version = "=0.45.1", default-features = false }
+usvg = { version = "=0.51.0", default-features = false }
 svgtypes = "=0.15.3"
 roxmltree = "=0.21.3"
 simplecss = "=0.2.2"
