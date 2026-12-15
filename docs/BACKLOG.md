@@ -7,7 +7,7 @@ Known issues and follow-ups that are not yet fixed.
 - NVIDIA banded-render compiler hang: intermittent and not reproduced in five RTX 5090 runs (three with disk caching requested off); the compute-off fallback `LIGHTCRAFT_GPU=0` avoids the path, the driver cause is unknown.
 - ComfyUI idle model unloading is not implemented.
 - PSD v7 nondefault slice alignments: the writer follows the Adobe SDK terminology and keeps legacy read aliases, but no Photoshop-saved nondefault-alignment fixture is available to confirm it.
-- Translations are complete in all 12 languages for both apps but have had no native-speaker spot checks; Camera Raw contextual labels elsewhere (AI panel `tr_ctx` and shared widgets) may double-translate.
+- Translations are complete in all 12 languages for both apps but have had no native-speaker spot checks.
 - Vectorizer competitor gates (vtracer, potrace and Inkscape references): results still pending.
 
 ## Consolidation leftovers
