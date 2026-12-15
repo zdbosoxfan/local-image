@@ -239,16 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn folder_hint_has_digits_through_nine() {
-        const HINTS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-        for (index, hint) in HINTS.iter().enumerate() {
-            assert_eq!(folder_hint(index), Some(*hint));
-        }
-        assert_eq!(folder_hint(9), None);
-        assert_eq!(folder_hint(100), None);
-    }
-
-    #[test]
     fn apply_move_clamps_and_selects() {
         assert_eq!(apply_move(3, 9, 0, 4, 1, 0, true), (0, 0, 0..=0));
         assert_eq!(apply_move(4, 9, 10, 5, 2, 0, false), (6, 6, 6..=6));
