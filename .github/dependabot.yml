@@ -11,6 +11,14 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+    # ureq 3.6's rustls feature builds aws-lc-sys (C crypto, not in docs/native-deps.toml), and
+    # the rustls 0.23.49 it needs deprecates the ring provider li-ai uses. Lift these when the app
+    # moves to ureq's rustls-no-provider feature with a non-deprecated provider.
+    ignore:
+      - dependency-name: ureq
+        versions: [">=3.6.0"]
+      - dependency-name: rustls
+        versions: [">=0.23.47"]
   # The fuzz crates are standalone workspaces with their own lockfiles (see nightly.yml).
   - package-ecosystem: cargo
     directories:
