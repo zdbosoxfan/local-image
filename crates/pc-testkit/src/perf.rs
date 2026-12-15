@@ -171,13 +171,16 @@ mod tests {
     fn sampler_reports_a_peak() {
         let s = RssSampler::start(Duration::from_millis(1));
         s.reset();
-        let big = vec![1u8; 32 << 20];
+        let size = 32 << 20;
+        let big = vec![1u8; size];
         std::hint::black_box(&big);
         let p = s.peak();
         drop(big);
         // Platforms without a memory API report nothing rather than a made-up number.
         if current_rss_bytes().is_some() {
-            assert!(p.unwrap() > 0);
+            // The filled buffer is resident while the peak is read, so the peak covers it.
+            let p = p.unwrap();
+            assert!(p >= size as u64, "peak {p} B below the {size} B buffer");
         }
     }
 
