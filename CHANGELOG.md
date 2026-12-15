@@ -178,6 +178,8 @@ All notable changes to Local Image are recorded here. The format follows
   JSON (`develop.merge`) or a command-line edit sets it, instead of keeping the old numbers under
   the Auto label.
 - Building the macOS installer works with the Python 3.9 that ships with macOS, and on a first run.
+- A ComfyUI that Local Image started stops when the app crashes or is killed, not only on a
+  normal quit, so it no longer keeps holding memory and VRAM.
 
 ### Fixed
 
