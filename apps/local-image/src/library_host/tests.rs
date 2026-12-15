@@ -2117,54 +2117,6 @@ fn hosted_titlebars_drag_captions_and_top_resize_in_every_theme_and_size() {
     }
 }
 
-/// Top 120 pixels of each saved full-window render, in ThemeKind::ALL order.
-fn titlebar_overviews(out: &std::path::Path) {
-    for (w, h) in [(1800u32, 1000u32), (1280, 800), (2560, 1440)] {
-        for mode in Module::ALL {
-            let mut sheet = image::RgbImage::new(w, 600);
-            for (row, theme) in photocraft_ui_egui::theme::ThemeKind::ALL.into_iter().enumerate() {
-                let img = image::open(out.join(format!("probe-{mode:?}-{}-{w}x{h}.png", theme.id()))).unwrap().to_rgb8();
-                let top = image::imageops::crop_imm(&img, 0, 0, w, 120).to_image();
-                image::imageops::overlay(&mut sheet, &top, 0, row as i64 * 120);
-            }
-            sheet.save(out.join(format!("overview-{mode:?}-{w}x{h}.png"))).unwrap();
-        }
-    }
-}
-
-#[test]
-#[ignore = "writes the full host screenshot matrix to target/titlebar; run explicitly for visual QA"]
-fn render_titlebars_probe() {
-    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/titlebar");
-    std::fs::create_dir_all(&out).unwrap();
-    for (w, h) in [(1800.0f32, 1000.0f32), (1280.0, 800.0), (2560.0, 1440.0)] {
-        for mode in Module::ALL {
-            for theme in photocraft_ui_egui::theme::ThemeKind::ALL {
-                let (dir, path, lib, orig) = library_with_photo("tb");
-                let mut host = host_with_round_trip(lib, orig, &path);
-                host.editor.custom_titlebar = true;
-                host.editor.ui.theme = theme;
-                host.editor.run("prefs.set", json!({"values": {"interface.theme": theme.id()}})).unwrap();
-                host.mode = mode;
-                set_library_view(host.library.as_mut().unwrap(), mode == Module::Develop);
-                let mut ui = RoundTripUi::new(host);
-                for _ in 0..6 {
-                    ui.step_at(egui::vec2(w, h), vec![]);
-                }
-                let img = ui.view.paint(&ui.host.library.as_ref().unwrap().renderer.cpu_textures());
-                let buf: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
-                image::RgbImage::from_raw(w as u32, h as u32, buf).unwrap().save(out.join(format!("probe-{mode:?}-{}-{w}x{h}.png", theme.id()))).unwrap();
-                drop(ui);
-                let _ = std::fs::remove_dir_all(dir);
-            }
-        }
-    }
-    titlebar_overviews(&out);
-    if out.join("before").is_dir() {
-        titlebar_overviews(&out.join("before"));
-    }
-}
-
 #[test]
 fn roundtrip_cpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     roundtrip_edited_pixels(None);
@@ -3265,54 +3217,6 @@ fn keys_profiles_g5_host_focus_routes_only_visible_workspace() {
     photocraft_ui_egui::dialogs::cancel(&mut h.host.editor, id).unwrap();
     drop(h);
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-#[ignore = "LRC before/after screenshots; run explicitly without opening windows"]
-fn lrc_ux_screenshots() {
-    let phase = std::env::var("LRC_UX_PHASE").unwrap_or_else(|_| "after".into());
-    let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/lrc-ux");
-    std::fs::create_dir_all(&output).unwrap();
-    for (theme, name) in [(photocraft_ui_egui::theme::ThemeKind::Pro, "dark"), (photocraft_ui_egui::theme::ThemeKind::StudioLight, "light")] {
-        for width in [250.0, 400.0] {
-            let (dir, host) = workflow_host(&format!("lrc-shots-{name}-{width}"));
-            let mut h = RoundTripUi::new(host);
-            let ctx = h.view.ctx.clone();
-            h.host.editor.session.edit_prefs(|prefs| {
-                prefs.interface.theme = match theme {
-                    photocraft_ui_egui::theme::ThemeKind::StudioLight => photocraft_engine::prefs::Theme::StudioLight,
-                    _ => photocraft_engine::prefs::Theme::Pro,
-                }
-            });
-            h.host.editor.set_theme(&ctx, theme);
-            h.host.library.as_mut().unwrap().ui.right_width = width;
-            h.host.library.as_mut().unwrap().ui.histogram = false;
-            h.host.library.as_mut().unwrap().run("album.create", json!({"name":"Portraits","addSelected":true})).unwrap();
-            h.host.library.as_mut().unwrap().run("album.createSmart", json!({"name":"Rated Photos","rules":{}})).unwrap();
-            for mode in [Module::Library, Module::Develop, Module::Compositing] {
-                h.host.switch(&ctx, mode);
-                h.host.library.as_mut().unwrap().ui.left_panel = mode == Module::Library;
-                for _ in 0..6 {
-                    h.step(vec![]);
-                }
-                let image = h.view.paint(&h.host.library.as_ref().unwrap().renderer.cpu_textures());
-                let rgba = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-                let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &Default::default()).unwrap();
-                std::fs::write(output.join(format!("{phase}-{}-{name}-{}.png", mode.digit(), width as u32)), bytes).unwrap();
-            }
-            h.host.switch(&ctx, Module::Library);
-            h.host.library.as_mut().unwrap().run("app.settings", json!({})).unwrap();
-            for _ in 0..6 {
-                h.step(vec![]);
-            }
-            let image = h.view.paint(&h.host.library.as_ref().unwrap().renderer.cpu_textures());
-            let rgba = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-            let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &Default::default()).unwrap();
-            std::fs::write(output.join(format!("{phase}-preferences-{name}-{}.png", width as u32)), bytes).unwrap();
-            drop(h);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-    }
 }
 
 fn lrc_click_rect(h: &mut RoundTripUi, rect: egui::Rect) {
