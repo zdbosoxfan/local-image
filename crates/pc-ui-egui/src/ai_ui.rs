@@ -1195,7 +1195,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
                 app.ui.ai.cutout_restore = false;
             }
             let mut restore = app.ui.ai.cutout_restore;
-            if widgets::checkbox(ui, &mut restore, li_i18n::tr_ctx(li_i18n::current(), "ai", "Restore")).clicked() {
+            if li_ui_kit::widgets::checkbox(ui, &mut restore, li_i18n::tr_ctx(li_i18n::current(), "ai", "Restore"), li_ui_kit::widgets::Profile::Editor)
+                .clicked()
+            {
                 app.ui.ai.cutout_restore = true;
             }
             widgets::vline(ui, 22.0);

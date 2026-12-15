@@ -258,6 +258,18 @@ fn camera_wb_preset_renders_the_values_it_shows() {
 }
 
 #[test]
+fn merged_auto_wb_is_measured_on_the_photo() {
+    use lightcraft_develop::WbMode;
+    let (mut reference, _, cool) = two_lights(Vec::new());
+    let cool_auto = auto_of(&mut reference, cool);
+    let (mut s, _, cool) = two_lights(Vec::new());
+    s.execute("library.select", &json!({"ids": [cool.0], "active": cool.0})).unwrap();
+    s.execute("develop.merge", &json!({"settings": {"wb": {"mode": "auto"}}})).unwrap();
+    let wb = active_dev(&s).wb;
+    assert_eq!((wb.mode, wb.temp, wb.tint), (WbMode::Auto, cool_auto.0, cool_auto.1));
+}
+
+#[test]
 fn deferred_auto_wb_is_measured_off_the_command() {
     use lightcraft_develop::WbMode;
     use std::sync::Arc;
@@ -304,4 +316,29 @@ fn deferred_auto_wb_is_measured_off_the_command() {
     s.set_develop(cool, custom, "custom").unwrap();
     assert_eq!(s.apply_auto_wb(work.run_job(&lightcraft_sysmem::JobCtl::new())).unwrap()["changed"], 0);
     assert_eq!(s.develop_of(cool).unwrap().wb.temp, 4100.0);
+}
+
+#[test]
+fn an_import_default_preset_set_to_auto_wb_measures_each_photo() {
+    use lightcraft_develop::WbMode;
+    let src = crate::tests_import::temp_dir("auto-wb");
+    crate::tests_import::write_png(&src.join("cast.png"), 250);
+    let mut s = Session::new().with_fs();
+    s.presets.push(lightcraft_develop::Preset {
+        id: "user.test.auto-wb".into(),
+        name: "Auto WB".into(),
+        group: "Test".into(),
+        settings: json!({"wb": {"mode": "auto"}}),
+        favorite: false,
+        builtin: false,
+    });
+    s.import_defaults.other_preset = Some("user.test.auto-wb".into());
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let id = crate::PhotoId(r["imported"][0].as_u64().unwrap());
+    let src_img = s.source_now(id, crate::SourceLevel::Thumb).unwrap();
+    let expected = lightcraft_pipeline::auto::auto_wb(&src_img, &s.source_info(id));
+    let wb = s.develop_of(id).unwrap().wb;
+    assert_ne!((expected.0, expected.1), (6500.0, 0.0), "the blue cast measures away from neutral");
+    assert_eq!((wb.mode, wb.temp, wb.tint), (WbMode::Auto, expected.0, expected.1));
+    let _ = std::fs::remove_dir_all(&src);
 }

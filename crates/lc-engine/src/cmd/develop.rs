@@ -165,10 +165,12 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("develop.merge", "Apply Settings JSON", [], None, "{settings: partial DevelopSettings JSON, label?}", has_active, |s, p| {
             let partial = p.get("settings").cloned().ok_or_else(|| bad("develop.merge", "missing settings"))?;
             let label = str_param(p, "label").unwrap_or("Edit").to_string();
-            edit(s, "develop.merge", &label, |d| {
-                *d = d.merged(&partial).map_err(|e| bad("develop.merge", e.to_string()))?;
-                Ok(())
-            })
+            let id = active(s, "develop.merge")?;
+            let mut d = (*s.develop_of(id).unwrap_or_default()).clone();
+            d = d.merged(&partial).map_err(|e| bad("develop.merge", e.to_string()))?;
+            s.resolve_transferred_wb(id, &partial, &mut d);
+            s.set_develop(id, d, &label)?;
+            ok()
         }),
         cmd!("develop.reset", "Reset Edits", ["Photo"], Some("Cmd+Shift+R"), "{ids?}", has_selection, |s, p| {
             let ids = s.targets(p)?;

@@ -130,8 +130,8 @@ pub fn launch_command(inst: &Installation, settings: &AiSettings) -> Result<Comm
         bail!("The selected ComfyUI installation is incomplete. Choose another folder.");
     }
     let extra = write_model_paths(settings)?;
-    let mut cmd = Command::new(&inst.python);
-    cmd.arg("-s").arg(inst.code.join("main.py")).args(["--listen", "127.0.0.1", "--port", &settings.comfy_port.to_string(), "--disable-auto-launch"]);
+    let mut cmd = watched(&inst.python, &inst.code.join("main.py"));
+    cmd.args(["--listen", "127.0.0.1", "--port", &settings.comfy_port.to_string(), "--disable-auto-launch"]);
     cmd.arg("--extra-model-paths-config").arg(extra);
     if inst.kind == "portable" {
         cmd.arg("--windows-standalone-build");
@@ -153,13 +153,31 @@ pub fn launch_command(inst: &Installation, settings: &AiSettings) -> Result<Comm
     Ok(cmd)
 }
 
-/// Starts ComfyUI with its output in `logs/comfyui.log`.
+/// Runs `script` the way `python -s script` would, and ends the interpreter when its stdin
+/// reaches end of file. [`start`] gives it a pipe held by the returned [`Child`]: the operating
+/// system closes that pipe when Local Image exits, crashes or is killed, so ComfyUI never
+/// outlives the app that started it.
+const WATCHDOG: &str = "import os, runpy, sys, threading\n\
+def watch():\n    sys.stdin.buffer.read()\n    os._exit(0)\n\
+threading.Thread(target=watch, daemon=True).start()\n\
+sys.argv = sys.argv[1:]\n\
+sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))\n\
+runpy.run_path(sys.argv[0], run_name='__main__')\n";
+
+fn watched(python: &Path, script: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.arg("-s").arg("-c").arg(WATCHDOG).arg(script);
+    cmd
+}
+
+/// Starts ComfyUI with its output in `logs/comfyui.log`; it stops when the returned [`Child`]
+/// (and with it the pipe on its stdin) is gone.
 pub fn start(inst: &Installation, settings: &AiSettings) -> Result<Child> {
     let mut cmd = launch_command(inst, settings)?;
     let logs = data_root().join("logs");
     std::fs::create_dir_all(&logs)?;
     let log = std::fs::File::create(logs.join("comfyui.log"))?;
-    cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    cmd.stdin(Stdio::piped()).stdout(log.try_clone()?).stderr(log);
     cmd.spawn().with_context(|| format!("Could not start {}", inst.python.display()))
 }
 
@@ -231,6 +249,56 @@ mod tests {
         std::fs::write(&python, "").unwrap();
         assert_eq!(installation(&app, Some(&python)).unwrap().code, code);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_engine_ends_when_the_app_closes_its_pipe() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("li-comfy-watch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("main.py");
+        let ran = dir.join("ran.txt");
+        std::fs::write(dir.join("beside.py"), "NAME = '__main__'\n").unwrap();
+        std::fs::write(&script, "import sys, time, beside\nassert beside.NAME == __name__\nopen(sys.argv[2], 'w').write(__name__ + ' ' + sys.argv[1])\nwhile True:\n    time.sleep(0.05)\n").unwrap();
+        // killed when the test ends, passing or not, so a failure leaves no interpreter behind
+        struct Reaped(std::process::Child, PathBuf);
+        impl Drop for Reaped {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                std::fs::remove_dir_all(&self.1).ok();
+            }
+        }
+        let mut child = Reaped(
+            watched(Path::new("python3"), &script)
+                .current_dir(std::env::temp_dir())
+                .arg("--listen")
+                .arg(&ran)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("python3 on PATH"),
+            dir.clone(),
+        );
+        let child = &mut child.0;
+        let started = Instant::now();
+        while !ran.exists() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "__main__ --listen", "runs the script with its arguments");
+        assert!(child.try_wait().unwrap().is_none(), "keeps running while the pipe is open");
+        drop(child.stdin.take());
+        let closed = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(closed.elapsed() < Duration::from_secs(10), "still running after its pipe closed");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{status}");
     }
 
     #[test]

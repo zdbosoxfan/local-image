@@ -1657,8 +1657,13 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     for id in stale {
         s.media.forget(id);
     }
+    let imported: Vec<PhotoId> = report.imported.iter().copied().map(PhotoId).collect();
     if opts.inherited_organization.is_some() && s.xmp.auto_write {
-        s.auto_write_sidecars_for(&report.imported.iter().copied().map(PhotoId).collect::<Vec<_>>());
+        s.auto_write_sidecars_for(&imported);
+    }
+    // measured before a move is finished, so its save and sidecars include the result
+    if let Err(e) = s.measure_auto_wb_of(&imported) {
+        log::warn!("import: Auto white balance kept the preset values: {e}");
     }
     if !placed.is_empty() {
         finish_moves(s, placed, log0, &mut report);

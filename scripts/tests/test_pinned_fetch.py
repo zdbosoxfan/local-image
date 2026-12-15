@@ -34,6 +34,11 @@ class PinnedFetchTests(unittest.TestCase):
         self.assertEqual(self.dest.read_bytes(), DATA)
         self.assertEqual(self.leftovers(), [])
 
+    def test_missing_dest_folder_is_created(self):
+        dest = self.dir / 'new' / 'folder' / 'dest.raw'
+        pinned_fetch.fetch_pinned(self.url, dest, SHA)
+        self.assertEqual(dest.read_bytes(), DATA)
+
     def test_wrong_hash_raises_and_leaves_no_dest(self):
         with self.assertRaisesRegex(RuntimeError, 'source SHA-256 mismatch'):
             pinned_fetch.fetch_pinned(self.url, self.dest, '0' * 64)
