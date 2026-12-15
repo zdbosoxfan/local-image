@@ -21386,7 +21386,7 @@
       "entries": [
         {
           "name": "ab_glyph",
-          "version": "0.2.32",
+          "version": "0.2.33",
           "used_for": "API for loading, scaling, positioning and rasterizing OpenType font glyphs.",
           "licence": "Apache-2.0",
           "url": "https://github.com/alexheretic/ab-glyph"
