@@ -71,7 +71,7 @@ fn l_star_upper_bound_handles_extreme() {
     assert!((l_max - ucs::L_STAR_RANGE).abs() < 1e-3, "L* for f32::MAX should approach L_STAR_RANGE, got {l_max}");
 
     let l_inf = ucs::y_to_l_star(f32::INFINITY);
-    assert!(l_inf.is_nan(), "L* for +inf should be NaN, got {l_inf}");
+    assert_eq!(l_inf, ucs::L_STAR_RANGE, "L* for +inf should be its limit L_STAR_RANGE");
 }
 
 #[test]

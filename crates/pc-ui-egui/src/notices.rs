@@ -205,7 +205,6 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         .then(|| format!("Showing recent results; {} older notices were removed from this session history.", app.ui.notice_history_omitted));
     let labels = li_ui_kit::notices::Labels {
         profile: li_ui_kit::widgets::Profile::Editor,
-        history: tl!("Details / History"),
         title: tl!("Operation details and history"),
         copy: tl!("Copy details"),
         dismiss: tl!("Dismiss notice"),

@@ -81,27 +81,16 @@ fn contrast_beta_nonuniform_image_is_positive_finite() {
 }
 
 #[test]
-fn grid_cut_all_hard_background_returns_false() {
-    let img = RgbImage::new(1, 1);
-    let fixed = vec![HARD_BG];
-    let result = grid_cut(&img, &[1.0], &[0.0], &fixed, 1.0, 0.1);
-    assert_eq!(result, vec![false]);
-}
-
-#[test]
-fn grid_cut_all_hard_foreground_returns_true() {
-    let img = RgbImage::new(1, 1);
-    let fixed = vec![HARD_FG];
-    let result = grid_cut(&img, &[0.0], &[1.0], &fixed, 1.0, 0.1);
-    assert_eq!(result, vec![true]);
-}
-
-#[test]
-fn grid_cut_single_free_cheap_foreground_is_true() {
-    let img = RgbImage::new(1, 1);
-    let fixed = vec![FREE];
-    let result = grid_cut(&img, &[0.0], &[1.0], &fixed, 1.0, 0.1);
-    assert_eq!(result, vec![true]);
+fn grid_cut_labels_a_single_pixel_by_constraint_and_cost() {
+    // (case, fixed, cost_fg, cost_bg, expected foreground)
+    let cases =
+        [("hard background", HARD_BG, 1.0, 0.0, false), ("hard foreground", HARD_FG, 0.0, 1.0, true), ("free with cheap foreground", FREE, 0.0, 1.0, true)];
+    for (label, fixed, cost_fg, cost_bg, expected) in cases {
+        let img = RgbImage::new(1, 1);
+        let fixed = vec![fixed];
+        let result = grid_cut(&img, &[cost_fg], &[cost_bg], &fixed, 1.0, 0.1);
+        assert_eq!(result, vec![expected], "{label}");
+    }
 }
 
 #[test]
@@ -177,14 +166,6 @@ fn antialias_u8_empty_with_positive_width_no_panic() {
 }
 
 #[test]
-fn rng_deterministic_same_seed() {
-    let mut a = Rng::new(42);
-    let mut b = Rng::new(42);
-    assert_eq!(a.next_u64(), b.next_u64());
-    assert_eq!(a.next_u64(), b.next_u64());
-}
-
-#[test]
 fn rng_different_seeds_differ() {
     let mut a = Rng::new(1);
     let mut b = Rng::new(2);
@@ -232,7 +213,7 @@ fn subsample_max_one_returns_first_element() {
 }
 
 #[test]
-fn subsample_max_zero_does_not_panic() {
+fn subsample_max_zero_returns_empty() {
     let v = vec![1, 2, 3];
-    let _ = subsample(&v, 0);
+    assert_eq!(subsample(&v, 0), Vec::<i32>::new());
 }

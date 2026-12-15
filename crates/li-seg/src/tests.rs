@@ -867,16 +867,15 @@ fn the_custom_list_survives_odd_names_and_bad_lines() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Runs the official subject model on a synthetic subject when it's available (downloaded by the
-/// developer to `LI_SEG_TEST_MODELS`).
+/// Runs the official subject model on a synthetic subject (downloaded by the developer to
+/// `LI_SEG_TEST_MODELS`).
 #[test]
+#[ignore = "needs the InSPyReNet subject model in LI_SEG_TEST_MODELS"]
 fn the_fast_tier_finds_a_centred_subject() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
     let spec = tier_spec(false);
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
+    let path = dir.join(spec.file);
+    assert!(path.is_file(), "{} is not in LI_SEG_TEST_MODELS", spec.file);
     let seg = Segmenter::load(spec, &path).unwrap();
     let (w, h) = (256, 192);
     let mut img = vec![0u8; w * h * 4];
@@ -894,16 +893,14 @@ fn the_fast_tier_finds_a_centred_subject() {
     assert!(p[5 * w + 5] < 0.5, "corner {}", p[5 * w + 5]);
 }
 
-/// The sky model on a synthetic landscape when available (`LI_SEG_TEST_MODELS` holding the
-/// PP-MobileSeg file).
+/// The sky model on a synthetic landscape (`LI_SEG_TEST_MODELS` holding the PP-MobileSeg file).
 #[test]
+#[ignore = "needs the PP-MobileSeg sky model in LI_SEG_TEST_MODELS"]
 fn sky_model_finds_the_sky() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
     let spec = spec("sky-mobileseg").unwrap();
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
+    let path = dir.join(spec.file);
+    assert!(path.is_file(), "{} is not in LI_SEG_TEST_MODELS", spec.file);
     let seg = Segmenter::load(spec, &path).unwrap();
     let (w, h) = (320, 240);
     let mut img = vec![0u8; w * h * 4];
@@ -952,13 +949,12 @@ fn ground_scene(w: usize, h: usize) -> Vec<u8> {
 /// The depth model runs under tract and sees the near ground as nearer than the horizon
 /// (`LI_SEG_TEST_MODELS` holding the Depth Anything V2 Small file).
 #[test]
+#[ignore = "needs the Depth Anything V2 Small model in LI_SEG_TEST_MODELS"]
 fn depth_model_finds_the_near_ground() {
-    let Some(dir) = std::env::var_os("LI_SEG_TEST_MODELS") else { return };
+    let dir = PathBuf::from(std::env::var_os("LI_SEG_TEST_MODELS").expect("LI_SEG_TEST_MODELS"));
     let spec = spec("depth-anything-v2-small").unwrap();
-    let path = Path::new(&dir).join(spec.file);
-    if !path.is_file() {
-        return;
-    }
+    let path = dir.join(spec.file);
+    assert!(path.is_file(), "{} is not in LI_SEG_TEST_MODELS", spec.file);
     let seg = Segmenter::load(spec, &path).unwrap();
     // landscape and portrait, each seen in its own aspect ratio
     for (w, h) in [(384, 288), (288, 384)] {

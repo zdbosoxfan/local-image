@@ -31,6 +31,7 @@ fn apply(s: &mut Session, id: LayerId, matte: Surface, output: &BackgroundOutput
 }
 
 fn verify(output: BackgroundOutput) {
+    let case = format!("{output:?}");
     let (mut s, id, matte) = scene();
     let before = s.active().unwrap().doc.clone();
     let history = s.active().unwrap().history.past_len();
@@ -38,97 +39,90 @@ fn verify(output: BackgroundOutput) {
     let coverage = matte.sample_channel(2, 0, 0);
     let result = apply(&mut s, id, matte, &output);
     let st = s.active().unwrap();
-    assert_eq!(st.history.past_len(), history + 1);
-    assert_eq!(st.active_layer, Some(result));
-    assert!(st.doc.selection.is_none());
+    assert_eq!(st.history.past_len(), history + 1, "{case}");
+    assert_eq!(st.active_layer, Some(result), "{case}");
+    assert!(st.doc.selection.is_none(), "{case}");
     let l = st.doc.layer(result).unwrap();
     match output {
         BackgroundOutput::Transparent => {
-            assert!(l.mask.is_none());
+            assert!(l.mask.is_none(), "{case}");
             let p = l.surface().unwrap().read_region(AREA);
-            assert_eq!(p[3], 0.0);
-            assert!((p[7] - 0.75).abs() < 1e-6);
-            assert!((p[11] - 0.75 * coverage).abs() < 1e-6);
-            assert!((p[8] - 2.0 / 15.0).abs() < 1e-6, "RGB stays straight, without dark fringes");
-            assert_eq!(st.doc.layers.len(), 1);
+            assert_eq!(p[3], 0.0, "{case}");
+            assert!((p[7] - 0.75).abs() < 1e-6, "{case}");
+            assert!((p[11] - 0.75 * coverage).abs() < 1e-6, "{case}");
+            assert!((p[8] - 2.0 / 15.0).abs() < 1e-6, "{case}: RGB stays straight, without dark fringes");
+            assert_eq!(st.doc.layers.len(), 1, "{case}");
         }
         _ => {
-            assert_eq!(l.surface().unwrap(), &pixels);
-            assert_eq!(l.mask.as_ref().unwrap().value(0, 0), 0.0);
-            assert_eq!(l.mask.as_ref().unwrap().value(1, 0), 1.0);
-            assert_eq!(l.mask.as_ref().unwrap().value(2, 0), coverage);
+            assert_eq!(l.surface().unwrap(), &pixels, "{case}");
+            assert_eq!(l.mask.as_ref().unwrap().value(0, 0), 0.0, "{case}");
+            assert_eq!(l.mask.as_ref().unwrap().value(1, 0), 1.0, "{case}");
+            assert_eq!(l.mask.as_ref().unwrap().value(2, 0), coverage, "{case}");
             match output {
                 BackgroundOutput::White | BackgroundOutput::Color(_) => {
-                    assert_eq!(st.doc.layers.len(), 2);
-                    assert_eq!(st.doc.layers[1].id, id);
+                    assert_eq!(st.doc.layers.len(), 2, "{case}");
+                    assert_eq!(st.doc.layers[1].id, id, "{case}");
                     let expected = match output {
                         BackgroundOutput::Color(c) => c,
                         _ => [1.0; 4],
                     };
-                    assert_eq!(st.doc.layers[0].content, LayerContent::Fill(Fill::Solid(Color::rgba(expected[0], expected[1], expected[2], expected[3]))));
+                    assert_eq!(
+                        st.doc.layers[0].content,
+                        LayerContent::Fill(Fill::Solid(Color::rgba(expected[0], expected[1], expected[2], expected[3]))),
+                        "{case}"
+                    );
                     let rendered = photocraft_compose::render(&st.doc, Rect::new(0, 0, 1, 1)).px[0];
                     for (got, want) in rendered.iter().zip(expected) {
-                        assert!((*got - want).abs() < 1e-5, "{rendered:?} != {expected:?}");
+                        assert!((*got - want).abs() < 1e-5, "{case}: {rendered:?} != {expected:?}");
                     }
                 }
                 BackgroundOutput::Blur(radius) => {
-                    assert_eq!(st.doc.layers.len(), 2);
-                    assert_eq!(st.doc.layers[1].id, id);
-                    assert!(st.doc.layers[0].mask.is_none());
-                    assert_eq!(st.doc.layers[0].surface().unwrap().format(), pixels.format());
+                    assert_eq!(st.doc.layers.len(), 2, "{case}");
+                    assert_eq!(st.doc.layers[1].id, id, "{case}");
+                    assert!(st.doc.layers[0].mask.is_none(), "{case}");
+                    assert_eq!(st.doc.layers[0].surface().unwrap().format(), pixels.format(), "{case}");
                     let expected = photocraft_algo::apply_in(&pixels, &photocraft_algo::FilterParams::GaussianBlur { radius }, AREA, AREA, None, AREA);
-                    assert_eq!(st.doc.layers[0].surface().unwrap(), &expected);
-                    assert_ne!(expected.read_region(AREA), pixels.read_region(AREA));
+                    assert_eq!(st.doc.layers[0].surface().unwrap(), &expected, "{case}");
+                    assert_ne!(expected.read_region(AREA), pixels.read_region(AREA), "{case}");
                 }
                 BackgroundOutput::NewLayer => {
-                    assert_ne!(result, id);
-                    assert_eq!(st.doc.layers.len(), 2);
+                    assert_ne!(result, id, "{case}");
+                    assert_eq!(st.doc.layers.len(), 2, "{case}");
                     let mut original = before.layer(id).unwrap().clone();
                     original.visible = false;
-                    assert_eq!(st.doc.layer(id).unwrap(), &original, "original pixels, mask and properties retained");
-                    assert_eq!(st.doc.layers[0].id, id);
-                    assert!(st.doc.layers[1].visible);
+                    assert_eq!(st.doc.layer(id).unwrap(), &original, "{case}: original pixels, mask and properties retained");
+                    assert_eq!(st.doc.layers[0].id, id, "{case}");
+                    assert!(st.doc.layers[1].visible, "{case}");
                 }
                 BackgroundOutput::Mask | BackgroundOutput::Transparent => {
-                    assert_eq!(st.doc.layers.len(), 1);
+                    assert_eq!(st.doc.layers.len(), 1, "{case}");
                     let corner = photocraft_compose::render(&st.doc, Rect::new(0, 0, 1, 1)).px[0];
-                    assert_eq!(corner[3], 0.0);
+                    assert_eq!(corner[3], 0.0, "{case}");
                 }
             }
         }
     }
     let after = st.doc.clone();
-    assert!(s.undo());
-    assert_eq!(s.active().unwrap().doc, before, "the entire output undoes at once");
-    assert_eq!(s.active().unwrap().active_layer, Some(id));
-    assert!(s.redo());
-    assert_eq!(s.active().unwrap().doc, after);
-    assert_eq!(s.active().unwrap().active_layer, Some(result));
+    assert!(s.undo(), "{case}");
+    assert_eq!(s.active().unwrap().doc, before, "{case}: the entire output undoes at once");
+    assert_eq!(s.active().unwrap().active_layer, Some(id), "{case}");
+    assert!(s.redo(), "{case}");
+    assert_eq!(s.active().unwrap().doc, after, "{case}");
+    assert_eq!(s.active().unwrap().active_layer, Some(result), "{case}");
 }
 
 #[test]
-fn background_output_mask() {
-    verify(BackgroundOutput::Mask);
-}
-#[test]
-fn background_output_transparent() {
-    verify(BackgroundOutput::Transparent);
-}
-#[test]
-fn background_output_white() {
-    verify(BackgroundOutput::White);
-}
-#[test]
-fn background_output_color() {
-    verify(BackgroundOutput::Color([0.2, 0.4, 0.6, 1.0]));
-}
-#[test]
-fn background_output_blur() {
-    verify(BackgroundOutput::Blur(1.5));
-}
-#[test]
-fn background_output_new_layer() {
-    verify(BackgroundOutput::NewLayer);
+fn every_background_output_applies_and_undoes_as_one_step() {
+    for output in [
+        BackgroundOutput::Mask,
+        BackgroundOutput::Transparent,
+        BackgroundOutput::White,
+        BackgroundOutput::Color([0.2, 0.4, 0.6, 1.0]),
+        BackgroundOutput::Blur(1.5),
+        BackgroundOutput::NewLayer,
+    ] {
+        verify(output);
+    }
 }
 
 #[test]

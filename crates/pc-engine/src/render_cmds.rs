@@ -310,6 +310,14 @@ mod tests {
             s.execute("file.new", json!({"width": 96, "height": 96, "mode": mode})).unwrap();
             let r = s.execute("filter.render.pictureFrame", json!({"frame": 13, "newLayer": true})).unwrap_or_else(|e| panic!("{mode}: {e}"));
             assert!(r["bounds"].is_array(), "{mode}");
+            assert_eq!(r["newLayer"], json!(true), "{mode}");
+            let d = s.active().unwrap();
+            let id = d.active_layer.unwrap();
+            assert_eq!(r["layer"], json!(id.0), "{mode}: the new layer is active");
+            let surf = d.doc.layer(id).unwrap().surface().unwrap();
+            let n = surf.channels();
+            let drawn = surf.read_region(Rect::new(0, 0, 96, 96)).chunks_exact(n).filter(|p| p[n - 1] > 0.05).count();
+            assert!(drawn > 50, "{mode}: drew {drawn} px on the new layer");
         }
     }
 }

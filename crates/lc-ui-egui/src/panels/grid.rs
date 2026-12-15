@@ -544,7 +544,7 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, square
     request_thumb(app, id, size, if onscreen { 10 } else { 5 });
     // local-image: a photo being edited in Compositing shows its unsaved composite
     let composite = super::host_composite::thumb(app, id);
-    if let Some((tex_id, [tw, th])) = composite.or_else(|| app.renderer.thumb(id).map(|t| (t.id(), t.size))) {
+    let shown = if let Some((tex_id, [tw, th])) = composite.or_else(|| app.renderer.thumb(id).map(|t| (t.id(), t.size))) {
         let fit = if square {
             let s = (img_rect.width() / tw as f32).min(img_rect.height() / th as f32);
             Rect::from_center_size(img_rect.center(), vec2(tw as f32 * s, th as f32 * s))
@@ -555,17 +555,25 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, square
         if composite.is_some() {
             super::host_composite::grid_badge(ui, fit);
         }
-        if active {
-            p.rect_stroke(fit.expand(if square { 2.0 } else { 0.0 }), 0.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
-        } else if selected {
-            p.rect_stroke(fit, 0.0, Stroke::new(2.0, Color32::from_gray(170)), StrokeKind::Outside);
-        }
+        fit
     } else {
         let ph = img_rect.shrink(if square { 20.0 } else { 0.0 });
         p.rect_filled(ph, 0.0, Color32::from_gray(38));
         if app.renderer.failure(Slot::Thumb(id)).is_some() {
             // unreadable / missing file
             p.text(ph.center(), Align2::CENTER_CENTER, "!", t.semibold(18.0), t.text_dim);
+        }
+        ph
+    };
+    // Selection ring in the accent colour, outside the picture so it reads on light and dark
+    // chrome alike; the active photo's is heavier, with a white inner edge against its pixels.
+    if active || selected {
+        let ring = shown.expand(if square { 2.0 } else { 0.0 });
+        if active {
+            p.rect_stroke(ring, 0.0, Stroke::new(3.0, t.accent), StrokeKind::Outside);
+            p.rect_stroke(ring, 0.0, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+        } else {
+            p.rect_stroke(ring, 0.0, Stroke::new(2.0, t.accent.gamma_multiply(0.55)), StrokeKind::Outside);
         }
     }
     // Dim rejected pixels, then draw readable badges above that wash.

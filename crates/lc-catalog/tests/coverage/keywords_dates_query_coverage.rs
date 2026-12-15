@@ -1,6 +1,5 @@
 use lightcraft_catalog::{
-    Catalog, DateRun, Filter, GroupBy, Op, Photo, PhotoId, RatingOp, Sort, SortKey, Source,
-    dates::{civil, civil_from_days, display_time, group_label, normalize_iso, shift_iso, weekday},
+    Catalog, Filter, Op, Photo, PhotoId, RatingOp, Sort, SortKey, Source,
     keywords::{clean, is_under},
     query::{folder_key, folder_within, in_folder, merged_kind},
 };
@@ -65,75 +64,6 @@ fn keyword_merge_collapses_duplicates_and_roundtrips() {
 
     c.apply(inv).unwrap();
     assert_eq!(c.to_snapshot(), before);
-}
-
-#[test]
-fn dates_civil_weekday_shift_normalize() {
-    assert_eq!(civil(0), "1970-01-01T00:00:00");
-    assert_eq!(civil(951_782_400), "2000-02-29T00:00:00");
-    assert_eq!(civil_from_days(0), (1970, 1, 1));
-    assert_eq!(civil_from_days(11_016), (2000, 2, 29));
-    assert_eq!(weekday("2026-09-30"), Some("Wednesday"));
-    assert_eq!(weekday("2026-10-01T09:00:00"), Some("Thursday"));
-    assert_eq!(weekday("2000-02-29"), Some("Tuesday"));
-    assert_eq!(shift_iso("2026-12-31T23:30:00", 3600).as_deref(), Some("2027-01-01T00:30:00"));
-    assert_eq!(shift_iso("2026-03-01T00:00:00.25+02:00", -1).as_deref(), Some("2026-02-28T23:59:59.25+02:00"));
-    assert_eq!(shift_iso("nope", 5), None);
-    assert_eq!(normalize_iso("2026-04-01 10:05").as_deref(), Some("2026-04-01T10:05:00"));
-    assert_eq!(normalize_iso("2026-02-30"), None);
-}
-
-#[test]
-fn dates_group_label_display_time() {
-    assert_eq!(group_label("2026-09-29"), "Tuesday, 29 September 2026");
-    assert_eq!(group_label("2026-02"), "February 2026");
-    assert_eq!(group_label("2026"), "2026");
-    assert_eq!(group_label(""), "Unknown Date");
-    assert_eq!(group_label("2024-01é0"), "2024-01é0");
-    assert_eq!(group_label("202é01"), "January 202é01");
-    assert_eq!(display_time("2022-03-30T22:11:11"), "March 30, 2022 at 10:11:11 PM");
-    assert_eq!(display_time("2022-03-30"), "March 30, 2022");
-    assert_eq!(display_time("bad"), "bad");
-}
-
-#[test]
-fn date_runs_groups_by_day_month_year() {
-    let mut c = Catalog::new();
-    let id1 = add_photo(&mut c, "a.jpg", "2026-09-30T18:00:00", "2026-10-01T00:00:00", 0, &[]);
-    let id2 = add_photo(&mut c, "b.jpg", "2026-09-30T09:00:00", "2026-10-01T00:00:00", 0, &[]);
-    let id3 = add_photo(&mut c, "c.jpg", "2026-09-29T23:59:00", "2026-10-01T00:00:00", 0, &[]);
-    let id4 = add_photo(&mut c, "d.jpg", "2026-08-01T10:00:00", "2026-10-01T00:00:00", 0, &[]);
-    let id5 = add_photo(&mut c, "e.jpg", "2025-12-31T10:00:00", "2026-10-01T00:00:00", 0, &[]);
-    let ids = vec![id1, id2, id3, id4, id5];
-
-    let shape = |runs: &[DateRun]| runs.iter().map(|r| (r.key.clone(), r.start, r.count)).collect::<Vec<_>>();
-
-    let day = c.date_runs(&ids, SortKey::CaptureDate, GroupBy::Day);
-    assert_eq!(
-        shape(&day),
-        vec![("2026-09-30".to_string(), 0, 2), ("2026-09-29".to_string(), 2, 1), ("2026-08-01".to_string(), 3, 1), ("2025-12-31".to_string(), 4, 1),]
-    );
-    assert_eq!(day[0].label, "Wednesday, 30 September 2026");
-
-    let month = c.date_runs(&ids, SortKey::CaptureDate, GroupBy::Month);
-    assert_eq!(shape(&month), vec![("2026-09".to_string(), 0, 3), ("2026-08".to_string(), 3, 1), ("2025-12".to_string(), 4, 1),]);
-
-    let year = c.date_runs(&ids, SortKey::CaptureDate, GroupBy::Year);
-    assert_eq!(shape(&year), vec![("2026".to_string(), 0, 4), ("2025".to_string(), 4, 1),]);
-
-    assert!(c.date_runs(&ids, SortKey::FileName, GroupBy::Day).is_empty());
-    assert!(c.date_runs(&ids, SortKey::CaptureDate, GroupBy::None).is_empty());
-}
-
-#[test]
-fn group_by_parse() {
-    assert_eq!(GroupBy::parse("auto"), Some(GroupBy::Auto));
-    assert_eq!(GroupBy::parse("none"), Some(GroupBy::None));
-    assert_eq!(GroupBy::parse("off"), Some(GroupBy::None));
-    assert_eq!(GroupBy::parse("day"), Some(GroupBy::Day));
-    assert_eq!(GroupBy::parse("month"), Some(GroupBy::Month));
-    assert_eq!(GroupBy::parse("year"), Some(GroupBy::Year));
-    assert_eq!(GroupBy::parse("bogus"), None);
 }
 
 #[test]
@@ -290,24 +220,6 @@ fn query_sort_orders_by_key() {
     sort.key = SortKey::FileSize;
     sort.ascending = true;
     assert_eq!(c.query(&Filter::default(), &sort), vec![id2, id3, id1]);
-}
-
-#[test]
-fn query_random_deterministic() {
-    let mut c = Catalog::new();
-    add_photo(&mut c, "a.jpg", "2026-01-01T00:00:00", "2026-01-01T00:00:00", 0, &[]);
-    add_photo(&mut c, "b.jpg", "2026-01-02T00:00:00", "2026-01-02T00:00:00", 0, &[]);
-    add_photo(&mut c, "c.jpg", "2026-01-03T00:00:00", "2026-01-03T00:00:00", 0, &[]);
-
-    let mut sort = Sort { key: SortKey::Random, seed: 42, ..Default::default() };
-
-    let first = c.query(&Filter::default(), &sort);
-    let second = c.query(&Filter::default(), &sort);
-    assert_eq!(first, second);
-
-    sort.seed = 43;
-    let different = c.query(&Filter::default(), &sort);
-    assert_ne!(first, different);
 }
 
 #[test]

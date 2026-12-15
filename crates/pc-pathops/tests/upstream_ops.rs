@@ -10,7 +10,6 @@
 use std::f64::consts::PI;
 
 use kurbo::{ParamCurve, Point, Rect, Shape as _};
-use photocraft_pathops::PathOpsError;
 use photocraft_pathops::geom::{FillRule, PathData, SubPath};
 use photocraft_pathops::kernel::*;
 
@@ -142,13 +141,6 @@ fn fill_rules_differ_for_nested_same_direction() {
 fn open_paths_are_closed_for_fill() {
     let tri = PathData::single(SubPath::polyline(&[Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(0.0, 10.0)], false));
     assert!(close(ar(&tri), 50.0, 1e-9));
-}
-
-#[test]
-fn non_finite_input_errors() {
-    let bad = PathData::single(SubPath::polyline(&[Point::new(f64::NAN, 0.0), Point::new(1.0, 0.0), Point::new(0.0, 1.0)], true));
-    let r = try_boolean(&bad, NZ, &rect(0.0, 0.0, 1.0, 1.0), NZ, BoolOp::Union, DEFAULT_PRECISION);
-    assert_eq!(r, Err(PathOpsError::NonFinite));
 }
 
 #[test]

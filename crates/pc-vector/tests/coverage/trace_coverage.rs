@@ -31,27 +31,17 @@ fn circle_mask(size: usize, radius: f64) -> Vec<f32> {
 }
 
 #[test]
-fn empty_rect_has_no_contours() {
-    let r = rect(0, 0);
-    let values: Vec<f32> = vec![];
-    assert!(contours(&values, r, 0.0).is_empty());
-
-    let p = trace_mask(&values, r, 0.0, 1.0);
-    assert!(p.subpaths.is_empty());
-}
-
-#[test]
-fn zero_width_has_no_contours() {
-    let r = rect(0, 5);
-    let values: Vec<f32> = vec![];
-    assert!(contours(&values, r, 0.0).is_empty());
-}
-
-#[test]
-fn zero_height_has_no_contours() {
-    let r = rect(5, 0);
-    let values: Vec<f32> = vec![];
-    assert!(contours(&values, r, 0.0).is_empty());
+fn degenerate_rect_has_no_contours() {
+    // (case, width, height, also check trace_mask)
+    for (label, w, h, check_trace) in [("empty", 0, 0, true), ("zero width", 0, 5, false), ("zero height", 5, 0, false)] {
+        let r = rect(w, h);
+        let values: Vec<f32> = vec![];
+        assert!(contours(&values, r, 0.0).is_empty(), "{label}");
+        if check_trace {
+            let p = trace_mask(&values, r, 0.0, 1.0);
+            assert!(p.subpaths.is_empty(), "{label}");
+        }
+    }
 }
 
 #[test]

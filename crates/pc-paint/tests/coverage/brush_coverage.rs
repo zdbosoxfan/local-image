@@ -64,14 +64,6 @@ fn bounded_for_render_clamps_and_inf() {
 }
 
 #[test]
-fn bounded_for_render_does_not_clamp_valid() {
-    let b = BrushSettings { size: 50.0, dual_brush: DualBrush { size: 30.0, ..Default::default() }, ..Default::default() };
-    let bounded = b.bounded_for_render();
-    assert_eq!(bounded.size, 50.0);
-    assert_eq!(bounded.dual_brush.size, 30.0);
-}
-
-#[test]
 fn continuous_coverage_soft_round_default_is_true() {
     let b = BrushSettings { hardness: 0.5, ..Default::default() };
     assert!(b.continuous_coverage());

@@ -336,32 +336,6 @@ mod tests {
         assert!(px[36].a() <= 4, "next to nothing over the revealed end: {:?}", px[36]);
     }
 
-    /// `cargo test --release -p photocraft-ui-egui --lib mask_view_switch_24mp -- --ignored --nocapture`
-    #[test]
-    #[ignore = "benchmark"]
-    fn mask_view_switch_24mp() {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 6000, "height": 4000})).unwrap();
-        s.execute("layer.new.layer", json!({})).unwrap();
-        s.execute("edit.fill", json!({"color": "#d0402b"})).unwrap();
-        s.execute("layer.layerMask.revealAll", json!({})).unwrap();
-        s.execute("paint.gradient", json!({"from": [0, 0], "to": [6000, 0], "colors": ["#000000", "#ffffff"], "target": "mask"})).unwrap();
-        let factor = 6000u32.div_ceil(MAX_SIDE);
-        for mode in ["gray", "overlay"] {
-            s.execute("view.layerMask", json!({"mode": mode})).unwrap();
-            let st = s.active().unwrap();
-            let mut best = f64::MAX;
-            for _ in 0..8 {
-                let t = std::time::Instant::now();
-                let px = render(&st.doc, &st.channel_view, st.doc.bounds(), factor, false).unwrap();
-                let img = egui::ColorImage::new([3000, 2000], px);
-                std::hint::black_box(img);
-                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
-            }
-            println!("24 MP mask view {mode}: {best:.1} ms (render at 1/{factor})");
-        }
-    }
-
     /// Interface ▸ Show Channels in Color (#2385): a solo RGB / CMYK channel tints the canvas
     /// instead of staying gray, like the panel thumbnails.
     #[test]

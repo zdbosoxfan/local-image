@@ -899,17 +899,15 @@ impl Host {
         self.switch(ctx, Module::Compositing);
     }
 
-    /// Library results that arrive while Compositing is shown (an export, AI Denoise, a proof
-    /// sheet) become Compositing notices; ones the Library showed itself are only marked seen.
+    /// Library results (an export, AI Denoise, a proof sheet) join the status bar's notices in
+    /// every module, so its Details / History is the one place to find them after the HUD fades.
     fn forward_library_toasts(&mut self) {
         let Some(lib) = &self.library else { return };
         let history = &lib.ui.toast_history.history;
         let fresh: Vec<(String, bool)> = history.iter().filter(|n| n.id > self.library_toasts_seen).map(|n| (n.title.clone(), n.error)).collect();
         self.library_toasts_seen = history.iter().map(|n| n.id).max().unwrap_or(0).max(self.library_toasts_seen);
-        if self.mode == Module::Compositing {
-            for (title, error) in fresh {
-                photocraft_ui_egui::notices::post(&mut self.editor, title, Vec::new(), error, None);
-            }
+        for (title, error) in fresh {
+            photocraft_ui_egui::notices::post(&mut self.editor, title, Vec::new(), error, None);
         }
     }
 
@@ -1299,9 +1297,21 @@ impl Host {
         }
         if to == Module::Library {
             self.preserve_library_vectorize_return = false;
+            self.show_folder_in_library();
         }
         self.styled = None;
         ctx.request_repaint();
+    }
+
+    /// Open Folder… and the filmstrip's Review in Library: the folder in the Library's grid, read
+    /// in place, once the Library is on screen.
+    fn show_folder_in_library(&mut self) {
+        if self.mode == Module::Library
+            && let Some(dir) = self.editor.browse_in_library.take()
+            && let Err(e) = self.library().run("library.browse", serde_json::json!({ "path": dir }))
+        {
+            log::warn!("Showing {dir} in the Library: {e}");
+        }
     }
 
     fn restyle(&mut self, ctx: &egui::Context) {
@@ -1491,13 +1501,8 @@ impl eframe::App for Host {
                 }
             }
             self.switch(ctx, m);
-            // The filmstrip's Review in Library: the folder in the Library's grid, read in place.
-            if let Some(dir) = self.editor.browse_in_library.take()
-                && let Err(e) = self.library().run("library.browse", serde_json::json!({ "path": dir }))
-            {
-                log::warn!("Review in Library: {e}");
-            }
         }
+        self.show_folder_in_library();
         // Double-clicking a Develop layer: Develop on its photo.
         if let Some(origin) = self.editor.develop_request.take() {
             if matches_origin(&self.library().session, &origin) {

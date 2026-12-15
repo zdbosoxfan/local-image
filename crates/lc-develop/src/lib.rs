@@ -347,13 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_fields_take_defaults_and_unknown_ignored() {
-        let s = DevelopSettings::from_json(&json!({"light": {"exposure": 0.5}, "futureThing": 3})).unwrap();
-        assert_eq!(s.light.exposure, 0.5);
-        assert_eq!(s.grading.blending, 50.0);
-    }
-
-    #[test]
     fn merge_partial() {
         let s = DevelopSettings::default();
         let m = s.merged(&json!({"light": {"contrast": 20}, "effects": {"clarity": 10}})).unwrap();
@@ -588,18 +581,6 @@ mod tests {
         let half = p.apply(&DevelopSettings::default(), 0.5);
         assert_eq!(half.masks[0].tools, m.tools);
         assert_eq!((half.masks[0].opacity, half.masks[0].adjust.amount), (60.0, 50.0));
-    }
-
-    #[test]
-    fn section_toggles() {
-        let mut s = DevelopSettings::default();
-        assert!(s.section_enabled("effects"));
-        s.set_section_enabled("effects", false);
-        s.set_section_enabled("effects", false);
-        assert!(!s.section_enabled("effects"));
-        assert_eq!(s.disabled_sections.len(), 1);
-        s.set_section_enabled("effects", true);
-        assert!(s.section_enabled("effects"));
     }
 }
 

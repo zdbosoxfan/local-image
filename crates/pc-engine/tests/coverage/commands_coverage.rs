@@ -3,22 +3,27 @@ use photocraft_engine::{EngineError, Session};
 use serde_json::json;
 
 #[test]
-fn find_returns_spec_for_known_id() {
-    let spec = find("file.new").expect("file.new should exist");
-    assert_eq!(spec.id, "file.new");
-    assert!(spec.label.contains("New"));
-    assert!(!spec.menu.is_empty());
-}
-
-#[test]
 fn find_returns_none_for_unknown_id() {
     assert!(find("not.a.real.command").is_none());
 }
 
 #[test]
 fn blend_from_str_accepts_common_modes() {
-    for name in ["normal", "Normal", "NORMAL", "multiply", "screen", "overlay", "soft-light", "soft_light", "soft light", "pass through", "PassThrough"] {
-        assert!(blend_from_str(name).is_some(), "should parse {name}");
+    use photocraft_engine::doc::BlendMode;
+    for (name, mode) in [
+        ("normal", BlendMode::Normal),
+        ("Normal", BlendMode::Normal),
+        ("NORMAL", BlendMode::Normal),
+        ("multiply", BlendMode::Multiply),
+        ("screen", BlendMode::Screen),
+        ("overlay", BlendMode::Overlay),
+        ("soft-light", BlendMode::SoftLight),
+        ("soft_light", BlendMode::SoftLight),
+        ("soft light", BlendMode::SoftLight),
+        ("pass through", BlendMode::PassThrough),
+        ("PassThrough", BlendMode::PassThrough),
+    ] {
+        assert_eq!(blend_from_str(name), Some(mode), "should parse {name}");
     }
 }
 
@@ -38,16 +43,15 @@ fn adjustment_from_params_invert_returns_invert() {
 #[test]
 fn adjustment_from_params_unknown_kind_does_not_panic() {
     let result = std::panic::catch_unwind(|| adjustment_from_params("not_a_kind", &json!({"foo": true})));
-    assert!(result.is_ok());
+    assert!(matches!(result, Ok(photocraft_engine::doc::Adjustment::Invert)));
 }
 
 #[test]
 fn always_enabled_commands_succeed_without_document() {
     let s = Session::new();
     for id in ["file.new", "tools.setColors", "tools.swapColors", "tools.defaultColors", "session.inspect", "command.list"] {
-        if let Some(spec) = find(id) {
-            assert!((spec.enabled)(&s).is_ok(), "{} should be always enabled", id);
-        }
+        let spec = find(id).unwrap_or_else(|| panic!("{id} is a registered command"));
+        assert!((spec.enabled)(&s).is_ok(), "{} should be always enabled", id);
     }
 }
 

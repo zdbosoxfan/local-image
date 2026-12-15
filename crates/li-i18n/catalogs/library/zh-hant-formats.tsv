@@ -186,4 +186,3 @@
 	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	有 1 項變更無法寫入磁碟：{e}\n如果現在結束，它將會遺失。
 	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	有 {n} 項變更無法寫入磁碟：{e}\n如果現在結束，它們將會遺失。
 	{name} — show their photos	{name} — 顯示其照片
-	Showing recent results; {n} older notices were removed from this session history.	顯示最近的結果；已從本次工作階段記錄中移除 {n} 則較早的通知。

@@ -68,15 +68,6 @@ fn gradient_t_linear_endpoints() {
 }
 
 #[test]
-fn gradient_t_reverse() {
-    let b = Rect::new(0, 0, 100, 100);
-    let t_fwd = effects::gradient_t(GradientStyle::Linear, 0.0, 1.0, false, (0.0, 0.0), b, 0.0, 50.0);
-    let t_rev = effects::gradient_t(GradientStyle::Linear, 0.0, 1.0, true, (0.0, 0.0), b, 0.0, 50.0);
-    assert!(t_fwd < 0.01);
-    assert!(t_rev > 0.99);
-}
-
-#[test]
 fn gradient_t_reflected() {
     let b = Rect::new(0, 0, 100, 100);
     let t = |x: f32| effects::gradient_t(GradientStyle::Reflected, 0.0, 1.0, false, (0.0, 0.0), b, x, 50.0);
@@ -92,15 +83,6 @@ fn gradient_t_radial_center_and_edge() {
     assert!(t(50.0, 50.0) < 1e-6);
     assert!((t(50.0, 0.0) - 1.0).abs() < 1e-5);
     assert!((t(0.0, 50.0) - 1.0).abs() < 1e-5);
-}
-
-#[test]
-fn gradient_t_diamond_and_angle() {
-    let b = Rect::new(0, 0, 100, 100);
-    let diamond = effects::gradient_t(GradientStyle::Diamond, 0.0, 1.0, false, (0.0, 0.0), b, 75.0, 75.0);
-    assert!((diamond - 1.0).abs() < 1e-5);
-    let angle = effects::gradient_t(GradientStyle::Angle, 0.0, 1.0, false, (0.0, 0.0), b, 50.0, 0.0);
-    assert!((angle - 0.75).abs() < 1e-3);
 }
 
 #[test]

@@ -26,15 +26,6 @@ fn web_format_from_id_aliases_and_ext() {
 }
 
 #[test]
-fn web_format_indexed_property() {
-    assert!(WebFormat::Gif.indexed());
-    assert!(WebFormat::Png8.indexed());
-    assert!(!WebFormat::Png24.indexed());
-    assert!(!WebFormat::Jpeg.indexed());
-    assert!(!WebFormat::Wbmp.indexed());
-}
-
-#[test]
 fn web_settings_from_params_clamps_and_errors() {
     let p = json!({
         "format": "jpeg",

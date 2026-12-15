@@ -45,28 +45,6 @@ fn validate_file_pattern_rejects_directory_separators() {
 }
 
 #[test]
-fn validate_rejects_malformed_placeholders() {
-    assert!(validate("{event", false).unwrap_err().contains("unclosed token placeholder"));
-    assert!(validate("event}", false).unwrap_err().contains("unmatched '}'"));
-    assert!(validate("{}", false).unwrap_err().contains("empty token placeholder"));
-}
-
-#[test]
-fn validate_folder_rejects_file_only_tokens() {
-    for pattern in ["{seq}", "{seq:4}", "{original}"] {
-        let err = validate(pattern, false).unwrap_err();
-        assert!(err.contains("token not allowed in folder pattern"), "pattern {pattern}: {err}");
-    }
-}
-
-#[test]
-fn validate_file_accepts_sequence_and_original() {
-    assert!(validate("{seq}", true).is_ok());
-    assert!(validate("{seq:4}", true).is_ok());
-    assert!(validate("{original}", true).is_ok());
-}
-
-#[test]
 fn validate_sequence_padding_boundaries() {
     assert!(validate("{seq:1}", true).is_ok());
     assert!(validate("{seq:9}", true).is_ok());

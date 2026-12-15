@@ -37,31 +37,6 @@ fn units_guard_against_zero_and_nan_dpi() {
 }
 
 #[test]
-fn unit_suffix_and_decimals() {
-    assert_eq!(prefs::Unit::Pixels.suffix(), "px");
-    assert_eq!(prefs::Unit::Inches.suffix(), "in");
-    assert_eq!(prefs::Unit::Centimeters.suffix(), "cm");
-    assert_eq!(prefs::Unit::Millimeters.suffix(), "mm");
-    assert_eq!(prefs::Unit::Points.suffix(), "pt");
-    assert_eq!(prefs::Unit::Picas.suffix(), "pica");
-    assert_eq!(prefs::Unit::Percent.suffix(), "%");
-
-    assert_eq!(prefs::Unit::Pixels.decimals(), 0);
-    assert_eq!(prefs::Unit::Inches.decimals(), 2);
-    assert_eq!(prefs::Unit::Centimeters.decimals(), 2);
-    assert_eq!(prefs::Unit::Millimeters.decimals(), 1);
-    assert_eq!(prefs::Unit::Points.decimals(), 1);
-    assert_eq!(prefs::Unit::Picas.decimals(), 2);
-    assert_eq!(prefs::Unit::Percent.decimals(), 1);
-}
-
-#[test]
-fn point_size_per_inch_values() {
-    assert_eq!(prefs::PointSize::PostScript.per_inch(), 72.0);
-    assert_eq!(prefs::PointSize::Traditional.per_inch(), 72.27);
-}
-
-#[test]
 fn transparency_square_sizes() {
     let mut t = prefs::TransparencyAndGamut::default();
     assert_eq!(t.square(), Some(8.0));

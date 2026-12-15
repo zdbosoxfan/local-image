@@ -44,6 +44,9 @@ fn stroke_single_point_round_cap() {
     for p in &polys[0] {
         assert!(p.0.is_finite() && p.1.is_finite());
     }
+    // Round caps are tessellated area-exact: a dot of width 2 has the area of a unit circle.
+    let area = signed_area(&polys[0]);
+    assert!((area - std::f64::consts::PI).abs() < 1e-9, "area {area}");
 }
 
 #[test]
@@ -67,34 +70,17 @@ fn stroke_single_point_butt_cap_empty() {
 }
 
 #[test]
-fn stroke_two_point_line_round_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Round, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 3);
-    for p in &polys {
-        assert!(signed_area(p) > 0.0);
+fn stroke_two_point_line_pieces_per_cap() {
+    // (cap, expected polygon count)
+    for (cap, pieces) in [(LineCap::Round, 3), (LineCap::Square, 3), (LineCap::Butt, 1)] {
+        let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
+        let style = StrokeStyle { width: 2.0, cap, ..Default::default() };
+        let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
+        assert_eq!(polys.len(), pieces, "{cap:?}");
+        for p in &polys {
+            assert!(signed_area(p) > 0.0, "{cap:?}");
+        }
     }
-}
-
-#[test]
-fn stroke_two_point_line_square_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Square, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 3);
-    for p in &polys {
-        assert!(signed_area(p) > 0.0);
-    }
-}
-
-#[test]
-fn stroke_two_point_line_butt_caps() {
-    let pl = polyline(&[(0.0, 0.0), (10.0, 0.0)], false);
-    let style = StrokeStyle { width: 2.0, cap: LineCap::Butt, ..Default::default() };
-    let polys = stroke_polygons(std::slice::from_ref(&pl), &style, 0.1);
-    assert_eq!(polys.len(), 1);
-    assert!(signed_area(&polys[0]) > 0.0);
 }
 
 #[test]
@@ -167,7 +153,13 @@ fn stroke_polygons_with_dashes() {
     let dashed_style = StrokeStyle { dashes: vec![2.0, 2.0], ..base };
     let solid = stroke_polygons(std::slice::from_ref(&pl), &solid_style, 0.1);
     let dashed = stroke_polygons(std::slice::from_ref(&pl), &dashed_style, 0.1);
-    assert!(dashed.len() > solid.len());
+    // A straight butt-capped line is one ribbon; a 2-on 2-off pattern over 10 px gives the dashes
+    // 0..2, 4..6 and 8..10, one 2 × 2 ribbon each.
+    assert_eq!(solid.len(), 1);
+    assert_eq!(dashed.len(), 3);
+    for piece in &dashed {
+        assert!((signed_area(piece) - 4.0).abs() < 1e-9, "dash area {}", signed_area(piece));
+    }
 }
 
 #[test]

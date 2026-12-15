@@ -868,6 +868,47 @@ fn save_and_return_shows_the_edit_in_the_library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Open Folder… opens the folder's first image in Compositing; going to the Library then shows
+/// that folder's images, not the catalog the Library had before.
+#[test]
+fn open_folder_shows_the_folder_in_the_library() {
+    let (dir, _, lib, _) = library_with_photo("open-folder");
+    std::fs::create_dir_all(dir.join("shoot")).unwrap();
+    // the temp folder's real path (macOS: /var is a link to /private/var)
+    let folder = std::fs::canonicalize(dir.join("shoot")).unwrap();
+    for name in ["a.png", "b.png"] {
+        image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([(x * 6) as u8, (y * 8) as u8, 90])).save(folder.join(name)).unwrap();
+    }
+    let services = photocraft_ui_egui::Services {
+        import: Some(Box::new(|name: &str, bytes: &[u8]| photocraft_io::import(name, bytes).map(|r| (r.document, r.warnings)).map_err(|e| e.to_string()))),
+        ..Default::default()
+    };
+    let mut host = Host::new(PhotocraftApp::new(photocraft_engine::Session::new(), services));
+    host.editor.host_modes = true;
+    host.library = Some(lib);
+    host.mode = Module::Compositing;
+    let ctx = egui::Context::default();
+    let folder_s = folder.to_string_lossy().to_string();
+    let r = photocraft_ui_egui::menus::invoke(&mut host.editor, &ctx, "li.openFolder", json!({ "path": folder_s })).unwrap();
+    assert_eq!(r["count"], 2);
+    host.switch(&ctx, Module::Library);
+    let lib = host.library.as_mut().unwrap();
+    assert_eq!(lib.session.browse.as_ref().map(|b| b.path.as_str()), Some(folder_s.as_str()), "the Library browses the opened folder");
+    // the folder is listed and read in the background, as the frame loop polls it
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lib.session.visible().len() < 2 && std::time::Instant::now() < deadline {
+        lightcraft_ui_egui::import::poll_scan(lib, &ctx);
+        lightcraft_ui_egui::import::tick(lib, &ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let s = &mut lib.session;
+    let ids = s.visible().to_vec();
+    let mut shown: Vec<String> = ids.iter().filter_map(|id| s.catalog.photo(*id)).map(|p| p.file_name.clone()).collect();
+    shown.sort();
+    assert_eq!(shown, ["a.png", "b.png"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A saved `-Edit.psd` selected in the Library comes back to Compositing with its layers: from
 /// Develop, and once its tab is closed (as after a restart), never as a flattened Develop layer.
 #[test]
@@ -2076,78 +2117,32 @@ fn hosted_titlebars_drag_captions_and_top_resize_in_every_theme_and_size() {
     }
 }
 
-/// Top 120 pixels of each saved full-window render, in ThemeKind::ALL order.
-fn titlebar_overviews(out: &std::path::Path) {
-    for (w, h) in [(1800u32, 1000u32), (1280, 800), (2560, 1440)] {
-        for mode in Module::ALL {
-            let mut sheet = image::RgbImage::new(w, 600);
-            for (row, theme) in photocraft_ui_egui::theme::ThemeKind::ALL.into_iter().enumerate() {
-                let img = image::open(out.join(format!("probe-{mode:?}-{}-{w}x{h}.png", theme.id()))).unwrap().to_rgb8();
-                let top = image::imageops::crop_imm(&img, 0, 0, w, 120).to_image();
-                image::imageops::overlay(&mut sheet, &top, 0, row as i64 * 120);
-            }
-            sheet.save(out.join(format!("overview-{mode:?}-{w}x{h}.png"))).unwrap();
-        }
-    }
-}
-
-#[test]
-#[ignore = "writes the full host screenshot matrix to target/titlebar; run explicitly for visual QA"]
-fn render_titlebars_probe() {
-    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/titlebar");
-    std::fs::create_dir_all(&out).unwrap();
-    for (w, h) in [(1800.0f32, 1000.0f32), (1280.0, 800.0), (2560.0, 1440.0)] {
-        for mode in Module::ALL {
-            for theme in photocraft_ui_egui::theme::ThemeKind::ALL {
-                let (dir, path, lib, orig) = library_with_photo("tb");
-                let mut host = host_with_round_trip(lib, orig, &path);
-                host.editor.custom_titlebar = true;
-                host.editor.ui.theme = theme;
-                host.editor.run("prefs.set", json!({"values": {"interface.theme": theme.id()}})).unwrap();
-                host.mode = mode;
-                set_library_view(host.library.as_mut().unwrap(), mode == Module::Develop);
-                let mut ui = RoundTripUi::new(host);
-                for _ in 0..6 {
-                    ui.step_at(egui::vec2(w, h), vec![]);
-                }
-                let img = ui.view.paint(&ui.host.library.as_ref().unwrap().renderer.cpu_textures());
-                let buf: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
-                image::RgbImage::from_raw(w as u32, h as u32, buf).unwrap().save(out.join(format!("probe-{mode:?}-{}-{w}x{h}.png", theme.id()))).unwrap();
-                drop(ui);
-                let _ = std::fs::remove_dir_all(dir);
-            }
-        }
-    }
-    titlebar_overviews(&out);
-    if out.join("before").is_dir() {
-        titlebar_overviews(&out.join("before"));
-    }
-}
-
 #[test]
 fn roundtrip_cpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     roundtrip_edited_pixels(None);
 }
 
 #[test]
+#[ignore = "needs a discrete or integrated GPU adapter"]
 fn roundtrip_gpu_grid_loupe_and_save_shortcut_show_the_edited_pixels() {
     use eframe::{egui_wgpu, wgpu};
-    // Some installed Vulkan drivers crash during enumeration inside a device-less sandbox.
-    // Skip before loading those drivers; on a host with a GPU enumerate normally.
+    // Some installed Vulkan drivers crash during enumeration inside a device-less sandbox, so
+    // fail before loading those drivers.
     #[cfg(target_os = "linux")]
-    if !std::path::Path::new("/dev/dri").is_dir() && !std::path::Path::new("/dev/nvidiactl").exists() {
-        eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
-        return;
-    }
+    assert!(
+        std::path::Path::new("/dev/dri").is_dir() || std::path::Path::new("/dev/nvidiactl").exists(),
+        "no GPU device (/dev/dri or /dev/nvidiactl) for the Compositing → Library round trip"
+    );
     let setup = photocraft_ui_egui::gpu_canvas::wgpu_setup();
     let egui_wgpu::WgpuSetup::CreateNew(new) = &setup else { panic!("expected GPU setup") };
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor { backends: new.instance_descriptor.backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapters = crate::services::block_on(instance.enumerate_adapters(new.instance_descriptor.backends));
-    if !adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)) {
-        eprintln!("skipped: no GPU adapter for Compositing → Library round trip");
-        return;
-    }
+    assert!(
+        adapters.iter().any(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)),
+        "no discrete or integrated GPU adapter for the Compositing → Library round trip: {:?}",
+        adapters.iter().map(|a| a.get_info()).collect::<Vec<_>>()
+    );
     let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup, ..Default::default() };
     let rs = crate::services::block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
     let info = rs.adapter.get_info();
@@ -3224,54 +3219,6 @@ fn keys_profiles_g5_host_focus_routes_only_visible_workspace() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-#[ignore = "LRC before/after screenshots; run explicitly without opening windows"]
-fn lrc_ux_screenshots() {
-    let phase = std::env::var("LRC_UX_PHASE").unwrap_or_else(|_| "after".into());
-    let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/lrc-ux");
-    std::fs::create_dir_all(&output).unwrap();
-    for (theme, name) in [(photocraft_ui_egui::theme::ThemeKind::Pro, "dark"), (photocraft_ui_egui::theme::ThemeKind::StudioLight, "light")] {
-        for width in [250.0, 400.0] {
-            let (dir, host) = workflow_host(&format!("lrc-shots-{name}-{width}"));
-            let mut h = RoundTripUi::new(host);
-            let ctx = h.view.ctx.clone();
-            h.host.editor.session.edit_prefs(|prefs| {
-                prefs.interface.theme = match theme {
-                    photocraft_ui_egui::theme::ThemeKind::StudioLight => photocraft_engine::prefs::Theme::StudioLight,
-                    _ => photocraft_engine::prefs::Theme::Pro,
-                }
-            });
-            h.host.editor.set_theme(&ctx, theme);
-            h.host.library.as_mut().unwrap().ui.right_width = width;
-            h.host.library.as_mut().unwrap().ui.histogram = false;
-            h.host.library.as_mut().unwrap().run("album.create", json!({"name":"Portraits","addSelected":true})).unwrap();
-            h.host.library.as_mut().unwrap().run("album.createSmart", json!({"name":"Rated Photos","rules":{}})).unwrap();
-            for mode in [Module::Library, Module::Develop, Module::Compositing] {
-                h.host.switch(&ctx, mode);
-                h.host.library.as_mut().unwrap().ui.left_panel = mode == Module::Library;
-                for _ in 0..6 {
-                    h.step(vec![]);
-                }
-                let image = h.view.paint(&h.host.library.as_ref().unwrap().renderer.cpu_textures());
-                let rgba = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-                let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &Default::default()).unwrap();
-                std::fs::write(output.join(format!("{phase}-{}-{name}-{}.png", mode.digit(), width as u32)), bytes).unwrap();
-            }
-            h.host.switch(&ctx, Module::Library);
-            h.host.library.as_mut().unwrap().run("app.settings", json!({})).unwrap();
-            for _ in 0..6 {
-                h.step(vec![]);
-            }
-            let image = h.view.paint(&h.host.library.as_ref().unwrap().renderer.cpu_textures());
-            let rgba = li_raster::Rgba8::from_fn(image.size[0], image.size[1], |x, y| image.pixels[y * image.size[0] + x].to_array());
-            let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&rgba), &Default::default()).unwrap();
-            std::fs::write(output.join(format!("{phase}-preferences-{name}-{}.png", width as u32)), bytes).unwrap();
-            drop(h);
-            std::fs::remove_dir_all(dir).unwrap();
-        }
-    }
-}
-
 fn lrc_click_rect(h: &mut RoundTripUi, rect: egui::Rect) {
     let pos = rect.center();
     h.step(vec![egui::Event::PointerMoved(pos)]);
@@ -3960,6 +3907,34 @@ fn library_export_finishes_and_reports_while_compositing_is_shown() {
     assert_eq!(h.host.mode, Module::Compositing);
     assert!(h.host.library.as_ref().unwrap().last_export_result.is_some());
     assert!(h.host.editor.ui.notices.iter().any(|notice| notice.title.starts_with("Exported 1 of 1") && !notice.error), "{:?}", h.host.editor.ui.notices);
+    let previews = h.host.library.as_ref().unwrap().session.media.rendered.clone();
+    drop(h);
+    previews.retire();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A Library result shown in the Library joins the status bar's Details / History, and once its
+/// HUD expires nothing is left floating over the canvas.
+#[test]
+fn library_notice_joins_status_bar_history_and_leaves_no_floating_button() {
+    let (dir, host) = workflow_host("library-notice-history");
+    let mut h = RoundTripUi::new(host);
+    let ctx = h.view.ctx.clone();
+    h.host.switch(&ctx, Module::Library);
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    h.host.library.as_mut().unwrap().toast(&ctx, "Exported 3 photos");
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    assert!(h.host.editor.ui.notice_history.iter().any(|notice| notice.title == "Exported 3 photos"), "{:?}", h.host.editor.ui.notice_history);
+    h.host.library.as_mut().unwrap().ui.toast = None;
+    for _ in 0..3 {
+        h.step(vec![]);
+    }
+    let widgets = &h.host.library.as_ref().unwrap().widgets;
+    assert!(!widgets.iter().any(|(id, _)| id.starts_with("toast:")), "no notice control left over the canvas: {widgets:?}");
     let previews = h.host.library.as_ref().unwrap().session.media.rendered.clone();
     drop(h);
     previews.retire();

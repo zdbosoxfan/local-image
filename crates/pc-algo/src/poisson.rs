@@ -26,8 +26,8 @@ const FINE_ITERS: usize = 30;
 const FINE_OMEGA: f32 = 1.7;
 
 /// Solve `Δv = 0` on `unknown` pixels with Dirichlet values from the known pixels of `v`
-/// (out-of-grid neighbours are ignored, i.e. a Neumann boundary). `v` holds the known values on
-/// entry and the solution on exit. Cascadic multigrid + SOR.
+/// (out-of-grid neighbours and non-finite known values are ignored, i.e. a Neumann boundary there).
+/// `v` holds the known values on entry and the solution on exit. Cascadic multigrid + SOR.
 pub fn solve_membrane(w: usize, h: usize, unknown: &[bool], v: &mut [f32]) {
     assert_eq!(unknown.len(), w * h);
     assert_eq!(v.len(), w * h);
@@ -42,12 +42,12 @@ fn solve_rec(w: usize, h: usize, unknown: &[bool], v: &mut [f32], depth: usize, 
     if n_unknown == 0 {
         return;
     }
-    let known: Vec<f32> = v.iter().zip(unknown).filter(|(_, u)| !**u).map(|(x, _)| *x).collect();
+    let known: Vec<f32> = v.iter().zip(unknown).filter(|(x, u)| !**u && x.is_finite()).map(|(x, _)| *x).collect();
     if known.is_empty() {
         return; // nothing to interpolate from
     }
     if w >= 8 && h >= 8 && n_unknown > 64 && depth < 16 {
-        // Restrict: a coarse pixel is known if any of its children is (value = mean of known children).
+        // Restrict: a coarse pixel is known if any of its children is known and finite (value = their mean).
         let (cw, chh) = (w.div_ceil(2), h.div_ceil(2));
         let mut cu = vec![true; cw * chh];
         let mut cv = vec![0.0f32; cw * chh];
@@ -56,7 +56,7 @@ fn solve_rec(w: usize, h: usize, unknown: &[bool], v: &mut [f32], depth: usize, 
                 let (mut s, mut n) = (0.0f32, 0u32);
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let (x, y) = (cx * 2 + dx, cy * 2 + dy);
-                    if x < w && y < h && !unknown[y * w + x] {
+                    if x < w && y < h && !unknown[y * w + x] && v[y * w + x].is_finite() {
                         s += v[y * w + x];
                         n += 1;
                     }
@@ -101,12 +101,17 @@ fn solve_rec(w: usize, h: usize, unknown: &[bool], v: &mut [f32], depth: usize, 
 
 /// SOR sweeps over the unknown pixels until the largest update drops below [`TOL`].
 fn sor(w: usize, h: usize, unknown: &[bool], v: &mut [f32], max_iter: usize, omega: f32, stop: &(dyn Fn() -> bool + Sync)) {
-    // Precompute the unknown pixels and which neighbours exist.
+    // Precompute the unknown pixels and which neighbours take part: in the grid, and either unknown
+    // or a finite known value (known values never change during the sweeps).
+    let usable = |j: usize| unknown[j] || v[j].is_finite();
     let cells: Vec<(u32, u8)> = (0..w * h)
         .filter(|&i| unknown[i])
         .map(|i| {
             let (x, y) = (i % w, i / w);
-            let m = u8::from(x > 0) | (u8::from(x + 1 < w) << 1) | (u8::from(y > 0) << 2) | (u8::from(y + 1 < h) << 3);
+            let m = u8::from(x > 0 && usable(i - 1))
+                | (u8::from(x + 1 < w && usable(i + 1)) << 1)
+                | (u8::from(y > 0 && usable(i - w)) << 2)
+                | (u8::from(y + 1 < h && usable(i + w)) << 3);
             (i as u32, m)
         })
         .collect();

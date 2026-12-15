@@ -10,35 +10,18 @@ fn assert_finite_in_range(values: &[f32], max_exclusive: f32, context: &str) {
 }
 
 #[test]
-fn dab_reach_basic_bounds() {
-    let d = Dab::round(Point::new(10.0, 20.0), 5.0, 1.0);
-    let rect = dab_reach(&d);
-    assert_eq!(rect.x0, 0);
-    assert_eq!(rect.y0, 10);
-    assert_eq!(rect.x1, 21);
-    assert_eq!(rect.y1, 31);
-    assert_eq!(rect.width(), 21);
-    assert_eq!(rect.height(), 21);
-}
-
-#[test]
-fn dab_reach_zero_radius_and_negative_center() {
-    let d = Dab::round(Point::new(-3.0, -7.0), 0.0, 1.0);
-    let rect = dab_reach(&d);
-    assert_eq!(rect.width(), 5);
-    assert_eq!(rect.height(), 5);
-    assert_eq!(rect.x0, -5);
-    assert_eq!(rect.y0, -9);
-}
-
-#[test]
-fn dab_reach_fractional_center_rounds_down() {
-    let d = Dab::round(Point::new(2.3, 5.9), 2.0, 1.0);
-    let rect = dab_reach(&d);
-    assert_eq!(rect.x0, -3);
-    assert_eq!(rect.y0, 0);
-    assert_eq!(rect.x1, 8);
-    assert_eq!(rect.y1, 11);
+fn dab_reach_covers_the_dab_in_whole_pixels() {
+    // (case, centre, radius, expected (x0, y0, x1, y1), expected (width, height))
+    let cases = [
+        ("basic bounds", Point::new(10.0, 20.0), 5.0, (0, 10, 21, 31), (21, 21)),
+        ("zero radius, negative centre", Point::new(-3.0, -7.0), 0.0, (-5, -9, 0, -4), (5, 5)),
+        ("fractional centre rounds down", Point::new(2.3, 5.9), 2.0, (-3, 0, 8, 11), (11, 11)),
+    ];
+    for (label, centre, radius, edges, size) in cases {
+        let rect = dab_reach(&Dab::round(centre, radius, 1.0));
+        assert_eq!((rect.x0, rect.y0, rect.x1, rect.y1), edges, "{label}");
+        assert_eq!((rect.width(), rect.height()), size, "{label}");
+    }
 }
 
 #[test]

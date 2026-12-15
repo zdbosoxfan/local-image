@@ -489,8 +489,13 @@ fn half_channels_round_trip() {
     for c in &deep.channels {
         assert_eq!(c.sample, photocraft_codecs::SampleType::F16, "{}", c.name);
     }
+    // Pixel p was written as 0.5 * (p + 1) / 4, exact in f16.
+    let want: Vec<f32> = (1..=16).map(|i| i as f32 / 8.0).collect();
     let a = deep.channel("A").expect("A");
-    assert_eq!(a.samples.len(), 16);
+    assert_eq!(a.samples, want);
+    for c in &deep.channels {
+        assert_eq!(c.samples, want, "{}", c.name);
+    }
 }
 
 /// Without an alpha channel the front-most sample wins, opaque; luminance maps to gray.

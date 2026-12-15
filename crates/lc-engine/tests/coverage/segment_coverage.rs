@@ -51,13 +51,18 @@ fn detail_region_handles_extreme_aspect() {
 }
 
 #[test]
-fn segmenter_model_dir_without_dir_errors() {
-    let s = Segmenter::default();
-    let err = s.model_dir().unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
+fn every_segment_entry_point_without_a_model_folder_errors() {
+    let expected = if Segmenter::AVAILABLE { "no folder is set for the SAM 3 model" } else { "AI masks are not available in this build" };
+    let cases: [(&str, fn() -> String); 6] = [
+        ("Segmenter::model_dir", || Segmenter::default().model_dir().unwrap_err()),
+        ("Segmenter::start_download", || Segmenter::default().start_download().unwrap_err()),
+        ("Session::segment_prepare", || Session::new().segment_prepare(PhotoId(0)).unwrap_err()),
+        ("Session::segment_clicks", || Session::new().segment_clicks(PhotoId(0), &[]).unwrap_err()),
+        ("Session::segment_text", || Session::new().segment_text(PhotoId(0), "hello").unwrap_err()),
+        ("Session::segment_detail", || Session::new().segment_detail(PhotoId(0), 0, 0).unwrap_err()),
+    ];
+    for (label, call) in cases {
+        assert_eq!(call(), expected, "{label}");
     }
 }
 
@@ -81,61 +86,6 @@ fn segmenter_installed_false_for_empty_dir() {
     let mut s = Segmenter::default();
     s.dir = Some(tmp.path().to_path_buf());
     assert!(!s.installed());
-}
-
-#[test]
-fn segmenter_start_download_without_dir_errors() {
-    let s = Segmenter::default();
-    let err = s.start_download().unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
-    }
-}
-
-#[test]
-fn session_segment_prepare_no_dir_errors() {
-    let mut session = Session::new();
-    let err = session.segment_prepare(PhotoId(0)).unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
-    }
-}
-
-#[test]
-fn session_segment_clicks_no_dir_errors() {
-    let mut session = Session::new();
-    let err = session.segment_clicks(PhotoId(0), &[]).unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
-    }
-}
-
-#[test]
-fn session_segment_text_no_dir_errors() {
-    let mut session = Session::new();
-    let err = session.segment_text(PhotoId(0), "hello").unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
-    }
-}
-
-#[test]
-fn session_segment_detail_no_dir_errors() {
-    let mut session = Session::new();
-    let err = session.segment_detail(PhotoId(0), 0, 0).unwrap_err();
-    if Segmenter::AVAILABLE {
-        assert_eq!(err, "no folder is set for the SAM 3 model");
-    } else {
-        assert_eq!(err, "AI masks are not available in this build");
-    }
 }
 
 #[test]

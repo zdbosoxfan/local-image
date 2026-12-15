@@ -131,3 +131,34 @@ fn grid_headers_selection_scrolling_stacks_and_shape_changes() {
     assert!(after.height() > after.width(), "{after:?}");
     assert_cheap_frames(&mut h);
 }
+
+/// Accent-coloured rectangle outlines of `width` drawn inside `cell`.
+fn rings(h: &Headless, cell: egui::Rect, color: egui::Color32, width: f32) -> usize {
+    h.view
+        .shapes()
+        .iter()
+        .filter(|c| match &c.shape {
+            egui::Shape::Rect(r) => r.stroke.color == color && r.stroke.width == width && cell.expand(0.5).contains_rect(r.rect),
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn selected_and_active_photos_get_an_accent_ring_in_both_grids() {
+    for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
+        let mut h = grid(view);
+        let vis = h.app.session.visible().to_vec();
+        let r = h.request("engine.execute", json!({"command": "library.select", "params": {"ids": [vis[0].0, vis[1].0]}}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.settle(SETTLE);
+        let active = h.app.session.selection.active.expect("an active photo");
+        let other = if active == vis[0] { vis[1] } else { vis[0] };
+        let accent = crate::theme::Tokens::get(&h.view.ctx).accent;
+        let cell = |id: PhotoId| widget(&h, &format!("thumb:{}", id.0)).expect("cell drawn");
+        // thumbnails fail (missing files), so this is the placeholder's ring
+        assert_eq!(rings(&h, cell(active), accent, 3.0), 1, "{view:?}: active ring");
+        assert_eq!(rings(&h, cell(other), accent.gamma_multiply(0.55), 2.0), 1, "{view:?}: selected ring");
+        assert_eq!(rings(&h, cell(vis[2]), accent, 3.0) + rings(&h, cell(vis[2]), accent.gamma_multiply(0.55), 2.0), 0, "{view:?}: unselected");
+    }
+}

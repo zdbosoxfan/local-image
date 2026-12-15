@@ -186,4 +186,3 @@
 	1 change couldn't be written to disk: {e}\nIf you quit now, it is lost.	변경 사항 1개를 디스크에 쓸 수 없습니다: {e}\n지금 종료하면 사라집니다.
 	{n} changes couldn't be written to disk: {e}\nIf you quit now, they are lost.	변경 사항 {n}개를 디스크에 쓸 수 없습니다: {e}\n지금 종료하면 사라집니다.
 	{name} — show their photos	{name} — 이 사람의 사진 보기
-	Showing recent results; {n} older notices were removed from this session history.	최근 결과를 표시합니다. 이전 알림 {n}개가 이 세션 기록에서 제거되었습니다.

@@ -21,22 +21,26 @@ fn compare(d: &Document) {
     assert_eq!(load_path(&bundle).unwrap(), *d, "directory: {}", d.name);
     std::fs::remove_dir_all(dir).unwrap();
 }
-#[test]
-fn raster_all_modes_depths_and_document_metadata() {
-    for mode in [
-        ColorMode::Rgb,
-        ColorMode::Grayscale,
-        ColorMode::Cmyk,
-        ColorMode::Lab,
-        ColorMode::Bitmap,
-        ColorMode::Indexed,
-        ColorMode::Duotone,
-        ColorMode::Multichannel,
-    ] {
-        for depth in SampleType::ALL {
-            compare(&common::rich_doc(mode, depth));
+/// One test per colour mode, every depth each, so the modes run in parallel.
+macro_rules! raster_all_depths_and_document_metadata {
+    ($($name:ident: $mode:ident),* $(,)?) => {$(
+        #[test]
+        fn $name() {
+            for depth in SampleType::ALL {
+                compare(&common::rich_doc(ColorMode::$mode, depth));
+            }
         }
-    }
+    )*};
+}
+raster_all_depths_and_document_metadata! {
+    raster_rgb_all_depths_and_document_metadata: Rgb,
+    raster_grayscale_all_depths_and_document_metadata: Grayscale,
+    raster_cmyk_all_depths_and_document_metadata: Cmyk,
+    raster_lab_all_depths_and_document_metadata: Lab,
+    raster_bitmap_all_depths_and_document_metadata: Bitmap,
+    raster_indexed_all_depths_and_document_metadata: Indexed,
+    raster_duotone_all_depths_and_document_metadata: Duotone,
+    raster_multichannel_all_depths_and_document_metadata: Multichannel,
 }
 #[test]
 fn text_runs_paragraphs_warp_path_and_cache() {

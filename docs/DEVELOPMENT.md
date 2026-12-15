@@ -119,7 +119,7 @@ tools/updater          the upstream updater window (`cargo updater`)
 ## Tests
 
 ```sh
-cargo +1.98.1 xtask test-fast    # portable PR lane, warm cache target: < 5 minutes
+cargo +1.98.1 xtask test-fast    # portable PR lane (core, updates, upstream; name parts to run fewer), warm cache target: < 5 minutes
 cargo +1.98.1 test --offline --workspace --no-fail-fast # nightly full lane
 cargo test -p li-ai             # AI: graphs, detection, profiles, browser, every operation vs the mock
 cargo test -p photocraft-engine -p photocraft-ui-egui --lib

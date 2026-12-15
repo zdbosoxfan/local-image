@@ -113,12 +113,10 @@ fn another_tools_first_vector_preview_redraws_the_canvas() {
 }
 
 #[test]
+#[ignore = "needs a wgpu GPU adapter"]
 fn gpu_display_luts_are_per_display() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    let Ok(rs) = std::panic::catch_unwind(|| egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), Default::default())) else {
-        eprintln!("skipping: no GPU adapter");
-        return;
-    };
+    let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), Default::default());
     let mut app = app_on_two_displays();
     app.set_wgpu(rs);
     let doc = app.session.documents()[0].doc.clone();
@@ -203,7 +201,8 @@ fn tab_close_others_prompts_for_unsaved_nonactive_document() {
 #[test]
 fn wayland_start_screen_hint_does_not_claim_file_drop_works() {
     let _gpu_gate = crate::gpu_test_support::lock();
-    assert_ne!(start_screen_drop_hint(true), start_screen_drop_hint(false));
+    assert!(!start_screen_drop_hint(true).to_lowercase().contains("drop"), "{}", start_screen_drop_hint(true));
+    assert!(start_screen_drop_hint(false).to_lowercase().contains("drop"), "{}", start_screen_drop_hint(false));
 }
 
 #[test]

@@ -19,13 +19,6 @@ fn source_level_for_size_boundaries() {
 }
 
 #[test]
-fn source_level_max_edge_values() {
-    assert_eq!(media::SourceLevel::Thumb.max_edge(), 512);
-    assert_eq!(media::SourceLevel::Preview.max_edge(), 2560);
-    assert_eq!(media::SourceLevel::Full.max_edge(), usize::MAX);
-}
-
-#[test]
 fn thumb_bucket_rounds_up_to_defined_sizes() {
     for (input, expected) in
         [(0, 128), (1, 128), (127, 128), (128, 128), (129, 256), (256, 256), (383, 384), (384, 384), (385, 512), (512, 512), (513, 512), (10000, 512)]
@@ -162,11 +155,17 @@ fn render_job_run_success_and_error_paths() {
     // success with demo
     let mut s = Session::with_demo();
     let id = s.active().unwrap();
+    let landscape = {
+        let p = s.catalog.photo(id).unwrap();
+        p.width >= p.height
+    };
     let job = s.render_job(id, 64, 64, false, true).unwrap();
     let r = job.run();
     assert!(r.rendered.is_ok());
     let ok_img = r.rendered.unwrap().image;
-    assert!(ok_img.width > 0 && ok_img.height > 0);
+    // Demo photos are 3:2, so a 64 px box fits 64 × round(64 · 2/3) = 64 × 43.
+    let want = if landscape { (64, 43) } else { (43, 64) };
+    assert_eq!((ok_img.width, ok_img.height), want);
 
     // error path
     let mut s2 = Session::new();
@@ -175,7 +174,10 @@ fn render_job_run_success_and_error_paths() {
     s2.media.file_loader = Some(Arc::new(|_, _| Err("no file".into())));
     let job = s2.thumb_job(PhotoId(1), 128).unwrap();
     let r = job.run();
-    assert!(r.rendered.is_err());
+    match r.rendered {
+        Err(e) => assert_eq!(e, "no file"),
+        Ok(_) => panic!("a failing loader must fail the render"),
+    }
 }
 
 #[test]

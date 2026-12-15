@@ -1141,21 +1141,6 @@ mod tests {
 #[cfg(test)]
 mod shader_validation {
     #[test]
-    fn toneeq_wgsl_validates_without_an_adapter() {
-        let constants = super::constants();
-        for module in super::MODULES
-            .iter()
-            .filter(|m| m.entries.contains(&"p_deriche") || m.entries.contains(&"toneeq_lum") || m.entries.contains(&"teq_round_probe"))
-        {
-            let source = super::module_source(module, &constants);
-            let parsed = wgpu::naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-            wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::all())
-                .validate(&parsed)
-                .unwrap_or_else(|e| panic!("entry points {:?}: {e:?}", module.entries));
-        }
-    }
-
-    #[test]
     fn all_wgsl_validates_without_an_adapter() {
         let constants = super::constants();
         for module in super::MODULES {

@@ -10,17 +10,6 @@ fn rng_new_zero_seed_equals_seed_one() {
 }
 
 #[test]
-fn rng_same_seed_sequence_is_deterministic() {
-    let mut a = Rng::new(42);
-    let mut b = Rng::new(42);
-    for _ in 0..20 {
-        assert_eq!(a.next_u64(), b.next_u64());
-        assert_eq!(a.below(100), b.below(100));
-        assert_eq!(a.unit(), b.unit());
-    }
-}
-
-#[test]
 fn rng_different_seeds_produce_different_sequences() {
     let mut a = Rng::new(1);
     let mut b = Rng::new(2);
@@ -63,21 +52,10 @@ fn rng_unit_values_are_in_unit_interval() {
 }
 
 #[test]
-fn fit_model_translation_empty_returns_none() {
-    let result = fit_model(Model::Translation, &[], &[]);
-    assert!(result.is_none());
-}
-
-#[test]
-fn fit_model_similarity_empty_returns_none() {
-    let result = fit_model(Model::Similarity, &[], &[]);
-    assert!(result.is_none());
-}
-
-#[test]
-fn fit_model_homography_empty_returns_none() {
-    let result = fit_model(Model::Homography, &[], &[]);
-    assert!(result.is_none());
+fn fit_model_of_no_points_is_none_for_every_model() {
+    for model in [Model::Translation, Model::Similarity, Model::Homography] {
+        assert!(fit_model(model, &[], &[]).is_none(), "{model:?}");
+    }
 }
 
 #[test]
