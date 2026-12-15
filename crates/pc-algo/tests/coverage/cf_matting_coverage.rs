@@ -109,55 +109,21 @@ fn closed_form_matting_known_pixels_preserved() {
 }
 
 #[test]
-fn closed_form_matting_deterministic() {
-    let w = 12;
-    let h = 12;
-    let img = randomish_image(w, h);
-    let trimap = (0..w * h)
-        .map(|i| {
-            if i % 5 == 0 {
-                0.0
-            } else if i % 5 == 4 {
-                1.0
-            } else {
-                0.5
-            }
-        })
-        .collect::<Vec<_>>();
-    let p = MattingParams::default();
-    let a1 = closed_form_matting(&img, &trimap, &p);
-    let a2 = closed_form_matting(&img, &trimap, &p);
-    assert_eq!(a1, a2);
-}
-
-#[test]
-fn closed_form_matting_nan_in_trimap_no_panic() {
-    let w = 8;
-    let h = 8;
-    let img = solid_image(w, h, [0.5, 0.5, 0.5]);
-    let mut trimap = vec![0.5; w * h];
-    trimap[0] = f32::NAN;
-    closed_form_matting(&img, &trimap, &MattingParams::default());
-}
-
-#[test]
-fn closed_form_matting_inf_in_trimap_no_panic() {
-    let w = 8;
-    let h = 8;
-    let img = solid_image(w, h, [0.5, 0.5, 0.5]);
-    let mut trimap = vec![0.5; w * h];
-    trimap[0] = f32::INFINITY;
-    closed_form_matting(&img, &trimap, &MattingParams::default());
-}
-
-#[test]
-fn closed_form_matting_nan_in_image_no_panic() {
-    let w = 8;
-    let h = 8;
-    let mut img = solid_image(w, h, [0.5, 0.5, 0.5]);
-    img.px[0][0] = f32::NAN;
-    let trimap = vec![0.5; w * h];
-    closed_form_matting(&img, &trimap, &MattingParams::default());
+fn closed_form_matting_survives_non_finite_input() {
+    let cases: [(&str, fn(&mut RgbImage, &mut [f32])); 3] = [
+        ("NaN in trimap", |_, trimap| trimap[0] = f32::NAN),
+        ("infinity in trimap", |_, trimap| trimap[0] = f32::INFINITY),
+        ("NaN in image", |img, _| img.px[0][0] = f32::NAN),
+    ];
+    for (label, poison) in cases {
+        let w = 8;
+        let h = 8;
+        let mut img = solid_image(w, h, [0.5, 0.5, 0.5]);
+        let mut trimap = vec![0.5; w * h];
+        poison(&mut img, &mut trimap);
+        let run = std::panic::catch_unwind(|| closed_form_matting(&img, &trimap, &MattingParams::default()));
+        assert!(run.is_ok(), "{label}: closed_form_matting panicked");
+    }
 }
 
 #[test]

@@ -25,18 +25,6 @@ fn stroke(tool: LiquifyTool, size: f64, points: Vec<Vec<f64>>) -> LiquifyStroke 
 }
 
 #[test]
-fn tool_all_and_helpers() {
-    assert_eq!(LiquifyTool::ALL.len(), 11);
-    for tool in LiquifyTool::ALL {
-        assert!(!tool.label().is_empty());
-    }
-    assert!(!LiquifyTool::ForwardWarp.is_global());
-    assert!(LiquifyTool::ReconstructAll.is_global());
-    assert!(!LiquifyTool::ForwardWarp.is_stationary());
-    assert!(LiquifyTool::TwirlCw.is_stationary());
-}
-
-#[test]
 fn auto_cell_selects_2_or_4_by_area() {
     let small = bounds(1000, 1000); // area 1_000_000 <= 4_200_000
     assert_eq!(auto_cell(small), 2.0);

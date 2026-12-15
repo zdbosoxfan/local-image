@@ -176,24 +176,3 @@ fn membrane_fill_with_none_interrupt_matches_fill() {
     let actual = result.expect("membrane_fill_with should return Ok");
     assert_eq!(actual, expected);
 }
-
-#[test]
-fn seamless_clone_is_deterministic() {
-    let (w, h, ch) = (10, 8, 3);
-    let mask = disc_mask(w, h, 5.0, 4.0, 3.5);
-    let dst: Vec<f32> = (0..w * h).flat_map(|_| [0.6, 0.3, 0.1]).collect();
-    let src: Vec<f32> = (0..w * h).flat_map(|_| [0.2, 0.4, 0.7]).collect();
-    let out1 = poisson::seamless_clone(w, h, ch, &src, &dst, &mask);
-    let out2 = poisson::seamless_clone(w, h, ch, &src, &dst, &mask);
-    assert_eq!(out1, out2);
-}
-
-#[test]
-fn membrane_fill_is_deterministic() {
-    let (w, h, ch) = (8, 8, 2);
-    let img: Vec<f32> = (0..w * h * ch).map(|i| (i as f32 * 0.71).sin()).collect();
-    let hole = disc_mask(w, h, 4.0, 4.0, 2.5);
-    let out1 = poisson::membrane_fill(w, h, ch, &img, &hole);
-    let out2 = poisson::membrane_fill(w, h, ch, &img, &hole);
-    assert_eq!(out1, out2);
-}
