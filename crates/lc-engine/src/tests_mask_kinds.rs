@@ -732,4 +732,7 @@ fn each_asking_photo_keeps_the_people_its_run_found() {
     assert_eq!(out.get("ask"), None, "{out}");
     let MaskShape::People { seg: Some(seg), .. } = people_shape(&s, b) else { panic!("picked") };
     assert!(selects(&seg, 0.7, 0.25) && !selects(&seg, 0.2, 0.25));
+    assert_eq!(s.asks_holding_people(), 1, "the answered ask lets its people go; the other photo's keeps its own");
+    s.execute("mask.people.useOnAll", &json!({"component": 0})).unwrap();
+    assert_eq!(s.asks_holding_people(), 0);
 }

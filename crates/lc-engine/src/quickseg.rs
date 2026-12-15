@@ -27,7 +27,7 @@ const INPUT_EDGE: usize = 1024;
 /// Long edge of the photo a Sky's or a Landscape part's matte is made from: the preview the scene
 /// model and the matte's trimap work at, so the colour-line edge keeps branches and treetops.
 const MATTE_INPUT_EDGE: usize = 2048;
-/// Side of the stored logit grid for depth maps (their model resolves no finer).
+/// Side of the stored logit grid for depth maps (their model resolves no finer) and People parts.
 const GRID: usize = 256;
 /// Side of the stored logit grid for Sky and Landscape mattes: the finest a stored grid may be.
 const MATTE_GRID: usize = lightcraft_develop::segmask::MAX_SIDE;
@@ -104,8 +104,8 @@ pub enum Quick {
     Filled,
     /// The model failed or was refused (why); the classical estimate stays.
     Failed(String),
-    /// A People shape whose person is not settled on this photo: it selects nothing until one is
-    /// picked; and the people the run found there.
+    /// A People shape whose person is not settled on this photo, with the people the run found
+    /// there: it selects nothing until one is picked.
     Asks(PeopleAsk, Option<people::Seen>),
 }
 

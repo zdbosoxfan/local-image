@@ -206,6 +206,18 @@ impl Session {
         asks.push(Asking { photo: id, shape: shape.clone(), ask, seen });
     }
 
+    /// The ask of People shape `shape` on photo `id` is answered (the shape was replaced by one with
+    /// a person): the people its run found are let go. The ask stays, for an undo to bring back.
+    pub(crate) fn ask_answered(&mut self, id: PhotoId, shape: &MaskShape) {
+        self.mask_people.asks.iter_mut().filter(|a| a.photo == id && a.shape == *shape).for_each(|a| a.seen = None);
+    }
+
+    /// How many asks still hold the people their run found.
+    #[cfg(test)]
+    pub(crate) fn asks_holding_people(&self) -> usize {
+        self.mask_people.asks.iter().filter(|a| a.seen.is_some()).count()
+    }
+
     /// The People shapes on photo `id` that ask which person they are of (still without a
     /// selection), by mask and component.
     pub fn people_asks(&self, id: PhotoId) -> Vec<(u32, usize, &PeopleAsk)> {
@@ -275,6 +287,7 @@ impl Session {
             let quick = self.quick_start(photo, &mut shape);
             d.masks.iter_mut().find(|x| x.id == m).ok_or("no such mask")?.components[k].shape = shape;
             self.set_develop(photo, d, "Use Person on All").map_err(|e| e.to_string())?;
+            self.ask_answered(photo, &offer.carried);
             self.note_ask(photo, (m, k), &quick);
             if let super::QuickStart::Later(run) = quick {
                 self.quick_segment_later(photo, vec![(m, k, *run)], super::Made::Carried);

@@ -84,6 +84,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     Ok(())
                 })?;
                 quick.report(&mut out);
+                s.ask_answered(id, &carried);
                 s.note_ask(id, (mid, k), &quick);
                 if let crate::quickseg::QuickStart::Later(run) = quick {
                     s.quick_segment_later(id, vec![(mid, k, *run)], crate::quickseg::Made::Again);
