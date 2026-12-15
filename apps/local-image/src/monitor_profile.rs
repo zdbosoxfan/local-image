@@ -302,14 +302,15 @@ mod tests {
     }
 
     /// On a Mac, every display is read, and the profiles parse as RGB profiles.
+    #[cfg(target_os = "macos")]
     #[test]
+    #[ignore = "needs a macOS login session with a display (reads NSScreen through osascript)"]
     fn detected_displays_parse() {
-        if let Ok(displays) = detect() {
-            for d in displays {
-                let Some(icc) = d.icc else { continue };
-                let p = photocraft_engine::color_cmds::profile_from_bytes(&icc).expect("parses");
-                assert_eq!(format!("{:?}", p.color_space), "Rgb", "{}: {}", d.name, p.description);
-            }
+        let displays = detect().expect("the display profile reader runs in this session");
+        for d in displays {
+            let Some(icc) = d.icc else { continue };
+            let p = photocraft_engine::color_cmds::profile_from_bytes(&icc).expect("parses");
+            assert_eq!(format!("{:?}", p.color_space), "Rgb", "{}: {}", d.name, p.description);
         }
     }
 }
