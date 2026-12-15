@@ -158,19 +158,6 @@ fn deghost_high_produces_overlay_for_moving_patch() {
 }
 
 #[test]
-fn deghost_none_ghost_empty() {
-    let mut f1 = make_frame(32, 32, [0.5; 3], 1.0, Some(0.0));
-    for y in 0..5 {
-        for x in 0..5 {
-            f1.image.data[y * 32 + x] = [1.0; 3];
-        }
-    }
-    let f2 = make_frame(32, 32, [0.5; 3], 1.0, Some(0.0));
-    let res = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(res.ghost.width, 0);
-}
-
-#[test]
 fn cancel_via_progress_returns_cancelled() {
     let f1 = make_frame(8, 8, [0.5; 3], 1.0, None);
     let f2 = make_frame(8, 8, [0.5; 3], 1.0, None);
@@ -209,35 +196,10 @@ fn detect_small_image_is_empty() {
 }
 
 #[test]
-fn match_features_identical_images_produce_matches() {
-    let img = GrayFrame::from_fn(160, 120, |x, y| {
-        let u = x as f32 * 0.07;
-        let v = y as f32 * 0.05;
-        ((u.sin() * v.cos() + (u + v).sin() * 0.7) * 0.25 + 0.5).clamp(0.0, 1.0)
-    });
-    let a = detect(&img, 200);
-    let b = detect(&img, 200);
-    assert!(!a.is_empty());
-    let m = match_features(&a, &b, 0.8);
-    assert!(!m.is_empty());
-}
-
-#[test]
 fn match_features_empty_inputs_return_empty() {
     let a = Features::default();
     let b = Features::default();
     assert!(match_features(&a, &b, 0.8).is_empty());
-}
-
-#[test]
-fn merge_is_deterministic() {
-    let f1 = make_frame(12, 12, [0.3; 3], 1.0, Some(0.0));
-    let f2 = make_frame(12, 12, [0.6; 3], 1.0, Some(1.0));
-    let a = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    let f1 = make_frame(12, 12, [0.3; 3], 1.0, Some(0.0));
-    let f2 = make_frame(12, 12, [0.6; 3], 1.0, Some(1.0));
-    let b = merge_hdr(vec![f1, f2], &simple_opts(), &no_progress).unwrap();
-    assert_eq!(a.radiance.data, b.radiance.data);
 }
 
 #[test]

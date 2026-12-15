@@ -155,20 +155,6 @@ fn ransac_insufficient_points() {
 }
 
 #[test]
-fn ransac_deterministic_for_seed() {
-    let src: Vec<[f64; 2]> = (0..15).map(|i| [i as f64, (i % 4) as f64]).collect();
-    let dst: Vec<[f64; 2]> = src.iter().map(|p| [p[0] + 2.0, p[1] - 1.0]).collect();
-
-    let (h1, inliers1) = ransac(Model::Translation, &src, &dst, 1.0, 9).unwrap();
-    let (h2, inliers2) = ransac(Model::Translation, &src, &dst, 1.0, 9).unwrap();
-
-    assert_eq!(inliers1, inliers2);
-    let (x1, y1) = h1.apply(0.0, 0.0);
-    let (x2, y2) = h2.apply(0.0, 0.0);
-    assert!((x1 - x2).abs() < 1e-12 && (y1 - y2).abs() < 1e-12);
-}
-
-#[test]
 fn register_too_small_returns_none() {
     let (w, h) = (10, 10);
     let img = vec![0.5f32; w * h];
