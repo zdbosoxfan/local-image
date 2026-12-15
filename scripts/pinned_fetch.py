@@ -16,8 +16,11 @@ TIMEOUT = 120
 
 
 def sha256_file(path):
+    digest = hashlib.sha256()
     with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def open_url(url):
@@ -64,6 +67,7 @@ def fetch_pinned(url, dest, sha256, reuse=None):
         if sha256_file(dest) != sha256:
             raise RuntimeError(f'{dest}: cached SHA-256 mismatch')
         return
+    dest.parent.mkdir(parents=True, exist_ok=True)
     if reuse is not None and reuse.exists() and sha256_file(reuse) == sha256:
         part = dest.with_name(dest.name + '.part')
         shutil.copyfile(reuse, part)
