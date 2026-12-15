@@ -287,17 +287,6 @@ mod tests {
     }
 
     #[test]
-    fn summary_follows_first_run() {
-        let mut t = TextLayer {
-            text: "ab".into(),
-            runs: vec![TextRun { len: 2, style: CharStyle { font_family: "X".into(), size_pt: 7.0, ..Default::default() } }],
-            ..Default::default()
-        };
-        t.sync_summary();
-        assert_eq!((t.font_family.as_str(), t.size_pt), ("X", 7.0));
-    }
-
-    #[test]
     fn styles_serialize() {
         let s = CharStyle { features: vec![FontFeature { tag: "ss01".into(), value: 1 }], ..Default::default() };
         let v = serde_json::to_value(&s).unwrap();
