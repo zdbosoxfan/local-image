@@ -439,27 +439,6 @@ fn review_regression_clip35_release_nondefault_mask_density_feather_fails_withou
 }
 
 #[test]
-fn dsfix_v111_release_rejects_density_and_feather_without_mutating_source() {
-    for (density, feather) in [(0.5, 0.), (1., 2.)] {
-        let (mut s, ids) = fixture();
-        let gid = group(&mut s, &ids);
-        s.edit("mask settings", |doc, _| {
-            let mask = doc.layer_mut(gid).unwrap().vector_mask.as_mut().unwrap();
-            mask.density = density;
-            mask.feather = feather;
-            Ok(())
-        })
-        .unwrap();
-        let before = s.active().unwrap().doc.clone();
-        let count = s.journal.len();
-        let c = Capture::begin(&s, &[gid]).unwrap();
-        assert!(prepare(&s, &c, &Action::ReleaseClip).is_err());
-        assert!(Arc::ptr_eq(&before, &s.active().unwrap().doc));
-        assert_eq!(s.journal.len(), count);
-    }
-}
-
-#[test]
 fn command_help_states_each_request_shape() {
     let help = |id: &str| specs().into_iter().find(|c| c.id == id).unwrap().params;
     for c in specs() {

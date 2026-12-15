@@ -1,6 +1,4 @@
 //! SVG Open/Place/Paste: guarded, detached previews and one atomic publication.
-#[cfg(test)]
-use super::import_scene::check_path;
 use super::import_scene::translate;
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 use photocraft_doc::{

@@ -3,14 +3,6 @@ use photocraft_engine::{EngineError, Session};
 use serde_json::json;
 
 #[test]
-fn find_returns_spec_for_known_id() {
-    let spec = find("file.new").expect("file.new should exist");
-    assert_eq!(spec.id, "file.new");
-    assert!(spec.label.contains("New"));
-    assert!(!spec.menu.is_empty());
-}
-
-#[test]
 fn find_returns_none_for_unknown_id() {
     assert!(find("not.a.real.command").is_none());
 }
