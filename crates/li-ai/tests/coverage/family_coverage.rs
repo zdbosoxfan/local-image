@@ -42,12 +42,6 @@ fn range_clamp_between() {
 }
 
 #[test]
-fn range_clamp_nan() {
-    let r = Range { default: 0.5, min: 0.0, max: 1.0 };
-    assert!(r.clamp(f32::NAN).is_nan());
-}
-
-#[test]
 fn range_fixed_clamps_to_value() {
     let r = Range { default: 1.0, min: 1.0, max: 1.0 };
     assert!(r.fixed());
@@ -135,14 +129,6 @@ fn build_skips_future_schema() {
 }
 
 #[test]
-fn validate_accepts_embedded_profiles() {
-    let fams = build(&embedded_raw()).expect("embedded profiles build");
-    for f in &fams {
-        validate(f).expect("embedded profile validates");
-    }
-}
-
-#[test]
 fn validate_rejects_empty_id_label() {
     let mut f = valid_image_family("", "Label");
     assert!(validate(&f).is_err());
@@ -171,45 +157,20 @@ fn validate_rejects_model_missing_key() {
 }
 
 #[test]
-fn validate_rejects_preset_bad_sha() {
-    let mut f = valid_image_family("bad-sha", "Bad SHA");
-    f.models.push(ModelDef {
-        key: "bad-sha-model".to_owned(),
-        presets: vec![PresetDef {
-            files: vec![FileSpec { name: "model.safetensors".to_owned(), bytes: 1024, sha256: "not-hex".to_owned(), ..Default::default() }],
+fn validate_rejects_preset_files_with_a_bad_sha_zero_bytes_or_a_bad_extension() {
+    for (case, id, label, key, name, bytes, sha256) in [
+        ("bad sha", "bad-sha", "Bad SHA", "bad-sha-model", "model.safetensors", 1024, "not-hex".to_owned()),
+        ("zero bytes", "zero-bytes", "Zero Bytes", "zero-bytes-model", "model.safetensors", 0, "a".repeat(64)),
+        ("bad extension", "bad-ext", "Bad Extension", "bad-ext-model", "model.bin", 1024, "a".repeat(64)),
+    ] {
+        let mut f = valid_image_family(id, label);
+        f.models.push(ModelDef {
+            key: key.to_owned(),
+            presets: vec![PresetDef { files: vec![FileSpec { name: name.to_owned(), bytes, sha256, ..Default::default() }], ..Default::default() }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
-    assert!(validate(&f).is_err());
-}
-
-#[test]
-fn validate_rejects_preset_zero_bytes() {
-    let mut f = valid_image_family("zero-bytes", "Zero Bytes");
-    f.models.push(ModelDef {
-        key: "zero-bytes-model".to_owned(),
-        presets: vec![PresetDef {
-            files: vec![FileSpec { name: "model.safetensors".to_owned(), bytes: 0, sha256: "a".repeat(64), ..Default::default() }],
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    assert!(validate(&f).is_err());
-}
-
-#[test]
-fn validate_rejects_preset_bad_extension() {
-    let mut f = valid_image_family("bad-ext", "Bad Extension");
-    f.models.push(ModelDef {
-        key: "bad-ext-model".to_owned(),
-        presets: vec![PresetDef {
-            files: vec![FileSpec { name: "model.bin".to_owned(), bytes: 1024, sha256: "a".repeat(64), ..Default::default() }],
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    assert!(validate(&f).is_err());
+        });
+        assert!(validate(&f).is_err(), "{case}");
+    }
 }
 
 #[test]

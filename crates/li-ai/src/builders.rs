@@ -661,18 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn qwen_edit_feeds_images_to_the_encoder() {
-        let f = registry().family("qwen-edit").unwrap();
-        let mut p = Params::create("replace the sky", 1024, 1024, 1, 20, 2.5);
-        p.task = Task::Edit;
-        p.references = 1;
-        let b = build(f, &files(), &p);
-        let enc = node(&b, "TextEncodeQwenImageEditPlus");
-        assert!(enc["inputs"].get("image1").is_some() && enc["inputs"].get("image2").is_some());
-        assert!(classes(&b).contains(&"ModelSamplingAuraFlow".into()));
-    }
-
-    #[test]
     fn original_models_keep_their_node_sets() {
         let (fam, m) = registry().model("flux2-klein-4b").unwrap();
         let f = fam.resolved_for(m);

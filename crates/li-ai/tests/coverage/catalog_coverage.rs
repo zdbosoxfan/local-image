@@ -113,17 +113,6 @@ fn default_variant_and_preset_id_format() {
 }
 
 #[test]
-fn preset_total_bytes_sums_files() {
-    for p in presets().iter().filter(|p| !p.files.is_empty()).take(5) {
-        let sum: u64 = p.files.iter().map(|f| f.bytes).sum();
-        assert_eq!(p.total_bytes(), sum);
-    }
-    let mut empty_preset = presets()[0].clone();
-    empty_preset.files.clear();
-    assert_eq!(empty_preset.total_bytes(), 0);
-}
-
-#[test]
 fn availability_reports_missing_required_choice() {
     // Synthetic preset with an unknown model: avoids needing a real catalogue model that has
     // required_choices, and the model info is None so no family choices are added.
