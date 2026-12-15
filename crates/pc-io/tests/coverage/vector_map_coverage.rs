@@ -146,6 +146,7 @@ fn shape_from_blocks_missing_blocks_no_panic() {
     let mut sh = ShapeLayer::default();
     let closure = |_k: &[u8; 4]| None;
     shape_from_blocks(&mut sh, &closure, 10, 10, 72.0);
+    assert_eq!(sh, ShapeLayer::default());
 }
 
 #[test]
