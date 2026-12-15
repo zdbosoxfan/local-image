@@ -484,12 +484,9 @@ fn main() -> eframe::Result {
                 li_gpu::install_window(&rs.instance, &rs.adapter, &rs.device, &rs.queue);
                 app.perf.gpu_info.set_adapter(&rs.adapter.get_info());
                 app.perf.gpu_info.output_depth = if rs.target_format == eframe::wgpu::TextureFormat::Rgb10a2Unorm { 10 } else { 8 };
-                app.perf.gpu_info.output_note = if cfg!(target_os = "linux") && !wayland {
-                    "X11 / XWayland uses 8-bit output"
-                } else {
-                    "panel depth is controlled by the OS/compositor"
-                }
-                .into();
+                app.perf.gpu_info.output_note =
+                    if cfg!(target_os = "linux") && !wayland { "X11 / XWayland uses 8-bit output" } else { "panel depth is controlled by the OS/compositor" }
+                        .into();
                 let software_window = rs.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu;
                 if software_window && mode != photocraft_engine::prefs::RenderingMode::Cpu {
                     app.perf.gpu_info.fallback = Some("No compatible hardware graphics adapter; using software graphics.".into());

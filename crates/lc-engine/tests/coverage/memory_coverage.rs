@@ -1,7 +1,5 @@
 use lightcraft_engine::Session;
-use lightcraft_engine::memory::{
-    WorkGate, cache_share, default_budget, gpu_usage, in_background, is_background, release, work_gate,
-};
+use lightcraft_engine::memory::{WorkGate, cache_share, default_budget, gpu_usage, in_background, is_background, release, work_gate};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
