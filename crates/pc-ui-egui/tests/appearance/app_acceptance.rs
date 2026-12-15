@@ -117,23 +117,3 @@ fn appearance_app_gpu_fill_transparency_panel_preview_release_undo_cancel() {
     h.step();
     assert!(h.state_mut().session.undo());
 }
-#[test]
-#[ignore = "release-build pointer-frame timing benchmark on a real GPU; run with --release --ignored"]
-fn appearance_app_pointer_frame_release_measurement_rtx5090() {
-    let _gpu_gate = crate::gpu_lock();
-    if cfg!(debug_assertions) {
-        panic!("performance measurement requires --release");
-    }
-    let mut h = app();
-    let mut samples = Vec::new();
-    button(&mut h, 28., 60., true);
-    for i in 0..120 {
-        let t = std::time::Instant::now();
-        motion(&mut h, 40. + i as f32 % 60., 60. + i as f32 % 20.);
-        let _ = h.render().unwrap();
-        samples.push(t.elapsed().as_secs_f64() * 1000.);
-    }
-    button(&mut h, 96., 60., false);
-    samples.sort_by(f64::total_cmp);
-    eprintln!("real app pointer+GPU frame median={} ms p95={} ms; release; adapter identity above", samples[60], samples[114]);
-}

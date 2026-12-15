@@ -318,50 +318,6 @@ fn menus_ux_active_editor_profile_labels_and_swatches_tab_are_retained() {
     assert_eq!(checked(&app, "window.panel.swatches"), Some(false));
 }
 
-fn renderer() -> egui_kittest::wgpu::WgpuTestRenderer {
-    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-    use eframe::wgpu;
-    let mut setup = WgpuSetupCreateNew::without_display_handle();
-    setup.instance_descriptor.backends = wgpu::Backends::VULKAN;
-    setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _| {
-        let adapter = li_testkit::gpu::select_adapter(adapters)?;
-        eprintln!("menus UX screenshots: {:?}", adapter.get_info());
-        Ok(adapter)
-    }));
-    egui_kittest::wgpu::WgpuTestRenderer::from_setup(WgpuSetup::CreateNew(setup))
-}
-
-#[test]
-#[ignore = "real RTX 5090 offscreen screenshots; run explicitly"]
-fn menus_ux_rtx5090_screenshots() {
-    let _gpu_gate = crate::gpu_test_support::lock();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/menus-ux");
-    std::fs::create_dir_all(&dir).unwrap();
-    for (theme, name) in [(crate::theme::ThemeKind::Pro, "dark"), (crate::theme::ThemeKind::StudioLight, "light")] {
-        for size in [(760., 480.), (1440., 900.)] {
-            let mut h = Harness::builder().with_size(egui::vec2(size.0, size.1)).renderer(renderer()).build_ui_state(draw, app(true));
-            PhotocraftApp::setup_context(&h.ctx, theme);
-            h.run_steps(4);
-            let save =
-                |h: &mut Harness<'_, PhotocraftApp>, suffix| h.render().unwrap().save(dir.join(format!("{name}-{}-{suffix}.png", size.0 as u32))).unwrap();
-            save(&mut h, "bar");
-            if size.0 == 760. {
-                h.get_by_label("Menu").click();
-                h.run_steps(4);
-                save(&mut h, "overflow");
-                key(&mut h, egui::Key::Escape);
-            }
-            open_pointer(&mut h, "Layer");
-            save(&mut h, "long-menu");
-            key(&mut h, egui::Key::Escape);
-            h.state_mut().ui.panels.generate = true;
-            h.state_mut().draft_refine.open = true;
-            open_pointer(&mut h, "Window");
-            save(&mut h, "checks");
-        }
-    }
-}
-
 #[test]
 fn menus_ux_toolbar_flyouts_for_every_builtin_persona_preset() {
     use crate::state::Tool;

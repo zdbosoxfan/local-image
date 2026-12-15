@@ -121,32 +121,3 @@ fn blob40_full_app_rtx_live_preview_release_erase_rectangle_cancel_and_undo() {
     assert!(h.state_mut().session.undo());
     assert_eq!(h.state().session.active().unwrap().doc, before);
 }
-#[test]
-#[ignore = "release-build pointer-frame timing benchmark on a real GPU; run with --release --ignored"]
-fn blob40_full_app_release_pointer_frame_measurement() {
-    let _gpu_gate = crate::gpu_lock();
-
-    if cfg!(debug_assertions) {
-        panic!("performance gate requires a release build");
-    }
-
-    let (mut h, gpu) = harness();
-    let xf = ViewXform::active(h.state()).unwrap();
-    h.state_mut().blob_eraser.options.tip.size = 12.;
-    pointer(&mut h, xf.to_screen(20., 70.), Some(true), Modifiers::NONE);
-    let mut times = Vec::new();
-    for i in 1..=32 {
-        let start = std::time::Instant::now();
-        pointer(&mut h, xf.to_screen(20. + i as f32 * 3.5, 70. + (i as f32 * 0.3).sin() * 12.), None, Modifiers::NONE);
-        h.render().unwrap();
-        times.push(start.elapsed().as_secs_f64() * 1000.);
-    }
-    let start = std::time::Instant::now();
-    pointer(&mut h, xf.to_screen(132., 70. + (32_f32 * 0.3).sin() * 12.), Some(false), Modifiers::NONE);
-    h.render().unwrap();
-    let release = start.elapsed().as_secs_f64() * 1000.;
-    let doc = h.state().session.active().unwrap().doc.clone();
-    pixels(&mut h, &gpu, &doc);
-    times.sort_by(f64::total_cmp);
-    eprintln!("blob40 actual app pointer frames n=32 median_ms={} p95_ms={} p99_ms={} release_ms={release}", times[16], times[30], times[31]);
-}

@@ -264,46 +264,6 @@ fn a_rise_in_new_models_posts_one_notice() {
     assert_eq!(app.ui.notices[0].title, "2 new models found");
 }
 
-/// Each state at 1440x900 and 1024x700 in both themes, into `MODEL_SETUP_SHOTS` (default
-/// `target/design-system/`).
-#[test]
-#[ignore = "design-system screenshots: run explicitly with --ignored"]
-fn model_setup_screens() {
-    let dir = std::env::var_os("MODEL_SETUP_SHOTS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/design-system"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let shots: [(&str, &str, Step); 9] = [
-        ("ready-identify", FLUX3, Step::Identify),
-        ("ready-check", FLUX3, Step::Check),
-        ("blocked-check", MOSS, Step::Check),
-        ("verified-verify", KREA, Step::Verify),
-        ("failed-verify", FLUX3_BASE, Step::Verify),
-        ("needs-reverify-check", KLEIN9B, Step::Check),
-        ("missing-node-check", HIDREAM, Step::Check),
-        ("unmatched-check", MING, Step::Check),
-        ("ready-use", FLUX3, Step::Use),
-    ];
-    for (theme, name) in [(crate::theme::ThemeKind::Pro, "dark"), (crate::theme::ThemeKind::StudioLight, "light")] {
-        for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
-            for (shot, key, step) in shots {
-                prepare(fixture(), key, step, true);
-                let mut h = Harness::builder().with_size(size).with_max_steps(64).renderer(crate::prefs_ui::design_system_shots::renderer()).build_ui_state(
-                    move |ui, app: &mut PhotocraftApp| {
-                        if crate::prefs_ui::design_system_shots::fonts_ready(ui) {
-                            crate::theme::apply(ui.ctx(), theme);
-                            window(app, ui.ctx());
-                        }
-                    },
-                    PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()),
-                );
-                h.run_steps(8);
-                h.render().unwrap().save(dir.join(format!("model-setup-{shot}-{name}-{}x{}.png", size.x as u32, size.y as u32))).unwrap();
-            }
-        }
-    }
-}
-
 #[test]
 fn keyboard_and_screen_reader_order_follow_the_window_layout() {
     prepare(fixture(), FLUX3, Step::Identify, true);
