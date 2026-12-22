@@ -790,7 +790,7 @@ pub struct ToolOptions {
     pub vector_mode: String,
     /// Shape tools: fill on/off and colour, stroke width (0 = none) and colour, rectangle corner
     /// radius, polygon sides, line weight. The colours are the tools' own, apart from the
-    /// foreground and background, as in Photoshop.
+    /// foreground and background, as in Photoshop, and always opaque.
     pub shape_fill: bool,
     pub shape_fill_color: [f32; 4],
     #[serde(default)]

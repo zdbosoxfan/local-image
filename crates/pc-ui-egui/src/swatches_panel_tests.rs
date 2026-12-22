@@ -365,6 +365,28 @@ fn vector_fill_and_stroke_with_nothing_selected_are_the_shape_tools_paint() {
     assert_eq!((o.shape_fill_color, o.shape_stroke_color), (fill, stroke), "the foreground and background are separate");
 }
 
+/// The shape tools' swatches have no opacity to show.
+#[test]
+fn a_see_through_swatch_gives_the_shape_tools_an_opaque_colour() {
+    let mut app = app();
+    app.session.edit_prefs(|p| p.toolbar.persona = Persona::Vector);
+    app.ui.tool = crate::state::Tool::Rectangle;
+    let swatch = Swatch {
+        id: SwatchId(900),
+        name: "Glass".into(),
+        paint: Fill::Solid(Color::rgba(1., 0., 0., 0.5)),
+        global: false,
+        spot: false,
+        group: None,
+        stops: vec![],
+    };
+    for secondary in [false, true] {
+        select(&mut app, &mut State::default(), &swatch, secondary).unwrap();
+    }
+    let o = &app.ui.tool_options;
+    assert_eq!((o.shape_fill_color, o.shape_stroke_color), ([1., 0., 0., 1.], [1., 0., 0., 1.]));
+}
+
 fn disabled(h: &Harness<'_, PhotocraftApp>, label: &str) -> bool {
     use egui_kittest::kittest::NodeT;
     h.get_by_label(label).accesskit_node().is_disabled()

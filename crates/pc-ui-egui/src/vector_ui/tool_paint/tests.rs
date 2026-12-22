@@ -252,3 +252,34 @@ fn the_line_tools_colour_recolours_the_selected_line_and_the_next() {
     finish_shape(app, Tool::Line, [110.0, 20.0], [180.0, 80.0], Modifiers::NONE);
     assert_eq!(drawn(app).stroke.unwrap().paint, solid(picked));
 }
+
+#[test]
+fn a_see_through_line_gives_the_next_shape_an_opaque_fill() {
+    let mut app = app();
+    app.ui.tool = Tool::Line;
+    finish_shape(&mut app, Tool::Line, [20.0, 20.0], [100.0, 80.0], Modifiers::NONE);
+    let (id, _) = active_shape(&app).unwrap();
+    super::apply_shape_edit(&mut app, id, Some(json!({"stroke": {"color": [0.0, 0.0, 0.0, 0.5]}})));
+    let mut h = bar_harness(app);
+    pick(&mut h, "Color");
+    let picked = h.state().ui.tool_options.shape_fill_color;
+    assert_ne!(picked, BLACK);
+    assert_eq!(picked[3], 1.0, "the Fill swatch has no opacity to show");
+    let [r, g, b, _] = picked;
+    assert_eq!(drawn(h.state()).stroke.unwrap().paint, solid([r, g, b, 0.5]), "the line keeps its own opacity");
+
+    h.state_mut().ui.tool = Tool::Rectangle;
+    finish_shape(h.state_mut(), Tool::Rectangle, [110.0, 20.0], [180.0, 80.0], Modifiers::NONE);
+    assert_eq!(drawn(h.state()).fill, Some(solid(picked)));
+}
+
+#[test]
+fn the_line_tools_colour_has_no_opacity_to_set() {
+    let mut app = app();
+    app.ui.tool = Tool::Line;
+    let mut h = bar_harness(app);
+    let before = h.query_all_by_label("Opacity").count();
+    click(&mut h, "Color");
+    h.run_steps(2);
+    assert_eq!(h.query_all_by_label("Opacity").count(), before);
+}

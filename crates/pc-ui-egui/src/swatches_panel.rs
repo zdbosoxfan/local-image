@@ -96,7 +96,8 @@ fn idle_color(app: &PhotocraftApp, secondary: bool) -> Color {
 }
 fn set_shape_tool_color(app: &mut PhotocraftApp, secondary: bool, color: Color) {
     let o = &mut app.ui.tool_options;
-    *(if secondary { &mut o.shape_stroke_color } else { &mut o.shape_fill_color }) = rgba(color);
+    let [r, g, b] = color.to_rgb();
+    *(if secondary { &mut o.shape_stroke_color } else { &mut o.shape_fill_color }) = [r, g, b, 1.0];
 }
 fn current(app: &PhotocraftApp, secondary: bool) -> Color {
     if is_vector(app)

@@ -67,7 +67,7 @@ pub(super) fn adopt(app: &mut PhotocraftApp, shape: &ShapeLayer, edit: Option<&m
     }
 }
 
-/// Lines, arcs and grids are drawn in the tool's Fill colour.
+/// Lines, arcs and grids are drawn in the tool's Fill colour. A selected line keeps its opacity.
 fn line_color(app: &mut PhotocraftApp, ui: &mut egui::Ui, selected: Option<(LayerId, ShapeLayer)>) {
     let line = selected.filter(|(_, shape)| shape.fill.is_none()).and_then(|(id, shape)| match shape.stroke?.paint {
         Fill::Solid(color) => Some((id, color)),
@@ -75,14 +75,13 @@ fn line_color(app: &mut PhotocraftApp, ui: &mut egui::Ui, selected: Option<(Laye
     });
     let [r, g, b, a] = app.ui.tool_options.shape_fill_color;
     let mut color = line.map_or(Color::rgba(r, g, b, a), |(_, color)| color);
-    if !crate::widgets::color_control(ui, &mut color, tl!("Color")) {
+    if !crate::widgets::opaque_color_control(ui, &mut color, tl!("Color")) {
         return;
     }
     let [r, g, b] = color.to_rgb();
-    let picked = [r, g, b, color.alpha];
-    app.ui.tool_options.shape_fill_color = picked;
+    app.ui.tool_options.shape_fill_color = [r, g, b, 1.0];
     if let Some((id, _)) = line {
-        apply_shape_edit(app, id, Some(json!({"stroke": {"color": picked}, "coalesce": key(id, "stroke")})));
+        apply_shape_edit(app, id, Some(json!({"stroke": {"color": [r, g, b, color.alpha]}, "coalesce": key(id, "stroke")})));
     }
 }
 
