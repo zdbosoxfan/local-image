@@ -597,9 +597,14 @@ fn offset(angle: f32, distance: f32) -> (f32, f32) {
 /// pixel towards the top-left, which fits Photoshop's measured glow profiles (half a pixel
 /// overshoots them). Only the built-in Gaussian contour was measured; the others get no offset.
 /// The GPU's map program calls this too, so both compositors shift the same maps.
-pub fn aa_shift(on: bool, c: &Contour) -> f32 {
+///
+/// It applies only where the map is the blurred shape. A spread that dilates gets none: the GPU
+/// dilates by the distance field of the unshifted shape. Nor does a blur of 1 px or less: that is
+/// the identity, so the offset alone would draw a line along the top and left edges.
+pub fn aa_shift(on: bool, c: &Contour, size: f32, spread: f32) -> f32 {
     let measured = matches!(c, Contour::Custom { name, .. } if name.eq_ignore_ascii_case("Gaussian"));
-    if on && measured { -1.0 / 3.0 } else { 0.0 }
+    let (r, bw) = spread_split(size, spread);
+    if on && measured && r <= 0.0 && bw > 1.0 { -1.0 / 3.0 } else { 0.0 }
 }
 
 /// The lengths a 100 % gradient at `angle` spans in a `w` × `h` frame: the chord (Linear and
@@ -765,7 +770,7 @@ fn glow_coverage(shape: &Map, g: &Glow, inner: bool, origin: (i32, i32), gate_on
         shape.clone()
     };
     // Anti-aliased is unmeasured for the Precise technique and the Inner Glow: they ignore it.
-    let aa = if inner || g.technique == GlowTechnique::Precise { 0.0 } else { aa_shift(g.anti_alias, &g.contour) };
+    let aa = if inner || g.technique == GlowTechnique::Precise { 0.0 } else { aa_shift(g.anti_alias, &g.contour, g.size, g.spread) };
     let src = if aa < 0.0 { src.shifted(aa, aa, 0.0) } else { src };
     let mut m = match g.technique {
         GlowTechnique::Precise => {

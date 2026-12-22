@@ -35,7 +35,7 @@ fn gaussian() -> Contour {
     )
 }
 
-fn map(contour: Contour, technique: GlowTechnique, inner: bool, anti_alias: bool) -> Map {
+fn sized_map((size, spread): (f32, f32), contour: Contour, technique: GlowTechnique, inner: bool, anti_alias: bool) -> Map {
     let mut shape = Map::new(400, 300, 0.0);
     for row in shape.v.as_chunks_mut::<400>().0.iter_mut().skip(75).take(150) {
         row[100..300].fill(1.0);
@@ -44,8 +44,8 @@ fn map(contour: Contour, technique: GlowTechnique, inner: bool, anti_alias: bool
         common: FxCommon::new(BlendMode::Normal, 1.0),
         paint: FxPaint::Color(Color::BLACK),
         technique,
-        spread: 0.0,
-        size: 10.0,
+        spread,
+        size,
         contour,
         anti_alias,
         range: 0.5,
@@ -54,6 +54,10 @@ fn map(contour: Contour, technique: GlowTechnique, inner: bool, anti_alias: bool
         source: GlowSource::Edge,
     };
     glow_map(&shape, &glow, inner, (0, 0))
+}
+
+fn map(contour: Contour, technique: GlowTechnique, inner: bool, anti_alias: bool) -> Map {
+    sized_map((10.0, 0.0), contour, technique, inner, anti_alias)
 }
 
 fn gaussian_outer_glow(anti_alias: bool) -> Map {
@@ -120,5 +124,25 @@ fn unmeasured_cases_ignore_anti_alias() {
         ("Inner Glow", gaussian(), GlowTechnique::Softer, true),
     ] {
         assert!(map(contour.clone(), technique, inner, true).v == map(contour, technique, inner, false).v, "{case}");
+    }
+}
+
+/// Anti-aliased moves the map at every Size and Spread that only blurs the shape, not just the
+/// measured Size 10, and leaves the map alone where the Spread dilates it or the blur is 1 px.
+#[test]
+fn anti_alias_applies_where_the_glow_is_only_a_blur() {
+    for (size, spread, applies) in [
+        (1.5, 0.0, true),
+        (2.0, 0.0, true),
+        (20.0, 0.0, true),
+        (250.0, 0.0, true),
+        (10.0, 0.04, true),
+        (1.0, 0.0, false),
+        (2.0, 0.5, false),
+        (10.0, 0.05, false),
+        (10.0, 0.5, false),
+    ] {
+        let [on, off] = [true, false].map(|anti_alias| sized_map((size, spread), gaussian(), GlowTechnique::Softer, false, anti_alias));
+        assert_eq!(on.v != off.v, applies, "Size {size}, Spread {spread}");
     }
 }

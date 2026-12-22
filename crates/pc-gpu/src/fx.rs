@@ -357,7 +357,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                     b.finish_lut(m, None, Invert::No, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
                 GlowTechnique::Softer => {
-                    let aa = photocraft_compose::effects::aa_shift(!inner && g.anti_alias, &g.contour);
+                    let aa = photocraft_compose::effects::aa_shift(!inner && g.anti_alias, &g.contour, g.size, g.spread);
                     // Inner glows (edge, and centre as 1 - the edge result) spread 1 - alpha.
                     let src = b.shift(In::Shape, aa, aa, 0.0, inner);
                     let (r, bw) = photocraft_compose::effects::spread_split(g.size, g.spread);
@@ -944,9 +944,14 @@ mod tests {
         let linear = |anti_alias| Effect::OuterGlow(Glow { contour: Contour::Linear, ..gaussian_glow(anti_alias) });
         let precise = |anti_alias| Effect::OuterGlow(Glow { technique: GlowTechnique::Precise, ..gaussian_glow(anti_alias) });
         let inner = |anti_alias| Effect::InnerGlow(gaussian_glow(anti_alias));
-        for (case, on, off) in
-            [("Linear contour", linear(true), linear(false)), ("Precise technique", precise(true), precise(false)), ("Inner Glow", inner(true), inner(false))]
-        {
+        let sized = |size, spread, anti_alias| Effect::OuterGlow(Glow { size, spread, ..gaussian_glow(anti_alias) });
+        for (case, on, off) in [
+            ("Linear contour", linear(true), linear(false)),
+            ("Precise technique", precise(true), precise(false)),
+            ("Inner Glow", inner(true), inner(false)),
+            ("Size 1", sized(1.0, 0.0, true), sized(1.0, 0.0, false)),
+            ("Spread 50 %", sized(10.0, 0.5, true), sized(10.0, 0.5, false)),
+        ] {
             assert_eq!(shifts(&on), shifts(&off), "{case}");
         }
     }

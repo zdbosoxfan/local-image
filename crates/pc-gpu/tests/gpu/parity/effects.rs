@@ -419,7 +419,7 @@ fn wide_glow_fields_remain_exact_inside_the_reference_region() {
 }
 
 /// A black Outer Glow with the Gaussian contour around an orange rectangle on white.
-fn gaussian_glow_doc(anti_alias: bool) -> Document {
+fn gaussian_glow_doc(size: f32, spread: f32, anti_alias: bool) -> Document {
     let mut d = Document::new("glow", Size::new(400, 300), ColorMode::Rgb, SampleType::U8);
     let mut bg = Layer::raster("bg", PixelFormat::RGBA8);
     bg.surface_mut().unwrap().fill_rect(d.bounds(), &[1.0; 4]);
@@ -430,7 +430,7 @@ fn gaussian_glow_doc(anti_alias: bool) -> Document {
         common: FxCommon::new(BlendMode::Normal, 1.0),
         contour: Contour::Custom { name: "Gaussian".into(), points: points.map(|(input, output)| Cp { input, output }).to_vec() },
         anti_alias,
-        ..glow(FxPaint::Color(Color::BLACK), GlowTechnique::Softer, 10.0, 0.0, GlowSource::Edge)
+        ..glow(FxPaint::Color(Color::BLACK), GlowTechnique::Softer, size, spread, GlowSource::Edge)
     })];
     d.layers = vec![bg, l];
     d
@@ -439,8 +439,10 @@ fn gaussian_glow_doc(anti_alias: bool) -> Document {
 #[test]
 fn anti_aliased_outer_glow_matches_cpu() {
     let mut g = gpu();
-    for anti_alias in [true, false] {
-        check(&mut g, &gaussian_glow_doc(anti_alias), &format!("outer glow, Anti-aliased {anti_alias}"));
+    check(&mut g, &gaussian_glow_doc(10.0, 0.0, false), "outer glow without Anti-aliased");
+    // Offset at the first three; a Spread that dilates or a 1 px blur gets none.
+    for (size, spread) in [(10.0, 0.0), (2.0, 0.0), (10.0, 0.04), (10.0, 0.05), (10.0, 0.5), (2.0, 0.5), (1.0, 0.0)] {
+        check(&mut g, &gaussian_glow_doc(size, spread, true), &format!("Anti-aliased outer glow, Size {size} Spread {spread}"));
     }
 }
 
