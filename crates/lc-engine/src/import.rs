@@ -1,7 +1,7 @@
 //! Import: files and folders (recursive) → photos.
 //!
 //! 1. Expand folders recursively into supported files (hidden entries and the library's own
-//!    folder are skipped), sorted for a stable order.
+//!    data are skipped, see [`expand`]), sorted for a stable order.
 //! 2. Skip paths already in the catalog.
 //! 3. Probe the rest — dimensions, metadata, and the **content hash** of the bytes — in parallel
 //!    on native targets.
@@ -357,16 +357,17 @@ pub fn is_supported(path: &Path) -> bool {
     path.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
 }
 
-/// Expand files and folders (recursively) into supported files. `skip` (e.g. the library folder)
-/// is never descended into. Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32
-/// folder levels, 1,000,000 entries, links to folders followed once so a link loop ends); a walk
-/// that stops at a bound is logged.
-pub fn expand(paths: &[String], skip: Option<&Path>) -> Vec<String> {
-    expand_within(paths, skip, crate::walk::Limits::default()).0
+/// Expand files and folders (recursively) into supported files. The open `library` is never
+/// descended into from outside, nor its data folders from inside ([`crate::walk::files_in`]).
+/// Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32 folder levels, 1,000,000
+/// entries, links to folders followed once so a link loop ends); a walk that stops at a bound is
+/// logged.
+pub fn expand(paths: &[String], library: Option<&Path>) -> Vec<String> {
+    expand_within(paths, library, crate::walk::Limits::default()).0
 }
 
 /// [`expand`] with the walk bounded by `limits` → (files, whether a walk stopped at a bound).
-pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
+pub fn expand_within(paths: &[String], library: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
     for p in paths {
@@ -374,11 +375,8 @@ pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk:
         if p.components().any(|part| part.as_os_str().to_string_lossy().starts_with("Local Image Move Recovery - ")) {
             continue;
         }
-        if skip.is_some_and(|s| p == s) {
-            continue;
-        }
         if p.is_dir() {
-            let w = crate::walk::files_in(p, skip, limits, is_supported);
+            let w = crate::walk::files_in(p, library, limits, is_supported);
             if w.truncated {
                 log::warn!(
                     "import: stopped looking in {} after {} entries (limits: {} entries, {} folder levels)",
@@ -479,7 +477,8 @@ fn copy_into(root: &Path, src: &str, folders: &[String], name: Option<&str>, pro
 /// share can take minutes to read).
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
-    skip: Option<PathBuf>,
+    /// The library's folder, when it is on disk.
+    lib_dir: Option<PathBuf>,
     /// path → (photo, its summary, its content hash) for files the catalog has (browsed ones too).
     by_path: HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
     /// content hash → photo of the library (a copy that was only browsed in Local isn't in it)
@@ -504,7 +503,7 @@ pub struct ScanOutput {
 
 impl ScanInput {
     pub fn new(s: &mut Session, paths: &[String]) -> (Self, Vec<String>) {
-        let skip = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
+        let lib_dir = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
         let mut by_path = HashMap::new();
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
@@ -535,7 +534,7 @@ impl ScanInput {
                 by_hash.insert(h.clone(), p.id);
             }
         }
-        let input = ScanInput { probe: s.media.file_probe.clone(), skip, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
+        let input = ScanInput { probe: s.media.file_probe.clone(), lib_dir, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
         (input, paths.to_vec())
     }
 }
@@ -560,7 +559,7 @@ pub fn scan(s: &mut Session, paths: &[String]) -> Vec<ImportCandidate> {
 /// [`scan`] without the session, so it can run on a worker thread. Stops early (returning what it
 /// has) when `progress.cancel` is set.
 pub fn scan_with(input: ScanInput, paths: &[String], progress: &ScanProgress) -> ScanOutput {
-    let files = expand(paths, input.skip.as_deref());
+    let files = expand(paths, input.lib_dir.as_deref());
     scan_listed(input, files, progress, false)
 }
 
@@ -907,7 +906,7 @@ impl ImportJob {
         self.prepare_files(files, cancel)
     }
 
-    /// Expand `paths` (folders recursively, the library's own folder skipped) into the files an
+    /// Expand `paths` (folders recursively, the library's own data skipped) into the files an
     /// import would handle; counted in [`ImportJob::total`].
     pub fn expand(&self, paths: &[String]) -> Vec<String> {
         if self.mode == ImportMode::Move {

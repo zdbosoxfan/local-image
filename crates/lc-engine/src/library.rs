@@ -8,7 +8,12 @@
 //!   prefs.json     (library preferences: XMP sidecars, import defaults, cache size, last export)
 //!   thumbs/        (rendered thumbnail cache, safe to delete)
 //!   Originals/     (photos imported with "copy into library")
+//!   …              (the other [`DATA_FOLDERS`])
 //! ```
+//!
+//! People may keep their own photo folders in there too (a library made inside a folder of
+//! photos): importing the library's folder or one of those walks them and stays out of the
+//! [`DATA_FOLDERS`].
 //!
 //! The files live in [`Store`]s: a directory ([`FsStore`]) natively, or any other implementation
 //! via [`Session::open_library_in`] (the browser build keeps them in OPFS or IndexedDB).
@@ -28,6 +33,12 @@ use lightcraft_develop::Preset;
 use serde::{Deserialize, Serialize};
 
 use crate::{EngineError, LibrarySource, Result, Selection, Session};
+
+/// The folders the app keeps its own files in, directly inside a library's folder: the thumbnail
+/// cache, photos copied into the library, smart previews, camera and LUT profiles, enhance results,
+/// Smart Sort data, catalog backups and the originals of photos saved over.
+pub const DATA_FOLDERS: &[&str] =
+    &["thumbs", "Originals", "Smart Previews", "Profiles", "Patches", "AI", "Backups", crate::cmd::save_over::BACKUP_FOLDER];
 
 pub struct Library {
     /// Stable catalog identity qualified by its storage location. A copied catalog
