@@ -56,9 +56,20 @@ fn box_v(@builtin(global_invocation_id) g: vec3<u32>) {
     let last = i32(h) - 1;
     let inv = 1.0 / f32(2 * r + 1);
     let y1 = min(y0 + ch, h);
+    // Prime over the window clamped to the image, in O(h) reads at any radius: the rows outside it
+    // count as copies of the first and last row. A count of 0 adds nothing (`0 * NaN` is NaN).
+    let yi = i32(y0);
+    let above = max(r - yi, 0);
+    let below = max(yi + r - last, 0);
     var acc = vec4<f32>(0.0);
-    for (var k = -r; k <= r; k++) {
-        acc += ld(u32(clamp(i32(y0) + k, 0, last)) * w + x, nc);
+    if (above > 0) {
+        acc += ld(x, nc) * f32(above);
+    }
+    for (var k = max(yi - r, 0); k <= min(yi + r, last); k++) {
+        acc += ld(u32(k) * w + x, nc);
+    }
+    if (below > 0) {
+        acc += ld(u32(last) * w + x, nc) * f32(below);
     }
     for (var y = y0; y < y1; y++) {
         st(y * w + x, nc, acc * inv);

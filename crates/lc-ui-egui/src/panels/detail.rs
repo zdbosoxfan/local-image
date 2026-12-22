@@ -142,7 +142,8 @@ pub(crate) fn native_px(frame: &Frame) -> [usize; 2] {
 /// of it, at most its native pixels and the largest texture, when that is more than the loupe
 /// render holds across the frame. That render is capped at `max_edge`, and its source level has
 /// fewer pixels across a crop than the crop has (a 2560 px preview of an 8640 px frame puts 512
-/// across a fifth of it). `None` at Fit and Fill.
+/// across a fifth of it). Past 100% also when the loupe render holds them all: it enlarges and
+/// blends them, the 1:1 render shows them as they are. `None` at Fit and Fill.
 pub(crate) fn detail_edge(
     zoom: Zoom,
     target: Rect,
@@ -161,7 +162,8 @@ pub(crate) fn detail_edge(
     let main = crate::render::view_edge(shown, max_edge, false);
     let full_long = full_long.max(1);
     let across = SourceLevel::for_size(main).max_edge().min(full_long) as f32 * native_long / full_long as f32;
-    (edge as f32 > (main as f32).min(across) + 0.5).then_some(edge)
+    let enlarged = shown > native_long + 0.5 && edge.min(main) as f32 >= native_long;
+    (enlarged || edge as f32 > (main as f32).min(across) + 0.5).then_some(edge)
 }
 
 /// Where to draw a texture `tex` pixels large showing the photo at `img`: when `img` gives each

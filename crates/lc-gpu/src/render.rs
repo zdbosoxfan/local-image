@@ -386,6 +386,11 @@ pub(crate) fn rgb_words(img: &RgbFrame) -> &[f32] {
 /// priming sum stays a small share of the work).
 const CHUNK: usize = 16;
 
+/// Horizontal radius from which the horizontal box passes run as vertical ones on the transposed
+/// image. `box_h` has one thread per run of a row: runs this long leave most of each workgroup
+/// idle, and cutting them short makes the priming sum the bulk of the work.
+const TRANSPOSE_FROM: usize = 64;
+
 /// Follow Develop's explicit CPU policy rather than the general raster/editor default.
 pub(crate) fn gaussian(cx: &mut Cx<'_>, src: &Buf, w: usize, h: usize, nc: usize, sigma: f32) -> Buf {
     use li_raster::blur::GaussianPlan;
@@ -410,19 +415,32 @@ fn gaussian_boxes(cx: &mut Cx<'_>, src: &Buf, w: usize, h: usize, nc: usize, sig
     let radii = li_raster::blur::box_radii(sigma);
     gaussian_box_passes(cx, src, w, h, nc, radii)
 }
-fn gaussian_box_passes(cx: &mut Cx<'_>, src: &Buf, w: usize, h: usize, nc: usize, radii: [usize; 3]) -> Buf {
-    let passes: Vec<(&str, usize)> = radii.iter().map(|r| ("box_h", *r)).chain(radii.iter().map(|r| ("box_v", *r))).filter(|p| p.1 > 0).collect();
+fn gaussian_box_passes(cx: &mut Cx<'_>, src: &Buf, mut w: usize, mut h: usize, nc: usize, radii: [usize; 3]) -> Buf {
+    let boxes = |k: &'static str| radii.iter().filter(|r| **r > 0).map(move |r| (k, *r));
+    let transpose = ("p_transpose", 0);
+    let mut passes: Vec<(&str, usize)> = if radii.iter().any(|r| *r >= TRANSPOSE_FROM) {
+        std::iter::once(transpose).chain(boxes("box_v")).chain([transpose]).collect()
+    } else {
+        boxes("box_h").collect()
+    };
+    passes.extend(boxes("box_v"));
     if passes.is_empty() {
         return cx.copy(src);
     }
-    // ping-pong between two buffers
+    // ping-pong between two buffers (a transposed image has the same size)
     let mut bufs = [cx.gpu.buffer(w * h * nc), cx.gpu.buffer(w * h * nc)];
     for (i, (k, r)) in passes.iter().enumerate() {
-        let chunk = (2 * r + 1).clamp(CHUNK, 128);
+        let (out, prev) = (&bufs[i % 2], &bufs[(i + 1) % 2]);
+        let from = if i == 0 { src } else { prev };
+        if *k == transpose.0 {
+            crate::primary::transpose_into(cx, from, out, w, h, nc);
+            (w, h) = (h, w);
+            continue;
+        }
+        let chunk = (2 * r + 1).max(CHUNK);
         let groups = if *k == "box_h" { groups2(w.div_ceil(chunk), h, [64, 4]) } else { groups2(w, h.div_ceil(chunk), [64, 4]) };
         let p = [w as u32, h as u32, nc as u32, *r as u32, chunk as u32];
-        let (out, prev) = (&bufs[i % 2], &bufs[(i + 1) % 2]);
-        cx.run(k, &p, &[Some(if i == 0 { src } else { prev }), Some(out)], groups);
+        cx.run(k, &p, &[Some(from), Some(out)], groups);
     }
     let last = (passes.len() - 1) % 2;
     let [a, b] = std::mem::replace(&mut bufs, [cx.gpu.buffer(0), cx.gpu.buffer(0)]);

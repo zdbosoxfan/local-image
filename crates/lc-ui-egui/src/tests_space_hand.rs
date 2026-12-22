@@ -290,6 +290,8 @@ fn space_in_the_grid_opens_the_active_photo_then_toggles_the_zoom() {
     use crate::state::ViewMode;
     for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
         let (mut h, ids) = grid(view);
+        // left zoomed in from an earlier visit to Detail
+        h.app.ui.zoom = Zoom::Percent(200);
         space(&mut h, "press");
         assert_eq!(h.app.ui.view, ViewMode::Detail, "Space from {view:?}");
         assert_eq!(h.app.session.active(), Some(ids[1]));

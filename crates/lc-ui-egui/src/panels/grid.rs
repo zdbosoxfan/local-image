@@ -503,7 +503,9 @@ pub fn request_thumb(app: &mut LightcraftApp, id: PhotoId, size: usize, priority
     }
     match quick {
         Some(q) => {
-            app.renderer.request_quick(Slot::ThumbQuick(id), q, priority + 1);
+            if !app.session.catalog.photo(id).is_some_and(|p| app.renderer.thumb_failed(Slot::ThumbQuick(id), p, bucket)) {
+                app.renderer.request_quick(Slot::ThumbQuick(id), q, priority + 1);
+            }
             if !interacting && !app.renderer.is_pending(Slot::ThumbQuick(id)) {
                 app.renderer.request(Slot::Thumb(id), job, BACKGROUND_THUMB_PRIORITY);
             }
