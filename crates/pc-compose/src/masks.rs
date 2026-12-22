@@ -141,7 +141,7 @@ fn gaussian(v: &mut [f32], w: usize, h: usize, sigma: f32) {
 pub fn combined_mask(layer: &Layer, canvas: Rect) -> Option<Surface> {
     let vm = layer.vector_mask.as_ref().filter(|v| v.enabled);
     let pixel = layer.mask.as_ref().filter(|m| m.enabled);
-    let (sv, sp) = (vm.map_or(0.0, |v| feather_sigma(v.feather)), pixel.map_or(0.0, |m| feather_sigma(m.feather)));
+    let sp = pixel.map_or(0.0, |m| feather_sigma(m.feather));
     if vm.is_none() && sp <= 0.0 {
         return None;
     }

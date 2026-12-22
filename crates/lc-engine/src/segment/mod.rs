@@ -308,7 +308,8 @@ impl Session {
             return Err("click the object to include it first".into());
         }
         let (mask, comp) = at;
-        let geometry = mask_geometry(&self.develop_of(id).ok_or("no such photo")?);
+        let develop = self.develop_of(id).ok_or("no such photo")?;
+        let geometry = mask_geometry(&develop);
         let kind = worker::Kind::Prompts(prompts(&clicks_of(&hint, &exclude), &boxes));
         let tag = Tag::Clicks {
             photo: id,
