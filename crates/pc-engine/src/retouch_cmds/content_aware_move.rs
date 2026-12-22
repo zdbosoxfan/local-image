@@ -19,7 +19,7 @@
 
 use photocraft_algo::content_aware::{FillOptions, fill_with};
 
-use super::patch::{coverage, offset, selection_area, target_layer};
+use super::patch::{coverage, offset, refuse, selection_area, target_layer, transparent};
 use super::*;
 
 const CMD: &str = "paint.contentAwareMove";
@@ -101,6 +101,11 @@ fn plan(s: &Session, p: &Value) -> Result<Plan> {
         return Err(bad(CMD, "the moved selection must stay inside the canvas"));
     }
     let all_layers = flag(p, "sampleAllLayers", false) && targets_pixels(p);
+    // A mask, a channel or a layer without its own pixels is `target_surface`'s to check.
+    if targets_pixels(p) && id.and_then(|id| d.doc.layer(id)).is_some_and(|l| matches!(l.content, LayerContent::Raster(_))) {
+        // With Sample All Layers the content comes from the composite, so the layer may be empty.
+        refuse("Content-Aware Move tool", &d.doc, p, id, |surf| !all_layers && transparent(surf, area, Some(sel)))?;
+    }
     Ok(Plan { id, canvas, area, offset: (dx, dy), mode, structure, color, all_layers })
 }
 

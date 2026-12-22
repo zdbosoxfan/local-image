@@ -29,7 +29,7 @@ fn smoother_pulled_string_limiting() {
     cfg.catch_up_on_end = true;
     let mut s = Smoother::new(&cfg, 1.0);
     let mut out = Vec::new();
-    // At amount 1.0 the string is MAX_STRING_PX (100 px) long; both later points stay inside it,
+    // At amount 1.0 the string is MAX_STRING_PX (300 px) long; both later points stay inside it,
     // so the smoothed position stays on the first point until finish catches up.
     let pts = [StrokePoint::new(0.0, 0.0, 1.0), StrokePoint::new(20.0, 0.0, 1.0), StrokePoint::new(30.0, 0.0, 1.0)];
     s.push(pts[0], &mut out);

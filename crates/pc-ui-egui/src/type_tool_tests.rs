@@ -297,6 +297,23 @@ fn size_applies_at_layer_and_selection_scope() {
     }
 }
 
+/// A layer scaled unevenly, as PSD type often is, shows its size and leading at its vertical
+/// scale, as Photoshop does; turning it does not change them.
+#[test]
+fn unevenly_scaled_type_shows_size_and_leading_at_its_vertical_scale() {
+    let mut app = new_app();
+    let id = LayerId(app.run("type.create", json!({"text": "Banner", "size": 40, "x": 300, "y": 420})).unwrap()["layer"].as_u64().unwrap());
+    app.run("type.setStyle", json!({"layer": id.0, "leading": 60})).unwrap();
+    let _ = app.session.select_layer(id);
+    for (m, shown) in [([1.0, 0.0, 0.0, 0.5], (20.0, 30.0)), ([0.5, 0.0, 0.0, 1.0], (40.0, 60.0)), ([0.0, 0.5, -1.0, 0.0], (40.0, 60.0))] {
+        app.run("type.edit", json!({"layer": id.0, "transform": [m[0], m[1], m[2], m[3], 300.0, 420.0]})).unwrap();
+        let (style, _) = super::styles_at(&app).unwrap();
+        let k = super::shown_scale(&app);
+        let (size, leading) = (style.size_pt * k, style.leading_pt.unwrap() * k);
+        assert!((size - shown.0).abs() < 1e-3 && (leading - shown.1).abs() < 1e-3, "{m:?}: shows {size} / {leading}, wants {shown:?}");
+    }
+}
+
 /// Scrubbing the options bar's size field previews live (the size changes every frame) and is
 /// one undo step per drag; each step only damages the type layer's area, not the whole canvas.
 #[test]

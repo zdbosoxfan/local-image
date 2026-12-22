@@ -4,6 +4,8 @@
 //! Colours are compared in the surface's own colour channels (RGB, CMYK, Gray, Lab… at any depth),
 //! so nothing is converted through RGB; only alpha changes.
 
+use std::collections::BinaryHeap;
+
 use photocraft_color::{SampleType, read_sample, write_sample};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba};
@@ -60,6 +62,13 @@ fn dist(a: &[f32], b: &[f32]) -> f32 {
     up + down
 }
 
+/// Distance of a pixel (colour `c`, alpha `alpha`) from the sample (colour `s`, alpha `s_alpha`):
+/// the colour distance, or how far the pixel is more than twice as opaque as the sample if that is
+/// larger. An opaque sample gives the colour distance alone.
+fn match_dist(c: &[f32], alpha: f32, s: &[f32], s_alpha: f32) -> f32 {
+    dist(c, s).max(alpha - 2.0 * s_alpha)
+}
+
 /// The largest per-channel difference of `a` from `b`: the distance Protect Foreground Color keeps
 /// using (#11901 measured only the sample match; #11903 keeps the earlier measure for the
 /// foreground).
@@ -103,7 +112,7 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
     let swatch = native(bs.background);
     let fg: Vec<f32> = native(bs.foreground).into_iter().map(|v| at_sample_precision(fmt.sample, v)).collect();
     let float = fmt.sample == SampleType::F32;
-    let mut once: Option<Option<Vec<f32>>> = None;
+    let mut once: Option<Option<(Vec<f32>, f32)>> = None;
     let match_w = |d: f32| -> f32 { graded_weight(d, tol) };
     let mut stroke = stroke.clone();
     stroke.brush.opacity = 1.0;
@@ -116,20 +125,24 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
         }
         let orig = &*orig.get_or_insert_with(|| work.clone());
         let (cx, cy) = (fp.dab.center.x.floor() as i32, fp.dab.center.y.floor() as i32);
-        // Sampling and matching use the pixels before any dab erased them.
-        let hotspot = || -> Option<Vec<f32>> {
+        // Sampling and matching use the pixels before any dab erased them. The sample is the
+        // hotspot's colour and alpha.
+        let hotspot = || -> Option<(Vec<f32>, f32)> {
             if !orig.rect.contains(cx, cy) {
                 return None;
             }
             let p = orig.px(cx, cy);
-            (p[a] > 0.0).then(|| p[..nc].to_vec())
+            (p[a] > 0.0).then(|| (p[..nc].to_vec(), p[a]))
         };
         let sampled = match bs.sampling {
             Sampling::Continuous => hotspot(),
             Sampling::Once => once.get_or_insert_with(hotspot).clone(),
-            Sampling::BackgroundSwatch => Some(swatch.clone()),
+            Sampling::BackgroundSwatch => Some((swatch.clone(), 1.0)),
         };
-        let Some(sampled) = sampled else { return };
+        let Some((sampled, sampled_alpha)) = sampled else { return };
+        // The alpha comparison was measured in 8 and 16 bit without Protect Foreground Color only;
+        // elsewhere the sample counts as opaque, which leaves the colour distance alone.
+        let sampled_alpha = if bs.protect_foreground || float { 1.0 } else { sampled_alpha };
         let (w, h) = (r.width() as usize, r.height() as usize);
         // Which pixels the contiguous fill may pass, from the pre-stroke colours: it passes
         // through pixels this stroke already erased.
@@ -150,19 +163,30 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
                 }
                 let i = (y - r.y0) as usize * w + (x - r.x0) as usize;
                 if !protected(&o[..nc]) {
-                    reach[i] = match_w(dist(&o[..nc], &sampled));
+                    reach[i] = match_w(match_dist(&o[..nc], o[a], &sampled, sampled_alpha));
                 }
                 let c = work.px(x, y);
                 if c[a] > 0.0 && !protected(&c[..nc]) {
-                    weight[i] = match_w(dist(&c[..nc], &sampled));
+                    weight[i] = match_w(match_dist(&c[..nc], c[a], &sampled, sampled_alpha));
                 }
             }
         }
         if bs.limits != Limits::Discontiguous {
-            keep_connected(&mut reach, w, h, (cx.clamp(r.x0, r.x1 - 1) - r.x0) as usize, (cy.clamp(r.y0, r.y1 - 1) - r.y0) as usize);
-            for (wv, rv) in weight.iter_mut().zip(&reach) {
-                if *rv <= 0.0 {
+            let (sx, sy) = ((cx.clamp(r.x0, r.x1 - 1) - r.x0) as usize, (cy.clamp(r.y0, r.y1 - 1) - r.y0) as usize);
+            // Contiguous erases what lies behind a partly matching pixel only as strongly as the
+            // weakest pixel on the way from the tip centre. Find Edges keeps the plain connected /
+            // not connected rule.
+            let barrier = bs.limits == Limits::Contiguous;
+            if barrier {
+                strongest_paths(&mut reach, w, h, sx, sy);
+            } else {
+                keep_connected(&mut reach, w, h, sx, sy);
+            }
+            for (i, wv) in weight.iter_mut().enumerate() {
+                if reach[i] <= 0.0 {
                     *wv = 0.0;
+                } else if barrier && i != sy * w + sx {
+                    *wv = wv.min(path_strength(&reach, w, h, i));
                 }
             }
         }
@@ -198,6 +222,12 @@ fn decontaminate(c: &mut [f32], sampled: &[f32], keep: f32, float: bool) {
     }
 }
 
+/// The 4-neighbours of pixel `i` in a `w` × `h` grid.
+fn neighbours(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
+    let (x, y) = (i % w, i / w);
+    [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten()
+}
+
 /// Zeroes the weights not 4-connected to `(sx, sy)` through non-zero weights.
 fn keep_connected(weight: &mut [f32], w: usize, h: usize, sx: usize, sy: usize) {
     let mut keep = vec![false; w * h];
@@ -206,24 +236,11 @@ fn keep_connected(weight: &mut [f32], w: usize, h: usize, sx: usize, sy: usize) 
         let mut stack = vec![si];
         keep[si] = true;
         while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            let mut nb = |j: usize| {
+            for j in neighbours(i, w, h) {
                 if !keep[j] && weight[j] > 0.0 {
                     keep[j] = true;
                     stack.push(j);
                 }
-            };
-            if x > 0 {
-                nb(i - 1);
-            }
-            if x + 1 < w {
-                nb(i + 1);
-            }
-            if y > 0 {
-                nb(i - w);
-            }
-            if y + 1 < h {
-                nb(i + w);
             }
         }
     }
@@ -234,6 +251,56 @@ fn keep_connected(weight: &mut [f32], w: usize, h: usize, sx: usize, sy: usize) 
     }
 }
 
+/// Like [`keep_connected`], but each kept weight becomes the strength of the strongest path to it:
+/// the largest, over all such paths, of the smallest weight on the path, its own included. The
+/// start pixel itself is not a barrier: it becomes infinite, so it caps nothing.
+fn strongest_paths(weight: &mut [f32], w: usize, h: usize, sx: usize, sy: usize) {
+    let mut best = vec![0.0f32; w * h];
+    let si = sy * w + sx;
+    if weight.get(si).is_some_and(|v| *v > 0.0) {
+        // Widest-path search, strongest first. Weights are non-negative, whose bit patterns sort
+        // like their values (infinity too). Pixels as strong as the one being visited go on a plain
+        // stack: in a large uniform area that is almost every pixel, so the heap stays small.
+        let mut done = vec![false; w * h];
+        let mut heap = BinaryHeap::new();
+        best[si] = f32::INFINITY;
+        heap.push((best[si].to_bits(), si));
+        let mut stack = Vec::new();
+        while let Some((bits, i)) = heap.pop() {
+            if done[i] || f32::from_bits(bits) < best[i] {
+                continue;
+            }
+            stack.push(i);
+            while let Some(c) = stack.pop() {
+                if done[c] {
+                    continue;
+                }
+                done[c] = true;
+                let level = best[c];
+                for j in neighbours(c, w, h) {
+                    let v = level.min(weight[j]);
+                    if done[j] || v <= best[j] {
+                        continue;
+                    }
+                    best[j] = v;
+                    if v >= level {
+                        stack.push(j);
+                    } else {
+                        heap.push((v.to_bits(), j));
+                    }
+                }
+            }
+        }
+    }
+    weight.copy_from_slice(&best);
+}
+
+/// How strongly the strongest path from the tip centre reaches pixel `i` before it: the largest
+/// [`strongest_paths`] strength among its 4-neighbours (infinite for the start pixel's neighbours).
+fn path_strength(strength: &[f32], w: usize, h: usize, i: usize) -> f32 {
+    neighbours(i, w, h).map(|j| strength[j]).fold(0.0, f32::max)
+}
+
 #[cfg(test)]
 mod graded_alpha_tests;
 
@@ -242,6 +309,12 @@ mod find_edges_tests;
 
 #[cfg(test)]
 mod decontamination_tests;
+
+#[cfg(test)]
+mod contiguous_barrier_tests;
+
+#[cfg(test)]
+mod semi_transparent_hotspot_tests;
 
 #[cfg(test)]
 mod tests {

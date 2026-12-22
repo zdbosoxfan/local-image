@@ -845,7 +845,8 @@ fn straighten(s: &mut Session, p: &Value) -> Result<Value> {
     let (w0, h0) = (f64::from(d.size.width), f64::from(d.size.height));
     compound(s, "Straighten", |s| {
         if crop {
-            s.execute("image.rotation.arbitrary", json!({"angle": rot, "direction": "cw"}))?;
+            // Bicubic whatever Preferences › General › Image Interpolation says.
+            s.execute("image.rotation.arbitrary", json!({"angle": rot, "direction": "cw", "interpolation": "bicubic"}))?;
             let nd = doc(s)?;
             let (cw, ch) = inscribed(w0, h0, rot.to_radians());
             let (nw, nh) = (f64::from(nd.size.width), f64::from(nd.size.height));

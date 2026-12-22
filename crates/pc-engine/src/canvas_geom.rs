@@ -194,30 +194,14 @@ pub(crate) enum Refresh {
     Shapes,
     /// Type, shapes and smart objects (after a resampling map). Smart objects whose source is
     /// unavailable keep their (already mapped) cache; so does type set in a font that isn't
-    /// installed ([`keeps_own_pixels`]), which the caller maps with the pixels.
+    /// installed ([`keeps_own_pixels`]).
     All,
 }
 
-/// Type whose rendering [`Refresh::All`] keeps: it has pixels (a PSD's, say) and uses a font that
-/// isn't installed, so a re-render would draw a substitute face.
+/// Type whose rendering [`Refresh::All`] and Free Transform keep: it has pixels (a PSD's, say) and
+/// uses a font that isn't installed, so a re-render would draw a substitute face.
 pub(crate) fn keeps_own_pixels(t: &TextLayer) -> bool {
     t.cache.is_some() && crate::type_extra_cmds::has_missing_font(t)
-}
-
-/// Applies `map` to the cached pixels of every type layer [`keeps_own_pixels`] (inside groups
-/// too), for whole-image maps that otherwise move type by its transform alone.
-pub(crate) fn map_missing_font_type(layers: &mut [Layer], map: &mut dyn FnMut(&Surface) -> Surface) {
-    for l in layers {
-        match &mut l.content {
-            LayerContent::Group(g) => map_missing_font_type(&mut g.children, map),
-            LayerContent::Text(t) if keeps_own_pixels(t) => {
-                if let Some(c) = &mut t.cache {
-                    *c = map(c);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 pub(crate) fn refresh(doc: &mut Document, what: Refresh) -> crate::Result<()> {
