@@ -1,5 +1,6 @@
 //! The memory a panorama needs, and the size it is held to so the stitch fits.
 
+use lightcraft_merge::pano::MIN_MEGAPIXELS;
 use lightcraft_merge::{Frame, PanoOptions};
 
 /// Peak memory of a stitch per pixel of its output (bytes), rounded up from the peak resident size
@@ -28,7 +29,7 @@ pub(super) fn fit_in_memory(pano: &PanoOptions, frame_px: f64, room: u64) -> Res
         let mb = (1u64 << 20) as f64;
         return Err(format!(
             "not enough memory for this panorama: at {} MP, the smallest it is made, it needs about {:.0} MB, its photos included; {:.0} MB is currently available within the application budget. {}",
-            (floor * 10.0).round() / 10.0,
+            round_megapixels(floor),
             (need / mb).ceil(),
             (bytes / mb).floor(),
             remedy(floor, fits)
@@ -42,7 +43,7 @@ pub(super) fn fit_in_memory(pano: &PanoOptions, frame_px: f64, room: u64) -> Res
 /// dialog has no size control).
 fn remedy(floor: f64, fits: f64) -> String {
     let fits = (fits * 10.0).floor() / 10.0;
-    if fits >= 0.1 && fits < floor {
+    if fits >= MIN_MEGAPIXELS && fits < floor {
         format!("Close other work and retry, merge fewer or smaller photos, or set maxMegapixels to {fits} or less (command line).")
     } else {
         "Close other work and retry, or merge fewer or smaller photos.".to_owned()
@@ -50,11 +51,22 @@ fn remedy(floor: f64, fits: f64) -> String {
 }
 
 /// The smallest a panorama is made to fit its memory (megapixels): [`MIN_PANORAMA_MEGAPIXELS`],
-/// or less when less was `asked` for, or when its photos (`frame_px` pixels, standing for the
-/// panorama's own resolution, known only once they are stitched) have less; never under the 0.1 MP
-/// the stitch makes at the least.
+/// or less when less was `asked` for (never under [`MIN_MEGAPIXELS`], the smallest limit the stitch
+/// keeps), or when its photos (`frame_px` pixels, standing for the panorama's own resolution, known
+/// only once they are stitched) have less, even under that limit: the stitch never scales photos up,
+/// so a floor above them couldn't be made.
 fn panorama_floor(asked: f64, frame_px: f64) -> f64 {
-    MIN_PANORAMA_MEGAPIXELS.min(asked).min(frame_px / 1e6).max(0.1)
+    MIN_PANORAMA_MEGAPIXELS.min(asked).max(MIN_MEGAPIXELS).min(frame_px / 1e6)
+}
+
+/// `mp` megapixels as the refusal names them: to 0.1 MP, or two significant digits below 0.1 MP
+/// (a floor of tiny photos), so `0.05` isn't named as 0.1 MP.
+fn round_megapixels(mp: f64) -> f64 {
+    if !(mp > 0.0 && mp < 0.1) {
+        return (mp * 10.0).round() / 10.0;
+    }
+    let k = 10f64.powi((1.0 - mp.log10().floor()) as i32);
+    (mp * k).round() / k
 }
 
 /// `memory` when [`fit_in_memory`] held a panorama (`fit` megapixels) below both the size `asked`
@@ -130,8 +142,24 @@ mod tests {
         assert!(fit(&PanoOptions { max_megapixels: 0.7, ..full() }, photos, room).unwrap_err().contains("at 0.7 MP"));
         assert!(mp(room).unwrap_err().contains("at 40 MP"), "the full size: refused");
         assert_eq!(panorama_floor(f64::NAN, 1e9), 40.0, "a NaN size asked for is ignored");
-        assert_eq!(panorama_floor(0.01, 1e3), 0.1, "the stitch's least");
+        assert_eq!(panorama_floor(0.01, 1e9), 0.1, "a size asked for under the stitch's least cap is held to it");
         let e = mp(0).unwrap_err();
         assert!(e.contains("; 0 MB is") && e.ends_with("retry, or merge fewer or smaller photos."), "{e}");
+    }
+
+    /// Photos with fewer pixels than the stitch's least cap (0.1 MP) make a panorama of their own
+    /// size, never larger (the stitch doesn't scale them up): that is its floor, so a memory that
+    /// holds it isn't refused for a 0.1 MP panorama the photos can't make.
+    #[test]
+    fn a_panorama_of_photos_under_the_least_cap_is_floored_at_their_size() {
+        let photos = 5e4; // two 250x100 photos, 0.05 MP
+        assert_eq!(panorama_floor(400.0, photos), 0.05);
+        assert_eq!(panorama_floor(0.1, photos), 0.05, "a 0.1 MP cap too");
+        // 5 MB holds a 0.07 MP blend but not 0.1 MP: made at what fits, not refused
+        let fit = fit_in_memory(&full(), photos, 5_000_000).map(|o| o.max_megapixels);
+        assert!(fit.as_ref().is_ok_and(|mp| (*mp - 5e6 / 68.0 / 1e6).abs() < 1e-9), "{fit:?}");
+        // 3 MB holds less than the photos: refused, naming their size as the smallest it is made
+        let e = fit_in_memory(&full(), photos, 3_000_000).unwrap_err();
+        assert!(e.contains("at 0.05 MP, the smallest it is made") && e.contains("needs about 4 MB"), "{e}");
     }
 }

@@ -49,6 +49,10 @@ impl Default for PanoOptions {
     }
 }
 
+/// The smallest output size limit the stitch keeps, in megapixels: a smaller one is raised to it.
+/// Photos with fewer pixels still make a smaller panorama (they are never scaled up).
+pub const MIN_MEGAPIXELS: f64 = 0.1;
+
 /// Limit pairwise registration work before features are computed for a panorama.
 pub const MAX_FRAMES: usize = 256;
 
@@ -316,7 +320,7 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         return Err(MergeError::NoOverlap(format!("the field of view ({:.0}°) is too wide for a perspective projection", fov.0)));
     }
     // output scale: native resolution, limited to max_megapixels
-    let max_px = (opts.max_megapixels.max(0.1) * 1e6).min(400e6);
+    let max_px = (opts.max_megapixels.max(MIN_MEGAPIXELS) * 1e6).min(400e6);
     // Bundle adjustment fits the focal length freely, and a few wide frames can settle it below the
     // lens's: the canvas, sized from it, then holds fewer pixels than the photos do. The lens's own
     // focal length, where EXIF gives it, sets the native scale instead: a canvas pixel at the centre

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use li_raster::{RgbFrame, Rgba8};
 use lightcraft_catalog::{PhotoId, Source};
 use lightcraft_develop::DevelopSettings;
+use lightcraft_merge::pano::MIN_MEGAPIXELS;
 use lightcraft_merge::{Deghost, Frame, HdrOptions, PanoOptions, Projection};
 use lightcraft_pipeline::{Quality, RenderRequest, SourceInfo};
 use serde::{Deserialize, Serialize};
@@ -801,12 +802,20 @@ pub fn parse(id: &str, p: &Value) -> Result<(MergeKind, MergeFinish)> {
     let hdr = HdrOptions { align: p.get("align").and_then(Value::as_bool).unwrap_or(true), deghost };
     let projection: Projection =
         serde_json::from_value(p.get("projection").cloned().unwrap_or(json!("auto"))).map_err(|e| bad(format!("projection: {e}")))?;
+    // The stitch raises a smaller cap to MIN_MEGAPIXELS, so one couldn't be kept: refused, not exceeded.
+    let max_megapixels = match p.get("maxMegapixels").and_then(Value::as_f64) {
+        Some(v) if v > 0.0 && v < MIN_MEGAPIXELS => {
+            return Err(bad(format!("maxMegapixels: {v} is below {MIN_MEGAPIXELS} MP, the smallest size limit the stitch keeps")));
+        }
+        Some(v) if v > 0.0 => v,
+        _ => PanoOptions::default().max_megapixels,
+    };
     let pano = PanoOptions {
         projection,
         boundary_warp: p.get("boundaryWarp").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 100.0),
         auto_crop: p.get("autoCrop").and_then(Value::as_bool).unwrap_or(false),
         fill_edges: p.get("fillEdges").and_then(Value::as_bool).unwrap_or(false),
-        max_megapixels: p.get("maxMegapixels").and_then(Value::as_f64).unwrap_or(40.0),
+        max_megapixels,
     };
     let kind = match id {
         "merge.pixelShift" => MergeKind::PixelShift,
@@ -1292,6 +1301,22 @@ mod tests {
             assert!(error.contains("refused"), "{error}");
         }
         assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    /// A cap below 0.1 MP, the smallest the stitch keeps, is refused, not exceeded.
+    #[test]
+    fn a_max_megapixels_below_the_stitch_minimum_is_refused() {
+        let cap = |p: Value| match parse("merge.panorama", &p).map(|(kind, _)| kind) {
+            Ok(MergeKind::Panorama { pano }) => Ok(pano.max_megapixels),
+            Ok(_) => Err("not a panorama".to_owned()),
+            Err(e) => Err(e.to_string()),
+        };
+        let refused = cap(json!({"maxMegapixels": 0.05})).unwrap_err();
+        assert!(refused.contains("maxMegapixels") && refused.contains("0.1 MP"), "{refused}");
+        assert_eq!(cap(json!({"maxMegapixels": 0.1})), Ok(0.1));
+        assert_eq!(cap(json!({"maxMegapixels": 24.0})), Ok(24.0));
+        assert_eq!(cap(json!({})), Ok(40.0), "missing: the default");
+        assert_eq!(cap(json!({"maxMegapixels": 0})), Ok(40.0), "0: the default");
     }
 
     #[test]
