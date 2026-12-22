@@ -18,6 +18,7 @@ mod path_blur_speed_clamp;
 mod photoshop_oracles;
 mod prefs_usage;
 mod rendering_preferences;
+mod shape_pattern_paint;
 mod smart_psd;
 mod text_gamma;
 mod unicode_colors;
