@@ -307,6 +307,10 @@ pub(crate) fn transform_layer_map(
     // With a selection only the selected pixels move, and so only the same region of a linked
     // mask (#205). Groups, type, shapes, smart objects and symbols move whole.
     let mask_sel = doc_sel.filter(|_| !moves_whole(l));
+    let warp_whole = |surf: &Surface| match (canvas, m.homography()) {
+        (Some(canvas), Some(h)) => warp_surface_in_canvas(surf, surf.content_bounds(), h, interp, canvas),
+        _ => warp_surface_map(surf, surf.content_bounds(), m, interp),
+    };
     match &mut l.content {
         LayerContent::Group(g) => {
             for c in g.children.iter_mut() {
@@ -325,8 +329,7 @@ pub(crate) fn transform_layer_map(
                 // One too short to hold a transform is dropped: export writes a new one.
                 t.psd_raw = t.psd_raw.as_deref().and_then(|r| photocraft_text::psd::transform_tysh(r, &a)).map(std::sync::Arc::new);
                 if let Some(c) = &mut t.cache {
-                    let src = c.content_bounds();
-                    *c = warp_surface_map(c, src, m, interp);
+                    *c = warp_whole(c);
                 }
             }
         }
@@ -364,7 +367,6 @@ pub(crate) fn transform_layer_map(
         }
         _ => {
             if let Some(surf) = l.surface_mut() {
-                let src = surf.content_bounds();
                 *surf = match doc_sel {
                     // Only the selected pixels move: lift them, clear them, warp and paste back.
                     Some(sel) => {
@@ -374,10 +376,7 @@ pub(crate) fn transform_layer_map(
                         rest.prune();
                         rest
                     }
-                    None => match (canvas, m.homography()) {
-                        (Some(canvas), Some(h)) => warp_surface_in_canvas(surf, src, h, interp, canvas),
-                        _ => warp_surface_map(surf, src, m, interp),
-                    },
+                    None => warp_whole(surf),
                 };
             }
         }
@@ -1258,6 +1257,23 @@ mod tests {
         assert!(c.pixel(55, 40)[0] > 0.99);
         let saved = photocraft_text::psd::parse_tysh(t.psd_raw.as_ref().unwrap()).unwrap().transform;
         assert!((saved.m[4] - 35.0).abs() < 1e-9 && (saved.m[5] - 55.0).abs() < 1e-9, "the saved TySh follows: {saved:?}");
+    }
+
+    /// Shrunk with the canvas it filled (Convert to Layers of a scaled smart object), a missing-font
+    /// type layer keeps its edge pixels opaque, as a pixel layer there does.
+    #[test]
+    fn a_missing_font_type_layer_shrunk_with_its_canvas_keeps_its_edge_opaque() {
+        let canvas = Rect::new(0, 0, 40, 40);
+        let (s, id) = missing_font_type(canvas);
+        let mut l = s.active().unwrap().doc.layer(id).unwrap().clone();
+        let half = Homography([0.5, 0., 0., 0., 0.5, 0., 0., 0., 1.]);
+        transform_layer_in_canvas(&mut l, &half, Some(Affine { m: [0.5, 0., 0., 0.5, 0., 0.] }), Interp::Bicubic, canvas).unwrap();
+        let LayerContent::Text(t) = &l.content else { panic!("still a type layer") };
+        let c = t.cache.as_ref().unwrap();
+        assert_eq!(c.content_bounds(), Rect::new(0, 0, 20, 20));
+        for (x, y) in [(0, 0), (19, 0), (0, 19), (19, 19), (10, 0), (0, 10)] {
+            assert!(c.pixel(x, y)[3] > 0.999, "{x},{y}: {:?}", c.pixel(x, y));
+        }
     }
 
     /// The saved type record of a missing-font layer keeps what the file wrote (its layout and ink
