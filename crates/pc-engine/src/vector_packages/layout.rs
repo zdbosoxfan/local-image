@@ -271,7 +271,9 @@ fn refresh(doc: &Document, l: &mut Layer) -> Result<()> {
             }
         }
         LayerContent::Text(t) => {
-            crate::vector_integration::refresh_text(doc, t, &l.vector)?;
+            if !crate::canvas_geom::keeps_own_pixels(t) {
+                crate::vector_integration::refresh_text(doc, t, &l.vector)?;
+            }
             if let Some(s) = &t.cache {
                 pixel_budget(s.content_bounds())?;
             }

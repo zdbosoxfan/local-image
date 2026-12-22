@@ -222,6 +222,11 @@ fn check_layer_budget(selection: Option<&Surface>, layer: &Layer, h: &QuadMap) -
     while let Some((layer, selection)) = stack.pop() {
         match &layer.content {
             LayerContent::Group(group) => stack.extend(group.children.iter().map(|child| (child, None))),
+            LayerContent::Text(t) if crate::canvas_geom::keeps_own_pixels(t) => {
+                if let Some(cache) = &t.cache {
+                    check_budget(cache.content_bounds(), h, "layer")?;
+                }
+            }
             LayerContent::Text(_) | LayerContent::Shape(_) => {}
             LayerContent::Smart(sm) => {
                 if let Some(cache) = &sm.cache {
@@ -286,6 +291,17 @@ pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &m
                 return Err(EngineError::Other("Distort and Perspective need rasterized type (Type › Rasterize Type Layer)".into()));
             };
             t.transform = a.mul(&t.transform);
+            // Type in a font that isn't installed keeps its look: as in Photoshop the pixels it has
+            // are transformed, instead of setting the text again in a substitute face.
+            if crate::canvas_geom::keeps_own_pixels(t) {
+                // Its saved record takes the change and keeps its boxes, measured with the real font.
+                // One too short to hold a transform is dropped: export writes a new one.
+                t.psd_raw = t.psd_raw.as_deref().and_then(|r| photocraft_text::psd::transform_tysh(r, &a)).map(std::sync::Arc::new);
+                if let Some(c) = &mut t.cache {
+                    let src = c.content_bounds();
+                    *c = warp_surface_map(c, src, m, interp);
+                }
+            }
         }
         LayerContent::Shape(sh) => {
             let Some(a) = affine else {
@@ -392,6 +408,8 @@ pub fn split_selected(surf: &Surface, sel: &Surface) -> (Surface, Surface) {
 
 pub(crate) fn refresh_text(doc: &Document, l: &mut Layer) -> Result<()> {
     match &mut l.content {
+        // Its pixels and saved record were transformed with it.
+        LayerContent::Text(t) if crate::canvas_geom::keeps_own_pixels(t) => {}
         LayerContent::Text(t) => crate::vector_integration::refresh_text(doc, t, &l.vector)?,
         LayerContent::Shape(sh) => crate::vector_cmds::refresh_shape(doc, sh),
         LayerContent::Smart(_) => {
@@ -1145,6 +1163,71 @@ mod tests {
         assert!((t.transform.m[0] - 2.0).abs() < 1e-9);
         // Perspective on type is refused, like Photoshop.
         assert!(s.execute("edit.transform", json!({"layer": id, "quad": [[0, 0], [10, 0], [12, 10], [-2, 10]]})).is_err());
+    }
+
+    /// [`session`] plus a type layer at (10, 50) in a font that isn't installed, showing `pixels`
+    /// as a PSD brings them, set in the real font: a block the fallback face would never draw.
+    fn missing_font_type(pixels: Rect) -> (Session, LayerId) {
+        let mut s = session();
+        let r = s.execute("type.create", json!({"x": 10, "y": 50, "text": "Hi", "size": 20, "font": "No Such Font"})).unwrap();
+        let id = LayerId(r["layer"].as_u64().unwrap());
+        s.edit("psd pixels", |doc, _| {
+            let LayerContent::Text(t) = &mut doc.layer_mut(id).unwrap().content else { panic!("not a type layer") };
+            let mut c = Surface::new(t.cache.as_ref().unwrap().format());
+            c.fill_rect(pixels, &[1.0, 0.0, 0.0, 1.0]);
+            t.cache = Some(c);
+            Ok(())
+        })
+        .unwrap();
+        (s, id)
+    }
+
+    /// The pixels a type layer in a missing font shows are what moves, not the text set again in a
+    /// substitute font. It stays a type layer.
+    #[test]
+    fn a_type_layer_with_a_missing_font_transforms_its_pixels() {
+        let (mut s, id) = missing_font_type(Rect::new(20, 30, 40, 40));
+        s.execute("edit.transform", json!({"layer": id.0, "matrix": [1, 0, 0, 1, 25, 5]})).unwrap();
+        let LayerContent::Text(t) = &s.active().unwrap().doc.layer(id).unwrap().content else { panic!("still a type layer") };
+        assert!((t.transform.m[4] - 35.0).abs() < 1e-9 && (t.transform.m[5] - 55.0).abs() < 1e-9, "{:?}", t.transform);
+        let c = t.cache.as_ref().unwrap();
+        assert_eq!(c.content_bounds(), Rect::new(45, 35, 65, 45));
+        assert!(c.pixel(55, 40)[0] > 0.99);
+        let saved = photocraft_text::psd::parse_tysh(t.psd_raw.as_ref().unwrap()).unwrap().transform;
+        assert!((saved.m[4] - 35.0).abs() < 1e-9 && (saved.m[5] - 55.0).abs() < 1e-9, "the saved TySh follows: {saved:?}");
+    }
+
+    /// The saved type record of a missing-font layer keeps what the file wrote (its layout and ink
+    /// boxes, measured with the real font); only its transform follows.
+    #[test]
+    fn a_missing_font_type_record_keeps_its_descriptors_through_a_transform() {
+        let (mut s, id) = missing_font_type(Rect::new(20, 30, 40, 40));
+        s.edit("psd record", |doc, _| {
+            let dpi = doc.resolution_dpi;
+            let LayerContent::Text(t) = &mut doc.layer_mut(id).unwrap().content else { panic!("not a type layer") };
+            t.psd_raw = Some(std::sync::Arc::new(photocraft_text::psd::build_tysh(t, dpi, Some([-3.0, -61.0, 517.0, 19.0]))));
+            Ok(())
+        })
+        .unwrap();
+        let before = {
+            let LayerContent::Text(t) = &s.active().unwrap().doc.layer(id).unwrap().content else { panic!("not a type layer") };
+            photocraft_text::psd::parse_tysh(t.psd_raw.as_ref().unwrap()).unwrap()
+        };
+        s.execute("edit.transform", json!({"layer": id.0, "matrix": [1, 0, 0, 1, 25, 5]})).unwrap();
+        let LayerContent::Text(t) = &s.active().unwrap().doc.layer(id).unwrap().content else { panic!("still a type layer") };
+        let after = photocraft_text::psd::parse_tysh(t.psd_raw.as_ref().unwrap()).unwrap();
+        assert_eq!(after.transform.m, t.transform.m, "the transform follows");
+        assert!(after.text == before.text && after.warp == before.warp && after.bounds == before.bounds, "the descriptors are the file's");
+    }
+
+    #[test]
+    fn a_missing_font_type_layer_past_the_pixel_budget_is_refused_and_changes_nothing() {
+        let (mut s, id) = missing_font_type(Rect::new(20, 30, 40, 40));
+        let before = s.active().unwrap().doc.clone();
+        let p = json!({"layer": id.0, "matrix": [1e5, 0, 0, 1e5, -2e6, -3e6]});
+        let error = s.execute("edit.transform", p).unwrap_err().to_string();
+        assert!(error.contains("not enough memory for transforming pixels"), "{error}");
+        assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().doc), "the document is unchanged");
     }
 
     #[test]
