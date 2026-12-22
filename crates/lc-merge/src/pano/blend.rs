@@ -243,10 +243,10 @@ impl Blender {
 
     /// Normalise and collapse the pyramid into the canvas.
     pub fn finish(self) -> Buf {
+        let channels = self.acc.first().map_or(3, |b| b.c);
         let mut res: Option<Buf> = None;
-        for l in (0..=self.levels).rev() {
-            let mut b = self.acc[l].clone();
-            let ws = &self.wsum[l];
+        // coarsest level first, each freed once the next finer one has taken it
+        for (mut b, ws) in self.acc.into_iter().zip(self.wsum).rev() {
             for i in 0..b.w * b.h {
                 let s = ws.data[i];
                 for ch in 0..b.c {
@@ -261,8 +261,8 @@ impl Blender {
             }
             res = Some(b);
         }
-        // `0..=levels` always yields level 0
-        res.unwrap_or_else(|| Buf::new(self.w, self.h, self.acc.first().map_or(3, |b| b.c)))
+        // `for_channels` always makes level 0
+        res.unwrap_or_else(|| Buf::new(self.w, self.h, channels))
     }
 }
 
