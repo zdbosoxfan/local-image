@@ -341,6 +341,23 @@ fn blur_spreads_farther_with_a_larger_brush() {
     }
 }
 
+/// Red at full alpha for x < 30, transparent (stored green) from x 30: the colour stays red on
+/// both sides, also for a partial step, while alpha spreads.
+#[test]
+fn blur_next_to_transparent_pixels_never_shows_their_stored_colour() {
+    for (strength, size, hardness) in [(100, 40, 100), (50, 40, 100), (50, 13, 0)] {
+        let mut s = session(60, 40, 8, "rgb");
+        s.execute("layer.new.layer", json!({})).unwrap();
+        paint_layer(&mut s, |x, _| if x < 30 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 0.0] });
+        s.execute("paint.blur", json!({"points": [[30, 20]], "size": size, "hardness": hardness, "strength": strength})).unwrap();
+        let at = format!("{strength} %, {size} px, hardness {hardness}");
+        let [a, b] = [29, 30].map(|x| rgba(&s, x, 20).map(|v| (v * 255.0).round() as i32));
+        assert_eq!([a[0], a[1], a[2]], [255, 0, 0], "{at}: {a:?}");
+        assert_eq!([b[0], b[1], b[2]], [255, 0, 0], "{at}: {b:?}");
+        assert!(a[3] < 255 && b[3] > 0, "{at}: alpha {} / {}", a[3], b[3]);
+    }
+}
+
 #[test]
 fn smudge_moves_colour_along_the_stroke() {
     for depth in DEPTHS {

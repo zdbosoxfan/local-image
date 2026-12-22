@@ -231,6 +231,7 @@ pub fn status_pill(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 
 /// Store the next-launch choice without restarting or risking unsaved documents.
 fn choose_recovery(app: &mut PhotocraftApp, retry: bool) -> Result<(), String> {
+    let previous = app.session.prefs().performance.clone();
     app.run(
         "prefs.set",
         json!({"values": {
@@ -238,7 +239,11 @@ fn choose_recovery(app: &mut PhotocraftApp, retry: bool) -> Result<(), String> {
             "performance.gpuBackend": "auto"
         }}),
     )?;
-    crate::prefs_ui::save_preferences(app)?;
+    if let Err(error) = crate::prefs_ui::save_preferences(app) {
+        // A later save must not store the choice whose own save failed.
+        app.session.edit_prefs(|prefs| prefs.performance = previous);
+        return Err(error);
+    }
     app.ui.gpu_fallback_notice = None;
     if !retry {
         app.perf.gpu_info.recovery = None;
@@ -312,6 +317,17 @@ mod tests {
         assert!(choose_recovery(&mut app, true).is_err());
         assert_eq!(app.ui.gpu_fallback_notice.as_deref(), Some("GPU fault"));
         assert!(app.ui.notices.is_empty());
+    }
+
+    #[test]
+    fn failed_retry_save_restores_the_previous_preferences() {
+        let services = crate::Services { save_prefs: Some(Box::new(|_| Err("disk full".into()))), ..Default::default() };
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        app.run("prefs.set", json!({"values": {"performance.renderingMode": "cpu", "performance.gpuBackend": "vulkan"}})).unwrap();
+        let before = app.session.prefs().performance.clone();
+        queue_fallback_notice(&mut app, "GPU fault");
+        assert_eq!(choose_recovery(&mut app, true), Err("disk full".into()));
+        assert_eq!(app.session.prefs().performance, before);
     }
 
     #[test]

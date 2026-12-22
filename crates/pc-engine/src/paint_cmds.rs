@@ -66,7 +66,17 @@ fn bucket(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "filled": filled }))
 }
 
+/// Photoshop's alert for a Classic gradient in an Indexed Color document.
+const GRADIENT_INDEXED_ERROR: &str =
+    "Could not use the gradient tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).";
+
 fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
+    // Only pixels are refused: a mask, alpha channel or Quick Mask takes the gradient.
+    if crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels
+        && s.active().is_some_and(|st| st.doc.mode == photocraft_color::ColorMode::Indexed)
+    {
+        return Err(EngineError::Other(GRADIENT_INDEXED_ERROR.into()));
+    }
     let method = crate::gradient_fill_cmds::method_param("paint.gradient", p)?.unwrap_or_default();
     let from = point(p, "from").ok_or_else(|| EngineError::BadParams { cmd: "paint.gradient".into(), msg: "missing from".into() })?;
     let to = point(p, "to").ok_or_else(|| EngineError::BadParams { cmd: "paint.gradient".into(), msg: "missing to".into() })?;
@@ -210,6 +220,8 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use photocraft_color::{Color, ColorMode, SampleType};
+    use photocraft_doc::{ColorTable, Document, Size};
     use photocraft_geom::Rect;
 
     fn session() -> Session {
@@ -288,5 +300,54 @@ mod tests {
         assert!(smooth.iter().all(|&v| v == smooth[0]), "no dither: perfectly flat");
         let noisy = run(true);
         assert!(noisy.windows(2).any(|w| w[0] != w[1]), "dither: per-pixel variation");
+    }
+
+    /// A white 64 x 32 Indexed Color document with a black and white palette.
+    fn indexed_session() -> Session {
+        let mut s = Session::new();
+        let mut doc = Document::with_background("idx", Size::new(64, 32), ColorMode::Indexed, SampleType::U8, Color::WHITE);
+        doc.color_table = Some(ColorTable { colors: vec![[0, 0, 0], [255, 255, 255]], transparent: None });
+        s.add_document(doc, None);
+        s
+    }
+
+    #[test]
+    fn gradient_refuses_indexed_before_param_validation_and_leaves_the_document_unchanged() {
+        let mut s = indexed_session();
+        let before = s.active().unwrap().doc.clone();
+        let steps = s.active().unwrap().history.past_len();
+        // The refusal comes before the missing `from` and `to` are reported.
+        for params in [json!({}), json!({"from": [0, 16], "to": [64, 16], "colors": ["#000000", "#ffffff"]})] {
+            let err = s.execute("paint.gradient", params.clone()).unwrap_err().to_string();
+            assert_eq!(err, GRADIENT_INDEXED_ERROR, "{params}");
+        }
+        let st = s.active().unwrap();
+        assert_eq!(st.doc.layers[0].surface(), before.layers[0].surface(), "no pixels written");
+        assert_eq!(st.history.past_len(), steps, "no History state added");
+    }
+
+    #[test]
+    fn a_mask_target_in_an_indexed_document_takes_the_gradient() {
+        let mut s = indexed_session();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("layer.layerMask.revealAll", json!({})).unwrap();
+        let steps = s.active().unwrap().history.past_len();
+        let params = json!({"from": [0, 16], "to": [64, 16], "colors": ["#000000", "#ffffff"], "dither": false, "target": "mask"});
+        s.execute("paint.gradient", params).unwrap();
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "one History state");
+    }
+
+    #[test]
+    fn gradient_paints_in_every_other_colour_mode() {
+        for mode in [ColorMode::Rgb, ColorMode::Grayscale, ColorMode::Cmyk, ColorMode::Lab, ColorMode::Bitmap, ColorMode::Duotone, ColorMode::Multichannel] {
+            let mut s = Session::new();
+            s.add_document(Document::with_background("t", Size::new(32, 16), mode, SampleType::U8, Color::WHITE), None);
+            let steps = s.active().unwrap().history.past_len();
+            s.execute("paint.gradient", json!({"from": [0, 8], "to": [32, 8], "colors": ["#000000", "#ffffff"]})).unwrap_or_else(|e| panic!("{mode:?}: {e}"));
+            assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{mode:?}: painted one History state");
+        }
+        // Incomplete params in an RGB document still fail on the missing params.
+        let err = session().execute("paint.gradient", json!({})).unwrap_err().to_string();
+        assert_eq!(err, "invalid parameters for `paint.gradient`: missing from");
     }
 }

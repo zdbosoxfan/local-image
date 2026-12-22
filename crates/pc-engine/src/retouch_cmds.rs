@@ -15,7 +15,7 @@ use photocraft_algo::retouch::{PROTECT_DETAIL_SIGMA, ToneRange, dodge_burn, loca
 use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, LayerContent, LayerId};
 use photocraft_geom::Rect;
-use photocraft_paint::retouch::{Footprint, Region, Smudge, alpha_index, apply_coverage, apply_dab_stroke, restore_coverage};
+use photocraft_paint::retouch::{Footprint, Region, Smudge, alpha_index, apply_coverage, apply_dab_stroke, mix_premultiplied, restore_coverage};
 use photocraft_paint::{BrushSettings, Stroke, StrokePoint};
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 use serde_json::{Value, json};
@@ -381,8 +381,15 @@ fn focus_cmd(s: &mut Session, p: &Value, sharpen: bool) -> Result<Value> {
                     }
                     let o = ((y - r.y0) as usize * rw + (x - r.x0) as usize) * n;
                     let px = work.px_mut(x, y);
-                    for c in 0..n {
-                        px[c] += (out[o + c] - px[c]) * k;
+                    match a {
+                        // Mixed premultiplied, so a partial Blur next to transparency doesn't show
+                        // the colour stored under transparent pixels.
+                        Some(a) if !sharpen => mix_premultiplied(px, &out[o..o + n], a, k),
+                        _ => {
+                            for c in 0..n {
+                                px[c] += (out[o + c] - px[c]) * k;
+                            }
+                        }
                     }
                 }
             }

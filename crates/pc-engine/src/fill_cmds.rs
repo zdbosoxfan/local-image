@@ -5,8 +5,10 @@
 //! transparency. The selection (or the whole canvas) is filled, as one history step ("Fill").
 //! Every parameter is validated: a bad one is an error, never a panic.
 
-use photocraft_algo::content_aware::{FillOptions, color_level, rotation_level};
+use lightcraft_sysmem::JobCtl;
+use photocraft_algo::content_aware::{FillOptions, color_level, fill_with, rotation_level};
 use photocraft_color::BlendMode;
+use photocraft_doc::LayerId;
 use photocraft_geom::{Rect, TILE_SIZE};
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 use serde_json::{Value, json};
@@ -15,6 +17,9 @@ use crate::commands::{blend_from_str, color_param, layer_param};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "edit.fill";
+
+/// Most bytes of the one buffer a pattern fill renders its area into (16 per pixel).
+const MAX_PATTERN_RENDER_BYTES: u64 = 4 << 30;
 
 /// Every `contents` value, in the dialog's order.
 pub const CONTENTS: [&str; 9] = ["foreground", "background", "color", "contentAware", "pattern", "history", "black", "gray", "white"];
@@ -96,7 +101,7 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     let sel = st.doc.selection.clone();
     let area = sel.as_ref().map_or(doc_bounds, |m| m.content_bounds().intersect(&doc_bounds));
     let mut out = json!({ "contents": contents });
-    let restore = contents == "history";
+    let blend = Blend { mode, opacity, keep_alpha: preserve, restore: contents == "history" };
     let source = match contents {
         "foreground" => Source::Color(s.tools.foreground),
         "background" => Source::Color(s.tools.background),
@@ -108,6 +113,9 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
             let pat = crate::pattern_cmds::resolve_param(s, CMD, p)?;
             let (scale, angle, _, phase) = crate::pattern_cmds::placement(p);
             let tile = photocraft_compose::pattern::Tile::new(&pat).ok_or_else(|| bad("the pattern is empty or too large to paint"))?;
+            // The pattern is rendered over the whole area at once (straight RGBA f32), in one
+            // allocation that aborts the app when it fails.
+            crate::allocation::check_dense_within(area, 16, MAX_PATTERN_RENDER_BYTES, "filling with a pattern")?;
             // Photoshop's Fill uses the canvas origin.
             let place = photocraft_compose::pattern::Placement::new(Rect::EMPTY, false, phase, scale, angle);
             out["pattern"] = json!(pat.id);
@@ -145,20 +153,37 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
                 seed: p.get("seed").and_then(Value::as_u64).unwrap_or(1),
             };
             let lid = id.ok_or_else(|| EngineError::Other("no active layer".into()))?;
-            let surf = st.doc.layer(lid).and_then(|l| l.surface()).ok_or_else(|| EngineError::Other("Content-Aware fill needs a pixel layer".into()))?;
-            content_aware(surf, sel, doc_bounds, &opts)?
+            let surf = st.doc.layer(lid).and_then(|l| l.surface()).ok_or_else(|| EngineError::Other("Content-Aware fill needs a pixel layer".into()))?.clone();
+            let (sel, p) = (sel.clone(), p.clone());
+            // A background job when started with `Session::start`: a large selection takes seconds.
+            return crate::jobs::run(
+                s,
+                "Fill",
+                true,
+                move |ctx| content_aware(&surf, &sel, doc_bounds, &opts, ctx),
+                move |s, source| {
+                    apply(s, id, &p, area, &source, blend)?;
+                    Ok(out)
+                },
+            );
         }
         _ => return Err(bad(format!("unknown contents `{contents}`"))),
     };
     if area.is_empty() {
         return Ok(out);
     }
+    apply(s, id, p, area, &source, blend)?;
+    Ok(out)
+}
+
+/// `source` blended into the target over `area` (weighted by the selection), as one history step.
+/// Locked transparency keeps the alpha whatever `blend` says.
+fn apply(s: &mut Session, id: Option<LayerId>, p: &Value, area: Rect, source: &Source, blend: Blend) -> Result<()> {
     s.edit("Fill", |doc, _| {
         let sel = doc.selection.clone();
         let (surf, lock) = crate::channel_cmds::target_surface(doc, id, p)?;
-        blend_into(surf, area, &source, sel.as_ref(), Blend { mode, opacity, keep_alpha: preserve || lock, restore })
-    })?;
-    Ok(out)
+        blend_into(surf, area, source, sel.as_ref(), Blend { keep_alpha: blend.keep_alpha || lock, ..blend })
+    })
 }
 
 fn read_rgba(src: &Surface, area: Rect, purpose: &str) -> Result<Vec<[f32; 4]>> {
@@ -191,7 +216,7 @@ pub(crate) fn window_size(window: Rect) -> Result<(usize, usize)> {
 
 /// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// RGBA over the sampling window. Only the selected pixels are used.
-fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions) -> Result<Source> {
+fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions, ctx: &JobCtl) -> Result<Source> {
     let hole_bounds = sel.content_bounds().intersect(&canvas);
     if hole_bounds.is_empty() {
         return Err(EngineError::Other("the selection is outside the canvas".into()));
@@ -212,7 +237,7 @@ fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions
     if img.len() != w * h * n {
         return Err(EngineError::Other("could not read the layer pixels".into()));
     }
-    let filled = photocraft_algo::content_aware::fill(w, h, n, &img, &hole, &source, opts);
+    let filled = ctx.stage(0.0, 1.0, "Fill", |ctl| fill_with(w, h, n, &img, &hole, &source, opts, ctl))?;
     let px = filled.chunks_exact(n.max(1)).map(|c| to_rgba(&fmt, c)).collect();
     Ok(Source::Pixels(window, px))
 }
@@ -629,6 +654,17 @@ mod tests {
         s.execute(CMD, json!({"contents": "white"})).unwrap();
         s.execute(CMD, json!({"contents": "contentAware", "colorAdaptation": false})).unwrap();
         assert!(close(px(&s, 17, 12), [0x33 as f32 / 255.0, 0x66 as f32 / 255.0, 0x99 as f32 / 255.0, 1.0]), "{:?}", px(&s, 17, 12));
+    }
+
+    /// 20,000 x 20,000 px (6.4 GB rendered) is under the dense budget of other commands but too much
+    /// for the one buffer a pattern fill renders into.
+    #[test]
+    fn a_pattern_fill_over_the_render_budget_is_refused_below_the_dense_budget() {
+        let mut s = huge_selection((20_000, 20_000), &[Rect::new(0, 0, 1, 1), Rect::new(19_999, 19_999, 20_000, 20_000)]);
+        let before = s.active().unwrap().doc.clone();
+        let err = s.execute(CMD, json!({"contents": "pattern", "pattern": "Diagonal Lines"})).unwrap_err().to_string();
+        assert!(err.contains("would need 6103 MB of working memory for a 20000 x 20000 px area (limit 4096 MB)"), "{err}");
+        assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().doc), "the document changed");
     }
 
     /// A Fill inside a selection keeps the tiles the selection doesn't reach as they were
