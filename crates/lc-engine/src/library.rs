@@ -591,9 +591,10 @@ impl Session {
         n
     }
 
-    /// Write pending ops to the log (fsynced), compact when due, and save changed presets.
-    /// Called after every top-level command; cheap when nothing changed. Fails (with
-    /// [`EngineError::NotSaved`]) only when the queued ops couldn't be written; they stay queued.
+    /// Write pending ops to the log (fsynced), compact when due, and save changed presets (both
+    /// of these only outside an interaction). Called after every top-level command; cheap when
+    /// nothing changed. Fails (with [`EngineError::NotSaved`]) only when the queued ops couldn't be
+    /// written; they stay queued.
     pub fn persist(&mut self) -> Result<()> {
         self.strip_ephemeral_log();
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
@@ -626,6 +627,11 @@ impl Session {
         {
             log::error!("library: compaction: {e}");
             lib.last_error = Some(format!("compaction: {e}"));
+        }
+        // Finding a changed preset means writing them all out as text: too much for every step of a
+        // drag. One changed meanwhile is saved by the first call after the interaction.
+        if self.interaction.is_some() {
+            return Ok(());
         }
         let presets = presets_json(self);
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
