@@ -318,6 +318,11 @@ pub struct Session {
     /// too. Other photos' sidecar GPS is never removed (LightCraft doesn't read GPS from sidecars).
     /// Cleared when another library opens: photo ids are per library.
     pub gps_edited: std::collections::HashSet<PhotoId>,
+    /// Photos whose capture time was edited by a command in this session (Edit Capture Time): as
+    /// [`Session::gps_edited`] for the position, their sidecars take LightCraft's capture time as
+    /// it is ([`sidecar::CAPTURED_OWNED`]), so an edit undone back to no capture time is removed
+    /// from the sidecar too.
+    pub captured_edited: std::collections::HashSet<PhotoId>,
     /// Auto import: files seen in the watched folder and their size then (a file is imported once
     /// its size held between two scans).
     pub auto_import_seen: std::collections::HashMap<String, u64>,
@@ -429,6 +434,7 @@ impl Session {
             lut_profiles: Vec::new(),
             target_album: None,
             gps_edited: Default::default(),
+            captured_edited: Default::default(),
             auto_import_seen: Default::default(),
             keyword_sets: Vec::new(),
             keyword_set: None,

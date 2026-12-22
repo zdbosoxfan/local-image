@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::Session;
 
+mod capture_time;
 mod gps;
 
 pub(crate) fn temp_dir(tag: &str) -> PathBuf {

@@ -400,6 +400,19 @@ fn op_photo_collection() {
         &mut v,
     );
     assert_eq!(v, vec![PhotoId(1), PhotoId(3)]);
+    // Edit Capture Time (and its undo), alone and in a batch
+    let mut v = Vec::new();
+    op_photos(&Op::SetCaptured { id: PhotoId(4), captured: None }, &mut v);
+    op_photos(
+        &Op::Batch {
+            ops: vec![
+                Op::SetCaptured { id: PhotoId(5), captured: Some("1987-06-05T04:03:02".into()) },
+                Op::SetCaptured { id: PhotoId(4), captured: Some("1987-06-05T04:03:02".into()) },
+            ],
+        },
+        &mut v,
+    );
+    assert_eq!(v, vec![PhotoId(4), PhotoId(5)]);
 }
 
 /// A sidecar over the parser's namespace-declaration limit cannot be read or merged: the
@@ -417,7 +430,7 @@ fn a_sidecar_over_the_complexity_limit_is_kept() {
     let path = dir.join("a.xmp");
     std::fs::write(&path, &old).unwrap();
     let fresh = lightcraft_meta::write_xmp_lc(&lightcraft_meta::Metadata { rating: Some(3), ..Default::default() }, &[("settings", "{}")]);
-    assert!(sidecar_contents(&path, fresh, "t", false).is_err());
+    assert!(sidecar_contents(&path, fresh, "t", false, false).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no backup was made");
     std::fs::remove_dir_all(dir).unwrap();
