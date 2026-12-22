@@ -173,6 +173,46 @@ fn with_a_selection_the_converted_layers_mask_is_the_selection() {
     assert_eq!((m.value(5, 5), m.value(30, 20)), (1.0, 0.0));
 }
 
+#[test]
+fn the_converted_layer_keeps_the_psd_blocks_that_dont_describe_a_content_kind() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.edit("layer properties", |d, _| {
+        let l = d.layer_mut(top).unwrap();
+        for key in [b"lyvr", b"lnkE", b"lmfx", b"SoCo", b"TySh", b"vmsk", b"liVF"] {
+            l.psd_blocks.push((*key, std::sync::Arc::new(vec![0, 0, 0, 16])));
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    let keys: Vec<&[u8; 4]> = l.psd_blocks.iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, [b"lyvr", b"lnkE", b"lmfx"], "the layer version, link and effects blocks stay; the content-kind blocks go");
+}
+
+#[test]
+fn a_video_layer_with_an_empty_current_frame_gets_a_new_layer_above() {
+    let mut s = session(8, "white");
+    let video = add_layer(&mut s, "Video");
+    s.edit("video layer", |d, _| {
+        let l = d.layer_mut(video).unwrap();
+        let fmt = l.surface().unwrap().format();
+        let mut painted = photocraft_raster::Surface::new(fmt);
+        painted.fill_rect(Rect::new(4, 4, 12, 12), &[1.0, 0.0, 0.0, 1.0]);
+        // The current frame (0) is empty; frame 1 holds pixels.
+        l.video = Some(photocraft_doc::VideoData::new(vec![photocraft_raster::Surface::new(fmt), painted], 24.0));
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Video", "Gradient Fill 1"], "a new layer above, not a conversion");
+    let l = s.active().unwrap().doc.layer(video).unwrap();
+    assert!(matches!(l.content, LayerContent::Raster(_)), "the video layer is still a pixel layer");
+    assert_eq!(l.video.as_ref().unwrap().frames.len(), 2, "its frames are intact");
+}
+
 /// Pixel parity: a live gradient composites exactly like painting the same drag.
 fn parity(depth: u32, background: &str, extra: Value, select: bool, tol: f32) {
     for style in STYLES {

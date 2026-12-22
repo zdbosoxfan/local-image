@@ -309,12 +309,14 @@ pub fn convert_target(doc: &Document, active: Option<LayerId>) -> Option<LayerId
     let l = doc.layer(active?)?;
     let LayerContent::Raster(pixels) = &l.content else { return None };
     let plain = l.visible && l.locks == Locks::default() && l.mask.is_none() && l.vector_mask.is_none() && l.vector.is_empty();
-    (plain && pixels.content_bounds().is_empty()).then_some(l.id)
+    // A video layer's current frame can be empty while its other frames hold pixels.
+    (plain && l.video.is_none() && pixels.content_bounds().is_empty()).then_some(l.id)
 }
 
 /// `new` takes the place of the empty pixel layer `old`: the id, name, label, clipping, link,
-/// effects, blending options and PSD layer id stay (the mode and opacity are the Gradient tool's),
-/// and the layer is revealed by a white mask unless the selection already masks it.
+/// effects, blending options, PSD layer id and the PSD blocks that don't describe a content kind
+/// stay (the mode and opacity are the Gradient tool's), and the layer is revealed by a white mask
+/// unless the selection already masks it.
 pub fn convert_in_place(doc: &mut Document, old: LayerId, mut new: Layer) -> Result<LayerId> {
     let slot = doc.layer_mut(old).ok_or(EngineError::NoLayer(old))?;
     new.id = old;
@@ -327,9 +329,19 @@ pub fn convert_in_place(doc: &mut Document, old: LayerId, mut new: Layer) -> Res
     new.excluded_channels = slot.excluded_channels;
     new.blend_if = slot.blend_if.clone();
     new.psd_id = slot.psd_id;
+    new.psd_blocks = slot.psd_blocks.iter().filter(|(k, _)| !content_block(k)).cloned().collect();
     new.mask.get_or_insert_with(LayerMask::reveal_all);
     *slot = new;
     Ok(old)
+}
+
+/// PSD blocks that describe what a layer *is* (a fill, a shape or vector mask, type, a smart
+/// object, a cached vector render): kept, they would reopen the converted layer as the old kind.
+/// The others (layer version, blending extras, multiple effects, ...) stay with the layer.
+fn content_block(key: &[u8; 4]) -> bool {
+    crate::vector_cmds::SHAPE_BLOCKS.contains(&key)
+        || matches!(key, b"TySh" | b"tySh" | b"SoLd" | b"PlLd" | b"SoLE")
+        || *key == photocraft_compose::vector_cache::CACHE_KEY
 }
 
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
