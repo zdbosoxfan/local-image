@@ -138,23 +138,33 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
             put(o, path, json!(v));
         }
     };
+    // Lightroom renders with the Light sliders of the photo's process version and ignores the other
+    // set, which newer versions store too (the `…2012` ones at 0 on an older-process photo, the
+    // older ones a photo had before it moved to 2012). An explicit process version decides (2012
+    // is 6.6 and later); a packet without one, such as a preset, is older when it has no `…2012`
+    // fields.
+    let pv2012 = props.keys().any(|k| k.ends_with("2012"));
+    let older = num(props, "crs:ProcessVersion").map_or(!pv2012, |v| v < 6.6);
+    // the set Lightroom ignores is still read, so it isn't reported as unmapped
+    let current = |o: &mut Value, crs: &str, path: &str| {
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && !older
+        {
+            put(o, path, json!(v));
+        }
+    };
     // Light (process version 2012+ names)
-    n(o, "Exposure2012", "light.exposure");
-    n(o, "Contrast2012", "light.contrast");
-    n(o, "Highlights2012", "light.highlights");
-    n(o, "Shadows2012", "light.shadows");
-    n(o, "Whites2012", "light.whites");
-    n(o, "Blacks2012", "light.blacks");
+    current(o, "Exposure2012", "light.exposure");
+    current(o, "Contrast2012", "light.contrast");
+    current(o, "Highlights2012", "light.highlights");
+    current(o, "Shadows2012", "light.shadows");
+    current(o, "Whites2012", "light.whites");
+    current(o, "Blacks2012", "light.blacks");
     // older process versions (most `.lrtemplate` presets): approximate the 2012 sliders from the
     // earlier ones, relative to their defaults (contrast 25, blacks 5, brightness 50)
-    let has = |o: &Value, path: &str| path.split('.').try_fold(o, |v, k| v.get(k)).is_some();
-    // presets written by newer versions keep the old fields at their defaults: ignore them there
-    let pv2012 = props.keys().any(|k| k.ends_with("2012"));
     let old = |o: &mut Value, crs: &str, path: &str, f: &dyn Fn(f64) -> f64| {
-        let v = num(props, &format!("crs:{crs}"));
-        if !pv2012
-            && !has(o, path)
-            && let Some(v) = v
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && older
         {
             put(o, path, json!(f(v).clamp(-100.0, 100.0)));
         }
@@ -167,7 +177,7 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     old(o, "Brightness", "light.whites", &|v| (v - 50.0) * 0.6);
     // Presence
     n(o, "Texture", "effects.texture");
-    n(o, "Clarity2012", "effects.clarity");
+    current(o, "Clarity2012", "effects.clarity");
     old(o, "Clarity", "effects.clarity", &|v| v);
     n(o, "Dehaze", "effects.dehaze");
     n(o, "Vibrance", "color.vibrance");
@@ -268,9 +278,7 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     // An older process version's raw sharpening default (25) is an untouched photo's, like its
     // tone sliders' defaults above: the photo keeps our own raw default. (Rendered files defaulted
     // to 0 there, and 25 under the 2012 process is a choice: both are read as written.)
-    // An explicit process version decides (2012 is 6.6 and later); a packet without one is older
-    // when it has no `…2012` fields.
-    let older = num(props, "crs:ProcessVersion").map_or(!pv2012, |v| v < 6.6);
+    // The process version decides as for the Light sliders above.
     let old_default_sharpness = raw == Some(true) && older && num(props, "crs:Sharpness") == Some(25.0);
     for (crs, path, lo, hi) in [
         ("Sharpness", "sharpen_amount", 0.0, 150.0),
@@ -624,6 +632,42 @@ mod tests {
         assert_eq!(sharpening(older, &raw, true), raw.detail.sharpen_amount, "and so does an older one");
         let rendered = DevelopSettings::default();
         assert_eq!(sharpening(old_process_packet("Medium Contrast", "25", ""), &rendered, false), 25.0, "a rendered file's old default was 0");
+    }
+
+    /// A packet with both Light slider sets, as newer Lightroom versions store them on every photo.
+    fn both_slider_sets(process: &str, older: &str, current: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" {process} {older} {current}/>
+          </rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    /// Lightroom renders a photo with the Light sliders of its process version and ignores the other
+    /// set, which newer versions store too: on an older-process photo the `…2012` ones at 0, on a
+    /// photo moved to the 2012 process the older ones it had before. Without a process version, the
+    /// `…2012` fields' presence decides.
+    #[test]
+    fn the_process_version_decides_which_light_sliders_are_read() {
+        let older = r#"crs:Exposure="+0.45" crs:Contrast="+28" crs:HighlightRecovery="58" crs:FillLight="49" crs:Shadows="7" crs:Brightness="+60" crs:Clarity="+20""#;
+        let zeros = r#"crs:Exposure2012="0" crs:Contrast2012="0" crs:Highlights2012="0" crs:Shadows2012="0" crs:Whites2012="0" crs:Blacks2012="0" crs:Clarity2012="0""#;
+        let current = r#"crs:Exposure2012="-0.60" crs:Contrast2012="+25" crs:Highlights2012="0" crs:Shadows2012="0" crs:Whites2012="-26" crs:Blacks2012="-1" crs:Clarity2012="0""#;
+        let light = |packet: String| {
+            let p = to_partial(&props(&packet), Some(true));
+            let at = |path: &str| p.pointer(path).and_then(Value::as_f64);
+            (at("/light/exposure"), at("/light/shadows"), at("/light/whites"), at("/effects/clarity"))
+        };
+        let edited_older = light(both_slider_sets(r#"crs:ProcessVersion="5.7""#, older, zeros));
+        assert_eq!(edited_older.0, Some(0.45), "an older process reads its own sliders, not the 2012 zeros: {edited_older:?}");
+        assert_eq!(edited_older.1, Some(49.0), "Fill Light");
+        assert!(edited_older.2.is_some_and(|w| w > 0.0), "Brightness");
+        assert_eq!(edited_older.3, Some(20.0), "Clarity");
+        let ignored = to_partial_report(&props(&both_slider_sets(r#"crs:ProcessVersion="5.7""#, older, zeros)), None, None, 1.5).1;
+        assert!(ignored.is_empty(), "the set Lightroom ignores is no gap: {ignored:?}");
+        let moved = light(both_slider_sets(r#"crs:ProcessVersion="15.4""#, older, current));
+        assert_eq!(moved, (Some(-0.6), Some(0.0), Some(-26.0), Some(0.0)), "a 2012 photo ignores the older sliders it kept");
+        assert_eq!(light(both_slider_sets("", older, "")).0, Some(0.45), "no process version and no 2012 fields: older");
+        assert_eq!(light(both_slider_sets("", older, current)).0, Some(-0.6), "no process version, 2012 fields: 2012");
     }
 
     #[test]
