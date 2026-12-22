@@ -753,7 +753,10 @@ impl LightcraftApp {
         let memory = main.memory(|m| m.clone());
         view.ctx.memory_mut(|m| *m = memory);
         self.restyle(&view.ctx);
+        // the window's own keys are read after this frame
+        let text_focus = self.text_focus;
         view.run(headless::HeadlessView::raw_input(size, ppp, time, vec![]), |ui| self.ui(ui));
+        self.text_focus = text_focus;
         let img = capture.then(|| {
             let mut tex = self.renderer.cpu_textures();
             if let (Some((t, ..)), Some(px)) = (&self.merge.preview, &self.merge.preview_pixels) {

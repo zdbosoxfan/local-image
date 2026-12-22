@@ -187,6 +187,20 @@ fn esc_discards_the_edit() {
     assert_eq!(title(&h, photo), "");
 }
 
+/// A screenshot draws a frame of its own between the window's focus being dropped and its keys being
+/// read: the window still knows the Esc was typed in a field.
+#[test]
+fn a_screenshot_frame_does_not_change_whose_esc_it_is() {
+    let (mut h, _) = typing_in_title(lightcraft_engine::Session::with_demo());
+    assert!(h.app.text_focus);
+    let window = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+    let mut out = window.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |_| {});
+    out.textures_delta.clear();
+    h.app.headless_screenshot(&window, false);
+    assert!(h.app.text_focus);
+}
+
 #[test]
 fn esc_in_the_frame_that_hides_the_field_still_discards_the_edit() {
     let (mut h, photo) = typing_in_title(lightcraft_engine::Session::with_demo());

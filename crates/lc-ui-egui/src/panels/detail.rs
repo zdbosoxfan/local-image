@@ -1608,7 +1608,7 @@ pub fn remove_draft_keys(app: &mut LightcraftApp, ctx: &egui::Context) {
         app.ui.remove_draft = None;
         return;
     }
-    if ctx.egui_wants_keyboard_input() {
+    if app.text_focus || ctx.egui_wants_keyboard_input() {
         return;
     }
     let (enter, esc) =
