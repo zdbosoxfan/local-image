@@ -11,7 +11,8 @@ use li_raster::resample::Resample;
 use photocraft_algo::resample::{resize_surface, translate_surface};
 use photocraft_doc::text::{ParagraphRun, TextRun};
 use photocraft_doc::variables::Value as VarValue;
-use photocraft_doc::{DataSet, DataValue, Document, LayerContent, LayerId, PixelAlign, PixelMethod, VarKind, VariableDef, Variables};
+use photocraft_doc::{DataSet, DataValue, Document, Layer, LayerContent, LayerId, PixelAlign, PixelMethod, SmartSource, VarKind, VariableDef, Variables};
+use photocraft_geom::{Affine, Rect};
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -195,7 +196,8 @@ fn apply_to_doc(doc: &mut Document, document: Option<&Path>, vars: &Variables, s
     Ok(())
 }
 
-/// Replace a pixel layer's content with an image file, scaled (method) and aligned.
+/// Replace a pixel layer's or a smart object's content with an image file, scaled (method) and
+/// aligned.
 fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, path: &str, method: PixelMethod, align: PixelAlign, clip: bool) -> Result<()> {
     let target = doc.layer(layer).and_then(|l| l.surface()).map(|s| s.content_bounds()).filter(|r| !r.is_empty()).unwrap_or_else(|| doc.bounds());
     if target.is_empty() {
@@ -206,7 +208,6 @@ fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, p
     let file = photocraft_io::doc_path::resolve(path, document).map_err(|why| EngineError::Other(format!("the image {path} is not opened: {why}")))?;
     let bytes = std::fs::read(&file).map_err(|e| EngineError::Other(format!("read `{path}`: {e}")))?;
     let src = photocraft_io::import(path, &bytes).map_err(|e| EngineError::Other(format!("`{path}`: {e}")))?.document;
-    let img = crate::file_cmds::flattened(&src, fmt)?;
     let (iw, ih) = (src.size.width.max(1) as f64, src.size.height.max(1) as f64);
     let (tw, th) = (target.width() as f64, target.height() as f64);
     let (sx, sy) = match method {
@@ -221,7 +222,6 @@ fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, p
         PixelMethod::Conform => (tw / iw, th / ih),
         PixelMethod::AsIs => (1.0, 1.0),
     };
-    let scaled = if (sx - 1.0).abs() > 1e-9 || (sy - 1.0).abs() > 1e-9 { resize_surface(&img, sx, sy, Resample::Bicubic) } else { img };
     let (sw, sh) = (iw * sx, ih * sy);
     // Aligned placement within the target rect.
     let fx = match align {
@@ -236,8 +236,31 @@ fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, p
     };
     let dx = (target.x0 as f64 + (tw - sw) * fx).round() as i32;
     let dy = (target.y0 as f64 + (th - sh) * fy).round() as i32;
+    let smart = matches!(doc.layer(layer).map(|l| &l.content), Some(LayerContent::Smart(_)));
+    let image = Rect::new(dx, dy, dx.saturating_add(sw.ceil() as i32), dy.saturating_add(sh.ceil() as i32));
+    if smart && (!clip || target.contains_rect(&image)) {
+        // The file itself, scaled and moved into place, keeps its full resolution.
+        let source = SmartSource::Embedded { file_name: crate::file_cmds::file_name(path), bytes: Arc::new(bytes) };
+        return crate::smart_cmds::replace_placed_contents(doc, layer, source, Affine { m: [sx, 0.0, 0.0, sy, f64::from(dx), f64::from(dy)] });
+    }
+    let img = crate::file_cmds::flattened(&src, fmt)?;
+    let scaled = if (sx - 1.0).abs() > 1e-9 || (sy - 1.0).abs() > 1e-9 { resize_surface(&img, sx, sy, Resample::Bicubic) } else { img };
     let placed = translate_surface(&scaled, dx, dy);
     let placed = if clip { photocraft_algo::resample::crop_surface(&placed, target) } else { placed };
+    if smart {
+        // The clipped pixels in a document of their own bounds. When nothing visible is left, the
+        // contents are empty at the layer's size, as a pixel layer is left empty.
+        let visible = placed.content_bounds();
+        let bounds = if visible.is_empty() { target } else { visible };
+        let stem = crate::file_cmds::stem(path);
+        let mut contents = Document::new(format!("{stem}.pcraft"), bounds.size(), doc.mode, doc.depth);
+        contents.resolution_dpi = doc.resolution_dpi;
+        contents.icc_profile = doc.icc_profile.clone();
+        contents.layers.push(Layer::new(stem, LayerContent::Raster(translate_surface(&placed, -bounds.x0, -bounds.y0))));
+        let bytes = crate::smart_cmds::encode_source(&contents)?;
+        let source = SmartSource::Embedded { file_name: contents.name, bytes: Arc::new(bytes) };
+        return crate::smart_cmds::replace_placed_contents(doc, layer, source, Affine::translate(f64::from(bounds.x0), f64::from(bounds.y0)));
+    }
     if let Some(l) = doc.layer_mut(layer)
         && let LayerContent::Raster(sfc) = &mut l.content
     {
@@ -290,34 +313,7 @@ fn import_data_sets(s: &mut Session, p: &Value) -> Result<Value> {
     let path = p.get("path").and_then(Value::as_str).ok_or_else(|| bad("file.import.variableDataSets", "need `path`"))?;
     let delim = p.get("delimiter").and_then(Value::as_str).and_then(|d| d.chars().next()).unwrap_or(',');
     let text = std::fs::read_to_string(path).map_err(|e| EngineError::Other(format!("read `{path}`: {e}")))?;
-    let vars = s.active().ok_or(EngineError::NoDocument)?.doc.variables.clone();
-    let mut records = parse_csv(&text, delim).into_iter();
-    let header: Vec<String> = records.next().unwrap_or_default();
-    if header.is_empty() {
-        return Err(bad("file.import.variableDataSets", "empty CSV"));
-    }
-    let named = header[0].trim().is_empty() || header[0].eq_ignore_ascii_case("dataset");
-    let mut sets = Vec::new();
-    for (row, cells) in records.enumerate() {
-        let name = if named {
-            cells.first().cloned().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| format!("Data Set {}", row + 1))
-        } else {
-            format!("Data Set {}", row + 1)
-        };
-        let start = if named { 1 } else { 0 };
-        let mut values = Vec::new();
-        for (ci, var) in header.iter().enumerate().skip(start) {
-            let Some(cell) = cells.get(ci) else { continue };
-            let Some(def) = vars.def(var) else { continue };
-            let value = match def.kind {
-                VarKind::Visibility => VarValue::Visibility(matches!(cell.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "visible" | "on")),
-                VarKind::PixelReplacement { .. } => VarValue::Pixels(cell.clone()),
-                VarKind::TextReplacement => VarValue::Text(cell.clone()),
-            };
-            values.push(DataValue { variable: var.clone(), value });
-        }
-        sets.push(DataSet { name, values });
-    }
+    let sets = read_data_sets(&s.active().ok_or(EngineError::NoDocument)?.doc.variables, &text, delim)?;
     let n = sets.len();
     // A History step of its own, so an import can be undone.
     s.edit("Import Data Sets", |doc, _| {
@@ -325,6 +321,67 @@ fn import_data_sets(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({"imported": n}))
+}
+
+/// Whether a first header cell labels the column of data-set names: `DataSet` in any case, spaces
+/// ignored, or nothing.
+fn labels_name_column(cell: &str) -> bool {
+    let squeezed: String = cell.split_whitespace().collect();
+    squeezed.is_empty() || squeezed.eq_ignore_ascii_case("dataset")
+}
+
+/// The data sets in `text`. The header must name each of `vars` once and every row must fill every
+/// column, so a file that doesn't fit the document is refused as a whole.
+fn read_data_sets(vars: &Variables, text: &str, delim: char) -> Result<Vec<DataSet>> {
+    let refuse = |why: String| EngineError::Other(format!("This file can't be imported as data sets. {why}"));
+    let mut records = parse_csv(text, delim).into_iter();
+    let header = records.next().unwrap_or_default();
+    let Some(first) = header.first() else {
+        return Err(bad("file.import.variableDataSets", "empty CSV"));
+    };
+    // A variable may itself be called `DataSet`: its column holds values.
+    let named = vars.def(first).is_none() && labels_name_column(first);
+    let start = usize::from(named);
+    let names = &header[start..];
+    if names.len() > vars.defs.len() {
+        return Err(refuse("The first line lists more names than the document has variables.".into()));
+    }
+    if names.len() < vars.defs.len() {
+        return Err(refuse("The first line lists fewer names than the document has variables.".into()));
+    }
+    let mut defs: Vec<&VariableDef> = Vec::with_capacity(names.len());
+    for name in names {
+        let def = vars.def(name).ok_or_else(|| refuse(format!("'{name}' in the first line is not a variable in this document.")))?;
+        if defs.iter().any(|d| d.name == def.name) {
+            return Err(refuse(format!("The first line names '{name}' more than once.")));
+        }
+        defs.push(def);
+    }
+    let mut sets = Vec::new();
+    for (i, cells) in records.enumerate() {
+        let row = i + 1;
+        if cells.len() > header.len() {
+            return Err(refuse(format!("Row {row} has more values than the first line has names.")));
+        }
+        if cells.len() < header.len() || cells[start..].iter().any(String::is_empty) {
+            return Err(refuse(format!("Row {row} is missing a value.")));
+        }
+        let name = cells.first().filter(|c| named && !c.trim().is_empty()).cloned().unwrap_or_else(|| format!("Data Set {row}"));
+        let values = defs
+            .iter()
+            .zip(&cells[start..])
+            .map(|(def, cell)| {
+                let value = match def.kind {
+                    VarKind::Visibility => VarValue::Visibility(matches!(cell.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "visible" | "on")),
+                    VarKind::PixelReplacement { .. } => VarValue::Pixels(cell.clone()),
+                    VarKind::TextReplacement => VarValue::Text(cell.clone()),
+                };
+                DataValue { variable: def.name.clone(), value }
+            })
+            .collect();
+        sets.push(DataSet { name, values });
+    }
+    Ok(sets)
 }
 
 /// RFC 4180 record parser: quoted fields may hold the delimiter, doubled quotes and line breaks; a
@@ -500,4 +557,9 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
+mod smart_object_pixels_tests;
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod import_validation_tests;

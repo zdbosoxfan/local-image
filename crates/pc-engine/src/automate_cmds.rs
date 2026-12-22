@@ -534,7 +534,11 @@ fn contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(st) = s.active_mut() {
             std::sync::Arc::make_mut(&mut st.doc).resolution_dpi = res as f32;
         }
-        let fmt = s.active().ok_or(EngineError::NoDocument)?.doc.pixel_format();
+        let sheet = &s.active().ok_or(EngineError::NoDocument)?.doc;
+        let fmt = sheet.pixel_format();
+        // Thumbnails go into the profile the sheet is read in.
+        let to = s.color.document_profile(sheet);
+        let opts = photocraft_cms::TransformOptions { intent: s.color.settings.intent(), bpc: s.color.settings.bpc, ..Default::default() };
         for (k, path) in chunk.iter().enumerate() {
             let k = k as u32;
             let (c, r) = if across { (k % cols, k / cols) } else { (k / rows, k % rows) };
@@ -542,7 +546,13 @@ fn contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
             let y0 = vs + f64::from(r) * (cell_h + vs);
             let thumb = (|| -> Result<photocraft_doc::Surface> {
                 let bytes = read_file(path)?;
-                let src = import(&file_name(path), &bytes)?;
+                let mut src = import(&file_name(path), &bytes)?;
+                // The mode's built-in profile is the fallback when the file's own cannot be linked.
+                let embedded = src.icc_profile.take();
+                let builtin = crate::color_cmds::composite_profile(&src);
+                src.icc_profile = embedded;
+                // The file's colours are read as File › Open reads them.
+                s.color.open_policy(&mut src);
                 let mut t = Session::new();
                 t.add_document(src, None);
                 let (w, h) = t.active().map(|d| (f64::from(d.doc.size.width), f64::from(d.doc.size.height))).unwrap_or((1.0, 1.0));
@@ -559,10 +569,11 @@ fn contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
                 let ox = (x0 + (cell_w - tw) / 2.0).round() as i32;
                 let oy = (y0 + (box_h - th) / 2.0).round() as i32;
                 let n = fmt.channels();
-                let mut data = vec![0.0f32; buf.px.len() * n];
-                for (px, out) in buf.px.iter().zip(data.chunks_exact_mut(n)) {
-                    photocraft_raster::from_rgba_into(&fmt, *px, out);
-                }
+                let transform = photocraft_cms::cached(&s.color.composite_profile(d), &to, opts)
+                    .or_else(|_| photocraft_cms::cached(&builtin, &to, opts))
+                    .map_err(crate::color_cmds::cms_err)?;
+                let mut data = crate::allocation::filled(buf.px.len() * n, 0.0f32, "the contact sheet thumbnail")?;
+                transform.convert_f32(buf.px.as_flattened(), 4, &mut data, n, true).map_err(crate::color_cmds::cms_err)?;
                 let mut surf = photocraft_doc::Surface::new(fmt);
                 surf.write_region(photocraft_geom::Rect::new(ox, oy, ox + tw as i32, oy + th as i32), &data);
                 Ok(surf)

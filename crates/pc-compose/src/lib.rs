@@ -19,7 +19,9 @@
 
 pub mod adjust;
 pub mod bounds;
+mod effect_cache;
 pub mod effects;
+mod fallible;
 pub mod fill_layout;
 pub mod filter_mask;
 pub mod gradient_fill;
@@ -32,9 +34,15 @@ mod pdf_group;
 pub mod proxy;
 pub mod psblend;
 pub mod scaled_view;
+pub mod shape_paint;
 pub mod shape_split;
 pub mod vector_cache;
 
+pub use effect_cache::{DEFAULT_FX_CACHE_BUDGET, effect_cache_budget, effect_cache_bytes, purge_effect_cache, set_effect_cache_budget};
+pub use fallible::{RenderBandsError, try_render_bands};
+
+use effect_cache::{effect_maps, layers_identity};
+use fallible::{BufferAlloc, InfallibleBufferAlloc};
 use photocraft_color::blend::BlendMode;
 use photocraft_doc::{Document, Fill, Layer, LayerContent, Pattern};
 use photocraft_geom::Rect;
@@ -73,14 +81,19 @@ impl Buffer {
     pub fn over_background(&self, bg: [f32; 3]) -> Buffer {
         let mut out = self.clone();
         for p in &mut out.px {
-            let a = p[3];
-            for i in 0..3 {
-                p[i] = p[i] * a + bg[i] * (1.0 - a);
-            }
-            p[3] = 1.0;
+            *p = pixel_over(*p, bg);
         }
         out
     }
+}
+
+fn pixel_over(mut p: [f32; 4], bg: [f32; 3]) -> [f32; 4] {
+    let a = p[3];
+    for i in 0..3 {
+        p[i] = p[i] * a + bg[i] * (1.0 - a);
+    }
+    p[3] = 1.0;
+    p
 }
 
 /// Tile size for parallel rendering (tile results are independent).
@@ -101,10 +114,11 @@ pub const MAX_RENDER_PIXELS: u64 = 1 << 30;
 pub fn render_tiled(doc: &Document, rect: Rect, tile: i32) -> Buffer {
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(doc, &patterns);
-    render_tiled_with(doc, rect, tile, &cx)
+    let Ok(buffer) = render_tiled_with(doc, rect, tile, &cx);
+    buffer
 }
 
-fn render_tiled_with(doc: &Document, rect: Rect, tile: i32, cx: &Ctx) -> Buffer {
+fn render_tiled_with<A: BufferAlloc>(doc: &Document, rect: Rect, tile: i32, cx: &Ctx<A>) -> Result<Buffer, A::Error> {
     let tile = tile.max(1);
     // Lab documents mix Normal blending in CIELAB, as Photoshop does (psblend::LAB_MIX).
     let lab = doc.mode == photocraft_color::ColorMode::Lab;
@@ -112,34 +126,32 @@ fn render_tiled_with(doc: &Document, rect: Rect, tile: i32, cx: &Ctx) -> Buffer 
     let cmyk = cmyk_space(doc);
     let cmyk = cmyk.as_ref();
     if rect.is_empty() {
-        return Buffer::transparent(rect);
+        return cx.alloc.transparent(rect);
     }
     // Refuse rects too large to hold: an empty buffer, not an allocation failure.
     if u64::from(rect.width()) * u64::from(rect.height()) > MAX_RENDER_PIXELS {
-        return Buffer::transparent(Rect::EMPTY);
+        return cx.alloc.transparent(Rect::EMPTY);
     }
     if i64::from(rect.width()) <= i64::from(tile) && i64::from(rect.height()) <= i64::from(tile) {
-        return photocraft_color::convert::with_cmyk_space(cmyk, || {
-            let mut buf = multichannel::backdrop(doc, rect);
-            psblend::with_lab_mix(lab, || composite_stack(&doc.layers, &mut buf, cx));
-            buf
+        return photocraft_color::convert::with_cmyk_space(cmyk, || -> Result<Buffer, A::Error> {
+            let mut buf = multichannel::backdrop(doc, rect, cx.alloc)?;
+            psblend::with_lab_mix(lab, || composite_stack(&doc.layers, &mut buf, cx))?;
+            Ok(buf)
         });
     }
     // Effect maps are built once, here, before any tile needs them (#276).
-    prepare_effects(&doc.layers, rect, cx, |f| {
-        photocraft_color::convert::with_cmyk_space(cmyk, || psblend::with_lab_mix(lab, f));
-    });
+    prepare_effects(&doc.layers, rect, cx, |f| photocraft_color::convert::with_cmyk_space(cmyk, || psblend::with_lab_mix(lab, f)))?;
     let run = |t: Rect| {
-        photocraft_color::convert::with_cmyk_space(cmyk, || {
-            let mut b = multichannel::backdrop(doc, t);
-            psblend::with_lab_mix(lab, || composite_stack(&doc.layers, &mut b, cx));
-            b
+        photocraft_color::convert::with_cmyk_space(cmyk, || -> Result<Buffer, A::Error> {
+            let mut b = multichannel::backdrop(doc, t, cx.alloc)?;
+            psblend::with_lab_mix(lab, || composite_stack(&doc.layers, &mut b, cx))?;
+            Ok(b)
         })
     };
     // Tiles are written straight into the output, one row of tiles (a band) at a time, so the
     // peak is the output plus the tiles in flight, not a second full-size copy.
     let w = rect.width() as usize;
-    let mut out = Buffer::transparent(rect);
+    let mut out = cx.alloc.transparent(rect)?;
     let band_tiles = |y0: i32| {
         let y1 = y0.saturating_add(tile).min(rect.y1);
         let mut v = Vec::new();
@@ -165,17 +177,18 @@ fn render_tiled_with(doc: &Document, rect: Rect, tile: i32, cx: &Ctx) -> Buffer 
         let bands = rect.height().div_ceil(tile as u32) as usize;
         if bands >= 2 * rayon::current_num_threads() {
             // Enough bands to keep every core busy: one band per task, its tiles in turn.
-            out.px.par_chunks_mut(band_len).enumerate().for_each(|(i, band)| {
+            out.px.par_chunks_mut(band_len).enumerate().try_for_each(|(i, band)| -> Result<(), A::Error> {
                 let y0 = rect.y0 + i as i32 * tile;
                 for t in band_tiles(y0) {
-                    put(band, y0, &run(t));
+                    put(band, y0, &run(t)?);
                 }
-            });
+                Ok(())
+            })?;
         } else {
             // Few, wide bands: the tiles of each band in parallel.
             for (i, band) in out.px.chunks_mut(band_len).enumerate() {
                 let y0 = rect.y0 + i as i32 * tile;
-                let parts: Vec<Buffer> = band_tiles(y0).into_par_iter().map(run).collect();
+                let parts = band_tiles(y0).into_par_iter().map(run).collect::<Result<Vec<Buffer>, A::Error>>()?;
                 for part in &parts {
                     put(band, y0, part);
                 }
@@ -186,10 +199,10 @@ fn render_tiled_with(doc: &Document, rect: Rect, tile: i32, cx: &Ctx) -> Buffer 
     for (i, band) in out.px.chunks_mut(band_len).enumerate() {
         let y0 = rect.y0 + i as i32 * tile;
         for t in band_tiles(y0) {
-            put(band, y0, &run(t));
+            put(band, y0, &run(t)?);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Enter the existing document CMYK conversion scope while preparing detached
@@ -214,18 +227,32 @@ pub const BAND_PIXELS: u64 = 8 << 20;
 /// a band render in parallel). Peak memory is one band instead of the whole composite, so huge
 /// documents can be exported or displayed without a full-size float copy. `band_rows` of 0 picks
 /// about [`BAND_PIXELS`] per band; bands are whole multiples of [`RENDER_TILE`] rows.
-pub fn render_bands<E>(doc: &Document, rect: Rect, band_rows: i32, mut sink: impl FnMut(Buffer) -> Result<(), E>) -> Result<(), E> {
+pub fn render_bands<E>(doc: &Document, rect: Rect, band_rows: i32, sink: impl FnMut(Buffer) -> Result<(), E>) -> Result<(), E> {
+    render_bands_with(doc, rect, band_rows, &InfallibleBufferAlloc, |never: std::convert::Infallible| match never {}, sink)
+}
+
+/// [`render_bands`] with its buffers from `alloc`, whose failures `allocation_error` turns into
+/// the caller's error.
+fn render_bands_with<A: BufferAlloc, E>(
+    doc: &Document,
+    rect: Rect,
+    band_rows: i32,
+    alloc: &A,
+    allocation_error: impl Fn(A::Error) -> E,
+    mut sink: impl FnMut(Buffer) -> Result<(), E>,
+) -> Result<(), E> {
     if rect.is_empty() {
         return Ok(());
     }
     // Keep prepared pixels and compiled vector masks across bands without retaining any rendered band.
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
-    let cx = Ctx::for_doc(doc, &patterns);
+    let cx = Ctx::with_alloc(doc, &patterns, alloc);
     let rows = band_rows_for(rect.width(), band_rows);
     let mut y = rect.y0;
     while y < rect.y1 {
         let y1 = y.saturating_add(rows).min(rect.y1);
-        sink(render_tiled_with(doc, Rect::new(rect.x0, y, rect.x1, y1), RENDER_TILE, &cx))?;
+        let band = render_tiled_with(doc, Rect::new(rect.x0, y, rect.x1, y1), RENDER_TILE, &cx).map_err(&allocation_error)?;
+        sink(band)?;
         y = y1;
     }
     Ok(())
@@ -257,20 +284,33 @@ pub fn composite_to_surface(doc: &Document, rect: Rect, fmt: photocraft_color::P
     let space = cmyk_space(doc);
     let mut s = Surface::new(fmt);
     let n = fmt.channels();
-    let mut data = Vec::new();
     let _ = render_bands(doc, rect, 0, |band| -> Result<(), ()> {
-        let band = match background {
-            Some(bg) => band.over_background(bg),
-            None => band,
+        // Writes the band's part of one tile; the rest of the tile may belong to the band before.
+        let write = |(tc, tile): (photocraft_geom::TileCoord, std::sync::Arc<photocraft_raster::Tile>)| {
+            let part = tc.rect().intersect(&band.rect);
+            let (x0, x1) = ((part.x0 - band.rect.x0) as usize, (part.x1 - band.rect.x0) as usize);
+            let rows = band.px.chunks_exact(band.rect.width() as usize).skip((part.y0 - band.rect.y0) as usize).take(part.height() as usize);
+            let mut data = vec![0.0; (x1 - x0) * part.height() as usize * n];
+            photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
+                for (p, out) in rows.flat_map(|row| &row[x0..x1]).zip(data.chunks_exact_mut(n)) {
+                    let p = background.map_or(*p, |bg| pixel_over(*p, bg));
+                    photocraft_raster::from_rgba_into(&fmt, p, out);
+                }
+            });
+            let mut one = Surface::new(fmt);
+            one.put_tiles([(tc, tile)]);
+            one.write_region(part, &data);
+            one.take_tiles(tc.rect())
         };
-        data.clear();
-        data.resize(band.px.len() * n, 0.0);
-        photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
-            for (p, out) in band.px.iter().zip(data.chunks_exact_mut(n)) {
-                photocraft_raster::from_rgba_into(&fmt, *p, out);
-            }
-        });
-        s.write_region(band.rect, &data);
+        let tiles = s.take_tiles(band.rect);
+        #[cfg(not(target_arch = "wasm32"))]
+        let done: Vec<_> = {
+            use rayon::prelude::*;
+            tiles.into_par_iter().flat_map_iter(write).collect()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let done = tiles.into_iter().flat_map(write);
+        s.put_tiles(done);
         Ok(())
     });
     s.prune();
@@ -286,10 +326,11 @@ pub fn flatten(doc: &Document) -> Buffer {
 pub fn render_layer(layer: &Layer, rect: Rect) -> Buffer {
     let mut buf = Buffer::transparent(rect);
     let patterns = pattern::PreparedPatterns::new(&[], pattern::PREPARED_PATTERN_BYTES);
-    composite_stack(
+    let Ok(()) = composite_stack(
         std::slice::from_ref(layer),
         &mut buf,
         &Ctx {
+            alloc: &InfallibleBufferAlloc,
             isolated_contents: Vec::new(),
             #[cfg(test)]
             layer_visits: Default::default(),
@@ -513,7 +554,8 @@ impl Drop for MemoBuffer {
     }
 }
 /// Rendering context shared down the tree.
-struct Ctx<'a> {
+struct Ctx<'a, A = InfallibleBufferAlloc> {
+    alloc: &'a A,
     // One heavy isolated subtree per paired scope, never retained across tiles.
     isolated_contents: Vec<IsolatedContentMemo>,
     #[cfg(test)]
@@ -545,9 +587,10 @@ struct Ctx<'a> {
     fx_maps: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<effects::FxMaps>>>,
 }
 
-impl<'a> Ctx<'a> {
-    fn derived(&self, suppress_adjustments: bool, capture: Option<BackdropCapture>) -> Ctx<'_> {
+impl<'a, A: BufferAlloc> Ctx<'a, A> {
+    fn derived(&self, suppress_adjustments: bool, capture: Option<BackdropCapture>) -> Ctx<'_, A> {
         Ctx {
+            alloc: self.alloc,
             isolated_contents: self.isolated_contents.clone(),
             #[cfg(test)]
             layer_visits: self.layer_visits.clone(),
@@ -573,40 +616,29 @@ impl<'a> Ctx<'a> {
     fn capture_done(&self) -> bool {
         self.capture.as_ref().is_some_and(|capture| capture.value.lock().unwrap_or_else(|e| e.into_inner()).is_some())
     }
-    fn capture_before(&self, layer: &Layer, backdrop: &Buffer, clipped: bool) -> bool {
-        let Some(capture) = self.capture.as_ref().filter(|c| c.target == layer.id) else { return false };
-        let mut value = backdrop.clone();
-        if clipped {
-            for p in &mut value.px {
-                p[3] = 1.0;
-            }
-        }
+    fn capture_before(&self, layer: &Layer, backdrop: &Buffer, clipped: bool) -> Result<bool, A::Error> {
+        let Some(capture) = self.capture.as_ref().filter(|c| c.target == layer.id) else { return Ok(false) };
+        let value = if clipped { self.alloc.opaque_copy(backdrop)? } else { self.alloc.copy(backdrop)? };
         *capture.value.lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
-        true
+        Ok(true)
     }
-    fn backdrop_for(&self, layer: &Layer, rect: Rect) -> Buffer {
+    fn backdrop_for(&self, layer: &Layer, rect: Rect) -> Result<Buffer, A::Error> {
         let capture = BackdropCapture { target: layer.id, value: Default::default() };
         let replay = self.derived(false, Some(capture.clone()));
-        let mut backdrop = self.document.map_or_else(|| Buffer::transparent(rect), |doc| multichannel::backdrop(doc, rect));
+        let mut backdrop = match self.document {
+            Some(doc) => multichannel::backdrop(doc, rect, self.alloc)?,
+            None => self.alloc.transparent(rect)?,
+        };
         // Replay only the actual prefix: capture hooks stop every active stack
         // before the target's own operation, including nested/clipped groups.
-        composite_stack(self.roots, &mut backdrop, &replay);
-        capture.value.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_else(|| Buffer::transparent(rect))
-    }
-    fn paint_key(patterns: &[Pattern], cmyk: u64) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut key = std::collections::hash_map::DefaultHasher::new();
-        cmyk.hash(&mut key);
-        // Compute once per render context, not once per layer or tile. Order matters
-        // because duplicate pattern names resolve to the first matching entry.
-        for p in patterns {
-            (&p.id, &p.name, p.width, p.height, p.surface.revision()).hash(&mut key);
-        }
-        key.finish()
+        composite_stack(self.roots, &mut backdrop, &replay)?;
+        let captured = capture.value.lock().unwrap_or_else(|e| e.into_inner()).take();
+        captured.map_or_else(|| self.alloc.transparent(rect), Ok)
     }
 
-    fn for_doc(doc: &'a Document, patterns: &'a pattern::PreparedPatterns<'a>) -> Self {
+    fn with_alloc(doc: &'a Document, patterns: &'a pattern::PreparedPatterns<'a>, alloc: &'a A) -> Self {
         Self {
+            alloc,
             isolated_contents: Vec::new(),
             #[cfg(test)]
             layer_visits: Default::default(),
@@ -622,12 +654,30 @@ impl<'a> Ctx<'a> {
             transfer: adjust::Transfer::for_document(doc.mode, doc.depth),
             light: doc.global_light,
             patterns,
-            paint_key: Self::paint_key(patterns.source(), cmyk_space(doc).as_ref().map_or(0, |space| space.id)),
+            paint_key: Ctx::paint_key(patterns.source(), cmyk_space(doc).as_ref().map_or(0, |space| space.id)),
             mode: doc.mode,
             depth: doc.depth,
             vector_masks: RenderVectorMasks::default(),
             fx_maps: Default::default(),
         }
+    }
+}
+
+impl<'a> Ctx<'a> {
+    fn paint_key(patterns: &[Pattern], cmyk: u64) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        cmyk.hash(&mut key);
+        // Compute once per render context, not once per layer or tile. Order matters
+        // because duplicate pattern names resolve to the first matching entry.
+        for p in patterns {
+            (&p.id, &p.name, p.width, p.height, p.surface.revision()).hash(&mut key);
+        }
+        key.finish()
+    }
+
+    fn for_doc(doc: &'a Document, patterns: &'a pattern::PreparedPatterns<'a>) -> Self {
+        Self::with_alloc(doc, patterns, &InfallibleBufferAlloc)
     }
 }
 
@@ -639,21 +689,21 @@ const PREPARE_DEPTH: u32 = 64;
 /// inside `setting` (the tiles' thread-local colour setting). Tiles then only read finished maps:
 /// none builds one while others need it (#276), and none duplicates another's build. Builds never
 /// wait on each other (`cached_effect_maps`), so building them in parallel can't deadlock.
-fn prepare_effects(layers: &[Layer], rect: Rect, cx: &Ctx, setting: impl Fn(&mut dyn FnMut()) + Sync) {
+fn prepare_effects<A: BufferAlloc>(
+    layers: &[Layer],
+    rect: Rect,
+    cx: &Ctx<A>,
+    setting: impl Fn(&mut dyn FnMut() -> Result<(), A::Error>) -> Result<(), A::Error> + Sync,
+) -> Result<(), A::Error> {
     let mut todo = Vec::new();
     effect_layers(layers, rect, 0, &mut todo);
-    let build = |l: &&Layer| {
-        setting(&mut || {
-            let _ = effect_maps(l, cx);
-        });
-    };
+    let build = |l: &&Layer| setting(&mut || effect_maps(l, cx).map(|_| ()));
     #[cfg(not(target_arch = "wasm32"))]
     if todo.len() > 1 {
         use rayon::prelude::*;
-        todo.par_iter().for_each(build);
-        return;
+        return todo.par_iter().try_for_each(build);
     }
-    todo.iter().for_each(build);
+    todo.iter().try_for_each(build)
 }
 
 /// The visible layers of `layers` (groups included) with effects that can reach `rect`.
@@ -679,14 +729,14 @@ fn effect_layers<'l>(layers: &'l [Layer], rect: Rect, depth: u32, out: &mut Vec<
 }
 
 /// Composite a sibling list (bottom→top) onto `backdrop`.
-fn composite_stack(layers: &[Layer], backdrop: &mut Buffer, cx: &Ctx) {
-    composite_stack_covered(layers, backdrop, cx, None);
+fn composite_stack<A: BufferAlloc>(layers: &[Layer], backdrop: &mut Buffer, cx: &Ctx<A>) -> Result<(), A::Error> {
+    composite_stack_covered(layers, backdrop, cx, None)
 }
-fn composite_stack_covered(layers: &[Layer], backdrop: &mut Buffer, cx: &Ctx, mut coverage: Option<&mut [f32]>) {
+fn composite_stack_covered<A: BufferAlloc>(layers: &[Layer], backdrop: &mut Buffer, cx: &Ctx<A>, mut coverage: Option<&mut [f32]>) -> Result<(), A::Error> {
     let mut i = 0;
     while i < layers.len() {
         if cx.capture_done() {
-            return;
+            return Ok(());
         }
         let base = &layers[i];
         // Collect the clipping group: following layers with `clipped = true`.
@@ -696,13 +746,14 @@ fn composite_stack_covered(layers: &[Layer], backdrop: &mut Buffer, cx: &Ctx, mu
         }
         let clipped = &layers[i + 1..j];
         if base.visible {
-            composite_layer_covered(base, clipped, backdrop, cx, coverage.as_deref_mut());
+            composite_layer_covered(base, clipped, backdrop, cx, coverage.as_deref_mut())?;
             if let (LayerContent::Adjustment(_), Some(q)) = (&base.content, adjustment_quantum(cx.depth)) {
                 quantize(backdrop, q);
             }
         }
         i = j.max(i + 1);
     }
+    Ok(())
 }
 
 /// Steps per unit of an integer document's samples: Photoshop applies adjustment layers to
@@ -818,17 +869,20 @@ pub fn effect_outline(layer: &Layer) -> Option<&photocraft_doc::vector::Path> {
 /// alpha around), the shape is `l + (1 - f) × coverage`: Photoshop's own rasterization where the
 /// fill is opaque (it can differ from ours by a fraction of a pixel: psd-tools shape-fx2), the
 /// path where the fill fades out (psd-tools stroke-effects).
-fn effect_shape(layer: &Layer, rect: Rect, cx: &Ctx) -> Vec<f32> {
+fn effect_shape<A: BufferAlloc>(layer: &Layer, rect: Rect, cx: &Ctx<A>) -> Result<Vec<f32>, A::Error> {
     let n = rect.width() as usize * rect.height() as usize;
     if let Some(group) = pdf_group::non_isolated(layer) {
-        let backdrop = cx.backdrop_for(layer, rect);
-        return pdf_group::prepare(layer, group, &backdrop, cx).actual_shape;
+        let backdrop = cx.backdrop_for(layer, rect)?;
+        return Ok(pdf_group::prepare(layer, group, &backdrop, cx)?.actual_shape);
     }
     let Some(path) = effect_outline(layer).filter(|_| n > 0) else {
-        return render_content(layer, rect, cx).map(|b| b.px.iter().map(|p| p[3]).collect()).unwrap_or_else(|| vec![0.0; n]);
+        return Ok(render_content(layer, rect, cx)?.map(|b| b.px.iter().map(|p| p[3]).collect()).unwrap_or_else(|| vec![0.0; n]));
     };
     // Unmasked: the masks scale the shape, they aren't the fill's transparency.
-    let a: Vec<f32> = layer.surface().map(|s| surface_to_buffer(s, rect).px.iter().map(|p| p[3]).collect()).unwrap_or_else(|| vec![0.0; n]);
+    let a: Vec<f32> = match layer.surface() {
+        Some(s) => surface_to_buffer_with(s, rect, cx.alloc)?.px.iter().map(|p| p[3]).collect(),
+        None => vec![0.0; n],
+    };
     let cov = photocraft_vector::path_coverage(path, rect);
     let mv = mask_vals(layer, rect, cx);
     let (w, h) = (rect.width() as usize, rect.height() as usize);
@@ -851,7 +905,7 @@ fn effect_shape(layer: &Layer, rect: Rect, cx: &Ctx) -> Vec<f32> {
             out[i] = v * mask_k(&mv, i);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Cached shape pixels retain the native shape's ordinary stroke-effect behavior.
@@ -884,7 +938,7 @@ pub fn shape_bounds(sh: &photocraft_doc::ShapeLayer) -> Option<Rect> {
 
 /// The layer's effective mask over `rect` (row-major), read once per tile: the pixel mask
 /// times the rasterized vector mask.
-fn mask_vals(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Vec<f32>> {
+fn mask_vals<A>(layer: &Layer, rect: Rect, cx: &Ctx<A>) -> Option<Vec<f32>> {
     // Feathers blur across tiles: read the cached, canvas-wide combined mask.
     if masks::has_feather(layer)
         && let Some(s) = masks::combined_mask(layer, cx.canvas)
@@ -912,7 +966,7 @@ fn mask_k(m: &Option<Vec<f32>>, i: usize) -> f32 {
 
 /// Render a layer's own content (no blending into the backdrop yet) into an isolated buffer.
 /// Returns None for layers that operate on the backdrop (adjustments, pass-through groups).
-fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
+fn render_content<A: BufferAlloc>(layer: &Layer, rect: Rect, cx: &Ctx<A>) -> Result<Option<Buffer>, A::Error> {
     fn contains(layer: &Layer, id: photocraft_doc::LayerId) -> bool {
         layer.id == id || matches!(&layer.content, LayerContent::Group(g) if g.children.iter().any(|l| contains(l, id)))
     }
@@ -927,16 +981,16 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
     if let Some(key) = key {
         for memo in memos.iter().rev() {
             if let Some(entry) = memo.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|entry| entry.key == key) {
-                return Some(entry.buffer.buffer.clone());
+                return Ok(Some(cx.alloc.copy(&entry.buffer.buffer)?));
             }
         }
     }
     let mut buf = match &layer.content {
         LayerContent::Group(g) => {
-            if let Some(buffer) = mosaic::render(layer, rect, 1.0) {
+            if let Some(buffer) = mosaic::render_with(layer, rect, 1.0, cx.alloc)? {
                 buffer
             } else {
-                let mut b = Buffer::transparent(rect);
+                let mut b = cx.alloc.transparent(rect)?;
                 // The caller memo chain is captured above. Start a fresh
                 // chain inside this isolation boundary and publish its complete
                 // result back to every caller pair after rendering.
@@ -945,19 +999,19 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
                     local.isolated_contents.clear();
                     local
                 });
-                composite_stack(&g.children, &mut b, local.as_ref().unwrap_or(cx));
+                composite_stack(&g.children, &mut b, local.as_ref().unwrap_or(cx))?;
                 b
             }
         }
         LayerContent::Fill(f) => match &layer.fill_cache {
             // Photoshop's own rendering, valid while the fill is unchanged.
-            Some(c) if c.fill == *f => surface_to_buffer(&c.surface, rect),
-            _ => render_fill(f, rect, fill_frame(layer, cx.canvas), cx.patterns),
+            Some(c) if c.fill == *f => surface_to_buffer_with(&c.surface, rect, cx.alloc)?,
+            _ => render_fill_with(f, rect, fill_frame(layer, cx.canvas), cx.patterns, cx.alloc)?,
         },
-        LayerContent::Adjustment(_) => return None,
+        LayerContent::Adjustment(_) => return Ok(None),
         _ => match layer.surface() {
-            Some(s) => surface_to_buffer(s, rect),
-            None => Buffer::transparent(rect),
+            Some(s) => surface_to_buffer_with(s, rect, cx.alloc)?,
+            None => cx.alloc.transparent(rect)?,
         },
     };
     if let Some(m) = mask_vals(layer, rect, cx) {
@@ -970,7 +1024,7 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
             1 + layer.children().map_or(0, |children| children.iter().map(nodes).sum::<usize>())
         }
         let nodes = nodes(layer);
-        let mut shared = None;
+        let mut shared: Option<std::sync::Arc<MemoBuffer>> = None;
         for memo in memos {
             let mut slot = memo.lock().unwrap_or_else(|e| e.into_inner());
             // Retain one heaviest subtree per active pair, publishing through
@@ -979,8 +1033,10 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
             // independent of sibling width.
             if slot.as_ref().is_none_or(|entry| nodes > entry.nodes) {
                 *slot = None;
-                let buffer = shared
-                    .get_or_insert_with(|| {
+                let buffer = match &shared {
+                    Some(buffer) => buffer.clone(),
+                    None => {
+                        let copy = cx.alloc.copy(&buf)?;
                         #[cfg(test)]
                         {
                             use std::sync::atomic::Ordering::Relaxed;
@@ -988,13 +1044,15 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
                             let bytes = cx.memo_stats.bytes.fetch_add(bytes, Relaxed) + bytes;
                             cx.memo_stats.peak_bytes.fetch_max(bytes, Relaxed);
                         }
-                        std::sync::Arc::new(MemoBuffer {
-                            buffer: buf.clone(),
+                        let buffer = std::sync::Arc::new(MemoBuffer {
+                            buffer: copy,
                             #[cfg(test)]
                             stats: cx.memo_stats.clone(),
-                        })
-                    })
-                    .clone();
+                        });
+                        shared = Some(buffer.clone());
+                        buffer
+                    }
+                };
                 #[cfg(test)]
                 {
                     use std::sync::atomic::Ordering::Relaxed;
@@ -1011,7 +1069,7 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
             }
         }
     }
-    Some(buf)
+    Ok(Some(buf))
 }
 
 /// The shape `layer`'s effect maps are built from over `rect` (row-major; for the GPU
@@ -1022,7 +1080,8 @@ fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buffer> {
 pub fn layer_shape(doc: &Document, layer: &Layer, rect: Rect) -> Vec<f32> {
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(doc, &patterns);
-    effect_shape(layer, rect, &cx)
+    let Ok(shape) = effect_shape(layer, rect, &cx);
+    shape
 }
 
 /// The frame a gradient stroke `st` of `layer` is laid out in (`effects::FxMaps::stroke_frame`),
@@ -1034,13 +1093,19 @@ pub fn stroke_frame(doc: &Document, layer: &Layer, st: &photocraft_doc::StrokeFx
     }
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(doc, &patterns);
-    effect_maps(layer, &cx).stroke_frame(st)
+    let Ok(maps) = effect_maps(layer, &cx);
+    maps.stroke_frame(st)
 }
 
 pub fn surface_to_buffer(s: &Surface, rect: Rect) -> Buffer {
-    let mut px = vec![[0.0f32; 4]; rect.width() as usize * rect.height() as usize];
-    s.read_rgba_into(rect, &mut px);
-    Buffer { rect, px }
+    let Ok(buffer) = surface_to_buffer_with(s, rect, &InfallibleBufferAlloc);
+    buffer
+}
+
+fn surface_to_buffer_with<A: BufferAlloc>(s: &Surface, rect: Rect, alloc: &A) -> Result<Buffer, A::Error> {
+    let mut buffer = alloc.transparent(rect)?;
+    s.read_rgba_into(rect, &mut buffer.px);
+    Ok(buffer)
 }
 
 /// The frame a fill layer's gradient is laid out in ("Align with layer", Photoshop's default):
@@ -1082,18 +1147,30 @@ pub fn render_fill_content(layer: &Layer, f: &Fill, canvas: Rect, patterns: &[Pa
 }
 
 fn render_fill(f: &Fill, rect: Rect, canvas: Rect, patterns: &pattern::PreparedPatterns<'_>) -> Buffer {
+    let Ok(buffer) = render_fill_with(f, rect, canvas, patterns, &InfallibleBufferAlloc);
+    buffer
+}
+
+fn render_fill_with<A: BufferAlloc>(f: &Fill, rect: Rect, canvas: Rect, patterns: &pattern::PreparedPatterns<'_>, alloc: &A) -> Result<Buffer, A::Error> {
     match f {
         Fill::Solid(c) => {
             let rgb = c.to_rgb();
-            Buffer::filled(rect, [rgb[0], rgb[1], rgb[2], c.alpha])
+            alloc.filled(rect, [rgb[0], rgb[1], rgb[2], c.alpha])
         }
         // Gradient geometry relative to the layer's frame, independent of the render rect.
-        Fill::Gradient { .. } => Buffer { rect, px: gradient_fill::render(f, rect, canvas) },
+        Fill::Gradient { .. } => {
+            let mut buffer = alloc.transparent(rect)?;
+            gradient_fill::render_into(f, rect, canvas, &mut buffer.px);
+            Ok(buffer)
+        }
         // Laid out from the layer's frame when linked; transparent if the pattern is missing.
-        Fill::Pattern { name, scale, id, angle, link, phase } => match patterns.get(id, name) {
-            Some(tile) => Buffer { rect, px: pattern::render(&tile, &pattern::Placement::new(canvas, *link, *phase, *scale, *angle), rect) },
-            None => Buffer::transparent(rect),
-        },
+        Fill::Pattern { name, scale, id, angle, link, phase } => {
+            let mut buffer = alloc.transparent(rect)?;
+            if let Some(tile) = patterns.get(id, name) {
+                pattern::render_into(&tile, &pattern::Placement::new(canvas, *link, *phase, *scale, *angle), rect, &mut buffer.px);
+            }
+            Ok(buffer)
+        }
     }
 }
 
@@ -1258,7 +1335,7 @@ pub fn blend_if_active(layer: &Layer, mode: photocraft_color::ColorMode) -> bool
 /// How much of a pixel shows through `layer`'s Blend If ranges, given the layer's own colour
 /// (`this`, `None` where the layer has no content of its own there) and the colour beneath it
 /// (`under`, `None` where nothing is beneath). Every range multiplies in.
-fn blend_if_weight(layer: &Layer, cx: &Ctx, this: Option<[f32; 4]>, under: Option<[f32; 4]>) -> f32 {
+fn blend_if_weight<A>(layer: &Layer, cx: &Ctx<A>, this: Option<[f32; 4]>, under: Option<[f32; 4]>) -> f32 {
     use photocraft_color::ColorMode as M;
     let bi = &layer.blend_if;
     // 8-bit RGB documents fade split points over both ends (upstream #14855); deeper documents
@@ -1293,17 +1370,24 @@ fn blend_if_weight(layer: &Layer, cx: &Ctx, this: Option<[f32; 4]>, under: Optio
 /// is mixed back towards `before` (the backdrop without it) where the ranges hide the layer.
 /// Mixing premultiplied colour by `k` equals compositing the layer at `k` × its alpha, since
 /// every blend mode's source-over result is linear in the source alpha.
-fn apply_blend_if(layer: &Layer, before: &Buffer, out: &mut Buffer, cx: &Ctx, mut coverage: Option<&mut [f32]>, own_override: Option<&Buffer>) {
+fn apply_blend_if<A: BufferAlloc>(
+    layer: &Layer,
+    before: &Buffer,
+    out: &mut Buffer,
+    cx: &Ctx<A>,
+    mut coverage: Option<&mut [f32]>,
+    own_override: Option<&Buffer>,
+) -> Result<(), A::Error> {
     // "This Layer" is the layer's own colour. An adjustment layer (no content of its own) is
     // judged by its result at full strength, before Opacity and its mask mix it in.
     let isolated = match &layer.content {
         _ if own_override.is_some() => None,
         LayerContent::Adjustment(adj) => {
-            let mut result = before.clone();
+            let mut result = cx.alloc.copy(before)?;
             adjust::apply_depth_mode(adj, &mut result, cx.transfer, Some(cx.depth), cx.mode);
             Some(result)
         }
-        _ => render_content(layer, out.rect, cx),
+        _ => render_content(layer, out.rect, cx)?,
     };
     let own = own_override.or(isolated.as_ref());
     for (i, (p, b)) in out.px.iter_mut().zip(&before.px).enumerate() {
@@ -1327,77 +1411,91 @@ fn apply_blend_if(layer: &Layer, before: &Buffer, out: &mut Buffer, cx: &Ctx, mu
             [0.0; 4]
         };
     }
+    Ok(())
 }
 
 /// Composite `layer` (plus its clipping group) onto `backdrop`, honouring its channel restrictions
 /// and Blend If.
-fn composite_layer_covered(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer, cx: &Ctx, coverage: Option<&mut [f32]>) {
-    if cx.capture_done() || cx.capture_before(layer, backdrop, false) {
-        return;
+fn composite_layer_covered<A: BufferAlloc>(
+    layer: &Layer,
+    clipped: &[Layer],
+    backdrop: &mut Buffer,
+    cx: &Ctx<A>,
+    coverage: Option<&mut [f32]>,
+) -> Result<(), A::Error> {
+    if cx.capture_done() || cx.capture_before(layer, backdrop, false)? {
+        return Ok(());
     }
     let mut contribution = coverage.as_ref().map(|_| vec![0.0; backdrop.px.len()]);
     let w = channel_weights(layer, cx.mode);
     let blend_if = blend_if_active(layer, cx.mode);
-    let before = (w.is_some() || blend_if).then(|| backdrop.clone());
+    let before = if w.is_some() || blend_if { Some(cx.alloc.copy(backdrop)?) } else { None };
     let mut this_layer = None;
-    composite_layer_any(layer, clipped, backdrop, cx, contribution.as_deref_mut(), &mut this_layer);
+    composite_layer_any(layer, clipped, backdrop, cx, contribution.as_deref_mut(), &mut this_layer)?;
     if cx.capture_done() {
-        return;
+        return Ok(());
     }
     if let Some(before) = &before {
         if let Some(w) = w {
             restore_channels(backdrop, before, w);
         }
         if blend_if {
-            apply_blend_if(layer, before, backdrop, cx, contribution.as_deref_mut(), this_layer.as_ref());
+            apply_blend_if(layer, before, backdrop, cx, contribution.as_deref_mut(), this_layer.as_ref())?;
         }
     }
     if let (Some(coverage), Some(contribution)) = (coverage, contribution) {
         pdf_group::merge(coverage, &contribution);
     }
+    Ok(())
 }
 
-fn composite_layer_any(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer, cx: &Ctx, coverage: Option<&mut [f32]>, this_layer: &mut Option<Buffer>) {
+fn composite_layer_any<A: BufferAlloc>(
+    layer: &Layer,
+    clipped: &[Layer],
+    backdrop: &mut Buffer,
+    cx: &Ctx<A>,
+    coverage: Option<&mut [f32]>,
+    this_layer: &mut Option<Buffer>,
+) -> Result<(), A::Error> {
     if let LayerContent::Group(g) = &layer.content
         && let Some(ab) = &g.artboard
     {
-        composite_artboard(layer, ab, clipped, backdrop, cx, coverage, this_layer);
-        return;
+        return composite_artboard(layer, ab, clipped, backdrop, cx, coverage, this_layer);
     }
-    composite_layer_plain(layer, clipped, backdrop, cx, coverage, this_layer);
+    composite_layer_plain(layer, clipped, backdrop, cx, coverage, this_layer)
 }
 
 /// An artboard: its background and the group, composited only inside the board (contents and
 /// effects outside it are clipped away; the backdrop there is untouched).
-fn composite_artboard(
+fn composite_artboard<A: BufferAlloc>(
     layer: &Layer,
     ab: &photocraft_doc::Artboard,
     clipped: &[Layer],
     backdrop: &mut Buffer,
-    cx: &Ctx,
+    cx: &Ctx<A>,
     mut coverage: Option<&mut [f32]>,
     this_layer: &mut Option<Buffer>,
-) {
+) -> Result<(), A::Error> {
     let board = ab.rect.intersect(&backdrop.rect);
     if board.is_empty() {
-        return;
+        return Ok(());
     }
     let (bw, w) = (board.width() as usize, backdrop.rect.width() as usize);
     let row0 = |y: i32| (y - backdrop.rect.y0) as usize * w + (board.x0 - backdrop.rect.x0) as usize;
-    let mut sub = Buffer::transparent(board);
+    let mut sub = cx.alloc.transparent(board)?;
     for y in board.y0..board.y1 {
         let o = row0(y);
         let so = (y - board.y0) as usize * bw;
         sub.px[so..so + bw].copy_from_slice(&backdrop.px[o..o + bw]);
     }
     if let Some(bg) = ab.background.rgba() {
-        blend_into(&mut sub, &Buffer::filled(board, bg), BlendMode::Normal, 1.0);
+        blend_into(&mut sub, &cx.alloc.filled(board, bg)?, BlendMode::Normal, 1.0);
     }
     let mut sub_coverage = coverage.as_ref().map(|_| vec![0.0; sub.px.len()]);
     let mut sub_source = None;
-    composite_layer_plain(layer, clipped, &mut sub, cx, sub_coverage.as_deref_mut(), &mut sub_source);
+    composite_layer_plain(layer, clipped, &mut sub, cx, sub_coverage.as_deref_mut(), &mut sub_source)?;
     if let Some(source) = &sub_source {
-        let mut full = Buffer::transparent(backdrop.rect);
+        let mut full = cx.alloc.transparent(backdrop.rect)?;
         for y in board.y0..board.y1 {
             let o = row0(y);
             let so = (y - board.y0) as usize * bw;
@@ -1419,25 +1517,33 @@ fn composite_artboard(
             pdf_group::merge(&mut dst[o..o + bw], &src[so..so + bw]);
         }
     }
+    Ok(())
 }
 
-fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer, cx: &Ctx, mut coverage: Option<&mut [f32]>, this_layer: &mut Option<Buffer>) {
+fn composite_layer_plain<A: BufferAlloc>(
+    layer: &Layer,
+    clipped: &[Layer],
+    backdrop: &mut Buffer,
+    cx: &Ctx<A>,
+    mut coverage: Option<&mut [f32]>,
+    this_layer: &mut Option<Buffer>,
+) -> Result<(), A::Error> {
     #[cfg(test)]
     cx.layer_visits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let rect = backdrop.rect;
     if empty_in(layer, rect) {
-        return;
+        return Ok(());
     }
     let opacity = layer.opacity * layer.fill_opacity;
-    let prepared_group = pdf_group::non_isolated(layer).map(|group| pdf_group::prepare(layer, group, backdrop, cx));
+    let prepared_group = pdf_group::non_isolated(layer).map(|group| pdf_group::prepare(layer, group, backdrop, cx)).transpose()?;
     if cx.capture_done() {
-        return;
+        return Ok(());
     }
     if blend_if_active(layer, cx.mode) {
-        *this_layer = prepared_group.as_ref().map(|group| group.this_layer.clone());
+        *this_layer = prepared_group.as_ref().map(|group| cx.alloc.copy(&group.this_layer)).transpose()?;
     }
-    let mut group_source = prepared_group.as_ref().map(|group| group.paint.clone());
-    let group_before = prepared_group.as_ref().filter(|g| g.has_residual()).map(|_| backdrop.clone());
+    let mut group_source = prepared_group.as_ref().map(|group| cx.alloc.copy(&group.paint)).transpose()?;
+    let group_before = prepared_group.as_ref().filter(|g| g.has_residual()).map(|_| cx.alloc.copy(backdrop)).transpose()?;
 
     // Pass-through groups composite their children straight into the backdrop. Below 100% fill
     // Photoshop renders the group isolated, like Normal (psd-tools passthrough_fill_*: an
@@ -1460,8 +1566,8 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
         let needs_mix = opacity < 1.0 || layer.mask.is_some() || layer.vector_mask.is_some();
         let has_clipped = clipped.iter().any(|c| c.visible);
         // Children can draw directly unless mixing or clipping needs the original backdrop.
-        let before = (needs_mix || has_clipped).then(|| backdrop.clone());
-        composite_stack_covered(&g.children, backdrop, cx, coverage.as_deref_mut());
+        let before = if needs_mix || has_clipped { Some(cx.alloc.copy(backdrop)?) } else { None };
+        composite_stack_covered(&g.children, backdrop, cx, coverage.as_deref_mut())?;
         if needs_mix && let Some(before) = &before {
             let mv = mask_vals(layer, rect, cx);
             for (i, (p, a)) in backdrop.px.iter_mut().zip(&before.px).enumerate() {
@@ -1487,15 +1593,17 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
         // them, each placed over the original backdrop) is added to the
         // pass-through result. Exact when the children blend Normal, close
         // otherwise (matches psd-tools clipping-mask3/4/5).
-        if has_clipped && let (Some(before), Some(iso)) = (before, render_content(layer, rect, cx)) {
-            let mut clipped_iso = iso.clone();
+        if has_clipped && let (Some(before), Some(iso)) = (before, render_content(layer, rect, cx)?) {
+            let mut clipped_iso = cx.alloc.copy(&iso)?;
             for c in clipped.iter().filter(|c| c.visible) {
-                composite_atop(c, &mut clipped_iso, cx);
+                composite_atop(c, &mut clipped_iso, cx)?;
             }
-            let mut without = before.clone();
+            let mut without = cx.alloc.copy(&before)?;
             blend_into(&mut without, &iso, BlendMode::Normal, opacity);
             let mut with = before;
             blend_into(&mut with, &clipped_iso, BlendMode::Normal, opacity);
+            // Float documents keep signed and above-white colour.
+            let hdr = cx.depth == photocraft_color::SampleType::F32;
             for ((p, w), wo) in backdrop.px.iter_mut().zip(&with.px).zip(&without.px) {
                 // Work premultiplied so transparent areas stay consistent.
                 let pa = p[3];
@@ -1505,22 +1613,27 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
                 }
                 pm[3] += w[3] - wo[3];
                 let a = pm[3].clamp(0.0, 1.0);
-                *p = if a > 0.0 { [(pm[0] / a).clamp(0.0, 1.0), (pm[1] / a).clamp(0.0, 1.0), (pm[2] / a).clamp(0.0, 1.0), a] } else { [0.0; 4] };
+                *p = if a > 0.0 {
+                    let c = |c: usize| if hdr { pm[c] / a } else { (pm[c] / a).clamp(0.0, 1.0) };
+                    [c(0), c(1), c(2), a]
+                } else {
+                    [0.0; 4]
+                };
             }
         }
-        return;
+        return Ok(());
     }
 
     // Adjustment layers transform the backdrop, then blend the result back in.
     if let LayerContent::Adjustment(adj) = &layer.content {
         if cx.suppress_adjustments {
-            return;
+            return Ok(());
         }
-        let mut adjusted = backdrop.clone();
+        let mut adjusted = cx.alloc.copy(backdrop)?;
         adjust::apply_depth_mode(adj, &mut adjusted, cx.transfer, Some(cx.depth), cx.mode);
         // Clipped layers onto an adjustment are uncommon; they composite atop the adjusted result.
         for c in clipped.iter().filter(|c| c.visible) {
-            composite_atop(c, &mut adjusted, cx);
+            composite_atop(c, &mut adjusted, cx)?;
         }
         let mv = mask_vals(layer, rect, cx);
         for y in rect.y0..rect.y1 {
@@ -1547,32 +1660,33 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
                 backdrop.px[i] = [b[0] * j + blended[0] * k, b[1] * j + blended[1] * k, b[2] * j + blended[2] * k, b[3]];
             }
         }
-        return;
+        return Ok(());
     }
 
     if effects::has_effects(layer) {
         // Neighbourhoods are already captured by the full-region effect maps;
         // content and effect application only need the output rectangle.
         // A stroked shape's vector stroke stays above its clipped layers and interior effects.
-        let (mut content, vstroke) = match split_parts(layer, rect, cx) {
+        let (mut content, vstroke) = match split_parts(layer, rect, cx)? {
             Some((fill, stroke, mask)) => (fill, Some((stroke, mask))),
             None => {
-                let Some(content) = group_source.take().or_else(|| render_content(layer, rect, cx)) else { return };
+                let source = if group_source.is_some() { group_source.take() } else { render_content(layer, rect, cx)? };
+                let Some(content) = source else { return Ok(()) };
                 (content, None)
             }
         };
         if cx.capture_done() {
-            return;
+            return Ok(());
         }
         for c in clipped.iter().filter(|c| c.visible) {
-            composite_atop(c, &mut content, cx);
+            composite_atop(c, &mut content, cx)?;
         }
         let vstroke = vstroke.as_ref().map(|(s, m)| effects::VectorStroke { stroke: s, mask: m.as_deref() });
         let mut counter = prepared_group.as_ref().filter(|g| g.has_residual()).map(|_| cx.derived(true, cx.capture.clone()));
         if let Some(counter) = &mut counter {
             counter.counterfactual_root = cx.counterfactual_root.or(Some(layer.id));
         }
-        let maps = effect_maps(layer, counter.as_ref().unwrap_or(cx));
+        let maps = effect_maps(layer, counter.as_ref().unwrap_or(cx))?;
         effects::composite_with_effects_prepared(
             layer,
             &content,
@@ -1581,12 +1695,13 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
             paint_bounds(layer).unwrap_or_else(|| layer_bounds(layer, cx.canvas)),
             cx.patterns,
             vstroke.as_ref().map(|s| effects::VectorStroke { stroke: s.stroke, mask: s.mask }),
-        );
+            cx.alloc,
+        )?;
         if let Some(coverage) = coverage.as_deref_mut() {
             // Effect opacity/coverage depends on prepared source geometry, not
             // the external backdrop color. This second pass extracts alpha
             // only; its isolated RGB never substitutes for the real composite.
-            let mut alpha = Buffer::transparent(rect);
+            let mut alpha = cx.alloc.transparent(rect)?;
             effects::composite_with_effects_prepared(
                 layer,
                 &content,
@@ -1595,42 +1710,46 @@ fn composite_layer_plain(layer: &Layer, clipped: &[Layer], backdrop: &mut Buffer
                 paint_bounds(layer).unwrap_or_else(|| layer_bounds(layer, cx.canvas)),
                 cx.patterns,
                 vstroke.as_ref().map(|s| effects::VectorStroke { stroke: s.stroke, mask: s.mask }),
-            );
+                cx.alloc,
+            )?;
             pdf_group::add_source(coverage, &alpha, 1.0);
         }
         if let (Some(group), Some(before)) = (&prepared_group, &group_before) {
-            group.apply_residual(layer, clipped, before, backdrop, coverage.as_deref_mut(), cx);
+            group.apply_residual(layer, clipped, before, backdrop, coverage.as_deref_mut(), cx)?;
         }
-        return;
+        return Ok(());
     }
-    if let Some((mut content, stroke, mask)) = shape_parts(layer, clipped, rect, cx) {
+    // Photoshop draws a shape's vector stroke above its clipped layers, so the fill alone is
+    // their base.
+    if (split_layer_fill(layer) || clipped.iter().any(|c| c.visible))
+        && let Some((mut content, stroke, mask)) = split_parts(layer, rect, cx)?
+    {
         for c in clipped.iter().filter(|c| c.visible) {
-            composite_atop(c, &mut content, cx);
+            composite_atop(c, &mut content, cx)?;
         }
-        for (i, (p, s)) in content.px.iter_mut().zip(&stroke.px).enumerate() {
-            *p = psblend::composite(BlendMode::Normal, *p, *s, 1.0);
-            p[3] *= mask_k(&mask, i);
-        }
+        merge_shape_stroke(&mut content, &stroke, &mask, layer.fill_opacity);
         if let Some(coverage) = coverage.as_deref_mut() {
-            pdf_group::add_paint(coverage, &content, opacity, layer.blend);
+            pdf_group::add_paint(coverage, &content, layer.opacity, layer.blend);
         }
-        blend_into(backdrop, &content, layer.blend, opacity);
-        return;
+        blend_into(backdrop, &content, layer.blend, layer.opacity);
+        return Ok(());
     }
-    let Some(mut content) = group_source.or_else(|| render_content(layer, rect, cx)) else { return };
+    let source = if group_source.is_some() { group_source } else { render_content(layer, rect, cx)? };
+    let Some(mut content) = source else { return Ok(()) };
     if cx.capture_done() {
-        return;
+        return Ok(());
     }
     for c in clipped.iter().filter(|c| c.visible) {
-        composite_atop(c, &mut content, cx);
+        composite_atop(c, &mut content, cx)?;
     }
     if let Some(coverage) = coverage.as_deref_mut() {
         pdf_group::add_paint(coverage, &content, opacity, layer.blend);
     }
     blend_into_g(backdrop, &content, layer.blend, opacity, text_gamma(layer));
     if let (Some(group), Some(before)) = (&prepared_group, &group_before) {
-        group.apply_residual(layer, clipped, before, backdrop, coverage, cx);
+        group.apply_residual(layer, clipped, before, backdrop, coverage, cx)?;
     }
+    Ok(())
 }
 
 /// The coverage-mixing gamma of a layer: the text blending gamma
@@ -1639,283 +1758,79 @@ pub fn text_gamma(layer: &Layer) -> f32 {
     if matches!(layer.content, LayerContent::Text(_)) || layer_cache_kind(layer) == Some(CacheKind::PathText) { psblend::text_gamma() } else { 1.0 }
 }
 
-/// A stroked shape layer with visible clipped layers: Photoshop draws the shape's vector stroke
-/// above the clipped layers, so the base content is the fill alone and the stroke is laid on top
-/// after clipping. See [`split_parts`].
-fn shape_parts(layer: &Layer, clipped: &[Layer], rect: Rect, cx: &Ctx) -> Option<(Buffer, Buffer, Option<Vec<f32>>)> {
-    if !clipped.iter().any(|c| c.visible) {
-        return None;
+/// Whether the layer is a stroked shape whose Fill scales its interior only: the vector stroke
+/// keeps its strength. An appearance stack's strokes are merged in its pixels and fade with them.
+pub fn split_layer_fill(layer: &Layer) -> bool {
+    layer.fill_opacity < 1.0 && layer.vector.appearance.is_none() && matches!(&layer.content, LayerContent::Shape(s) if s.stroke.is_some())
+}
+
+/// Lay a shape's vector stroke over its interior (`content`, at `fill` opacity); the mask
+/// applies to both together.
+fn merge_shape_stroke(content: &mut Buffer, stroke: &Buffer, mask: &Option<Vec<f32>>, fill: f32) {
+    for (i, (p, s)) in content.px.iter_mut().zip(&stroke.px).enumerate() {
+        p[3] *= fill;
+        *p = psblend::composite(BlendMode::Normal, *p, *s, 1.0);
+        p[3] *= mask_k(mask, i);
     }
-    split_parts(layer, rect, cx)
 }
 
 /// A stroked shape layer's (fill, vector stroke, mask values) over `rect`; `None` for other
 /// layers. Fill and stroke are unmasked: the mask applies to them together. Layer effects paint
 /// the fill's interior effects beneath the vector stroke (psd-tools stroke-composite: a colour
 /// overlay leaves the stroke, the stroke effect covers it).
-fn split_parts(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<(Buffer, Buffer, Option<Vec<f32>>)> {
-    let LayerContent::Shape(sh) = &layer.content else { return None };
-    sh.stroke.as_ref()?;
-    let (fs, ss) = shape_split::split_layer(layer, cx.canvas, cx.depth)?;
-    Some((surface_to_buffer(&fs, rect), surface_to_buffer(&ss, rect), mask_vals(layer, rect, cx)))
-}
-
-// Layer-effect map cache
-
-/// Order-independent identity of a layer's pixels, masks, effects and (for groups) children.
-/// Pixels are identified by their copy-on-write tile pointers. `pin` sees every tile hashed: a
-/// cache entry keeps a [`std::sync::Weak`] to each, which reserves the tile's address (so no
-/// other tile can reuse it and match the key) without keeping its pixels alive.
-fn layer_identity(layer: &Layer, h: &mut std::collections::hash_map::DefaultHasher, pin: &mut dyn FnMut(&std::sync::Arc<photocraft_raster::Tile>)) {
-    use std::hash::{Hash, Hasher};
-    fn surface_fp(s: &Surface, pin: &mut dyn FnMut(&std::sync::Arc<photocraft_raster::Tile>)) -> u64 {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        s.format().hash(&mut h);
-        s.revision().hash(&mut h);
-        // Missing tiles read the default pixel, so tile identity alone is not pixel identity.
-        for sample in s.default_pixel() {
-            sample.to_bits().hash(&mut h);
-        }
-        let tiles = s.tiles().fold(s.tile_count() as u64, |acc, (c, t)| {
-            pin(t);
-            let mut x = (std::sync::Arc::as_ptr(t) as usize as u64) ^ ((c.tx as u64) << 40) ^ ((c.ty as u32 as u64) << 8);
-            x = x.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            acc.wrapping_add(x ^ (x >> 29))
-        });
-        tiles.hash(&mut h);
-        h.finish()
+fn split_parts<A: BufferAlloc>(layer: &Layer, rect: Rect, cx: &Ctx<A>) -> Result<Option<(Buffer, Buffer, Option<Vec<f32>>)>, A::Error> {
+    let LayerContent::Shape(sh) = &layer.content else { return Ok(None) };
+    if sh.stroke.is_none() {
+        return Ok(None);
     }
-    layer.id.0.hash(h);
-    // The same display surface blends differently as Text than as Raster (`text_gamma`), so
-    // rasterizing a text child must not reuse its group's maps.
-    std::mem::discriminant(&layer.content).hash(h);
-    layer.visible.hash(h);
-    layer.clipped.hash(h);
-    layer.blend.psd_key().hash(h);
-    layer.excluded_channels.hash(h);
-    format!("{:?}", layer.blend_if).hash(h);
-    layer.opacity.to_bits().hash(h);
-    layer.fill_opacity.to_bits().hash(h);
-    match &layer.content {
-        LayerContent::Group(g) => {
-            for c in &g.children {
-                layer_identity(c, h, pin);
-            }
-            format!("{:?}", g.artboard).hash(h);
-            g.isolation.hash(h);
-        }
-        LayerContent::Fill(f) => {
-            format!("{f:?}").hash(h);
-            if let Some(cache) = layer.fill_cache.as_ref().filter(|cache| cache.fill == *f) {
-                surface_fp(&cache.surface, pin).hash(h);
-            }
-        }
-        LayerContent::Adjustment(a) => format!("{a:?}").hash(h),
-        _ => layer.surface().map_or(0, |s| surface_fp(s, pin)).hash(h),
-    }
-    if let Some(m) = &layer.mask {
-        (surface_fp(&m.surface, pin), m.enabled, m.density.to_bits(), m.feather.to_bits()).hash(h);
-    }
-    if let Some(vm) = &layer.vector_mask {
-        format!("{vm:?}").hash(h);
-    }
-    format!("{:?}", layer.effects).hash(h);
-    h.write_u8(0xfe);
+    let Some((fs, ss)) = shape_split::split_layer(layer, cx.canvas, cx.depth) else { return Ok(None) };
+    let (fill, stroke) = (surface_to_buffer_with(&fs, rect, cx.alloc)?, surface_to_buffer_with(&ss, rect, cx.alloc)?);
+    Ok(Some((fill, stroke, mask_vals(layer, rect, cx))))
 }
 
-fn layers_identity(layers: &[Layer]) -> u64 {
-    use std::hash::Hasher;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for layer in layers {
-        layer_identity(layer, &mut h, &mut |_| {});
-    }
-    h.finish()
-}
-struct FxEntry {
-    maps: std::sync::Arc<effects::FxMaps>,
-    /// The tiles the key identifies (see [`layer_identity`]): their addresses, not their pixels.
-    _pin: Vec<std::sync::Weak<photocraft_raster::Tile>>,
-    bytes: usize,
-}
-
-/// Global cache of effect maps (bounded by bytes), one slot per layer state. Slots are filled
-/// with `set`, never `get_or_init`: nothing may block on a build (see `cached_effect_maps`).
-type FxSlot = std::sync::Arc<std::sync::OnceLock<FxEntry>>;
-struct FxCache {
-    map: std::collections::HashMap<u64, FxSlot>,
-    order: std::collections::VecDeque<u64>,
-    bytes: usize,
-}
-
-/// Default effect-cache budget (Preferences › Performance can change it).
-pub const DEFAULT_FX_CACHE_BUDGET: usize = 768 << 20;
-static FX_CACHE_BUDGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(DEFAULT_FX_CACHE_BUDGET);
-
-/// Set the memory budget (bytes) of the layer-effect map cache; entries over it are evicted
-/// oldest-first on the next build.
-pub fn set_effect_cache_budget(bytes: usize) {
-    FX_CACHE_BUDGET.store(bytes.max(1 << 20), std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The current effect-cache budget in bytes.
-pub fn effect_cache_budget() -> usize {
-    FX_CACHE_BUDGET.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Bytes currently held by the effect-map cache.
-pub fn effect_cache_bytes() -> usize {
-    fx_cache().lock().unwrap_or_else(|e| e.into_inner()).bytes
-}
-
-/// Drop every cached effect map (Edit › Purge › All). Returns the bytes released.
-pub fn purge_effect_cache() -> usize {
-    let mut c = fx_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let freed = c.bytes;
-    c.map.clear();
-    c.order.clear();
-    c.bytes = 0;
-    freed
-}
-
-fn fx_cache() -> &'static std::sync::Mutex<FxCache> {
-    static C: std::sync::OnceLock<std::sync::Mutex<FxCache>> = std::sync::OnceLock::new();
-    C.get_or_init(|| std::sync::Mutex::new(FxCache { map: Default::default(), order: Default::default(), bytes: 0 }))
-}
-
-/// The layer's effect maps over its whole region (layer bounds grown by the effect reach, within
-/// the canvas grown likewise), built once per layer state and shared by every tile.
-fn effect_maps(layer: &Layer, cx: &Ctx) -> std::sync::Arc<effects::FxMaps> {
-    use std::hash::{Hash, Hasher};
-    let m = effects::margin(layer);
-    let region = effect_source_bounds(layer, cx.canvas).inflate(m).intersect(&cx.canvas.inflate(m));
-    if std::env::var_os("PHOTOCRAFT_FX_NOCACHE").is_some() {
-        let shape = if region.is_empty() { Vec::new() } else { effect_shape(layer, region, cx) };
-        return std::sync::Arc::new(effects::build_maps_prepared(layer, shape, region, &cx.light, &texture_ctx(layer, region, cx), cx.patterns));
-    }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    layer_identity(layer, &mut h, &mut |_| {});
-    (cx.paint_key, cx.mode, cx.depth, cx.canvas, cx.suppress_adjustments, cx.counterfactual_root.map(|id| id.0)).hash(&mut h);
-    if pdf_group::non_isolated(layer).is_some() {
-        cx.backdrop_key.hash(&mut h);
-    }
-    (region.x0, region.y0, region.x1, region.y1).hash(&mut h);
-    (cx.light.angle.to_bits(), cx.light.altitude.to_bits()).hash(&mut h);
-    let key = h.finish();
-    // Prepared for this render (see `prepare_effects`): no global lookup, no build.
-    if let Some(m) = cx.fx_maps.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return m.clone();
-    }
-    let maps = cached_effect_maps(layer, region, key, cx);
-    cx.fx_maps.lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_insert(maps).clone()
-}
-
-/// The layer's effect maps from the global cache, built on a miss.
-///
-/// Never waits for another thread's build (#276): this can run on a Rayon worker inside a tile,
-/// and the build itself runs Rayon work. A worker waiting on that work may steal another tile of
-/// the same layer; had it blocked on a once-init held further up its own stack, it would deadlock.
-/// Instead a miss builds the maps here and the first finished build is kept. Renders build every
-/// layer's maps before their parallel tiles (`prepare_effects`), so tiles rarely miss.
-fn cached_effect_maps(layer: &Layer, region: Rect, key: u64, cx: &Ctx) -> std::sync::Arc<effects::FxMaps> {
-    let slot = {
-        let mut c = fx_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(s) = c.map.get(&key) {
-            s.clone()
-        } else {
-            let s: FxSlot = Default::default();
-            c.map.insert(key, s.clone());
-            c.order.push_back(key);
-            s
-        }
-    };
-    let maps = match slot.get() {
-        Some(e) => e.maps.clone(),
-        None => {
-            let shape: Vec<f32> = if region.is_empty() { Vec::new() } else { effect_shape(layer, region, cx) };
-            let maps = effects::build_maps_prepared(layer, shape, region, &cx.light, &texture_ctx(layer, region, cx), cx.patterns);
-            let mut pin = Vec::new();
-            layer_identity(layer, &mut std::collections::hash_map::DefaultHasher::new(), &mut |t| pin.push(std::sync::Arc::downgrade(t)));
-            // The maps, plus what each reserved tile address keeps allocated.
-            let bytes =
-                maps.bytes().saturating_add(pin.len().saturating_mul(std::mem::size_of::<photocraft_raster::Tile>() + 2 * std::mem::size_of::<usize>()));
-            let maps = std::sync::Arc::new(maps);
-            if slot.set(FxEntry { maps: maps.clone(), _pin: pin, bytes }).is_ok() {
-                // Counted exactly once, by the build that filled the slot, and only while the
-                // slot is still cached (eviction may have dropped it meanwhile).
-                let mut c = fx_cache().lock().unwrap_or_else(|e| e.into_inner());
-                if c.map.get(&key).is_some_and(|s| std::sync::Arc::ptr_eq(s, &slot)) {
-                    c.bytes += bytes;
-                }
-            }
-            // A concurrent build that finished first wins, so every tile shares one map.
-            slot.get().map_or(maps, |e| e.maps.clone())
-        }
-    };
-    // Evict the oldest other entries over budget, then the current one if it alone exceeds it.
-    let mut c = fx_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let budget = effect_cache_budget();
-    while c.bytes > budget && c.order.len() > 1 {
-        let Some(old) = c.order.pop_front() else { break };
-        if old == key {
-            c.order.push_back(old);
-            continue;
-        }
-        if let Some(s) = c.map.remove(&old) {
-            c.bytes = c.bytes.saturating_sub(s.get().map_or(0, |e| e.bytes));
-        }
-    }
-    // The current entry alone over the budget: its callers hold the maps, the cache must not.
-    if c.bytes > budget
-        && let Some(s) = c.map.remove(&key)
-    {
-        c.order.retain(|k| *k != key);
-        c.bytes = c.bytes.saturating_sub(s.get().map_or(0, |e| e.bytes));
-    }
-    maps
-}
-
-fn texture_ctx<'a>(layer: &Layer, region: Rect, cx: &Ctx<'a>) -> effects::TextureCtx<'a> {
+fn texture_ctx<'a, A>(layer: &Layer, region: Rect, cx: &Ctx<'a, A>) -> effects::TextureCtx<'a> {
     let sb = paint_bounds(layer).unwrap_or_else(|| layer_bounds(layer, cx.canvas));
     effects::TextureCtx { rect: region, patterns: cx.patterns.source(), anchor: layer.effects.reference.unwrap_or((f64::from(sb.x0), f64::from(sb.y0))) }
 }
 
 /// Composite `layer` onto `base` restricted to the base's alpha (clipping mask semantics),
 /// honouring its channel restrictions and Blend If.
-fn composite_atop(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
-    if cx.capture_done() || cx.capture_before(layer, base, true) {
-        return;
+fn composite_atop<A: BufferAlloc>(layer: &Layer, base: &mut Buffer, cx: &Ctx<A>) -> Result<(), A::Error> {
+    if cx.capture_done() || cx.capture_before(layer, base, true)? {
+        return Ok(());
     }
     let enabled = cx.suppress_adjustments.then(|| cx.derived(false, cx.capture.clone()));
     let cx = enabled.as_ref().unwrap_or(cx);
     if pdf_group::non_isolated(layer).is_some() {
-        let mut opaque = Buffer { rect: base.rect, px: base.px.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect() };
-        composite_layer_covered(layer, &[], &mut opaque, cx, None);
+        let mut opaque = cx.alloc.opaque_copy(base)?;
+        composite_layer_covered(layer, &[], &mut opaque, cx, None)?;
         for (p, q) in base.px.iter_mut().zip(&opaque.px) {
             if p[3] > 0.0 {
                 *p = [q[0], q[1], q[2], p[3]];
             }
         }
-        return;
+        return Ok(());
     }
     let w = channel_weights(layer, cx.mode);
     let blend_if = blend_if_active(layer, cx.mode);
-    let before = (w.is_some() || blend_if).then(|| base.clone());
-    composite_atop_any(layer, base, cx);
+    let before = if w.is_some() || blend_if { Some(cx.alloc.copy(base)?) } else { None };
+    composite_atop_any(layer, base, cx)?;
     if let Some(before) = &before {
         if let Some(w) = w {
             restore_channels(base, before, w);
         }
         if blend_if {
-            apply_blend_if(layer, before, base, cx, None, None);
+            apply_blend_if(layer, before, base, cx, None, None)?;
         }
     }
+    Ok(())
 }
 
-fn composite_atop_any(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
+fn composite_atop_any<A: BufferAlloc>(layer: &Layer, base: &mut Buffer, cx: &Ctx<A>) -> Result<(), A::Error> {
     let rect = base.rect;
 
     if let LayerContent::Adjustment(adj) = &layer.content {
-        let mut adjusted = base.clone();
+        let mut adjusted = cx.alloc.copy(base)?;
         adjust::apply_depth_mode(adj, &mut adjusted, cx.transfer, Some(cx.depth), cx.mode);
         let mv = mask_vals(layer, rect, cx);
         for (i, p) in base.px.iter_mut().enumerate() {
@@ -1934,22 +1849,22 @@ fn composite_atop_any(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
                 p[c] = p[c] * (1.0 - k) + bl[c] * k;
             }
         }
-        return;
+        return Ok(());
     }
     if effects::has_effects(layer) {
         // Effects of a clipped layer are clipped to the base too: render
         // them over the base (treated as opaque) and keep the base's alpha.
         // The full-region effect maps already capture their neighbourhoods.
-        let (content, vstroke) = match split_parts(layer, rect, cx) {
+        let (content, vstroke) = match split_parts(layer, rect, cx)? {
             Some((fill, stroke, mask)) => (fill, Some((stroke, mask))),
             None => {
-                let Some(content) = render_content(layer, rect, cx) else { return };
+                let Some(content) = render_content(layer, rect, cx)? else { return Ok(()) };
                 (content, None)
             }
         };
         let vstroke = vstroke.as_ref().map(|(s, m)| effects::VectorStroke { stroke: s, mask: m.as_deref() });
-        let mut opaque = Buffer { rect, px: base.px.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect() };
-        let maps = effect_maps(layer, cx);
+        let mut opaque = cx.alloc.opaque_copy(base)?;
+        let maps = effect_maps(layer, cx)?;
         effects::composite_with_effects_prepared(
             layer,
             &content,
@@ -1958,16 +1873,24 @@ fn composite_atop_any(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
             paint_bounds(layer).unwrap_or_else(|| layer_bounds(layer, cx.canvas)),
             cx.patterns,
             vstroke,
-        );
+            cx.alloc,
+        )?;
         for (p, o) in base.px.iter_mut().zip(&opaque.px) {
             if p[3] > 0.0 {
                 *p = [o[0], o[1], o[2], p[3]];
             }
         }
-        return;
+        return Ok(());
     }
-    let Some(content) = render_content(layer, rect, cx) else { return };
-    let opacity = layer.opacity * layer.fill_opacity;
+    let (content, opacity) = if split_layer_fill(layer)
+        && let Some((mut content, stroke, mask)) = split_parts(layer, rect, cx)?
+    {
+        merge_shape_stroke(&mut content, &stroke, &mask, layer.fill_opacity);
+        (content, layer.opacity)
+    } else {
+        let Some(content) = render_content(layer, rect, cx)? else { return Ok(()) };
+        (content, layer.opacity * layer.fill_opacity)
+    };
     let gamma = text_gamma(layer);
     for (i, p) in base.px.iter_mut().enumerate() {
         let alpha = p[3];
@@ -1989,6 +1912,7 @@ fn composite_atop_any(layer: &Layer, base: &mut Buffer, cx: &Ctx) {
         let r = blend::composite_gamma(layer.blend, [p[0], p[1], p[2], 1.0], s, opacity, gamma);
         *p = [r[0], r[1], r[2], alpha];
     }
+    Ok(())
 }
 
 /// Blend an isolated layer buffer into the backdrop.

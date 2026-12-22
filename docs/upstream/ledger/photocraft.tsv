@@ -1,1 +1,19 @@
 sha	state	reason-code	detail	date
+73f36d2431a7c16c24e2e04860f97571e82fbd8c	needs-help	contradicts-test	crates/pc-engine/tests/coverage/analysis_cmds_coverage.rs expects the old median and one-pixel perimeter; the three go together	2026-12-22
+d8d026e3b9db198db59cd81656507ea470686605	needs-help	contradicts-test	crates/pc-engine/tests/coverage/analysis_cmds_coverage.rs expects the old median and one-pixel perimeter; the three go together	2026-12-22
+33ce55b01e27ff77f032c54181abb13ecc068a11	needs-help	contradicts-test	crates/pc-engine/tests/coverage/analysis_cmds_coverage.rs expects the old median and one-pixel perimeter; the three go together	2026-12-22
+3c3c3f374570de4bcaa1adad5370c583bbf0efbe	needs-help	contradicts-test	dynamics_coverage.rs expects the Pen Tilt angle along the lean	2026-12-22
+7fd457a2cf8965f196e64eaba979e4818cca7086	needs-help	contradicts-test	dynamics_coverage.rs expects the Pen Tilt angle along the lean	2026-12-22
+00ba48992a4396f068965da188843590ff6c659c	needs-help	contradicts-test	crates/pc-algo/src/hdr.rs holds the present white balance as its expected values	2026-12-22
+ac669e0f9267a95e3214309155d4138342362c0f	needs-help	contradicts-test	crates/pc-algo/src/matting.rs and crates/pc-algo/tests/coverage/matting_coverage.rs expect the present Feather edge width; upstream also changes the assertion in smartselect_cmds.rs	2026-12-22
+8baf4639ca98f15604f329bbdf8cbbd41ce87ef4	skipped	feature-not-taken	tunes the content-aware solver of 401abc48a9, which is not here; crates/pc-algo/src/content_aware.rs has its own	2026-12-22
+001273d697504073d07351ccefa396b7d3a1cc4a	needs-help	contradicts-test	blur_spreads_farther_with_a_larger_brush (crates/pc-engine/src/retouch_cmds/tests.rs) requires the reach to follow the brush size	2026-12-22
+df40314ea87312a4f962ba69b3c6ea91a1d26187	needs-help	owner-decision	32-bit RGB documents would hold linear light; the three go together	2026-12-22
+e0534fcbcb679cc6e5a794a85a3865604db933aa	needs-help	owner-decision	32-bit RGB documents would hold linear light; the three go together	2026-12-22
+04d2874e380d949981bc78d5d73589420b894222	needs-help	owner-decision	32-bit RGB documents would hold linear light; the three go together	2026-12-22
+1b6f273527b1162a6452a7aad0928d382140d32e	needs-help	owner-decision	needs the 32-bit linear light change 04d2874e380d first	2026-12-22
+30fa8f284845905aba2e92ab3985027f06dcc401	needs-help	owner-decision	needs the 32-bit linear light change 04d2874e380d first	2026-12-22
+5f1d27769c953f295dfe4297fd87745dc9d2dad8	needs-help	new-dependency	async-signal, async-io and futures-lite	2026-12-22
+63f4050674cbce4f66cd95ad917f506caf1e6fdf	needs-help	new-dependency	async-signal, async-io and futures-lite	2026-12-22
+6e8d061147fec7b2d4e414ee8f0d686fd288aeae	needs-help	owner-decision	changes the Red Eye pupil and its Pupil Size	2026-12-22
+32c852cc46d047eed7a61bc59131a3c62508137a	needs-help	owner-decision	shape tools would get their own Fill and Stroke colours	2026-12-22

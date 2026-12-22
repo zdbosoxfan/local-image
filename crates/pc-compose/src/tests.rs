@@ -292,14 +292,28 @@ fn hue_saturation_roundtrips_and_desaturates() {
     }
     let mut buf = Buffer::filled(Rect::new(0, 0, 1, 1), [0.8, 0.3, 0.1, 1.0]);
     adjust::apply(
-        &Adjustment::HueSaturation { hue: 0.0, saturation: -100.0, lightness: 0.0, colorize: false, ranges: photocraft_doc::adjust::HueRange::defaults() },
+        &Adjustment::HueSaturation {
+            hue: 0.0,
+            saturation: -100.0,
+            lightness: 0.0,
+            colorize: false,
+            ranges: photocraft_doc::adjust::HueRange::defaults(),
+            inactive: None,
+        },
         &mut buf,
     );
     let p = buf.px[0];
     assert!((p[0] - p[1]).abs() < 1e-5 && (p[1] - p[2]).abs() < 1e-5);
     let mut buf = Buffer::filled(Rect::new(0, 0, 1, 1), [1.0, 0.0, 0.0, 1.0]);
     adjust::apply(
-        &Adjustment::HueSaturation { hue: 120.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges: photocraft_doc::adjust::HueRange::defaults() },
+        &Adjustment::HueSaturation {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+            colorize: false,
+            ranges: photocraft_doc::adjust::HueRange::defaults(),
+            inactive: None,
+        },
         &mut buf,
     );
     assert!(close4(buf.px[0], [0.0, 1.0, 0.0, 1.0]));
@@ -567,15 +581,15 @@ fn effect_maps_are_cached_and_invalidated_by_pixel_changes() {
     doc.layers.push(l);
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(&doc, &patterns);
-    let a = effect_maps(&doc.layers[1], &cx);
-    let b = effect_maps(&doc.layers[1], &cx);
+    let Ok(a) = effect_maps(&doc.layers[1], &cx);
+    let Ok(b) = effect_maps(&doc.layers[1], &cx);
     assert!(std::sync::Arc::ptr_eq(&a, &b), "second request hits the cache");
     let first = flatten(&doc);
     // Editing the layer's pixels changes its tiles, so the maps are rebuilt.
     doc.layers[1].surface_mut().unwrap().fill_rect(Rect::new(8, 8, 20, 20), &[0.0, 0.0, 1.0, 1.0]);
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(&doc, &patterns);
-    let c = effect_maps(&doc.layers[1], &cx);
+    let Ok(c) = effect_maps(&doc.layers[1], &cx);
     assert!(!std::sync::Arc::ptr_eq(&a, &c), "pixel edit invalidates");
     // Cached rendering equals a fresh build (tiled and full renders agree too).
     let again = flatten(&doc);
@@ -1161,6 +1175,24 @@ fn render_bands_cover_the_rect_in_order() {
     assert!(band_rows_for(1, 0) > 0 && band_rows_for(0, -5) > 0);
 }
 
+/// Bands start at the area's edge, not on a tile edge, so two of them can write the same tiles.
+#[test]
+fn composite_to_surface_keeps_every_band_of_an_area_off_the_tile_grid() {
+    let mut d = tall_doc(600, 15_200);
+    // Without the opaque background layer the backdrop shows through.
+    d.layers.remove(0);
+    let r = Rect::new(20, 10, 580, 15_150);
+    let second_band = r.y0 + band_rows_for(r.width(), 0);
+    assert!(second_band < r.y1 && second_band % photocraft_geom::TILE_SIZE != 0, "two bands meet inside a tile");
+    let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::U16, false);
+    let backdrop = [0.2, 0.4, 0.6];
+    let data: Vec<f32> = render(&d, r).over_background(backdrop).px.iter().flat_map(|p| photocraft_raster::from_rgba(&fmt, *p)).collect();
+    let mut expected = Surface::new(fmt);
+    expected.write_region(r, &data);
+    // Not `assert_eq`: a failure would print every pixel.
+    assert!(composite_to_surface(&d, r, fmt, Some(backdrop)) == expected);
+}
+
 /// The previous thumbnail: flatten, then area-average (premultiplied).
 fn reference_reduce(doc: &Document, w: usize, h: usize) -> Vec<[f32; 4]> {
     let full = flatten(doc);
@@ -1456,6 +1488,8 @@ fn effect_cache_keeps_no_pixels_of_a_dropped_layer() {
 }
 
 mod effect_tests;
+mod exposure_toe;
+mod fallible_bands;
 mod hdr_adjustments;
 mod layer_rendering;
 mod tone_curves;

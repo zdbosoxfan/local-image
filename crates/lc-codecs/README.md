@@ -39,14 +39,14 @@ CRW, MRW, X3F) are detected so the engine can route them to `lightcraft-raw`; `d
 | Format | Decode | Encode | Notes |
 |---|---|---|---|
 | JPEG | yes (zune-jpeg; jpeg-decoder for DCT scaling, CMYK/YCCK, 12-bit, non-interleaved scans) | yes (`photocraft-codecs` parallel baseline encoder for 4:4:4/4:2:2/4:2:0; jpeg-encoder for CMYK) | EXIF (APP1), XMP (APP1, ≤ 64 KiB), ICC (APP2, multi-chunk), Adobe APP14, MPF previews |
-| PNG | yes, 1–16-bit, palette, tRNS, interlaced | 8/16-bit, gray/GA/RGB/RGBA | iCCP, eXIf, iTXt XMP; sRGB/cICP/cHRM/gAMA honoured when no ICC |
+| PNG | yes, 1–16-bit, palette, tRNS, interlaced | 8/16-bit, gray/GA/RGB/RGBA | iCCP, eXIf, iTXt XMP; sRGB/cICP/cHRM/gAMA honoured when no ICC; PQ and HLG (`cICP`) → linear light, 1.0 = 203 cd/m² |
 | TIFF | 8/16-bit int (32/64-bit int kept to 16 bits), 16/32/64-bit float, gray/RGB/CMYK/palette, alpha (assoc./unassoc.), planar, LZW/Deflate/PackBits/JPEG | 8/16-bit, 32-bit float; none/LZW/Deflate/PackBits | ICC (34675), XMP (700), Orientation; first IFD only; EXIF not written (use `lightcraft-tiff`) |
 | WebP | lossy + lossless, alpha, first frame of animations | lossless only | ICCP/EXIF/XMP chunks |
 | GIF / BMP | yes (first GIF frame) | — | via `image` |
 | PSD / PSB | merged composite: 8/16/32-bit gray, RGB, CMYK, indexed, duotone (as gray); raw/RLE | — | ICC (1039), EXIF (1058), XMP (1060); ZIP-compressed composite, Lab and 1-bit unsupported |
 | JPEG XL | yes (jxl-oxide, feature `jxl`, default on) | — | enum colour → rendered straight to linear Rec.2020; ICC → our ICC path; orientation applied by the decoder (reported as 1) |
 | AVIF | **no** | yes (ravif/rav1e, native only, feature `avif`) | 8/16-bit input, 10-bit sRGB output, EXIF; no ICC in the muxer |
-| HEIC/HEIF | yes (still images) | — | shared `photocraft-codecs` with `heif` enabled by this crate, via `craft-heif` / `heic-rs`; container transforms applied (orientation 1) |
+| HEIC/HEIF | yes (still images) | — | shared `photocraft-codecs` with `heif` enabled by this crate, via `craft-heif` / `heic-rs`; container transforms applied (orientation 1); PQ and HLG (`nclx`) → linear light like PNG |
 
 ## Colour
 

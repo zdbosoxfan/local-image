@@ -238,6 +238,22 @@ fn primary_controls_drag_modes_and_skin_pick_are_real_interactions() {
     assert!(h.app.session.develop_of(id).unwrap().skin_tone.reference.is_some());
 }
 
+/// The Point Color and Skin Tone pickers are put down when the photo turns B&W, whose Edit panel has neither, so
+/// a click on the photo picks no colour.
+#[test]
+fn colour_pickers_are_put_down_when_the_photo_turns_bw() {
+    let mut h = demo([1400.0, 900.0], json!({"view": "detail", "right": "edit"}));
+    for tool in ["pointColor", "skinTone"] {
+        h.app.run("develop.treatment", json!({"bw": false})).unwrap();
+        h.app.ui.tool = tool.into();
+        h.settle(SETTLE);
+        assert_eq!(h.app.ui.tool, tool, "a colour photo keeps its picker");
+        h.app.run("develop.treatment", json!({"bw": true})).unwrap();
+        h.settle(SETTLE);
+        assert_eq!(h.app.ui.tool, "", "{tool} on a B&W photo");
+    }
+}
+
 #[test]
 fn alt_while_dragging_an_edit_slider_shows_its_preview() {
     use crate::state::RightPanel;

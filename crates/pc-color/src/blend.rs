@@ -335,15 +335,16 @@ pub fn blend_rgb_within(mode: BlendMode, cb: [f32; 3], cs: [f32; 3], top: f32) -
         BlendMode::Saturation => set_lum_within(set_sat(cb, sat(cs)), lum(cb), top),
         BlendMode::Color => set_lum_within(cs, lum(cb), top),
         BlendMode::Luminosity => set_lum_within(cb, lum(cs), top),
+        // Luminosities within one 8-bit level tie, and a tie keeps the base.
         BlendMode::DarkerColor => {
-            if lum(cs) < lum(cb) {
+            if lum(cs) < lum(cb) - 1.0 / 255.0 {
                 cs
             } else {
                 cb
             }
         }
         BlendMode::LighterColor => {
-            if lum(cs) > lum(cb) {
+            if lum(cs) > lum(cb) + 1.0 / 255.0 {
                 cs
             } else {
                 cb
@@ -513,6 +514,24 @@ mod tests {
         let b = [0.2, 0.6, 0.2];
         assert_eq!(blend_rgb(BlendMode::DarkerColor, a, b), if lum(b) < lum(a) { b } else { a });
         assert_eq!(blend_rgb(BlendMode::LighterColor, a, b), if lum(b) > lum(a) { b } else { a });
+    }
+
+    #[test]
+    fn darker_lighter_color_keep_the_base_near_ties() {
+        let base = [0.5; 3];
+        for (source, darker, lighter) in [
+            (base, base, base),
+            // Half an 8-bit level away.
+            ([0.498; 3], base, base),
+            ([0.502; 3], base, base),
+            // Another colour of the same luminosity.
+            ([1.0, 0.25, 0.477], base, base),
+            ([0.2; 3], [0.2; 3], base),
+            ([0.8; 3], base, [0.8; 3]),
+        ] {
+            assert_eq!(blend_rgb(BlendMode::DarkerColor, base, source), darker, "{source:?}");
+            assert_eq!(blend_rgb(BlendMode::LighterColor, base, source), lighter, "{source:?}");
+        }
     }
 
     #[test]

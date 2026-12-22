@@ -68,8 +68,10 @@ fn failures_retry_after_revision_and_quick_only_is_not_final() {
     r.remember_thumb(&p, 384, 77, false);
     r.pending.insert(Slot::ThumbQuick(p.id), (77, 11));
     assert!(!r.thumb_current(&p, 384, 10));
-    r.failed.insert(slot, (77, "no decoder".into(), 0));
+    r.failed.insert(slot, (77, "no decoder".into(), 0, Some(p.id)));
     assert!(r.thumb_current(&p, 384, 10));
+    assert_eq!(r.failure_of(slot, p.id), Some("no decoder"));
+    assert_eq!(r.failure_of(slot, PhotoId(p.id.0 + 1)), None, "another photo's error");
     r.catalog_rev = 1;
     assert!(!r.thumb_current(&p, 384, 10));
 }
@@ -166,6 +168,39 @@ fn unchanged_queued_frames_build_no_jobs() {
     }
     assert_eq!(app.renderer.thumb_jobs_built, 1);
     assert_eq!(app.renderer.queue.len(), 1);
+}
+
+/// One frame of `show`, with photo 1 active and the thumbnails of 600 more photos left behind.
+fn frame_with_601_thumbs(filmstrip: bool, show: fn(&mut crate::LightcraftApp, &mut egui::Ui)) -> crate::LightcraftApp {
+    use crate::headless::HeadlessView;
+    let (mut app, _, _) = fixture();
+    app.ui.filmstrip = filmstrip;
+    app.session.execute("library.select", &serde_json::json!({"ids": [1], "active": 1})).unwrap();
+    let mut view = HeadlessView::new();
+    let texture = view.ctx.load_texture("thumb", egui::ColorImage::filled([1, 1], egui::Color32::GRAY), Default::default());
+    for id in (1..=601).map(PhotoId) {
+        app.renderer.textures.insert(Slot::Thumb(id), Tex::uploaded(0, id, texture.clone(), [1, 1], None));
+    }
+    let raw = HeadlessView::raw_input(egui::vec2(1200.0, 800.0), 1.0, 0.0, vec![]);
+    view.run(raw, |ui| show(&mut app, ui));
+    app
+}
+
+/// Browsing a shoot in the loupe never shows the grid, so the filmstrip itself lets go of the
+/// thumbnails it scrolled past.
+#[test]
+fn a_loupe_frame_drops_thumbnails_the_filmstrip_scrolled_past() {
+    let app = frame_with_601_thumbs(true, crate::panels::detail::show);
+    assert!(app.renderer.thumb(PhotoId(1)).is_some(), "the photo on screen keeps its thumbnail");
+    assert_eq!(app.renderer.thumb_textures(), 1, "the 600 photos off screen give theirs up");
+}
+
+/// Compare requests thumbnails for its tiles, so it trims them with the filmstrip hidden too.
+#[test]
+fn a_compare_frame_without_the_filmstrip_drops_thumbnails_it_stepped_past() {
+    let app = frame_with_601_thumbs(false, crate::panels::compare::show_compare);
+    assert!(app.renderer.thumb(PhotoId(1)).is_some(), "the active photo keeps its thumbnail");
+    assert_eq!(app.renderer.thumb_textures(), 1, "the 600 photos off screen give theirs up");
 }
 
 /// A full-size render waits for a heavy-job permit while exports or preview builds hold them
@@ -456,6 +491,162 @@ fn raw_quick_path_frames_build_no_jobs() {
     assert_eq!(app.renderer.pending.get(&Slot::Thumb(PhotoId(1))).map(|p| p.1), Some(crate::panels::grid::BACKGROUND_THUMB_PRIORITY));
 }
 
+/// A thumbnail that failed while its drive was away is asked for again once the file is back, with
+/// no change to the library: an unedited raw from its camera preview on. The failure stands while
+/// the file is missing, and when it is there but can't be read.
+#[test]
+fn a_missing_file_found_back_is_asked_again() {
+    let (thumb, quick) = (Slot::Thumb(PhotoId(1)), Slot::ThumbQuick(PhotoId(1)));
+    for raw in [false, true] {
+        let (mut s, mut p) = (Session::new(), (*photo()).clone());
+        if raw {
+            s.media.preview_loader = Some(Arc::new(|_: &str, _| None));
+            p.kind = lightcraft_catalog::MediaKind::Raw;
+            p.develop = Arc::new(p.camera_defaults());
+        }
+        let here = Arc::new(AtomicBool::new(false));
+        let probe = here.clone();
+        s.media.availability.set_probe(Arc::new(move |_| probe.load(Ordering::SeqCst)));
+        let (mut app, work, ctx) = fixture_with(s, p);
+        let fail = |app: &mut crate::LightcraftApp| {
+            request(app);
+            poll_until(app, &ctx, |r| !r.is_pending(quick));
+            request(app);
+            let (slot, job) = take_job(&work);
+            assert_eq!(slot, thumb);
+            finish(app, &work, &ctx, slot, RenderResult { rendered: Err("No such file or directory (os error 2)".into()), ..job.cancelled() });
+            request(app);
+        };
+        fail(&mut app);
+        assert!(!app.renderer.is_pending(thumb) && !app.renderer.is_pending(quick), "raw {raw}: still missing");
+        here.store(true, Ordering::SeqCst);
+        request(&mut app);
+        assert!(app.renderer.is_pending(if raw { quick } else { thumb }), "raw {raw}: found back");
+        fail(&mut app);
+        assert!(!app.renderer.is_pending(thumb) && !app.renderer.is_pending(quick), "raw {raw}: there but unreadable");
+    }
+}
+
+const MISSING: &str = "No such file or directory (os error 2)";
+
+/// Run the jobs handed out so far, each failing with `error`. Returns how many there were.
+fn fail_jobs(app: &mut crate::LightcraftApp, work: &std::rc::Rc<std::cell::RefCell<Work>>, ctx: &egui::Context, error: &str) -> usize {
+    let jobs = std::mem::take(&mut work.borrow_mut().jobs);
+    let asked = jobs.len();
+    for (slot, job) in jobs {
+        let mut result = job.run();
+        result.rendered = Err(error.into());
+        finish(app, work, ctx, slot, result);
+    }
+    asked
+}
+
+/// A photo whose file is missing, shown at two sizes at once (the grid and the filmstrip, the
+/// filmstrip and the loupe's look-ahead), fails once at each size, not once a frame.
+#[test]
+fn a_failed_thumbnail_is_asked_once_at_each_size() {
+    let (mut app, work, ctx) = fixture();
+    let id = PhotoId(1);
+    let mut asked = 0;
+    for _ in 0..30 {
+        for size in [256, 512] {
+            crate::panels::grid::request_thumb(&mut app, id, size, 10);
+            asked += fail_jobs(&mut app, &work, &ctx, MISSING);
+        }
+    }
+    assert!(app.renderer.failure(Slot::Thumb(id)).is_some(), "the cells show the failure");
+    assert!(asked <= 2, "each size is asked once: asked {asked} times in 30 frames");
+    // the photo changing is still a reason to try again
+    app.session.catalog.apply(Op::SetRating { id, rating: 2 }).unwrap();
+    app.renderer.poll(&ctx, &mut app.session);
+    crate::panels::grid::request_thumb(&mut app, id, 256, 10);
+    assert!(app.renderer.is_pending(Slot::Thumb(id)), "asked again once its photo changed");
+}
+
+/// A failure can depend on the size and another size can still be cached, so a thumbnail that
+/// failed at 512 is still asked for at 256; once 256 has failed too, neither is asked again.
+#[test]
+fn a_thumbnail_failed_at_one_size_is_still_asked_at_another() {
+    let (mut app, work, ctx) = fixture();
+    let id = PhotoId(1);
+    for (size, why) in [(512, "asked at the first size"), (256, "another size is asked once")] {
+        crate::panels::grid::request_thumb(&mut app, id, size, 10);
+        assert!(app.renderer.is_pending(Slot::Thumb(id)), "{why}");
+        fail_jobs(&mut app, &work, &ctx, "over the brush budget");
+    }
+    for size in [512, 256] {
+        crate::panels::grid::request_thumb(&mut app, id, size, 10);
+    }
+    assert!(work.borrow().jobs.is_empty(), "both sizes failed: none is asked again");
+    assert!(!app.renderer.is_pending(Slot::Thumb(id)));
+}
+
+/// A thumbnail that rendered at one size is asked for again at the size that failed (its file can
+/// be readable by now): once, not every frame.
+#[test]
+fn a_failed_size_is_asked_once_more_after_another_size_rendered() {
+    let (mut app, work, ctx) = fixture();
+    let id = PhotoId(1);
+    let mut ask = |size| {
+        crate::panels::grid::request_thumb(&mut app, id, size, 10);
+        if size == 512 {
+            return fail_jobs(&mut app, &work, &ctx, MISSING);
+        }
+        let jobs = std::mem::take(&mut work.borrow_mut().jobs);
+        let asked = jobs.len();
+        for (slot, job) in jobs {
+            finish(&mut app, &work, &ctx, slot, job.run());
+        }
+        asked
+    };
+    let asked: Vec<usize> = [512, 256, 512, 256, 512, 256, 512].into_iter().map(&mut ask).collect();
+    assert_eq!(asked, [1, 1, 1, 0, 0, 0, 0]);
+}
+
+/// Compare asks for its tiles' thumbnails at 256 px, outside `grid::request_thumb`, while the
+/// filmstrip under it asks at 512 px on a 2x display, first in the frame. Compare's request
+/// replaces the filmstrip's, so the failure that comes back is Compare's.
+#[test]
+fn a_failed_thumbnail_in_compare_and_the_filmstrip_is_asked_once_each() {
+    let (mut app, work, ctx) = fixture();
+    let photo = app.session.catalog.photo(PhotoId(1)).unwrap().clone();
+    let mut asked = 0;
+    for _ in 0..30 {
+        crate::panels::grid::request_thumb(&mut app, photo.id, 512, 8);
+        crate::panels::compare::request_thumb(&mut app, &photo);
+        asked += fail_jobs(&mut app, &work, &ctx, MISSING);
+    }
+    assert!(app.renderer.failure(Slot::Thumb(photo.id)).is_some(), "the tiles show the failure");
+    assert!(asked <= 4, "asked {asked} times in 30 frames");
+}
+
+/// An unedited raw asks for its camera preview before its render: with the file missing, each of
+/// the two fails once at each size.
+#[test]
+fn a_failed_camera_preview_is_asked_once_at_each_size() {
+    let mut s = Session::new();
+    s.media.preview_loader = Some(Arc::new(|_, _| None));
+    let mut raw = (*photo()).clone();
+    raw.kind = lightcraft_catalog::MediaKind::Raw;
+    raw.develop = Arc::new(raw.camera_defaults());
+    let (mut app, _, ctx) = fixture_with(s, raw);
+    app.session.media.file_loader = Some(Arc::new(|_, _| Err(MISSING.into())));
+    app.renderer.offload = None;
+    app.renderer.pool = JobPool::new(0);
+    let id = PhotoId(1);
+    let mut asked = 0;
+    for _ in 0..30 {
+        for size in [512, 256] {
+            crate::panels::grid::request_thumb(&mut app, id, size, 10);
+            asked += app.renderer.pool.run_inline(8);
+            app.renderer.poll(&ctx, &mut app.session);
+        }
+    }
+    assert!(app.renderer.failure(Slot::ThumbQuick(id)).is_some(), "the camera preview failed");
+    assert!(app.renderer.failure(Slot::Thumb(id)).is_some(), "the cells show the failure");
+    assert!(asked <= 4, "asked {asked} times in 30 frames");
+}
+
 #[test]
 fn closing_import_review_cancels_queued_and_running_identities() {
     let (mut app, work, ctx) = fixture();
@@ -679,4 +870,26 @@ fn explicit_clear_repairs_same_key_bad_pixels_and_rejects_old_same_key_job() {
         app.renderer.thumb(PhotoId(1)).unwrap().pixels.as_ref().unwrap().pixels.iter().flat_map(|c| c.to_array()).collect::<Vec<_>>(),
         expected.as_bytes()
     );
+}
+
+/// A view left alone for a minute gives its stage buffers back, and no sooner. A render that came
+/// and went between two polls starts the wait again.
+#[test]
+fn idle_views_release_their_stages_after_a_minute() {
+    let (mut app, work, ctx) = fixture();
+    let held = |app: &crate::LightcraftApp| {
+        let memory = app.renderer.memory();
+        ["cpuBytes", "gpuBytes"].map(|kind| memory["stageCaches"][kind].as_u64().unwrap()).iter().sum::<u64>()
+    };
+    assert!(app.renderer.trim_when_idle(Instant::now() + IDLE_TRIM).is_some_and(|wait| wait > IDLE_TRIM), "only the stages are left to trim");
+    app.renderer.request(Slot::Main, app.session.loupe_job(PhotoId(1), 8, 8, true).unwrap(), 100);
+    let (slot, job) = take_job(&work);
+    finish(&mut app, &work, &ctx, slot, job.run());
+    let start = Instant::now();
+    assert!(app.renderer.trim_when_idle(start).is_some_and(|wait| wait <= IDLE_TRIM), "the render starts the wait again");
+    assert!(app.renderer.trim_when_idle(start + IDLE_TRIM).is_some());
+    assert!(held(&app) > 0, "a short pause keeps the stages");
+    assert_eq!(app.renderer.trim_when_idle(start + IDLE_STAGE_TRIM), None, "nothing is left to trim");
+    assert_eq!(held(&app), 0);
+    assert!(app.renderer.textures.contains_key(&Slot::Main), "the view keeps showing its render");
 }

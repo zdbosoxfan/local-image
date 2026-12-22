@@ -180,6 +180,29 @@ fn dng_profile_look_is_applied() {
     assert!((mean(&dim) / mean(&before) - 0.5).abs() < 0.02, "{} vs {}", mean(&dim), mean(&before));
 }
 
+/// A raw stored without its mosaic and already balanced (as a Sony M / S ARW is) gives the camera's white balance presets
+/// the temperature and tint they have for the camera's mosaic, whose samples hold no balance.
+#[test]
+fn camera_presets_read_the_same_for_a_pre_balanced_raw() {
+    let camera = lightcraft_meta::Metadata { make: Some("SONY".into()), model: Some("ILCE-7M4".into()), ..Default::default() };
+    let mosaic = crate::tests_xmp::synthetic_dng_with(None, camera);
+    let mut raw = lightcraft_raw::decode(&mosaic).unwrap();
+    raw.cfa = None;
+    raw.cpp = 3;
+    raw.data = lightcraft_raw::RawData::U16(vec![4000; raw.width * raw.height * 3]);
+    raw.color.analog_balance = Some([2.0, 1.0, 1.5]);
+    raw.color.as_shot_neutral = Some([1.0; 3]);
+    let balanced = lightcraft_raw::write_dng(&raw, &Default::default()).unwrap();
+    let presets = |bytes: &[u8]| load_bytes(bytes, 64).unwrap().1.camera_wb_presets;
+    let (mosaic, balanced) = (presets(&mosaic), presets(&balanced));
+    assert!(mosaic.iter().any(|p| p.name == "Daylight"), "{mosaic:?}");
+    assert_eq!(balanced.len(), mosaic.len());
+    for (b, m) in balanced.iter().zip(&mosaic) {
+        assert_eq!(b.name, m.name);
+        assert!((b.temp - m.temp).abs() < 1.0 && (b.tint - m.tint).abs() < 0.1, "{b:?} vs {m:?}");
+    }
+}
+
 #[test]
 fn unsupported_raw_falls_back_to_embedded_preview() {
     let b = cr3_with_preview(48, 32);

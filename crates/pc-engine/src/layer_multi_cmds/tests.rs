@@ -85,6 +85,75 @@ fn moves_and_layer_props_report_only_their_area() {
     assert!(s.execute("layer.translate", json!({"layer": 999_999, "dx": 1})).is_err());
 }
 
+/// Edits layer `id` as one step and returns the damage it reports.
+fn edit_layer(s: &mut Session, id: LayerId, f: fn(&mut Layer)) -> Option<Rect> {
+    s.edit("edit", |doc, _| {
+        f(doc.layer_mut(id).unwrap());
+        Ok(())
+    })
+    .unwrap();
+    damage(s)
+}
+
+#[test]
+fn edits_report_the_tiles_they_changed() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 600, "height": 300})).unwrap();
+    let a = rect_layer(&mut s, Rect::new(0, 0, 600, 300));
+    s.execute("select.rect", json!({"x": 300, "y": 20, "width": 30, "height": 30})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::EMPTY), "a selection changes no pixel");
+    s.execute("edit.fill", json!({"contents": "color", "color": "#00ff00"})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::new(256, 0, 512, 256)), "the tile holding the selection");
+    s.execute("select.deselect", json!({})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::EMPTY));
+    assert_eq!(edit_layer(&mut s, a, |l| l.mask = Some(photocraft_doc::LayerMask::reveal_all())), None);
+    let painted = edit_layer(&mut s, a, |l| l.mask.as_mut().unwrap().surface.fill_rect(Rect::new(520, 260, 530, 270), &[0.0]));
+    assert_eq!(painted, Some(Rect::new(512, 256, 600, 300)), "the mask's tile, inside the canvas");
+}
+
+#[test]
+fn edits_that_can_reach_past_their_tiles_report_no_bounds() {
+    use photocraft_doc::{Effect, LayerMask, Surface};
+    fn paint(l: &mut Layer) {
+        l.surface_mut().unwrap().fill_rect(Rect::new(12, 12, 14, 14), &[0.0, 0.0, 1.0, 1.0]);
+    }
+    fn paint_mask(l: &mut Layer) {
+        l.mask.as_mut().unwrap().surface.fill_rect(Rect::new(12, 12, 14, 14), &[0.5]);
+    }
+    type Edit = fn(&mut Layer);
+    let cases: [(&str, Edit, Edit); 4] = [
+        ("effects", |l| l.effects.items.push(Effect::default_drop_shadow()), paint),
+        ("a feathered mask", |l| l.mask = Some(LayerMask { feather: 5.0, ..LayerMask::reveal_all() }), paint_mask),
+        (
+            "a fill laid out from its mask",
+            |l| {
+                l.content = LayerContent::Fill(photocraft_doc::Fill::Solid(photocraft_color::Color::WHITE));
+                l.mask = Some(LayerMask::reveal_all());
+            },
+            paint_mask,
+        ),
+        (
+            "another mask default",
+            |l| l.mask = Some(LayerMask::reveal_all()),
+            |l| {
+                l.mask.as_mut().unwrap().surface = Surface::with_default(PixelFormat::GRAY8, &[0.0]);
+                paint_mask(l);
+            },
+        ),
+    ];
+    for (name, setup, edit) in cases {
+        let mut s = session(8);
+        let a = rect_layer(&mut s, Rect::new(10, 10, 20, 20));
+        edit_layer(&mut s, a, setup);
+        assert_eq!(edit_layer(&mut s, a, edit), None, "{name}");
+    }
+    let mut s = session(8);
+    let a = rect_layer(&mut s, Rect::new(10, 10, 20, 20));
+    let g = LayerId(s.execute("layer.new.groupFromLayers", json!({})).unwrap()["layer"].as_u64().unwrap());
+    edit_layer(&mut s, g, |l| l.effects.items.push(Effect::default_drop_shadow()));
+    assert_eq!(edit_layer(&mut s, a, paint), None, "effects of the group around it");
+}
+
 #[test]
 fn the_move_preview_matches_the_move() {
     let mut s = session(8);
@@ -330,6 +399,170 @@ fn merge_selected_into_top_most() {
     }
 }
 
+/// Merge Down over a styled layer keeps its style live, as in Photoshop: the glow that only
+/// surrounded the lower layer surrounds the union of both layers' content.
+#[test]
+fn merging_down_keeps_the_lower_layers_style_live_on_the_union() {
+    let probe = |s: &Session| photocraft_compose::render(doc(s), doc(s).bounds()).get(75, 26);
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 30, 30));
+        let upper = rect_layer(&mut s, Rect::new(60, 20, 72, 32));
+        s.execute("layer.layerStyle.outerGlow", json!({"layer": lower.0, "blend": "normal", "size": 6, "color": "#000000", "add": true})).unwrap();
+        let before = probe(&s);
+        assert!(before.iter().all(|v| *v > 0.9), "depth {depth}: the glow never reaches the probe before the merge: {before:?}");
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        let merged = doc(&s).layer(lower).unwrap();
+        assert!(doc(&s).layer(upper).is_none());
+        assert_eq!(merged.effects.items.len(), 1);
+        assert!(merged.effects.enabled && merged.effects.items.iter().all(photocraft_doc::Effect::enabled), "the style stays live on the merged layer");
+        let after = probe(&s);
+        assert!(
+            after.iter().take(3).zip(&before).all(|(a, b)| *a < *b - 0.03),
+            "depth {depth}: the glow re-applies to the merged union: {before:?} -> {after:?}"
+        );
+    }
+}
+
+fn set_fill(s: &mut Session, id: LayerId, fill: f32) {
+    s.edit("fill", |doc, _| {
+        doc.layer_mut(id).unwrap().fill_opacity = fill;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Merging onto a Fill 0% lower layer keeps the upper layer's ink in the pixels but invisible, and
+/// only the live style, re-rendered around the union, shows.
+#[test]
+fn merging_down_inherits_the_lower_layers_fill_opacity() {
+    let at = |s: &Session, x: i32, y: i32| photocraft_compose::render(doc(s), doc(s).bounds()).get(x, y);
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 30, 30));
+        let upper = rect_layer(&mut s, Rect::new(60, 20, 72, 32));
+        s.execute("layer.layerStyle.outerGlow", json!({"layer": lower.0, "blend": "normal", "size": 6, "color": "#000000", "add": true})).unwrap();
+        set_fill(&mut s, lower, 0.0);
+        let (before_ink, before_glow) = (at(&s, 66, 26), at(&s, 75, 26));
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        let merged = doc(&s).layer(lower).unwrap();
+        assert_eq!(merged.fill_opacity, 0.0, "depth {depth}: the fill inherits onto the merged layer");
+        assert_eq!(merged.effects.items.len(), 1, "depth {depth}: the style stays live");
+        let (after_ink, after_glow) = (at(&s, 66, 26), at(&s, 75, 26));
+        assert!(after_ink.iter().take(3).all(|v| *v > 0.9), "depth {depth}: the inherited zero fill hides the union ink: {before_ink:?} -> {after_ink:?}");
+        assert!(
+            after_glow.iter().take(3).zip(&before_glow).all(|(a, b)| *a < *b - 0.03),
+            "depth {depth}: the glow re-renders around the invisible union: {before_glow:?} -> {after_glow:?}"
+        );
+    }
+}
+
+/// Observed in Photoshop with one opaque and one half-transparent shape per layer: the bake
+/// already applies the lower layer's Fill and the merged layer inherits it, so at Fill 50% the
+/// lower shapes land on a quarter and an eighth while the upper ones stay at half and a quarter.
+/// At Fill 0% nothing shows, and at Fill 100% the merge changes nothing visible.
+#[test]
+fn merging_down_applies_the_inherited_fill_to_the_baked_ink() {
+    let alphas = |s: &Session| {
+        let b = photocraft_compose::render(doc(s), doc(s).bounds());
+        [(30, 30), (30, 80), (130, 30), (130, 80)].map(|(x, y)| b.get(x, y)[3])
+    };
+    let close = |got: &[f32; 4], want: [f32; 4]| got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 0.01);
+    let half = |s: &mut Session, id: LayerId, r: Rect| {
+        s.edit("half", |doc, _| {
+            doc.layer_mut(id).unwrap().surface_mut().unwrap().fill_rect(r, &[0.0, 0.0, 1.0, 0.5]);
+            Ok(())
+        })
+        .unwrap();
+    };
+    let (all, top_only) = (Rect::new(10, 10, 150, 100), Rect::new(110, 10, 150, 100));
+    // (Fill, alpha of [lower opaque, lower half, upper opaque, upper half] after the merge,
+    //  the ink baked into the merged layer)
+    let cases = [(1.0f32, [1.0, 0.5, 1.0, 0.5], all), (0.5, [0.25, 0.125, 0.5, 0.25], all), (0.0, [0.0; 4], top_only)];
+    for (fill, want, baked) in cases {
+        for depth in [8, 16, 32] {
+            let mut s = Session::new();
+            s.execute("file.new", json!({"width": 160, "height": 120, "depth": depth, "background": "transparent"})).unwrap();
+            let lower = rect_layer(&mut s, Rect::new(10, 10, 50, 50));
+            let upper = rect_layer(&mut s, Rect::new(110, 10, 150, 50));
+            half(&mut s, lower, Rect::new(10, 60, 50, 100));
+            half(&mut s, upper, Rect::new(110, 60, 150, 100));
+            set_fill(&mut s, lower, fill);
+            let before = alphas(&s);
+            assert!(
+                close(&before, [fill, fill * 0.5, 1.0, 0.5]),
+                "depth {depth}, fill {fill}: the lower layer's own fill attenuates it once before the merge: {before:?}"
+            );
+            let layers_before = doc(&s).layer_count();
+            s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+            let merged = doc(&s).layer(lower).unwrap();
+            assert!(doc(&s).layer(upper).is_none(), "depth {depth}, fill {fill}: the upper layer merged down");
+            assert_eq!(doc(&s).layer_count(), layers_before - 1, "depth {depth}, fill {fill}: the merge took one layer");
+            assert_eq!(merged.fill_opacity, fill, "depth {depth}, fill {fill}: the fill inherits onto the merged layer");
+            assert_eq!(layer_bounds(merged).unwrap(), baked, "depth {depth}, fill {fill}: the merge bakes the visible pixels of both layers");
+            let got = alphas(&s);
+            assert!(close(&got, want), "depth {depth}, fill {fill}: the inherited fill applies to the baked ink again: {got:?}, want {want:?}");
+            s.undo();
+            assert_eq!(doc(&s).layer_count(), layers_before, "depth {depth}, fill {fill}: undo brings both layers back");
+            assert!(doc(&s).layer(upper).is_some(), "depth {depth}, fill {fill}: undo restores the upper layer");
+            assert_eq!(doc(&s).layer(lower).unwrap().fill_opacity, fill, "depth {depth}, fill {fill}: undo restores the fill");
+            assert!(close(&alphas(&s), before), "depth {depth}, fill {fill}: undo restores the composite");
+        }
+    }
+}
+
+/// With the upper layer fully inside the lower one's shape, the union is the same shape, so the
+/// merge is a pixel match: the style is neither lost nor applied twice, and Global Light follows
+/// the document.
+#[test]
+fn merging_down_inside_the_shaped_layer_is_a_pixel_match() {
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 60, 60));
+        let upper = rect_layer(&mut s, Rect::new(25, 25, 45, 45));
+        s.edit("light", |doc, _| {
+            doc.global_light = photocraft_doc::GlobalLight { angle: 20.0, altitude: 40.0 };
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.dropShadow", json!({"layer": lower.0, "blend": "normal", "useGlobalLight": true, "angle": 120, "distance": 5, "spread": 0, "size": 0, "opacity": 100, "color": "#000000"})).unwrap();
+        let before = photocraft_compose::render(doc(&s), doc(&s).bounds());
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        assert!(!doc(&s).layer(lower).unwrap().effects.items.is_empty());
+        let after = photocraft_compose::render(doc(&s), doc(&s).bounds());
+        let worst = before.px.iter().flatten().zip(after.px.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(worst <= 1.5 / 255.0, "depth {depth}: merge down changed the composite (off by {worst})");
+    }
+}
+
+#[test]
+fn merging_layers_keeps_the_inks_of_a_cmyk_document_with_its_own_profile() {
+    use photocraft_cms::synth::{CmykParams, cmyk_profile};
+    use photocraft_color::{ColorMode, SampleType};
+    let params = CmykParams { description: "Uncoated fixture".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() };
+    let profile = cmyk_profile(&params).unwrap().to_bytes();
+    let inks: [[f32; 5]; 2] = [[0.2, 0.4, 0.1, 0.8, 1.0], [0.7, 0.2, 0.3, 0.6, 1.0]];
+    for (command, params) in [("layer.mergeLayers", json!({})), ("layer.mergeVisible", json!({})), ("image.duplicate", json!({"mergedOnly": true}))] {
+        let mut d = Document::new("inks", photocraft_geom::Size::new(2, 1), ColorMode::Cmyk, SampleType::U8);
+        d.icc_profile = Some(profile.clone());
+        for (x, ink) in (0..).zip(&inks) {
+            let mut l = Layer::raster(format!("Layer {x}"), d.pixel_format());
+            l.surface_mut().unwrap().fill_rect(Rect::new(x, 0, 2, 1), ink);
+            d.layers.push(l);
+        }
+        let ids: Vec<LayerId> = d.layers.iter().map(|l| l.id).collect();
+        let mut s = Session::new();
+        s.add_document(d, None);
+        select_all(&mut s, &ids);
+        s.execute(command, params).unwrap();
+        let [merged] = &doc(&s).layers[..] else { panic!("{command} leaves one layer") };
+        for (x, ink) in (0..).zip(&inks) {
+            let got = merged.surface().unwrap().pixel(x, 0);
+            assert!(got.iter().zip(ink).all(|(g, i)| (g - i).abs() <= 1.0 / 255.0), "{command} at {x}: {got:?}, painted {ink:?}");
+        }
+    }
+}
+
 #[test]
 fn a_locked_group_locks_its_contents() {
     let mut s = session(8);
@@ -548,6 +781,22 @@ fn translate_rejects_offsets_that_would_wrap() {
     assert_eq!(bounds(&s, a), Rect::new(0, 0, 5, 5), "the layer never moved");
     // Large in-range offsets still work.
     s.execute("layer.translate", json!({"dx": -200_000, "dy": 200_000})).unwrap();
+}
+
+/// Moves that take a layer's pixels out near the ends of the 32-bit range work, and reading its
+/// bounds there saturates instead of overflowing.
+#[test]
+fn moves_toward_the_coordinate_limits_do_not_overflow() {
+    let mut s = session(8);
+    let id = rect_layer(&mut s, Rect::new(10, 10, 20, 20));
+    for d in [1 << 30, 1 << 30, i32::MAX, -(1 << 30)] {
+        s.execute("layer.translate", json!({"layer": id.0, "dx": d, "dy": d})).unwrap();
+        // Past the range the bounds saturate (and may read as empty); they never wrap.
+        if let Some(b) = layer_bounds(doc(&s).layer(id).unwrap()) {
+            assert!(b.x1 >= b.x0 && b.y1 >= b.y0 && b.x1 >= 0, "{b:?}");
+        }
+        s.execute("document.inspect", json!({})).unwrap();
+    }
 }
 
 /// Plain layers carrying stored link groups, as a loaded `.pcraft` or PSD can hold (upstream

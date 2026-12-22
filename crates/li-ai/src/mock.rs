@@ -1098,4 +1098,21 @@ mod tests {
         assert!(server.prompts().len() - before >= 2);
         crate::catalog::set_installed(Vec::new());
     }
+
+    #[test]
+    fn upscale_refine_keeps_the_proportions_at_the_size_limit() {
+        let _inventory = INVENTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        crate::inventory::refresh(&crate::comfy::ObjectInfo(object_info()), None);
+        let mut req = GenerateRequest::new(ModelId::from_key("ckpt:juggernautXL_v9.safetensors").unwrap(), "");
+        req.variant = "installed".into();
+        req.mode = GenerateMode::UpscaleRefine;
+        req.source = Some(RgbaImage::from_pixel(5120, 160, Rgba([90, 90, 200, 255])));
+        req.scale = 2.0;
+        req.denoise = 0.3;
+        let out = Ai::new(server.host()).generate(&req, &JobControl::new()).unwrap();
+        assert_eq!(out.dimensions(), (8192, 256), "both sides grow 1.6×");
+        crate::catalog::set_installed(Vec::new());
+    }
 }

@@ -71,6 +71,19 @@ fn bugfix_save_o008_flat_exports_keep_path_dirty_and_close_guard() {
 }
 
 #[test]
+fn a_tiff_that_leaves_out_paths_or_a_quick_mask_does_not_count_as_saved() {
+    use photocraft_doc::{AlphaChannel, Color, ColorMode, NamedPath, PixelFormat, SampleType, Size, Surface};
+    let saved = |doc: &Document| crate::save_worker::preserves(doc, "photo.tif", &ExportSettings::default());
+    let mut doc = Document::with_background("lab", Size::new(8, 8), ColorMode::Lab, SampleType::U8, Color::WHITE);
+    assert!(saved(&doc));
+    doc.paths.push(NamedPath::default());
+    assert!(!saved(&doc));
+    doc.paths.clear();
+    doc.quick_mask = Some(AlphaChannel::new("Quick Mask", Surface::new(PixelFormat::GRAY8)));
+    assert!(!saved(&doc));
+}
+
+#[test]
 fn bugfix_save_o008_suggests_psd_beside_original_and_automation_keeps_dirty() {
     let (mut app, _) = app();
     app.session.active_mut().unwrap().path = Some("/photos/photo.jpg".into());

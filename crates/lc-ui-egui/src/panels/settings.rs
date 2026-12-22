@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::LightcraftApp;
 use crate::state::{GridBadges, PREVIEW_EDGES, StartupView};
 use crate::theme::Tokens;
+use crate::unfinished_edits::{Save, record};
 use crate::widgets::register;
 
 /// Hosted application preferences are edited as a draft by the one Preferences shell.
@@ -338,6 +339,20 @@ fn cameras(app: &LightcraftApp) -> Vec<String> {
     v
 }
 
+/// Keep the text typed in a field under `id` until its edit ends, with `save` recorded in case the
+/// field goes away first. Returns `save` when the field is left, except with Esc.
+fn edit_save(ui: &egui::Ui, id: egui::Id, response: &egui::Response, text: String, save: Option<Save>) -> Option<Save> {
+    // egui's own focus: `Response::has_focus` is also false while another app is in front
+    if ui.memory(|m| m.has_focus(response.id)) {
+        ui.data_mut(|d| d.insert_temp(id, text));
+        record(ui.ctx(), id, save);
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    record(ui.ctx(), id, None);
+    save.filter(|_| response.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)))
+}
+
 fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let d = app.session.import_defaults.clone();
     heading(ui, t, li_i18n::library::t("Raw defaults"));
@@ -352,15 +367,13 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
     });
     hint(ui, t, li_i18n::library::t("New raw photos use this tone; each photo can change it in Develop (Rendering › Tone)."));
     row(ui, t, li_i18n::library::t("Camera profiles folder"), |ui| {
-        let edit_id = ui.id().with("cameraProfilesFolderEdit");
+        let edit_id = ui.id().with(("cameraProfilesFolderEdit", app.session.library_generation));
         let mut folder = ui.data(|data| data.get_temp::<String>(edit_id)).unwrap_or_else(|| d.camera_profiles_folder.clone());
         let response = ui.text_edit_singleline(&mut folder);
         crate::widgets::register(ui.ctx(), "settings:cameraFolder", response.rect);
-        if response.has_focus() {
-            ui.data_mut(|data| data.insert_temp(edit_id, folder.clone()));
-        } else {
-            ui.data_mut(|data| data.remove::<String>(edit_id));
-        }
+        let save = (folder != d.camera_profiles_folder)
+            .then(|| Save { command: "library.preferences", params: json!({"import":{"cameraProfilesFolder":folder}}) });
+        let left = edit_save(ui, edit_id, &response, folder, save);
         let (choose, choosing) = if app.services.has_folder_picker() {
             let r = crate::widgets::text_button(ui, "settingsCameraFolderChoose", "Choose…", false);
             crate::widgets::register(ui.ctx(), "settings:cameraFolderChoose", r.rect);
@@ -375,8 +388,8 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
         if let Some(folder) = app.take_chosen("settingsCameraFolderChoose") {
             let _ = app.run("library.preferences", json!({"import":{"cameraProfilesFolder":folder}}));
             ui.data_mut(|data| data.remove::<String>(edit_id));
-        } else if !choose && !choosing && response.lost_focus() && folder != d.camera_profiles_folder {
-            let _ = app.run("library.preferences", json!({"import":{"cameraProfilesFolder":folder}}));
+        } else if let Some(save) = left.filter(|_| !choose && !choosing) {
+            app.run_save(ui.ctx(), save);
         }
     });
     hint(
@@ -386,8 +399,11 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
             "Read your DCP camera and LCP lens profiles here, including subfolders. Adobe install folders are detected automatically.",
         ),
     );
-    if crate::widgets::text_button(ui, "profilesReload", "Reload Profiles", false).clicked() {
-        let _ = app.run("library.preferences", json!({"reloadProfiles":true}));
+    if crate::widgets::text_button(ui, "profilesReload", "Reload Profiles", false).clicked()
+        && app.run("library.preferences", json!({"reloadProfiles":true})).is_ok()
+    {
+        // A render's key leaves out the camera-profiles folder, so photos on screen would keep the old look.
+        app.renderer.forget_all();
     }
     let (camera, lens, skipped) = lightcraft_engine::dcp_profiles::counts();
     hint(
@@ -461,17 +477,13 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
         [("copyright", "Copyright", "© 2026 Your Name", d.copyright.clone()), ("creator", "Creator", "Your Name", d.creator.clone())]
     {
         row(ui, t, label, |ui| {
-            let id = egui::Id::new(("settingsMeta", key));
+            let id = egui::Id::new(("settingsMeta", key, app.session.library_generation));
             let mut text: String = ui.data(|m| m.get_temp(id)).unwrap_or(value.clone());
             let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint_text).desired_width(240.0_f32.min(ui.available_width())));
             register(ui.ctx(), format!("field:settings.{key}"), r.rect);
-            if r.lost_focus() && text.trim() != value {
-                let _ = app.run("library.preferences", json!({"import": {key: text.trim()}}));
-            }
-            if r.has_focus() {
-                ui.data_mut(|m| m.insert_temp(id, text));
-            } else {
-                ui.data_mut(|m| m.remove::<String>(id));
+            let save = (text.trim() != value).then(|| Save { command: "library.preferences", params: json!({"import": {key: text.trim()}}) });
+            if let Some(save) = edit_save(ui, id, &r, text, save) {
+                app.run_save(ui.ctx(), save);
             }
         });
     }
@@ -540,15 +552,16 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
                 }
             });
             row(ui, t, li_i18n::library::t("Collection"), |ui| {
-                let id = egui::Id::new("auto-album");
-                let mut name = ui.data(|m| m.get_temp::<String>(id)).unwrap_or_else(|| d.auto_album.clone().unwrap_or_default());
+                let id = egui::Id::new(("auto-album", app.session.library_generation));
+                let album = d.auto_album.clone().unwrap_or_default();
+                let mut name = ui.data(|m| m.get_temp::<String>(id)).unwrap_or_else(|| album.clone());
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut name).hint_text(li_i18n::library::t("None")).desired_width(180.0_f32.min(ui.available_width())),
                 );
-                if r.lost_focus() {
-                    let _ = app.run("library.autoImport", json!({"album": name.trim()}));
+                let save = (name.trim() != album).then(|| Save { command: "library.autoImport", params: json!({"album": name.trim()}) });
+                if let Some(save) = edit_save(ui, id, &r, name, save) {
+                    app.run_save(ui.ctx(), save);
                 }
-                ui.data_mut(|m| m.insert_temp(id, name));
             });
         }
     }
@@ -782,6 +795,10 @@ pub fn open_library(app: &mut LightcraftApp, p: &Value) -> Result<Value, String>
             });
         }
     };
+    // text still being typed belongs to the library it was typed in
+    if let Some(ctx) = app.tasks.repaint.clone() {
+        app.save_unfinished_edits(&ctx);
+    }
     app.session.close_library().map_err(|e| e.to_string())?;
     app.session.open_library(&path, false).map_err(|e| e.to_string())?;
     app.renderer.forget_all();

@@ -1,7 +1,7 @@
 //! The left "Catalog" panel: library sources, albums tree, and date groups.
 
 use egui::{Align2, Rect, Sense, pos2, vec2};
-use lightcraft_catalog::{Album, AlbumId, KeywordNode};
+use lightcraft_catalog::{Album, AlbumId, KeywordNode, PhotoId};
 use lightcraft_engine::LibrarySource;
 use serde_json::{Value, json};
 
@@ -185,32 +185,53 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 
 /// How many library photos have no file (Local browse records are not checked; see
 /// `cmd::missing::checked_path`). Checking stats every file, which on a network share takes
-/// seconds, so it runs on a worker thread: the count shown is the last finished one, refreshed
-/// at most every 5 s, and at once (after the running check) when the catalog changed.
+/// seconds, so it runs on a worker thread and the count shown is the last finished one. The next
+/// check starts no sooner than 5 s after the last one ended, or at once (after the running check)
+/// when the list of files changed.
 fn missing_count(app: &mut LightcraftApp, ui: &mut egui::Ui) -> usize {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
     #[derive(Clone, Default)]
     struct Job {
         n: std::sync::Arc<AtomicUsize>,
         running: std::sync::Arc<AtomicBool>,
+        /// A check was started and no frame has seen its end yet.
+        started: bool,
+        /// When the last check ended.
         at: f64,
+        /// The catalog revision `files` was taken at.
         rev: u64,
+        /// A hash of the files to check.
+        files: u64,
     }
     let id = egui::Id::new("missing-count");
     let now = ui.input(|i| i.time);
-    let rev = app.session.catalog.revision;
+    let rev = app.session.catalog.settled_revision();
     let mut job: Job = ui.data(|d| d.get_temp(id)).unwrap_or(Job { rev: u64::MAX, at: f64::MIN, ..Default::default() });
-    let fresh = now - job.at < 5.0 && job.rev == rev;
-    if !fresh && !job.running.load(Relaxed) {
+    if job.running.load(Relaxed) {
+        return job.n.load(Relaxed);
+    }
+    if job.started {
+        // from its end, so a check longer than the interval is not due again on the frame it asks for
+        job.at = now;
+    }
+    let mut due = now - job.at >= 5.0;
+    // ratings and edits change the catalog but no file; the steps of a drag wait for its end
+    if job.rev != rev && app.session.interaction.is_none() {
+        let paths: Vec<&str> = app.session.catalog.photos().filter_map(|p| lightcraft_engine::cmd::missing::checked_path(p)).collect();
+        let files = crate::key_of(paths);
+        due |= files != job.files;
+        (job.rev, job.files) = (rev, files);
+    }
+    job.started = due;
+    ui.data_mut(|d| d.insert_temp(id, job.clone()));
+    if due {
         // the same scope as the Missing Photos view: library photos only, never Local browse records
         let paths = lightcraft_engine::cmd::missing::candidates(&app.session.catalog);
+        let exists = app.session.media.availability.probe();
         job.running.store(true, Relaxed);
-        job.at = now;
-        job.rev = rev;
         let (n, running, ctx) = (job.n.clone(), job.running.clone(), ui.ctx().clone());
         let work = move || {
-            let missing = if cfg!(target_arch = "wasm32") { 0 } else { paths.iter().filter(|p| !std::path::Path::new(p).exists()).count() };
-            n.store(missing, Relaxed);
+            n.store(paths.iter().filter(|p| !exists(p)).count(), Relaxed);
             running.store(false, Relaxed);
             ctx.request_repaint();
         };
@@ -218,7 +239,6 @@ fn missing_count(app: &mut LightcraftApp, ui: &mut egui::Ui) -> usize {
         std::thread::spawn(work);
         #[cfg(target_arch = "wasm32")]
         work();
-        ui.data_mut(|d| d.insert_temp(id, job.clone()));
     }
     job.n.load(Relaxed)
 }
@@ -612,14 +632,14 @@ fn albums_tree(app: &mut LightcraftApp, ui: &mut egui::Ui, all: &[Album], parent
         } else {
             let sel = app.session.source == LibrarySource::Album(a.id);
             let icon = if a.is_smart() { Icon::SmartCollection } else { Icon::Collection };
-            // cached: a smart album's count scans the catalog
+            // cached: a smart album's count scans the catalog (in the background: no number until it is known)
             let now = (app.session.clock)();
-            let n = app.caches.album_counts(&app.session.catalog, &now).get(&a.id).copied().unwrap_or(0);
+            let n = app.caches.album_counts(&app.session.catalog, app.session.library_generation, &now, ui.ctx()).get(&a.id).copied();
             // the album B adds to is marked "+"
             let target =
                 app.session.target_album.filter(|t| app.session.catalog.album(*t).is_some()).or_else(|| app.session.catalog.quick_collection());
             let label = if target == Some(a.id) { format!("{} +", a.name) } else { a.name.clone() };
-            let mut resp = row(app, ui, &format!("album:{}", a.id.0), icon, &label, Some(n), sel, indent);
+            let mut resp = row(app, ui, &format!("album:{}", a.id.0), icon, &label, n, sel, indent);
             if !a.is_smart() {
                 drop_target(app, ui, &resp, a);
             }
@@ -645,6 +665,8 @@ fn drop_target(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_stroke(resp.rect.shrink2(vec2(8.0, 1.0)), 4.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
     if ui.input(|i| i.pointer.any_released()) {
+        // a collapsed stack dragged by its top photo brings all its photos
+        let ids = app.session.catalog.with_collapsed_stacks(&ids.into_iter().map(PhotoId).collect::<Vec<_>>());
         let n = ids.len();
         match app.run("album.addPhotos", json!({"id": a.id.0, "ids": ids})) {
             Ok(_) => app.toast(ui.ctx(), li_i18n::tr_format!("Added {n} photo{} to “{}”", if n == 1 { "" } else { "s" }, a.name, n = n)),
@@ -660,7 +682,9 @@ fn folder_menu(app: &mut LightcraftApp, resp: &egui::Response, a: &Album) {
             let _ = app.run("album.addPhotos", json!({"id": a.id.0}));
         }
         if !a.folder && !a.is_smart() {
-            let is_target = app.session.target_album == Some(a.id) || (app.session.target_album.is_none() && a.quick);
+            // a target that is gone means the Quick Collection
+            let target = app.session.target_album.filter(|t| app.session.catalog.album(*t).is_some());
+            let is_target = target == Some(a.id) || (target.is_none() && a.quick);
             if !is_target && ui.button(li_i18n::library::t("Set as Target Collection (B adds to it)")).clicked() {
                 let _ = app.run("album.setTarget", json!({"id": if a.quick { serde_json::Value::Null } else { json!(a.id.0) }}));
             }

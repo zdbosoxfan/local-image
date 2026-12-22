@@ -327,6 +327,30 @@ fn unified_export_raster_failure_keeps_settings_until_success() {
 }
 
 #[test]
+fn unified_export_writes_a_24_megapixel_document_despite_stored_size_limits() {
+    for fmt in ["svg", "pdf"] {
+        let output = Arc::new(Output::default());
+        output.pick.store(true, Ordering::SeqCst);
+        let mut app = fixture(&output);
+        app.session
+            .edit("Canvas size", |doc, _| {
+                doc.size = Size::new(6000, 4000);
+                Ok(())
+            })
+            .unwrap();
+        app.session.edit_prefs(|prefs| {
+            prefs.dialogs.insert(format!("vector.{fmt}.exportOptions"), json!({"maxPixels": 16_777_216, "maxBytes": 67_108_864}));
+        });
+        open_format(&mut app, fmt).unwrap();
+        let mut h = harness(app, egui::vec2(1000., 700.));
+        h.get_by_label("Export").click();
+        h.run_steps(3);
+        spin(&mut h, |app| !pending(app));
+        assert_eq!(output.commits.load(Ordering::SeqCst), 1, "{fmt}: {:?}", h.state().ui.notice_history);
+    }
+}
+
+#[test]
 fn unified_export_success_remembers_submitted_options_without_document_artboard_ids() {
     let output = Arc::new(Output::default());
     output.pick.store(true, Ordering::SeqCst);

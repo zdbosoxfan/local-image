@@ -188,6 +188,11 @@ fn ai_remove_waits_for_confirmation() {
     // ⌥ takes the second stroke away again
     brush(&mut h, (0.6, 0.6), (0.65, 0.6), true);
     assert_eq!(h.app.ui.remove_draft.as_ref().map(|d| d.points.len()), Some(first));
+    // Esc in a text field is the field's own
+    click(&mut h, "field:search");
+    h.request("ui.key", json!({"key": "Escape"}), T);
+    h.settle(T);
+    assert!(h.app.ui.remove_draft.is_some(), "Esc in the search field dropped the draft");
     // Esc drops it (and doesn't leave the photo)
     h.request("ui.key", json!({"key": "Escape"}), T);
     h.settle(T);

@@ -52,6 +52,7 @@ fn open_preview(name: &str, bytes: &[u8], why: &str) -> Option<Result<ImportResu
     let open = || {
         let img = Image::from_u8(preview.width as u32, preview.height as u32, ChannelLayout::Rgba, preview.data.iter().flatten().copied().collect())?;
         let mut result = image_to_document(name, &img)?;
+        keep_packets(&mut result.document, lightcraft_meta::embedded(bytes));
         result.warnings.insert(
             0,
             format!("{why}; opened the camera's embedded {}x{} JPEG preview instead (8-bit, not the raw sensor data)", preview.width, preview.height),
@@ -59,6 +60,15 @@ fn open_preview(name: &str, bytes: &[u8], why: &str) -> Option<Result<ImportResu
         Ok(result)
     };
     Some(open())
+}
+
+/// Keep the raw's descriptive packets: its XMP, and its IPTC-IIM stream as the PSD resource that holds one.
+fn keep_packets(doc: &mut photocraft_doc::Document, meta: lightcraft_meta::Embedded) {
+    const PSD_IPTC_RESOURCE: u16 = 1028;
+    doc.metadata.xmp = meta.xmp;
+    if let Some(iptc) = meta.iptc.filter(|iptc| !iptc.is_empty()) {
+        doc.metadata.psd_resources.push((PSD_IPTC_RESOURCE, String::new(), Arc::new(iptc)));
+    }
 }
 
 /// Default development shared with Library's raw open route.
@@ -107,7 +117,7 @@ fn decoded_source(bytes: &[u8], opts: &lightcraft_engine::files::RawOptions) -> 
 
 /// local-image: a Develop layer's source: `bytes` (a camera raw or any photo LightCraft decodes)
 /// developed with `settings` (LightCraft `DevelopSettings` as JSON; missing fields take their
-/// defaults) into 16-bit ProPhoto RGB, keeping the file's EXIF and XMP. Raw files stay raw: white
+/// defaults) into 16-bit ProPhoto RGB, keeping the file's EXIF, XMP and IPTC. Raw files stay raw: white
 /// balance, highlight recovery and lens corrections work from the sensor data.
 pub fn develop_with_settings(name: &str, bytes: &[u8], settings: &serde_json::Value) -> Result<ImportResult, IoError> {
     let settings: lightcraft_develop::DevelopSettings =
@@ -133,6 +143,7 @@ fn render_source(
         exact_size: true,
         ..RenderRequest::fit(w.round().max(1.0) as usize, h.round().max(1.0) as usize)
     };
+    lightcraft_pipeline::check_mask_budget(src, info, settings, &req).map_err(IoError::Unsupported)?;
     // The Library's content key of an imported file is its BLAKE3 identity; a Duplicate's own
     // `:dupN` key is not known from the bytes, so its own AI results are left out here.
     let content_key = blake3::hash(bytes).to_hex();
@@ -143,9 +154,9 @@ fn render_source(
     let img = Image::from_u16(width as u32, height as u32, ChannelLayout::Rgb, samples)?;
     let mut r = image_to_document(name, &img)?;
     r.document.icc_profile = Some(Arc::new(lightcraft_codecs::icc::write_named(lightcraft_codecs::NamedSpace::ProPhoto)));
-    let meta = lightcraft_meta::embedded(bytes);
-    r.document.metadata.exif = meta.exif.map(Arc::new);
-    r.document.metadata.xmp = meta.xmp;
+    let mut meta = lightcraft_meta::embedded(bytes);
+    r.document.metadata.exif = meta.exif.take().map(Arc::new);
+    keep_packets(&mut r.document, meta);
     Ok(r)
 }
 
@@ -220,6 +231,24 @@ mod tests {
         });
         let foreign = develop_with_settings("a.dng", &bytes, &settings.to_json()).unwrap();
         assert_eq!(pixels(&foreign), pixels(&plain));
+    }
+
+    /// Brush strokes past a mask's dab budget fail a Develop layer and the Camera Raw Filter, as
+    /// they fail a Library render, rather than leaving the later strokes out.
+    #[test]
+    fn an_over_budget_brush_mask_fails_the_develop() {
+        use lightcraft_develop::{BrushStroke, DevelopSettings, Mask, MaskComponent, MaskOp, MaskShape};
+        use lightcraft_geom::Point;
+        let _test = CACHE_TEST.lock().unwrap();
+        let (w, h) = (64, 40);
+        let far = BrushStroke { points: vec![Point::new(-4000.0, 0.5), Point::new(4000.0, 0.5)], size: 0.05, ..Default::default() };
+        let shape = MaskShape::Brush { strokes: vec![far; 10] };
+        let component = MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape };
+        let settings = DevelopSettings { masks: vec![Mask { components: vec![component], ..Default::default() }], ..Default::default() };
+        let e = develop_with_settings("a.dng", &dng(w, h, [0.6, 1.0, 0.8]), &settings.to_json()).unwrap_err().to_string();
+        assert!(e.contains("dabs"), "{e}");
+        let e = crate::develop_filter::render_working(vec![[0.2; 3]; w * h], w, h, &settings).unwrap_err();
+        assert!(e.contains("dabs"), "{e}");
     }
 
     /// A photo turned 90 degrees in Develop arrives at its full size, upright: not fitted into the

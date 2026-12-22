@@ -236,6 +236,39 @@ fn curves_fast_release_commits_one_edit_and_undo_restores_the_curve() {
     assert_eq!(layer(&h).1, before);
 }
 
+/// Editing the Red curve of a layer that carries an imported composite curve (19 points, or finer
+/// than the editor's hundredths of a level) leaves that composite curve exactly as the file had it.
+#[test]
+fn curves_properties_edit_of_red_keeps_an_imported_master_exact() {
+    let nineteen: Vec<[f64; 2]> = (0..19).map(|k| [f64::from(k) * 14.0, (f64::from(k) * 14.0 + 6.0).min(255.0)]).collect();
+    let fine: Vec<[f64; 2]> = vec![[0.0, 0.0], [43.123, 33.207], [255.0, 255.0]];
+    for (name, points) in [("19 points", nineteen), ("thousandths of a level", fine)] {
+        let mut h = app_harness("curves", "rgb", 8);
+        let (id, _) = layer(&h);
+        let imported = photocraft_engine::adjust_params::from_params("curves", &json!({"points": points}), None, photocraft_color::ColorMode::Rgb).unwrap();
+        let Adjustment::Curves { master: file_master, .. } = &imported else { panic!("{imported:?}") };
+        let file_master = file_master.clone();
+        h.state_mut()
+            .session
+            .edit("Import", |doc, _| {
+                doc.layer_mut(id).ok_or(photocraft_engine::EngineError::NoLayer(id))?.content = LayerContent::Adjustment(imported.clone());
+                Ok(())
+            })
+            .unwrap();
+        // The Channel dropdown's choice lives in egui memory: 1 = Red.
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("adjust-layer", id.0)).with("curves-ch"), 1usize));
+        h.run_steps(4);
+        let steps = h.state().session.active().unwrap().history.past_len();
+        let g = curves_graph(&h, id);
+        click(&mut h, g.center());
+        let (_, after) = layer(&h);
+        let Adjustment::Curves { master, per_channel, .. } = &after else { panic!("{after:?}") };
+        assert_eq!(per_channel[0].len(), 3, "{name}: the Red curve got its new point");
+        assert_eq!(*master, file_master, "{name}: the composite curve is exactly the file's");
+        assert_eq!(h.state().session.active().unwrap().history.past_len(), steps + 1, "{name}: one history step");
+    }
+}
+
 /// In a Hue/Saturation layer's Properties, dragging the zones between the range handles moves them
 /// as Photoshop does: the fully-on span all four, a fade its own two; one history step per drag.
 #[test]
@@ -262,6 +295,31 @@ fn hue_saturation_range_zones_drag_their_handles() {
     let b = greens(&h);
     assert!((b[0] - (before[0] - 18.0)).abs() <= 1.0 && (b[1] - (before[1] - 18.0)).abs() <= 1.0, "left two moved: {before:?} → {b:?}");
     assert_eq!([b[2], b[3]], [before[2], before[3]], "right two stay");
+}
+
+/// The Colorize checkbox in a Hue/Saturation layer's Properties shows each state's own values: the
+/// master ones come back when it is cleared, the Colorize ones when it is ticked again.
+#[test]
+fn colorize_checkbox_keeps_the_master_and_colorize_values_apart() {
+    let mut h = app_harness("hueSaturation", "rgb", 8);
+    let (id, _) = layer(&h);
+    let set = |h: &mut Harness<'_, PhotocraftApp>, hue: i32, saturation: i32, lightness: i32| {
+        h.state_mut().run("layer.setAdjustment", json!({"layer": id.0, "hue": hue, "saturation": saturation, "lightness": lightness})).unwrap();
+        h.run_steps(3);
+    };
+    let toggle = |h: &mut Harness<'_, PhotocraftApp>| {
+        let at = label_rect(h, "Colorize").expect("the Colorize checkbox").center();
+        click(h, at);
+        match layer(h).1 {
+            Adjustment::HueSaturation { hue, saturation, lightness, colorize, .. } => (colorize, [hue, saturation, lightness]),
+            other => panic!("{other:?}"),
+        }
+    };
+    set(&mut h, 20, 10, -5);
+    assert_eq!(toggle(&mut h), (true, [20.0, 25.0, -5.0]), "the first tick starts from the master values at 25 % saturation");
+    set(&mut h, 200, 50, 0);
+    assert_eq!(toggle(&mut h), (false, [20.0, 10.0, -5.0]));
+    assert_eq!(toggle(&mut h), (true, [200.0, 50.0, 0.0]));
 }
 
 /// Black & White's Auto button sets the layer's weights from the image under it, as one history

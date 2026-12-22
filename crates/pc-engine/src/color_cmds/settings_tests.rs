@@ -143,3 +143,56 @@ fn mismatch_convert_names_the_working_space_of_the_document_mode() {
         assert_eq!(s.active().unwrap().history.undo_label(), Some(label), "{mode}");
     }
 }
+
+/// An untagged RGB document: one 4x4 block per entry of `values`, in columns.
+fn untagged(values: &[[f32; 3]]) -> Document {
+    let mut d = Document::new("t", photocraft_doc::Size::new(values.len() as u32 * 4, 4), ColorMode::Rgb, SampleType::U8);
+    let mut surf = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, true));
+    for (x, v) in (0..).step_by(4).zip(values) {
+        surf.fill_rect(photocraft_geom::Rect::new(x, 0, x + 4, 4), &[v[0], v[1], v[2], 1.0]);
+    }
+    d.layers.push(Layer::new("pixels", LayerContent::Raster(surf)));
+    d
+}
+
+#[test]
+fn the_gamut_count_is_judged_in_the_space_the_canvas_marks_in() {
+    let mut s = Session::new();
+    // Colours that straddle the coated-CMYK gamut: read as sRGB some of them are inside it, read as
+    // ProPhoto the same samples are far outside.
+    let colours = [[0.95, 0.05, 0.05], [0.8, 0.3, 0.3], [0.6, 0.1, 0.1], [0.3, 0.85, 0.3], [0.1, 0.4, 0.9], [0.45, 0.45, 0.95]];
+    s.open_document(untagged(&colours), None);
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    s.execute("view.proofSetup", json!({"profile": "coated-cmyk", "intent": "perceptual"})).unwrap();
+    let d = s.active().unwrap().doc.clone();
+    let setup = s.color.proof(d.id).setup;
+    // The canvas marks its out-of-gamut pixels through the display source.
+    let canvas = s.color.canvas_display(&d).unwrap();
+    let (mask, count) = gamut_mask_against(&d, &canvas.source, &setup, 4.0).unwrap();
+    let (_, built_in) = gamut_mask(&d, &setup, 4.0).unwrap();
+    assert_ne!(count, built_in, "the fixture must tell the two spaces apart");
+    let warning = s.execute("view.gamutWarning", json!({"on": true, "threshold": 4.0})).unwrap();
+    assert_eq!(warning["outOfGamut"].as_u64(), Some(count as u64), "Gamut Warning judged another space than the canvas");
+    s.execute("select.colorRange", json!({"select": "outOfGamut"})).unwrap();
+    let selection = s.active().unwrap().doc.selection.clone().expect("the selection was set");
+    for (column, x) in (2..).step_by(4).take(colours.len()).enumerate() {
+        let marked = mask[2 * d.size.width as usize + x] == 255;
+        assert_eq!(selection.sample_channel(x as i32, 2, 0) > 0.5, marked, "Color Range marks column {column} unlike the warning");
+    }
+}
+
+#[test]
+fn converting_an_untagged_document_to_working_leaves_its_samples() {
+    let mut s = Session::new();
+    let v = [0.9, 0.2, 0.2];
+    // Opened under the default settings, so nothing is assigned to it on the way in.
+    s.open_document(untagged(&[v]), None);
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    assert!(s.active().unwrap().doc.icc_profile.is_none());
+    let r = s.execute("color.profileMismatch", json!({"action": "convertToWorking"})).unwrap();
+    assert_eq!(r["action"], "converted");
+    let d = &s.active().unwrap().doc;
+    let px = d.layers[0].surface().unwrap().pixel(1, 1);
+    assert!((0..3).all(|c| (px[c] - v[c]).abs() <= 2.0 / 255.0), "the answer moved the document's pixels: {px:?} vs {v:?}");
+    assert_eq!(desc(d), Some(s.color.working(ColorMode::Rgb).description.clone()), "tagged with the working space");
+}

@@ -76,14 +76,17 @@ fn cage(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"layer": id, "changed": false}));
     }
     let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
+    let mask_map = map.clone();
     crate::distort_cmds::run_on_layer(
         s,
         CAGE,
         "Cage",
         p,
         true,
-        &|surf, _, _| Ok(cage_warp_surface(surf, &map, interp)),
-        Some(&|m| cage_warp_gray(m, &map, interp, canvas)),
+        Box::new(move |surf, _, _, _| Ok(Some(cage_warp_surface(surf, &map, interp)))),
+        Some(Box::new(move |m| cage_warp_gray(m, &mask_map, interp, canvas))),
+        None,
+        |r| r,
     )
 }
 

@@ -469,7 +469,7 @@ impl Drop for Gpu {
 
 /// WGSL constants shared by every module (generated from the CPU pipeline's values).
 fn constants() -> String {
-    use lightcraft_pipeline::finish::{GRAIN_HASH, MASK_SUMS, MASK_TERMS, SRGB_LUT_N};
+    use lightcraft_pipeline::finish::{GRAIN_HASH, MASK_SUMS, MASK_TERMS, SRGB_LUT_N, VIG_PAINT_LEVEL};
     use lightcraft_pipeline::tone::{CHROMA_N, LUT_MAX_EV, LUT_MIN_EV, LUT_N};
     let mut s = String::new();
     let [to_lms, from_lms, to_lab, from_lab] = li_color::perceptual::oklab_matrices();
@@ -558,6 +558,7 @@ fn constants() -> String {
     for (name, v) in [("AGX_LUMA", lightcraft_pipeline::agx::LUMA_2020), ("AGX_SHADOWS_X", [shadows.x0, shadows.x1, shadows.x2])] {
         s += &format!("const {name} = vec3<f32>({:?}, {:?}, {:?});\n", v[0], v[1], v[2]);
     }
+    s += &format!("const VIG_PAINT_LEVEL: f32 = {VIG_PAINT_LEVEL:?};\n");
     for (i, h) in GRAIN_HASH.iter().enumerate() {
         s += &format!("const GRAIN_H{i}: u32 = {h}u;\n");
     }
@@ -633,11 +634,7 @@ impl Gpu {
         let queue = shared.queue.clone();
         let health = shared.health.clone();
         let info = shared.adapter.get_info();
-        let mut limits = device.limits();
-        if let Some((binding, buffer)) = limits_override() {
-            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.min(binding);
-            limits.max_buffer_size = limits.max_buffer_size.min(buffer);
-        }
+        let limits = capped(device.limits(), limits_override());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let consts = constants();
         let mut kernels = HashMap::new();
@@ -944,6 +941,19 @@ fn limits_override() -> Option<(u64, u64)> {
     parse_limits(&std::env::var("LIGHTCRAFT_GPU_LIMITS").ok()?)
 }
 
+/// The largest buffer the shaders can index: wgpu's Metal backend hands each binding's size to the
+/// bounds checks as a u32, so past 4 GiB writes are dropped and reads return a constant.
+const SHADER_BUFFER_CAP: u64 = (1 << 32) - wgpu::COPY_BUFFER_ALIGNMENT;
+
+/// `limits` lowered to [`SHADER_BUFFER_CAP`] (on every backend: a bigger buffer renders on the CPU)
+/// and to `cap` ([`limits_override`]).
+fn capped(mut limits: wgpu::Limits, cap: Option<(u64, u64)>) -> wgpu::Limits {
+    let (binding, buffer) = cap.unwrap_or((SHADER_BUFFER_CAP, SHADER_BUFFER_CAP));
+    limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.min(SHADER_BUFFER_CAP).min(binding);
+    limits.max_buffer_size = limits.max_buffer_size.min(SHADER_BUFFER_CAP).min(buffer);
+    limits
+}
+
 fn parse_limits(v: &str) -> Option<(u64, u64)> {
     let v = v.trim().to_ascii_lowercase();
     match v.as_str() {
@@ -1095,6 +1105,18 @@ mod tests {
         assert_eq!(super::parse_limits(&largest.to_string()), Some((largest << 20, largest << 21)));
         assert_eq!(super::parse_limits(&(1u64 << 43).to_string()), None);
         assert_eq!(super::parse_limits(&(1u64 << 44).to_string()), None);
+    }
+
+    #[test]
+    fn no_buffer_is_allowed_past_what_the_shaders_can_index() {
+        let huge = wgpu::Limits { max_storage_buffer_binding_size: 16 << 30, max_buffer_size: 16 << 30, ..wgpu::Limits::default() };
+        let c = super::capped(huge, None);
+        assert!(c.max_storage_buffer_binding_size < 1 << 32 && c.max_buffer_size < 1 << 32);
+        let rgb_f32_700mp = 80890u64 * 8618 * 3 * 4;
+        assert!(rgb_f32_700mp > c.max_storage_buffer_binding_size.min(c.max_buffer_size));
+        let small = wgpu::Limits { max_storage_buffer_binding_size: 1 << 30, max_buffer_size: 1 << 31, ..wgpu::Limits::default() };
+        let c = super::capped(small, None);
+        assert_eq!((c.max_storage_buffer_binding_size, c.max_buffer_size), (1 << 30, 1 << 31));
     }
 
     /// An upload that runs out of device memory fails the render instead of panicking.

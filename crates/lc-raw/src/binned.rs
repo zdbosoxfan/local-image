@@ -107,7 +107,9 @@ impl RawImage {
                     (None, data) => {
                         let base = (a.y + y) * self.width + a.x + c.x;
                         for (x, o) in dst.iter_mut().enumerate() {
-                            *o = (data.get(base + x) - self.black.at(c.x + x, y, 0, 1)) * self.normalization_scale(c.x + x, y, 0).unwrap_or(scale);
+                            let n = (data.get(base + x) - self.black.at(c.x + x, y, 0, 1)) * self.normalization_scale(c.x + x, y, 0).unwrap_or(scale);
+                            // non-finite reads as black, as in `RawImage::normalized`
+                            *o = if n.is_finite() { n } else { 0.0 };
                         }
                     }
                 }

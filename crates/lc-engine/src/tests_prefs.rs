@@ -289,6 +289,33 @@ fn resizing_the_disk_cache_keeps_the_cache_and_its_thumbnails() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// The automatic cache size grows with the library, and a preview build uses the size for the photos there are by then,
+/// so it does not push out the previews it built first. A size the user chose stays.
+#[test]
+fn the_automatic_disk_cache_size_grows_with_the_library() {
+    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
+    let lib = temp_dir("grow");
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    let add = |s: &mut Session, n: usize| {
+        let ids: Vec<PhotoId> = (0..n).map(|_| s.catalog.alloc_photo_id()).collect();
+        let photo = |id| Op::AddPhoto { photo: Box::new(Photo::new(id, Source::Demo { scene: 0 }, "a.jpg", "JPEG", 64, 48, "2026-01-01")) };
+        s.commit("Add", Op::Batch { ops: ids.iter().map(|id| photo(*id)).collect() }).unwrap();
+        ids[0].0
+    };
+    let first = add(&mut s, 10);
+    assert_eq!(s.cache_bytes(), crate::media::DISK_CACHE_BYTES);
+    add(&mut s, 3990);
+    assert_eq!(s.cache_bytes(), 8 << 30);
+    s.execute("library.buildPreviews", &json!({"ids": [first], "edge": 256, "wait": true})).unwrap();
+    assert_eq!(s.media.rendered.disk().unwrap().budget(), 8 << 30);
+    s.execute("library.preferences", &json!({"cacheMb": 700})).unwrap();
+    s.execute("library.buildPreviews", &json!({"ids": [first], "edge": 256, "wait": true})).unwrap();
+    assert_eq!((s.cache_bytes(), s.media.rendered.disk().unwrap().budget()), (700 << 20, 700 << 20));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
 #[test]
 fn reopening_a_library_retires_the_old_cache_so_its_jobs_cannot_write_after_a_clear() {
     let lib = temp_dir("reopen-writer");

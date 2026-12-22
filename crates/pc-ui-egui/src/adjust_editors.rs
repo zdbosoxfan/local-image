@@ -14,7 +14,7 @@ use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2}
 use photocraft_doc::adjust::{HueRange, ToneSpace};
 use photocraft_doc::{Adjustment, LayerId};
 use photocraft_engine::adjust_params::{self, HUE_RANGES, PHOTO_FILTERS};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::PhotocraftApp;
 use crate::theme::Tokens;
@@ -824,19 +824,12 @@ fn hue_saturation(ui: &mut egui::Ui, v: &mut Value, cx: &EditorCx) -> Edit {
     }
     let mut c = colorize;
     if widgets::checkbox(ui, &mut c, tl!("Colorize")).changed() {
-        v["colorize"] = json!(c);
-        let h = num(v, "hue", 0.0);
-        v["hue"] = json!(if c {
-            h.rem_euclid(360.0)
-        } else if h > 180.0 {
-            h - 360.0
-        } else {
-            h
-        });
-        if c {
-            v["saturation"] = json!(num(v, "saturation", 25.0).max(0.0).max(25.0));
+        // Master and Colorize each keep their own values: the engine swaps the shown set.
+        let shown = photocraft_engine::commands::adjustment_from_params("hueSaturation", v);
+        if let Ok(switched) = adjust_params::from_params("hueSaturation", &json!({"colorize": c}), Some(&shown), photocraft_doc::ColorMode::Rgb) {
+            *v = adjust_params::to_params(&switched);
+            e.add(Edit::discrete(true));
         }
-        e.add(Edit::discrete(true));
     }
     // Spectrum bars: input hues above, adjusted below; the selected range's sliders between.
     ui.add_space(6.0);
@@ -1262,6 +1255,13 @@ pub fn swatches(app: &PhotocraftApp) -> [[f32; 3]; 2] {
     [c(app.session.tools.foreground), c(app.session.tools.background)]
 }
 
+/// The settings in `values` that differ from the layer's `committed` ones. The engine merges them over
+/// the layer's adjustment, so a setting the user did not touch keeps the precision its file gave it
+/// ([`adjust_params::to_params`] rounds).
+fn changed_keys(committed: &Value, values: &Value) -> Map<String, Value> {
+    values.as_object().into_iter().flatten().filter(|(k, v)| committed.get(k.as_str()) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 /// The Properties-panel editor of an adjustment layer: previews live (`app.live_adjust`) while a
 /// control moves and commits one `layer.setAdjustment` per gesture.
 pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj: &Adjustment) {
@@ -1296,12 +1296,13 @@ pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj
         app.live_adjust = Some((id, values.clone()));
     }
     if e.commit {
-        if values != committed {
+        let mut p = changed_keys(&committed, &values);
+        // Without settings the command would reset the layer to its defaults.
+        if !p.is_empty() {
             let rev = app.session.active().map(|s| s.revision);
-            let mut p = values;
-            p["layer"] = json!(id.0);
+            p.insert("layer".into(), json!(id.0));
             // `run` reports a failure in the status bar.
-            let _ = app.run("layer.setAdjustment", p);
+            let _ = app.run("layer.setAdjustment", Value::Object(p));
             tone::keep_after_commit(app, id, rev);
         }
         app.live_adjust = None;

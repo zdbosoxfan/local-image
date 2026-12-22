@@ -60,8 +60,10 @@ fn has_smart(s: &Session) -> Enabled {
 }
 
 fn has_linked_smart(s: &Session) -> Enabled {
+    let meta = &s.active().ok_or("no document open")?.doc.metadata;
     match &active_layer(s)?.content {
-        LayerContent::Smart(sm) if matches!(sm.source, SmartSource::Linked { .. }) => Ok(()),
+        // A file embedded in an opened PSD is kept as a `Linked` uuid, but has no file to show.
+        LayerContent::Smart(sm) if !photocraft_io::linked::is_embedded(meta, &sm.source) => Ok(()),
         _ => Err("the active layer is not a linked smart object".into()),
     }
 }
@@ -566,6 +568,23 @@ fn is_below(e: &Effect) -> bool {
     }
 }
 
+/// Where the compositor paints an effect kind in its stack, 0 = topmost. Every paint pass takes
+/// the last-listed instance of a kind first, so the first-listed one is on top within a kind.
+fn paint_rank(e: &Effect) -> u8 {
+    match e {
+        Effect::BevelEmboss(_) => 0,
+        Effect::Stroke(_) => 1,
+        Effect::InnerShadow(_) => 2,
+        Effect::InnerGlow(_) => 3,
+        Effect::Satin(_) => 4,
+        Effect::ColorOverlay { .. } => 5,
+        Effect::GradientOverlay { .. } => 6,
+        Effect::PatternOverlay { .. } => 7,
+        Effect::OuterGlow(_) => 8,
+        Effect::DropShadow(_) => 9,
+    }
+}
+
 fn effect_common_mut(e: &mut Effect) -> Option<&mut photocraft_doc::FxCommon> {
     match e {
         Effect::DropShadow(s) | Effect::InnerShadow(s) => Some(&mut s.common),
@@ -587,14 +606,20 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         let canvas = doc.bounds();
         let fmt = doc.pixel_format();
         let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?.clone();
-        let effects: Vec<Effect> = l.effects.items.iter().filter(|e| e.enabled()).cloned().collect();
+        let mut effects: Vec<Effect> = l.effects.items.iter().filter(|e| e.enabled()).cloned().collect();
         if effects.is_empty() {
             return Err(other("the layer has no layer effects"));
         }
         if !l.effects.enabled {
             return Err(other("the layer's effects are hidden"));
         }
+        effects.sort_by_key(paint_rank);
         let area = l.surface().map_or(canvas, |s| s.content_bounds().union(&canvas)).inflate(256);
+        // Each effect is rendered over the whole area: refused before anything is rendered when
+        // its RGBA f32 pixels and the document's samples would be past the dense budget (#25484),
+        // as the other render callers are.
+        let bytes_per_px = 16 + 4 * fmt.channels() as u64;
+        crate::allocation::check_dense(area, bytes_per_px, "Layer Style › Create Layer")?;
         let light = doc.global_light;
         let mut below = Vec::new();
         let mut above = Vec::new();
@@ -607,6 +632,10 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             alone.mask = None;
             // Fill opacity 0 hides the layer's own pixels; effects still draw.
             alone.fill_opacity = 0.0;
+            // A shape's vector stroke would stay; its cached pixels keep the stroke's shape for the effect.
+            if let LayerContent::Shape(shape) = &mut alone.content {
+                shape.stroke = None;
+            }
             let mut e1 = e.clone();
             let (blend, opacity) = match effect_common_mut(&mut e1) {
                 Some(c) => {
@@ -622,12 +651,9 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             let mut tmp = Document::new("fx", doc.size, doc.mode, doc.depth);
             tmp.global_light = light;
             tmp.patterns = doc.patterns.clone();
+            tmp.icc_profile = doc.icc_profile.clone();
             tmp.layers = vec![alone];
-            let buf = photocraft_compose::render(&tmp, area);
-            let mut surf = Surface::new(fmt);
-            let data: Vec<f32> = buf.px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
-            surf.write_region(area, &data);
-            surf.prune();
+            let surf = photocraft_compose::composite_to_surface(&tmp, area, fmt, None);
             let mut nl = Layer::new(format!("{}'s {}", l.name, e.label()), LayerContent::Raster(surf));
             nl.blend = blend;
             nl.opacity = opacity;
@@ -639,7 +665,8 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         let n = below.len() + above.len();
-        // Insert in order: below layers under the source, clipped layers above it.
+        // `effects` is topmost first: inserting each bucket in that order at a fixed slot leaves its
+        // first layer on top. Clipped layers go above the source, exterior ones below it.
         let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
         let (&at, parent) = path.split_last().ok_or_else(|| other("bad layer path"))?;
         let sib =
@@ -647,10 +674,10 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         let src = &mut sib[at];
         src.effects.items.clear();
         src.effects.psd_raw = None;
-        for (k, nl) in above.into_iter().enumerate() {
-            sib.insert(at + 1 + k, nl);
+        for nl in above {
+            sib.insert(at + 1, nl);
         }
-        for nl in below.into_iter().rev() {
+        for nl in below {
             sib.insert(at, nl);
         }
         *active = Some(id);
@@ -681,15 +708,12 @@ fn content_options(s: &mut Session, _: &Value) -> Result<Value> {
 // Export just the active layer
 
 /// The layer rendered alone (visible, its blend mode ignored) and trimmed to its pixels, as a
-/// one-layer document — what Export As does for a layer.
+/// one-layer document — what Export As does for a layer. A layer in a clipping group is rendered
+/// with its whole group ([`clipping_stack`]), where that goes for the base.
 pub fn layer_document(doc: &Document, id: LayerId) -> Result<Document> {
     let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
-    let mut alone = l.clone();
-    alone.visible = true;
-    alone.blend = if alone.is_group() { BlendMode::PassThrough } else { BlendMode::Normal };
-    alone.clipped = false;
     let mut tmp = doc.clone();
-    tmp.layers = vec![alone];
+    tmp.layers = clipping_stack(doc, id).unwrap_or_else(|| vec![export_base(l)]);
     tmp.selection = None;
     let area = doc.bounds();
     let buf = photocraft_compose::render(&tmp, area);
@@ -709,16 +733,47 @@ pub fn layer_document(doc: &Document, id: LayerId) -> Result<Document> {
     out.resolution_dpi = doc.resolution_dpi;
     out.icc_profile = doc.icc_profile.clone();
     let mut surf = Surface::new(fmt);
-    let rows: Vec<f32> = (b.y0..b.y1)
-        .flat_map(|y| {
-            let row = (y - area.y0) as usize * w;
-            let px = &buf.px;
-            (b.x0..b.x1).flat_map(move |x| photocraft_raster::from_rgba(&fmt, px[row + (x - area.x0) as usize]))
-        })
-        .collect();
+    // Back to ink through the profile the composite was read with.
+    let rows: Vec<f32> = photocraft_compose::with_cmyk_space(photocraft_compose::cmyk_space(doc).as_ref(), || {
+        (b.y0..b.y1)
+            .flat_map(|y| {
+                let row = (y - area.y0) as usize * w;
+                let px = &buf.px;
+                (b.x0..b.x1).flat_map(move |x| photocraft_raster::from_rgba(&fmt, px[row + (x - area.x0) as usize]))
+            })
+            .collect()
+    });
     surf.write_region(Rect::from_xywh(0, 0, b.width(), b.height()), &rows);
     out.layers.push(Layer::new(l.name.clone(), LayerContent::Raster(surf)));
     Ok(out)
+}
+
+/// `l` as an export draws it at the bottom of its stack: shown, unclipped, in Normal (Pass
+/// Through for a group), whatever its own visibility and blend mode.
+fn export_base(l: &Layer) -> Layer {
+    let mut base = l.clone();
+    base.visible = true;
+    base.blend = if base.is_group() { BlendMode::PassThrough } else { BlendMode::Normal };
+    base.clipped = false;
+    base
+}
+
+/// The layers an export of `id` draws when it is part of a clipping group: the base (as
+/// [`export_base`]) and every layer clipped to it, keeping their own settings, whichever of them
+/// `id` is (#14813). `None` when `id` has no clipping group, so it is drawn alone.
+fn clipping_stack(doc: &Document, id: LayerId) -> Option<Vec<Layer>> {
+    let path = doc.path_of(id)?;
+    let (&i, parent) = path.split_last()?;
+    let siblings = if parent.is_empty() { &doc.layers[..] } else { doc.layer_at(parent)?.children()? };
+    // Layers are bottom to top: a clipped layer clips to the nearest unclipped one below it.
+    let base = (0..=i).rev().find(|&b| !siblings[b].clipped)?;
+    let end = (base + 1..siblings.len()).find(|&j| !siblings[j].clipped).unwrap_or(siblings.len());
+    if end == base + 1 {
+        return None;
+    }
+    let mut stack = siblings[base..end].to_vec();
+    stack[0] = export_base(&stack[0]);
+    Some(stack)
 }
 
 fn export_layer(s: &mut Session, p: &Value, cmd: &str, png_only: bool) -> Result<Value> {
@@ -841,5 +896,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+#[cfg(test)]
+mod export_clipping_tests;
 #[cfg(test)]
 mod tests;

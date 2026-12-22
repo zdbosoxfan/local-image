@@ -10,19 +10,21 @@
 //! split into 8-connected features, each recorded with a summary row first. Area is the pixel
 //! count, perimeter the length of the marching-squares contour through the pixel-centre grid
 //! (exact along straight edges, √2 per diagonal step), circularity 4π·area/perimeter², gray
-//! values the luminosity (0.30 R + 0.59 G + 0.11 B) of the composite in the document's value
+//! values the composite converted to gray through the document's profile, in the document's value
 //! range (0–255 at 8 bits, 0–32768 at 16 bits, 0–1 at 32 bits), integrated density area × mean.
 //! Lengths and areas are scaled by the measurement scale.
 
 use std::sync::Arc;
 
-use photocraft_color::{Color, SampleType};
+use photocraft_cms::{Transform, TransformOptions};
+use photocraft_color::{Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{CountGroup, Document, Layer, MeasurementScale, Ruler};
 use photocraft_geom::Rect;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::color_cmds::{ColorState, cms_err};
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
@@ -526,8 +528,8 @@ fn summary(feats: &[Feature], all_values_median: f64) -> Feature {
     }
 }
 
-/// Largest area Record Measurements handles in one pass: the gray render alone is 16 bytes per
-/// pixel, and the label buffer and mask come on top (#933).
+/// Largest area Record Measurements handles in one pass: the gray samples, the label buffer and
+/// the mask are held for the whole area (#933).
 pub const MAX_MEASURE_PIXELS: u64 = 400_000_000;
 
 /// Selection mask (coverage ≥ 0.5) over `r` (`n` pixels), or every pixel when there is no selection.
@@ -542,12 +544,61 @@ fn selection_mask(d: &Document, r: Rect, n: usize) -> Vec<bool> {
     }
 }
 
-fn gray_image(d: &Document, r: Rect) -> Vec<f32> {
-    let buf = photocraft_compose::render(d, r);
-    buf.px.par_iter().map(|p| 0.30 * p[0] + 0.59 * p[1] + 0.11 * p[2]).collect()
+/// The composite over `r` (`n` pixels) as gray values: a Grayscale document's own samples; RGB,
+/// CMYK and Lab converted from the document's profile to Color Settings' working gray, or to
+/// linear gray at 32 bits; the luminosity in the other modes.
+fn gray_image(d: &Document, r: Rect, n: usize, color: &ColorState) -> Result<Vec<f32>> {
+    let mut gray = Vec::with_capacity(n);
+    if !matches!(d.mode, ColorMode::Rgb | ColorMode::Cmyk | ColorMode::Lab) {
+        photocraft_compose::render_bands(d, r, 0, |band| {
+            if d.mode == ColorMode::Grayscale {
+                gray.extend(band.px.iter().map(|p| p[0]));
+            } else {
+                gray.extend(band.px.iter().map(|p| 0.30 * p[0] + 0.59 * p[1] + 0.11 * p[2]));
+            }
+            Ok::<(), EngineError>(())
+        })?;
+        return Ok(gray);
+    }
+    let target = if d.depth == SampleType::F32 { Arc::new(photocraft_cms::builtin::linear_gray().clone()) } else { color.working(ColorMode::Grayscale) };
+    let options = TransformOptions { intent: color.settings.intent(), bpc: color.settings.bpc, ..TransformOptions::default() };
+    let transform = photocraft_cms::cached(&color.document_profile(d), &target, options).map_err(cms_err)?;
+    if d.mode == ColorMode::Rgb {
+        photocraft_compose::render_bands(d, r, 0, |band| append_gray(&mut gray, band.px.as_flattened(), 4, &transform))?;
+        return Ok(gray);
+    }
+    // In the document's own channels, so a plain CMYK stack reaches the transform as ink values
+    // instead of through RGB.
+    let format = PixelFormat::new(d.mode, SampleType::F32, true);
+    let surface = photocraft_compose::composite_to_surface(d, r, format, None);
+    let rows = photocraft_compose::band_rows_for(r.width(), 0);
+    let mut band = Vec::new();
+    let mut y = r.y0;
+    while y < r.y1 {
+        let y1 = y.saturating_add(rows).min(r.y1);
+        surface.read_region_into(Rect::new(r.x0, y, r.x1, y1), &mut band);
+        append_gray(&mut gray, &band, format.channels(), &transform)?;
+        y = y1;
+    }
+    Ok(gray)
 }
 
-fn selection_rows(d: &Document) -> Result<(Feature, Vec<Feature>)> {
+/// Converts whole `pixels` of `stride` values, alpha last, and appends their gray values.
+fn append_gray(gray: &mut Vec<f32>, pixels: &[f32], stride: usize, transform: &Transform) -> Result<()> {
+    let start = gray.len();
+    gray.resize(start + pixels.len() / stride, 0.0);
+    let out = &mut gray[start..];
+    transform.convert_f32(pixels, stride, out, 1, false).map_err(cms_err)?;
+    // A fully transparent pixel reads 0 whatever its colour channels hold: no ink would read as white.
+    for (value, pixel) in out.iter_mut().zip(pixels.chunks_exact(stride)) {
+        if pixel[stride - 1] == 0.0 {
+            *value = 0.0;
+        }
+    }
+    Ok(())
+}
+
+fn selection_rows(d: &Document, color: &ColorState) -> Result<(Feature, Vec<Feature>)> {
     let r = match &d.selection {
         Some(sel) => sel.content_bounds().intersect(&d.bounds()),
         None => d.bounds(),
@@ -568,7 +619,7 @@ fn selection_rows(d: &Document) -> Result<(Feature, Vec<Feature>)> {
     };
     let (w, h) = (r.width() as usize, r.height() as usize);
     let mask = selection_mask(d, r, n);
-    let gray = gray_image(d, r);
+    let gray = gray_image(d, r, n, color)?;
     let range = gray_range(d.depth);
     let feats = measure_features(&mask, &gray, w, h, (r.x0, r.y0), range);
     if feats.is_empty() {
@@ -688,7 +739,8 @@ fn straighten(s: &mut Session, p: &Value) -> Result<Value> {
     let (w0, h0) = (f64::from(d.size.width), f64::from(d.size.height));
     compound(s, "Straighten", |s| {
         if crop {
-            s.execute("image.rotation.arbitrary", json!({"angle": rot, "direction": "cw"}))?;
+            // Bicubic whatever Preferences › General › Image Interpolation says.
+            s.execute("image.rotation.arbitrary", json!({"angle": rot, "direction": "cw", "interpolation": "bicubic"}))?;
             let nd = doc(s)?;
             let (cw, ch) = inscribed(w0, h0, rot.to_radians());
             let (nw, nh) = (f64::from(nd.size.width), f64::from(nd.size.height));
@@ -971,7 +1023,7 @@ fn record(s: &mut Session, p: &Value) -> Result<Value> {
     let mut rows: Vec<Map<String, Value>> = Vec::new();
     match source {
         "selection" => {
-            let (sum, feats) = selection_rows(&d)?;
+            let (sum, feats) = selection_rows(&d, &s.color)?;
             let mut m = base_row(s, &d, source, &label, &now);
             feature_values(&mut m, &sum, feats.len(), factor);
             rows.push(m);

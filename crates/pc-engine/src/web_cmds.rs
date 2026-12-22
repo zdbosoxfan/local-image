@@ -278,18 +278,16 @@ pub fn preset_settings(name: &str) -> Option<WebSettings> {
 
 // The image
 
-/// The document as Save for Web sees it: RGB (converted to sRGB unless told otherwise), resized
-/// by `"width"`/`"height"`/`"percent"`, flattened. Returns the document and the scale factors.
+/// The document as Save for Web sees it: RGB, converted to sRGB unless told otherwise, and resized
+/// by `"width"`/`"height"`/`"percent"`. At the original size, documents that
+/// `flattens_before_srgb` accepts are flattened before the conversion; every other export
+/// converts layer by layer, before any resize. Returns the document and the scale factors.
 pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Document, f64, f64)> {
     let mut tmp = Session::new();
     tmp.add_document(crate::vector_integration::project_for_output(doc)?, None);
     let mode = doc.mode;
     if mode != photocraft_color::ColorMode::Rgb {
         tmp.execute("image.mode.rgb", json!({}))?;
-    }
-    if st.convert_to_srgb && doc.icc_profile.is_some() {
-        // Documents without a profile are treated as sRGB already.
-        tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
     }
     let (w0, h0) = (f64::from(doc.size.width), f64::from(doc.size.height));
     let pct = p.get("percent").and_then(Value::as_f64).filter(|v| *v > 0.0);
@@ -303,12 +301,69 @@ pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Docu
         _ => (w0, h0),
     };
     let (nw, nh) = (nw.round().max(1.0), nh.round().max(1.0));
-    if (nw - w0).abs() >= 1.0 || (nh - h0).abs() >= 1.0 {
+    let resized = (nw - w0).abs() >= 1.0 || (nh - h0).abs() >= 1.0;
+    if st.convert_to_srgb && doc.icc_profile.is_some() {
+        if !resized && flattens_before_srgb(doc) {
+            tmp.edit("Flatten for export", |d, active| {
+                let format = d.pixel_format();
+                // No matte, so transparency survives.
+                let surface = crate::file_cmds::flattened_checked(d, format, "file.export.saveForWebLegacy")?;
+                let mut flat = photocraft_doc::Layer::raster("Background", format);
+                *crate::pixels_mut(&mut flat)? = surface;
+                *active = Some(flat.id);
+                d.layers = vec![flat];
+                Ok(())
+            })?;
+        }
+        // Documents without a profile are treated as sRGB already.
+        tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
+    }
+    if resized {
         let resample = p.get("resample").and_then(Value::as_str).unwrap_or("bicubic");
         tmp.execute("image.imageSize", json!({"width": nw, "height": nh, "resample": resample}))?;
     }
     let out = (*tmp.active().ok_or(EngineError::NoDocument)?.doc).clone();
     Ok((out, nw / w0, nh / h0))
+}
+
+/// Whether Convert to sRGB blends in the document's space and converts the flattened image. Only
+/// the measured case does: an 8-bit RGB document tagged with an Adobe RGB (1998)-compatible profile
+/// whose visible layers are plain (see [`plain_layers`]).
+fn flattens_before_srgb(doc: &Document) -> bool {
+    doc.mode == photocraft_color::ColorMode::Rgb
+        && doc.depth == photocraft_color::SampleType::U8
+        // Before the profile: this is cheap, and comparing profiles samples a colour grid.
+        && plain_layers(&doc.layers, 0)
+        && doc
+            .icc_profile
+            .as_ref()
+            .and_then(|b| crate::color_cmds::profile_from_bytes(b).ok())
+            .is_some_and(|p| p.same_colors(photocraft_cms::Builtin::AdobeRgbCompat.profile()))
+}
+
+/// Whether every visible layer is pixels or a group that blends Normal (a group may pass through)
+/// with no active effects or Blend If, no excluded channels and no vector data. Adjustment, fill,
+/// text, shape and smart object layers, symbols, artboards and video layers were not measured.
+fn plain_layers(layers: &[photocraft_doc::Layer], depth: usize) -> bool {
+    use photocraft_doc::BlendMode;
+    if depth > photocraft_doc::MAX_GROUP_DEPTH {
+        return false;
+    }
+    layers.iter().filter(|l| l.visible).all(|l| {
+        let content = match &l.content {
+            LayerContent::Raster(_) => l.blend == BlendMode::Normal,
+            LayerContent::Group(g) => {
+                matches!(l.blend, BlendMode::Normal | BlendMode::PassThrough) && g.artboard.is_none() && plain_layers(&g.children, depth + 1)
+            }
+            _ => false,
+        };
+        content
+            && l.video.is_none()
+            && l.vector.is_empty()
+            && !photocraft_compose::effects::has_effects(l)
+            && !photocraft_compose::blend_if_active(l, photocraft_color::ColorMode::Rgb)
+            && l.excluded_channels == 0
+    })
 }
 
 /// An optimised image.
@@ -338,10 +393,31 @@ pub fn web_xmp(doc: &Document, m: WebMetadata) -> Option<String> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WebOutput {
+    Standard,
+    QuickExport,
+}
+
 /// Optimises `rect` of `px` (straight RGBA, `bw` wide) with `st`. `preview` also returns what
 /// the file looks like (the dialog's panes); exports skip it.
 #[allow(clippy::too_many_arguments)]
 pub fn optimize(px: &[[f32; 4]], bw: usize, rect: Rect, st: &WebSettings, icc: Option<&[u8]>, xmp: Option<&str>, dpi: f32, preview: bool) -> Result<Optimized> {
+    optimize_for_output(px, bw, rect, st, icc, xmp, dpi, preview, WebOutput::Standard)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn optimize_for_output(
+    px: &[[f32; 4]],
+    bw: usize,
+    rect: Rect,
+    st: &WebSettings,
+    icc: Option<&[u8]>,
+    xmp: Option<&str>,
+    dpi: f32,
+    preview: bool,
+    output: WebOutput,
+) -> Result<Optimized> {
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     if w == 0 || h == 0 {
         return Err(other("empty slice"));
@@ -379,7 +455,9 @@ pub fn optimize(px: &[[f32; 4]], bw: usize, rect: Rect, st: &WebSettings, icc: O
             let opts = photocraft_codecs::EncodeOptions {
                 png_interlaced: st.interlaced,
                 embed_icc: icc.is_some(),
-                embed_metadata: xmp.is_some(),
+                // Quick Export keeps the document's resolution. The metadata choice has already
+                // filtered the XMP, and no other descriptive metadata is passed.
+                embed_metadata: output == WebOutput::QuickExport || xmp.is_some(),
                 ..Default::default()
             };
             (photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &opts).map_err(e)?, None)
@@ -745,11 +823,16 @@ fn save_for_web(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export.saveForWebLegacy";
     let st = WebSettings::from_params(p, cmd)?;
     let d = s.active().ok_or(EngineError::NoDocument)?;
-    let doc = d.doc.clone();
+    let mut doc = d.doc.clone();
+    if st.embed_icc && !st.convert_to_srgb && doc.icc_profile.is_none() && doc.mode == photocraft_color::ColorMode::Rgb {
+        // Colours kept as they are stay in the working space that gives untagged RGB its meaning.
+        let profile = crate::color_cmds::export_working_profile(s, doc.mode)?.to_bytes();
+        std::sync::Arc::make_mut(&mut doc).icc_profile = Some(profile);
+    }
     let (wdoc, sx, sy) = web_document(&doc, p, &st)?;
     let buf = photocraft_compose::flatten(&wdoc);
     let bw = wdoc.size.width as usize;
-    // An untagged document is treated as sRGB (see [`web_document`]); with Embed Color Profile
+    // Any other untagged image is treated as sRGB (see [`web_document`]); with Embed Color Profile
     // on, the file says so, as Photoshop's does (#9325).
     let srgb = (st.embed_icc && wdoc.icc_profile.is_none()).then(|| photocraft_cms::Builtin::Srgb.profile().to_bytes());
     let icc = wdoc.icc_profile.as_deref().map(|v| v.as_slice()).or(srgb.as_deref().map(Vec::as_slice));
@@ -964,6 +1047,10 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
             // WebP has no legacy Save for Web optimiser: write it through the regular exporter.
             let st = WebSettings::from_params(&Value::Object(o), cmd)?;
             let (mut wdoc, _, _) = web_document(&doc, &json!({}), &st)?;
+            if !st.convert_to_srgb && doc.icc_profile.is_none() && doc.mode == photocraft_color::ColorMode::Rgb {
+                // That exporter always embeds a profile and takes untagged RGB for sRGB.
+                wdoc.icc_profile = Some(crate::color_cmds::export_working_profile(s, doc.mode)?.to_bytes());
+            }
             // That exporter embeds the document's XMP and EXIF whole: hand it only what the
             // metadata choice keeps. EXIF holds the camera and GPS fields, so only "all" keeps it.
             wdoc.metadata.xmp = web_xmp(&doc, st.metadata);
@@ -983,7 +1070,7 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
     let (wdoc, _, _) = web_document(&doc, &json!({}), &st)?;
     let buf = photocraft_compose::flatten(&wdoc);
     let xmp = web_xmp(&doc, st.metadata);
-    let opt = optimize(
+    let opt = optimize_for_output(
         &buf.px,
         wdoc.size.width as usize,
         wdoc.bounds(),
@@ -992,6 +1079,7 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
         xmp.as_deref(),
         wdoc.resolution_dpi,
         false,
+        WebOutput::QuickExport,
     )?;
     write_file(&path, &opt.bytes)?;
     crate::automate_cmds::fire_event(s, "export");

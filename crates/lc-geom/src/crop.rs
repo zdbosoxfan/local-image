@@ -102,6 +102,21 @@ impl CropGeometry {
         })
     }
 
+    /// This crop turned to `angle_deg` on a `w × h` image: kept if it still fits, else the largest
+    /// crop of its aspect that does. A crop that is the largest of its aspect at its own angle stays
+    /// the largest, so one a turn shrank grows back as the angle returns.
+    pub fn with_angle(&self, angle_deg: f64, w: f64, h: f64) -> CropGeometry {
+        let r = self.rect_px(w, h);
+        // an empty crop has no aspect to keep: the photo's own
+        let aspect = Some(r.width() / r.height()).filter(|a| a.is_finite() && *a > 0.0);
+        let own = self.rect;
+        let largest = crop_fit_angle(w, h, self.angle, aspect).rect;
+        let is_largest =
+            [(own.x0, largest.x0), (own.y0, largest.y0), (own.x1, largest.x1), (own.y1, largest.y1)].iter().all(|(a, b)| (a - b).abs() < 1e-9);
+        let turned = CropGeometry { rect: own, angle: angle_deg };
+        if !is_largest && turned.is_within_image(w, h) { turned } else { crop_fit_angle(w, h, angle_deg, aspect) }
+    }
+
     /// Shrink the crop (about its centre, keeping aspect) and then shift it until it fits inside the
     /// rotated image.
     pub fn constrained(&self, w: f64, h: f64) -> CropGeometry {
@@ -226,6 +241,26 @@ mod tests {
             let big = CropGeometry { rect: Rect::from_center(c.rect.center(), c.rect.width() * 1.01, c.rect.height() * 1.01), angle: ang };
             assert!(!big.is_within_image(600.0, 400.0), "{ang}");
         }
+    }
+
+    #[test]
+    fn a_fitted_crop_grows_back_as_the_angle_returns() {
+        // the widths of the largest 3:2 crop of a 600 × 400 image at each angle
+        let start = crop_fit_angle(600.0, 400.0, 30.0, None);
+        for (angle, width) in [(20.0, 413.017532), (10.0, 481.819342), (0.0, 600.0)] {
+            let c = start.with_angle(angle, 600.0, 400.0);
+            assert!((c.rect_px(600.0, 400.0).width() - width).abs() < 1e-6, "{angle}°: {c:?}");
+        }
+        // a smaller crop is one the user drew: it is kept, not grown
+        let drawn = CropGeometry { rect: Rect::new(0.4, 0.4, 0.6, 0.6), angle: 30.0 };
+        assert_eq!(drawn.with_angle(0.0, 600.0, 400.0), CropGeometry { rect: drawn.rect, angle: 0.0 });
+    }
+
+    #[test]
+    fn an_empty_crop_turned_off_the_photo_becomes_the_largest_of_the_photos_shape() {
+        let empty = CropGeometry { rect: Rect::new(0.0, 0.0, 0.0, 0.0), angle: 0.0 };
+        let r = empty.with_angle(10.0, 600.0, 400.0).rect_px(600.0, 400.0);
+        assert!((r.width() - 481.819342).abs() < 1e-6 && (r.height() - 321.212895).abs() < 1e-6, "{r:?}");
     }
 
     #[test]

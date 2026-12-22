@@ -148,6 +148,7 @@ impl Image {
         let mut out = Image::from_raw(ow as u32, oh as u32, layout, sample, data)?.with_icc(self.icc).with_meta(meta);
         out.warnings = self.warnings;
         out.color_hint = self.color_hint;
+        out.cicp = self.cicp;
         out.source_bit_depth = self.source_bit_depth;
         out.source_float = self.source_float;
         out.associated_alpha = self.associated_alpha;

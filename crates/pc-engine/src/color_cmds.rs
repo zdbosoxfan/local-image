@@ -3,8 +3,9 @@
 //! Colors / Gamut Warning) and the display transform the canvas applies.
 //!
 //! Document space: `Document::icc_profile` holds the document's ICC bytes (kept byte-exact
-//! from PSD resource 1039 / PNG iCCP / JPEG APP2 / TIFF). `None` means untagged: the working
-//! profile of the mode is assumed (sRGB, sGray, the built-in coated CMYK, Lab D50).
+//! from PSD resource 1039 / PNG iCCP / JPEG APP2 / TIFF). `None` means untagged: RGB and gray
+//! documents are then taken in the working space of Color Settings ([`ColorState::working`]), the
+//! other modes in the mode's built-in default (coated CMYK, Lab D50).
 //!
 //! Compositing stays in document space for RGB and gray documents. CMYK and Lab documents are
 //! composited in sRGB after a per-layer conversion (CMYK uses the document profile; Lab uses
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use photocraft_cms::lut3d::f32_to_f16;
-use photocraft_cms::{Builtin, ColorSpace, GamutCheck, Intent, Lut3d, Profile, SampleKind, Transform};
+use photocraft_cms::{Builtin, ColorSpace, Curve, GamutCheck, Intent, Lut3d, Profile, SampleKind, Transform};
 use photocraft_color::{Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{DocId, Document, Effect, Fill, FxPaint, Layer, LayerContent};
 use photocraft_raster::Surface;
@@ -102,7 +103,8 @@ impl Policy {
 
 /// Edit › Color Settings: working spaces, colour management policies and conversion options.
 /// Honoured when files are opened ([`Session::open_document`]), by Image › Mode conversions
-/// and by "working" profile specs (Convert to Profile, Proof Setup).
+/// and by "working" profile specs (Convert to Profile, Proof Setup). An untagged RGB or Grayscale
+/// document is taken in the working space as well, on screen and in conversions.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ColorSettings {
@@ -164,7 +166,7 @@ impl ColorSettings {
             _ => Policy::Preserve,
         }
     }
-    fn working_spec(&self, space: ColorSpace) -> Option<&str> {
+    pub(crate) fn working_spec(&self, space: ColorSpace) -> Option<&str> {
         Some(match space {
             ColorSpace::Rgb => &self.working_rgb,
             ColorSpace::Cmyk => &self.working_cmyk,
@@ -239,6 +241,26 @@ impl ColorState {
         }
     }
 
+    /// The profile an untagged document is taken in: Color Settings' working space for RGB and
+    /// Grayscale, the mode's built-in default ([`working_profile`]) for every other mode.
+    pub fn untagged_profile(&self, doc: &Document) -> Arc<Profile> {
+        match doc.mode {
+            ColorMode::Rgb | ColorMode::Grayscale => self.working(doc.mode),
+            _ => working_profile(doc.mode),
+        }
+    }
+
+    /// The document's profile as this session sees it: [`document_profile`], but an untagged
+    /// document falls back to [`Self::untagged_profile`].
+    pub fn document_profile(&self, doc: &Document) -> Arc<Profile> {
+        embedded_profile(doc).unwrap_or_else(|| self.untagged_profile(doc))
+    }
+
+    /// [`composite_profile`] as this session sees it: the space the canvas shows `doc` in.
+    pub fn composite_profile(&self, doc: &Document) -> Arc<Profile> {
+        composite_view(doc.mode, || self.document_profile(doc))
+    }
+
     /// Apply the colour policy immediately (the headless open behavior). `action`
     /// and `appliedAction` describe the result; `requestedAction` describes the policy.
     /// Failed conversions retain the original document and include an `error`.
@@ -262,15 +284,16 @@ impl ColorState {
         }
         let working = self.working(doc.mode);
         let policy = self.settings.policy(doc.mode);
-        let embedded = doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|p| p.color_space == space);
-        match embedded {
+        match embedded_profile(doc) {
             Some(emb) => {
                 // Compare colours, not byte identity: alternate sRGB encodings match.
                 let mismatch = !emb.same_colors(&working);
                 let base = json!({"embedded": emb.description, "working": working.description, "mismatch": mismatch, "policy": policy.id()});
                 // Preserve the established automatic linear-HDR exception, even when
-                // the configured policy requests conversion to a nonlinear working space.
-                let linear_hdr = doc.depth == SampleType::F32 && emb.same_colors(Builtin::LinearSrgb.profile());
+                // the configured policy requests conversion to a nonlinear working space:
+                // linear sRGB, and what Assign Profile makes of the working space.
+                let linear_hdr = doc.depth == SampleType::F32
+                    && (emb.same_colors(Builtin::LinearSrgb.profile()) || linear_variant(&working).is_ok_and(|v| emb.same_colors(&v)));
                 if !mismatch || linear_hdr {
                     return merge(base, json!({"action":"kept", "appliedAction":"kept", "requestedAction":"kept", "deferred":false}));
                 }
@@ -345,6 +368,12 @@ impl ColorState {
 
     pub(crate) fn proof_mut(&mut self, doc: DocId) -> &mut ProofView {
         self.proofs.entry(doc).or_insert_with(|| ProofView { gamut_threshold: photocraft_cms::gamut::DEFAULT_THRESHOLD, ..Default::default() })
+    }
+
+    /// [`gamut_mask`] as this session sees `doc`: judged in the profile the canvas shows it in, so the
+    /// Gamut Warning count and Color Range › Out of Gamut agree with the pixels the canvas marks.
+    pub fn gamut_mask(&self, doc: &Document, setup: &ProofSetup, threshold: f32) -> Result<(Vec<u8>, usize)> {
+        gamut_mask_against(doc, &self.composite_profile(doc), setup, threshold)
     }
 
     /// Transform from the canvas texture values (the composite, `CanvasDisplay::source`) to
@@ -457,7 +486,7 @@ fn merge(mut a: Value, b: Value) -> Value {
     a
 }
 
-fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
+pub(crate) fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
     EngineError::Other(format!("colour management: {e}"))
 }
 
@@ -488,6 +517,16 @@ pub fn working_profile(mode: ColorMode) -> Arc<Profile> {
     Arc::new(photocraft_cms::builtin::default_for(mode_space(mode)).unwrap_or(Builtin::Srgb.profile()).clone())
 }
 
+/// The Color Settings working profile an export embeds for an untagged document. A working space
+/// can be an ICC file, so the session's gate has to allow reading it.
+pub fn export_working_profile(s: &Session, mode: ColorMode) -> Result<Arc<Profile>> {
+    let _authorization = crate::jobs::AuthorizationScope::enter(s.authorize);
+    if let Some(spec) = s.color.settings.working_spec(mode_space(mode)) {
+        crate::jobs::authorize_render_command("edit.profileInfo", &json!({"profile": spec}))?;
+    }
+    Ok(s.color.working(mode))
+}
+
 /// Parses ICC bytes, caching by allocation so repeated lookups for the same document are free.
 pub fn profile_from_bytes(bytes: &Arc<Vec<u8>>) -> std::result::Result<Arc<Profile>, photocraft_cms::CmsError> {
     type Cache = Mutex<Vec<(Weak<Vec<u8>>, Arc<Profile>)>>;
@@ -505,25 +544,32 @@ pub fn profile_from_bytes(bytes: &Arc<Vec<u8>>) -> std::result::Result<Arc<Profi
     Ok(p)
 }
 
+/// The document's embedded profile when it parses and matches the mode.
+pub(crate) fn embedded_profile(doc: &Document) -> Option<Arc<Profile>> {
+    doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|p| p.color_space == mode_space(doc.mode))
+}
+
 /// The document's profile: its embedded profile when it parses and matches the mode,
 /// otherwise the mode's working profile.
 pub fn document_profile(doc: &Document) -> Arc<Profile> {
-    doc.icc_profile
-        .as_ref()
-        .and_then(|b| profile_from_bytes(b).ok())
-        .filter(|p| p.color_space == mode_space(doc.mode))
-        .unwrap_or_else(|| working_profile(doc.mode))
+    embedded_profile(doc).unwrap_or_else(|| working_profile(doc.mode))
 }
 
 /// Profile describing the compositor's RGB output for this document (see the module docs).
 pub fn composite_profile(doc: &Document) -> Arc<Profile> {
-    match mode_space(doc.mode) {
-        ColorSpace::Rgb => document_profile(doc),
-        ColorSpace::Gray => {
-            let p = document_profile(doc);
-            // sGray is a TRC profile, so its RGB view always exists; sRGB is the last resort.
-            p.gray_as_rgb().or_else(|| Builtin::SGray.profile().gray_as_rgb()).map(Arc::new).unwrap_or_else(|| Arc::new(Builtin::Srgb.profile().clone()))
-        }
+    composite_view(doc.mode, || document_profile(doc))
+}
+
+/// The compositor's RGB output profile for a `mode` document whose own profile is `profile`.
+fn composite_view(mode: ColorMode, profile: impl FnOnce() -> Arc<Profile>) -> Arc<Profile> {
+    match mode_space(mode) {
+        ColorSpace::Rgb => profile(),
+        // sGray is a TRC profile, so its RGB view always exists; sRGB is the last resort.
+        ColorSpace::Gray => profile()
+            .gray_as_rgb()
+            .or_else(|| Builtin::SGray.profile().gray_as_rgb())
+            .map(Arc::new)
+            .unwrap_or_else(|| Arc::new(Builtin::Srgb.profile().clone())),
         _ => Arc::new(Builtin::Srgb.profile().clone()),
     }
 }
@@ -714,8 +760,15 @@ fn paint_colors(p: &mut FxPaint, cc: &mut impl FnMut(&mut Color)) {
 /// channels and the selection are untouched; fill, text, shape and effect colours are
 /// converted. The document is tagged with `dst`.
 pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
+    let untagged = working_profile(doc.mode);
+    convert_document_from(doc, &untagged, dst, intent, bpc)
+}
+
+/// [`convert_document`] with the profile an untagged document is taken in given explicitly: a
+/// session passes [`ColorState::untagged_profile`]. A tagged document converts from its own.
+pub fn convert_document_from(doc: &mut Document, untagged: &Arc<Profile>, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
     let to_mode = space_mode(dst.color_space).ok_or_else(|| EngineError::Other(format!("cannot convert to a {:?} profile", dst.color_space)))?;
-    let src = conversion_source(doc)?;
+    let src = conversion_source(doc, untagged)?;
     let from_mode = doc.pixel_format().mode;
     let t = Transform::new(&src, dst, intent, bpc).map_err(cms_err)?;
     let fmt = PixelFormat::new(to_mode, doc.depth, true);
@@ -744,10 +797,10 @@ pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: 
     Ok(())
 }
 
-/// The profile an explicit conversion starts from. Explicit conversion must not silently treat
-/// malformed or wrong-model ICC bytes as a default profile. Display-only fallback remains
-/// document_profile().
-fn conversion_source(doc: &Document) -> Result<Arc<Profile>> {
+/// The profile an explicit conversion starts from: the embedded one, or `untagged` when there is
+/// none. Explicit conversion must not silently treat malformed or wrong-model ICC bytes as a
+/// default profile. Display-only fallback remains document_profile().
+fn conversion_source(doc: &Document, untagged: &Arc<Profile>) -> Result<Arc<Profile>> {
     match &doc.icc_profile {
         Some(bytes) => {
             let profile = profile_from_bytes(bytes).map_err(cms_err)?;
@@ -760,7 +813,7 @@ fn conversion_source(doc: &Document) -> Result<Arc<Profile>> {
             }
             Ok(profile)
         }
-        None => Ok(working_profile(doc.mode)),
+        None => Ok(untagged.clone()),
     }
 }
 
@@ -789,16 +842,22 @@ pub fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value
     }
     let intent = intent_or(p, s.color.settings.intent())?;
     let bpc = bool_param(p, "bpc", s.color.settings.bpc);
-    s.edit("Mode Change", |doc, _| convert_document(doc, &dst, intent, bpc))?;
+    let untagged = s.color.untagged_profile(doc);
+    s.edit("Mode Change", |doc, _| convert_document_from(doc, &untagged, &dst, intent, bpc))?;
     Ok(json!({ "profile": dst.description, "intent": intent.id(), "bpc": bpc }))
 }
 
 // Gamut
 
 /// Out-of-gamut mask of the document composite against `setup`'s profile: one byte per
-/// canvas pixel (255 = out of gamut, transparent pixels never are), plus the count.
+/// canvas pixel (255 = out of gamut, transparent pixels never are), plus the count. Judged in the
+/// free [`composite_profile`]; [`ColorState::gamut_mask`] judges in the space the canvas shows.
 pub fn gamut_mask(doc: &Document, setup: &ProofSetup, threshold: f32) -> Result<(Vec<u8>, usize)> {
-    let check = GamutCheck::new(&composite_profile(doc), &setup.profile, threshold).map_err(cms_err)?;
+    gamut_mask_against(doc, &composite_profile(doc), setup, threshold)
+}
+
+fn gamut_mask_against(doc: &Document, source: &Profile, setup: &ProofSetup, threshold: f32) -> Result<(Vec<u8>, usize)> {
+    let check = GamutCheck::new(source, &setup.profile, threshold).map_err(cms_err)?;
     let buf = photocraft_compose::flatten(doc);
     let mut mask = vec![0u8; buf.px.len()];
     let count = check.mask_rgba(&buf.px, &mut mask).map_err(cms_err)?;
@@ -839,7 +898,10 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
         if prof.color_space != mode_space(doc.mode) {
             return Err(EngineError::Other(format!("profile `{}` is {:?}; the document is {:?}", prof.description, prof.color_space, doc.mode)));
         }
-        Some(prof.to_bytes())
+        // The tag tells whether 32-bit samples are linear: a new 32-bit document and
+        // `image.mode.bits32` hold encoded values, which take the profile as it is.
+        let linear = doc.depth == SampleType::F32 && crate::display_color::is_linear_rgb(&s.color.composite_profile(doc));
+        Some(if linear { linear_variant(&prof)?.to_bytes() } else { prof.to_bytes() })
     };
     let desc = match &bytes {
         Some(b) => profile_from_bytes(b).map(|p| p.description.clone()).unwrap_or_default(),
@@ -850,6 +912,32 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({ "profile": desc }))
+}
+
+/// `prof` for linear samples: the same primaries and white point with linear tone curves, named
+/// "<description> (Linear RGB Profile)" or "(Linear Grayscale Profile)". A profile that is already
+/// linear is returned as it is. One that can't convert by its curves alone (it has only lookup
+/// tables, or its matrix is singular) is refused.
+fn linear_variant(prof: &Profile) -> Result<Profile> {
+    // Tables are made for the encoded values, and a conversion reads them before the curves.
+    let mut linear = prof.clone();
+    linear.a2b = Default::default();
+    linear.b2a = Default::default();
+    if !linear.can_be_destination() {
+        return Err(EngineError::Other(format!(
+            "profile `{}` has no linear variant for a 32-bit document: it needs tone curves and, for RGB, an invertible colorant matrix",
+            prof.description
+        )));
+    }
+    let has_tables = prof.a2b.iter().chain(&prof.b2a).any(Option::is_some);
+    if !has_tables && prof.trc.iter().flatten().chain(&prof.gray_trc).all(Curve::is_identity) {
+        return Ok(prof.clone());
+    }
+    linear.trc = linear.trc.map(|_| [Curve::Identity, Curve::Identity, Curve::Identity]);
+    linear.gray_trc = linear.gray_trc.map(|_| Curve::Identity);
+    let kind = if prof.color_space == ColorSpace::Gray { "Grayscale" } else { "RGB" };
+    linear.description = format!("{} (Linear {kind} Profile)", prof.description);
+    Ok(linear.with_encoded_bytes())
 }
 
 fn convert_to_profile(s: &mut Session, p: &Value) -> Result<Value> {
@@ -873,11 +961,13 @@ fn convert_to_profile(s: &mut Session, p: &Value) -> Result<Value> {
     // four modes only; an untagged document, another mode, and an embedded profile that cannot
     // be read or does not fit the mode still go through the conversion.
     let measured = matches!(doc.mode, ColorMode::Rgb | ColorMode::Cmyk | ColorMode::Grayscale | ColorMode::Lab);
-    let embedded = doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|e| e.color_space == mode_space(doc.mode));
-    if measured && embedded.is_some_and(|e| e.same_colors(&dst)) {
+    if measured && embedded_profile(doc).is_some_and(|e| e.same_colors(&dst)) {
         return Ok(json!({ "profile": dst.description, "mode": format!("{:?}", doc.mode), "intent": intent.id(), "bpc": bpc, "converted": false }));
     }
-    s.edit("Convert to Profile", |doc, _| if dither { profile_dither::convert(doc, &dst, intent, bpc) } else { convert_document(doc, &dst, intent, bpc) })?;
+    let untagged = s.color.untagged_profile(doc);
+    s.edit("Convert to Profile", |doc, _| {
+        if dither { profile_dither::convert(doc, &untagged, &dst, intent, bpc) } else { convert_document_from(doc, &untagged, &dst, intent, bpc) }
+    })?;
     let d = &s.active().ok_or(EngineError::NoDocument)?.doc;
     Ok(json!({ "profile": dst.description, "mode": format!("{:?}", d.mode), "intent": intent.id(), "bpc": bpc, "converted": true }))
 }
@@ -892,7 +982,7 @@ fn profile_info(s: &mut Session, p: &Value) -> Result<Value> {
             Some(profile_json(&prof))
         }
         None => doc.as_deref().map(|d| {
-            let mut j = profile_json(&document_profile(d));
+            let mut j = profile_json(&s.color.document_profile(d));
             j["embedded"] = json!(d.icc_profile.is_some());
             j
         }),
@@ -941,7 +1031,7 @@ fn gamut_warning(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(spec) = p.get("profile").and_then(Value::as_str) {
         setup.profile = s.color.resolve(spec, Some(&doc), Some(ColorMode::Cmyk))?;
     }
-    let (_, count) = gamut_mask(&doc, &setup, threshold)?;
+    let (_, count) = s.color.gamut_mask(&doc, &setup, threshold)?;
     let total = doc.size.width as usize * doc.size.height as usize;
     Ok(json!({ "on": on, "profile": setup.profile.description, "threshold": threshold, "outOfGamut": count, "fraction": count as f64 / total.max(1) as f64 }))
 }
@@ -1020,11 +1110,13 @@ fn color_settings(s: &mut Session, p: &Value) -> Result<Value> {
 /// Mismatch" dialog): keep the embedded profile, convert to the working space, or discard it.
 fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
     let action = p.get("action").and_then(Value::as_str).unwrap_or("preserve");
-    let mode = s.active().ok_or(EngineError::NoDocument)?.doc.mode;
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    let mode = doc.mode;
     match action {
         "preserve" | "useEmbedded" => Ok(json!({"action": "kept"})),
         "convert" | "convertToWorking" => {
             let dst = s.color.working(mode);
+            let untagged = s.color.untagged_profile(doc);
             let (intent, bpc) = (s.color.settings.intent(), s.color.settings.bpc);
             let label = match mode_space(mode) {
                 ColorSpace::Cmyk => "Convert to Working CMYK",
@@ -1032,7 +1124,7 @@ fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
                 ColorSpace::Lab => "Convert to Working Lab",
                 _ => "Convert to Working RGB",
             };
-            s.edit(label, |doc, _| convert_document(doc, &dst, intent, bpc))?;
+            s.edit(label, |doc, _| convert_document_from(doc, &untagged, &dst, intent, bpc))?;
             Ok(json!({"action": "converted", "profile": dst.description}))
         }
         "discard" | "off" => {
@@ -1151,216 +1243,14 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use photocraft_geom::Rect;
-
-    fn session(mode: &str, depth: u32) -> Session {
-        let mut s = Session::new();
-        s.execute("file.new", json!({"width": 64, "height": 32, "mode": mode, "depth": depth})).unwrap();
-        s
-    }
-
-    fn paint_rgb(s: &mut Session) {
-        s.execute("layer.new.layer", json!({})).unwrap();
-        s.edit("paint", |doc, active| {
-            let l = doc.layer_mut(active.unwrap()).unwrap();
-            let surf = l.surface_mut().unwrap();
-            surf.fill_rect(Rect::new(0, 0, 16, 16), &[1.0, 0.0, 0.0, 1.0]);
-            surf.fill_rect(Rect::new(16, 0, 32, 16), &[0.0, 0.0, 1.0, 1.0]);
-            surf.fill_rect(Rect::new(32, 0, 48, 16), &[0.5, 0.5, 0.5, 0.5]);
-            l.mask = Some(photocraft_doc::LayerMask::reveal_all());
-            Ok(())
-        })
-        .unwrap();
-    }
-
-    fn doc(s: &Session) -> &Document {
-        &s.active().unwrap().doc
-    }
-
-    #[test]
-    fn mode_conversions_all_depths_with_undo() {
-        for depth in [8, 16, 32] {
-            let mut s = session("rgb", depth);
-            paint_rgb(&mut s);
-            let before = doc(&s).layers[1].surface().unwrap().pixel(40, 8);
-            s.execute("image.mode.cmyk", json!({})).unwrap();
-            let d = doc(&s);
-            assert_eq!(d.mode, ColorMode::Cmyk);
-            assert_eq!(d.icc_profile.as_deref(), Some(&*Builtin::CoatedCmyk.profile().to_bytes()), "tagged with the destination");
-            let l = &d.layers[1];
-            assert_eq!(l.surface().unwrap().format().mode, ColorMode::Cmyk);
-            assert_eq!(l.mask.as_ref().unwrap().surface.format().mode, ColorMode::Grayscale, "masks untouched");
-            let gray = l.surface().unwrap().pixel(40, 8);
-            assert!((gray[4] - 0.5).abs() < 1e-2, "alpha kept: {gray:?}");
-            assert!(gray[..4].iter().all(|v| (0.0..=1.0).contains(v)));
-            // Red goes to M+Y heavy separation.
-            let red = l.surface().unwrap().pixel(8, 8);
-            assert!(red[1] > 0.7 && red[2] > 0.7 && red[0] < 0.2, "{depth}: {red:?}");
-            // Background white → no ink.
-            let bg = d.layers[0].surface().unwrap().pixel(60, 30);
-            assert!(bg[..4].iter().all(|v| *v < 0.01), "{bg:?}");
-            s.execute("image.mode.lab", json!({})).unwrap();
-            let lab = doc(&s).layers[1].surface().unwrap().pixel(40, 8);
-            assert!((lab[1] - 128.0 / 255.0).abs() < 0.03 && (lab[2] - 128.0 / 255.0).abs() < 0.03, "{lab:?}");
-            s.execute("image.mode.grayscale", json!({"intent": "perceptual"})).unwrap();
-            s.execute("image.mode.rgb", json!({})).unwrap();
-            let after = doc(&s).layers[1].surface().unwrap().pixel(40, 8);
-            assert!((after[0] - before[0]).abs() < 0.04 && (after[0] - after[2]).abs() < 0.01, "{depth}: {before:?} -> {after:?}");
-            for _ in 0..4 {
-                s.execute("edit.undo", json!({})).unwrap();
-            }
-            assert_eq!(doc(&s).mode, ColorMode::Rgb);
-            assert_eq!(doc(&s).layers[1].surface().unwrap().pixel(40, 8), before);
-        }
-    }
-
-    #[test]
-    fn rgb_lab_rgb_roundtrip_16bit() {
-        let mut s = session("rgb", 16);
-        paint_rgb(&mut s);
-        let before = doc(&s).layers[1].surface().unwrap().pixel(8, 8);
-        s.execute("image.mode.lab", json!({})).unwrap();
-        s.execute("image.mode.rgb", json!({})).unwrap();
-        let after = doc(&s).layers[1].surface().unwrap().pixel(8, 8);
-        for k in 0..3 {
-            assert!((before[k] - after[k]).abs() < 1.0 / 255.0, "{before:?} -> {after:?}");
-        }
-    }
-
-    #[test]
-    fn assign_and_convert_profile() {
-        let mut s = session("rgb", 8);
-        paint_rgb(&mut s);
-        s.execute("edit.assignProfile", json!({"profile": "display-p3"})).unwrap();
-        assert_eq!(document_profile(doc(&s)).description, "Display P3");
-        let px = doc(&s).layers[1].surface().unwrap().pixel(8, 8);
-        assert_eq!(px, vec![1.0, 0.0, 0.0, 1.0], "assign does not change pixels");
-        assert!(s.execute("edit.assignProfile", json!({"profile": "coated-cmyk"})).is_err(), "wrong colour space");
-        s.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "relative"})).unwrap();
-        let px = doc(&s).layers[1].surface().unwrap().pixel(8, 8);
-        assert!(px[0] > 0.99 && px[1] < 0.01, "P3 red clips to sRGB red: {px:?}");
-        s.execute("edit.convertToProfile", json!({"profile": "coated-cmyk", "intent": "perceptual"})).unwrap();
-        assert_eq!(doc(&s).mode, ColorMode::Cmyk);
-        s.execute("edit.assignProfile", json!({"profile": "none"})).unwrap();
-        assert!(doc(&s).icc_profile.is_none());
-        let info = s.execute("edit.profileInfo", json!({})).unwrap();
-        assert_eq!(info["profile"]["colorSpace"], "Cmyk");
-        assert!(info["builtins"].as_array().unwrap().len() >= 10);
-        assert!(s.execute("edit.convertToProfile", json!({"profile": "nope"})).is_err());
-    }
-
-    #[test]
-    fn assign_profile_is_greyed_for_lab_documents() {
-        let mut s = session("rgb", 8);
-        assert!(s.is_enabled("edit.assignProfile"));
-        s.execute("image.mode.lab", json!({})).unwrap();
-        assert_eq!(doc(&s).mode, ColorMode::Lab);
-        assert!(!s.is_enabled("edit.assignProfile"));
-        let before = doc(&s).icc_profile.clone();
-        let e = s.execute("edit.assignProfile", json!({"profile": "lab-d50"})).unwrap_err();
-        assert!(matches!(e, EngineError::Disabled(..)) && e.to_string().contains("Lab mode"), "{e}");
-        assert_eq!(doc(&s).icc_profile, before, "a refused run leaves the profile alone");
-        assert!(s.is_enabled("edit.convertToProfile"), "Convert to Profile stays enabled for Lab");
-        assert!(s.undo());
-        assert!(s.is_enabled("edit.assignProfile"), "back in RGB");
-    }
-
-    #[test]
-    fn convert_to_the_documents_own_profile_changes_nothing() {
-        let mut s = session("rgb", 8);
-        paint_rgb(&mut s);
-        s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
-        let past = s.active().unwrap().history.past_len();
-        let (profile, px) = (doc(&s).icc_profile.clone(), doc(&s).layers[1].surface().unwrap().pixel(8, 8));
-        let r = s.execute("edit.convertToProfile", json!({"profile": "srgb"})).unwrap();
-        assert_eq!(r["converted"], false, "{r}");
-        assert_eq!(s.active().unwrap().history.past_len(), past, "no history state");
-        assert_eq!(doc(&s).icc_profile, profile);
-        assert_eq!(doc(&s).layers[1].surface().unwrap().pixel(8, 8), px);
-        // Another profile still converts, as one history state.
-        let r = s.execute("edit.convertToProfile", json!({"profile": "display-p3"})).unwrap();
-        assert_eq!(r["converted"], true, "{r}");
-        assert_eq!(s.active().unwrap().history.past_len(), past + 1);
-        // An embedded profile that cannot be read is not taken for the destination's colours.
-        s.edit("break the tag", |doc, _| {
-            doc.icc_profile = Some(Arc::new(b"not an ICC profile".to_vec()));
-            Ok(())
-        })
-        .unwrap();
-        assert!(s.execute("edit.convertToProfile", json!({"profile": "display-p3"})).is_err());
-    }
-
-    #[test]
-    fn fill_and_effect_colours_follow_the_mode() {
-        let mut s = session("rgb", 8);
-        s.edit("fill layer", |doc, _| {
-            let mut l = Layer::new("Fill", LayerContent::Fill(Fill::Solid(Color::rgb(0.0, 0.0, 1.0))));
-            l.effects.items.push(Effect::default_drop_shadow());
-            doc.layers.push(l);
-            Ok(())
-        })
-        .unwrap();
-        s.execute("image.mode.cmyk", json!({})).unwrap();
-        let l = &doc(&s).layers[1];
-        let LayerContent::Fill(Fill::Solid(c)) = &l.content else { panic!() };
-        assert_eq!(c.mode, ColorMode::Cmyk);
-        assert!(c.c[0] > 0.6, "{c:?}");
-        let Effect::DropShadow(sh) = &l.effects.items[0] else { panic!() };
-        assert_eq!(sh.color.mode, ColorMode::Cmyk);
-    }
-
-    #[test]
-    fn proofing_state_and_gamut_warning() {
-        let mut s = session("rgb", 8);
-        paint_rgb(&mut s);
-        let id = doc(&s).id;
-        assert!(!s.color.proof(id).enabled);
-        s.execute("view.proofSetup", json!({"profile": "coated-cmyk", "intent": "perceptual", "simulatePaper": true})).unwrap();
-        let pv = s.color.proof(id);
-        assert_eq!((pv.setup.intent, pv.setup.simulate_paper), (Intent::Perceptual, true));
-        s.execute("view.proofColors", json!({})).unwrap();
-        assert!(s.color.proof(id).enabled);
-        let d = doc(&s).clone();
-        let t = s.color.display_transform(&d).unwrap();
-        let mut o = [0.0f32; 3];
-        t.eval(&[1.0, 1.0, 1.0], &mut o).unwrap();
-        assert!(o[0] < 0.97, "paper simulation: {o:?}");
-        let lut = s.color.display_lut(&d, 17).unwrap();
-        assert_eq!(lut.data().len(), 17 * 17 * 17);
-        s.execute("view.proofColors", json!({"on": false})).unwrap();
-        let t2 = s.color.display_transform(&d).unwrap();
-        t2.eval(&[1.0, 1.0, 1.0], &mut o).unwrap();
-        assert!(o.iter().all(|v| (v - 1.0).abs() < 1e-3), "no proof: identity-ish {o:?}");
-        // Saturated sRGB blue is outside coated CMYK; mid gray and white are inside.
-        let r = s.execute("view.gamutWarning", json!({"on": true})).unwrap();
-        assert!(r["on"].as_bool().unwrap());
-        let (mask, count) = gamut_mask(&d, &s.color.proof(id).setup, 4.0).unwrap();
-        assert_eq!(r["outOfGamut"].as_u64().unwrap() as usize, count);
-        let w = d.size.width as usize;
-        assert_eq!(mask[8 * w + 20], 255, "blue out of gamut");
-        assert_eq!(mask[8 * w + 40], 0, "gray in gamut");
-        assert_eq!(mask[30 * w + 60], 0, "white in gamut");
-    }
-
-    #[test]
-    fn gray_and_cmyk_composite_profiles() {
-        let s = session("gray", 8);
-        let p = composite_profile(doc(&s));
-        assert_eq!(p.color_space, ColorSpace::Rgb);
-        let t = s.color.display_transform(doc(&s)).unwrap();
-        let mut o = [0.0f32; 3];
-        t.eval(&[0.5, 0.5, 0.5], &mut o).unwrap();
-        let want = li_color::transfer::linear_to_srgb(0.5f32.powf(1.732));
-        assert!(o.iter().all(|v| (v - want).abs() < 2e-3), "Dot Gain gray displays as {want}: {o:?}");
-        let s = session("cmyk", 8);
-        assert_eq!(composite_profile(doc(&s)).description, "sRGB IEC61966-2.1");
-    }
-}
+mod tests;
 
 #[cfg(test)]
+mod assign_profile_32bit_linear_tests;
+#[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod untagged_display_tests;
 
 #[cfg(test)]
 mod deferred_admission_tests {

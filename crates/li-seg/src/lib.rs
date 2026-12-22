@@ -39,7 +39,7 @@ pub mod faces;
 mod installed;
 mod kept;
 use installed::{bundle_bytes, forget_group};
-pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
+pub use installed::{file_installed, file_present, installed_bytes, present_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;
 pub mod landscape;
 mod ort;
@@ -1366,10 +1366,10 @@ struct CacheKey {
     model: String,
     artifact: ArtifactIdentity,
 }
-type Slot = std::sync::Mutex<Option<(CacheKey, Segmenter)>>;
-static SUBJECT: Slot = std::sync::Mutex::new(None);
-static SKY: Slot = std::sync::Mutex::new(None);
-static DEPTH: Slot = std::sync::Mutex::new(None);
+type Slot = kept::Kept<CacheKey, Segmenter>;
+static SUBJECT: Slot = Slot::new();
+static SKY: Slot = Slot::new();
+static DEPTH: Slot = Slot::new();
 
 fn slot(group: Group) -> Option<&'static Slot> {
     match group {
@@ -1380,22 +1380,18 @@ fn slot(group: Group) -> Option<&'static Slot> {
     }
 }
 
-fn cached(a: ModelSnapshot, slot: &Slot) -> Result<Option<Segmenter>> {
+fn cached(a: ModelSnapshot, slot: &'static Slot) -> Result<Option<Segmenter>> {
     if !a.is_current() {
         return Ok(None);
     }
     let identity = CacheKey { model: a.key.clone(), artifact: a.artifact.clone() };
-    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((key, s)) = g.as_ref()
-        && *key == identity
-    {
-        return Ok(Some(s.clone()));
-    }
-    let s = Segmenter::load_cfg(a.cfg.clone(), &a.path).with_context(|| format!("The {} model failed to load", a.in_use.label()))?;
+    let s =
+        slot.get_or_load(identity, || Segmenter::load_cfg(a.cfg.clone(), &a.path).with_context(|| format!("The {} model failed to load", a.in_use.label())))?;
+    // replaced while it loaded
     if !a.is_current() {
+        slot.forget_if(|key| key.artifact == a.artifact);
         return Ok(None);
     }
-    *g = Some((identity, s.clone()));
     Ok(Some(s))
 }
 

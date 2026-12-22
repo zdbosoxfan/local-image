@@ -316,7 +316,9 @@ pub fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             }
             continue;
         }
-        let _ = app.run(&id, p);
+        if !crate::discard_ui::intercept(app, &id, &p) {
+            let _ = app.run(&id, p);
+        }
     }
 }
 

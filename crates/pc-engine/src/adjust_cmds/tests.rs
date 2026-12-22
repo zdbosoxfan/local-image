@@ -372,3 +372,73 @@ fn black_white_auto_spreads_the_greys() {
     let got: Vec<f32> = HUE_RANGES.iter().map(|k| r[*k].as_f64().unwrap() as f32).collect();
     assert_eq!(got, w.to_vec());
 }
+
+fn history_steps(s: &Session) -> usize {
+    s.active().unwrap().history.past_len()
+}
+
+/// Hue/Saturation is greyed, and refused with the alert and no history step.
+fn assert_hue_saturation_refused(s: &mut Session, case: &str) {
+    assert!(!s.is_enabled(HUE_SATURATION_ID), "{case}: greyed");
+    let before = history_steps(s);
+    let err = s.execute(HUE_SATURATION_ID, json!({"saturation": -50})).unwrap_err().to_string();
+    assert!(err.contains(HUE_SATURATION_UNAVAILABLE), "{case}: {err}");
+    assert_eq!(history_steps(s), before, "{case}: no history step");
+}
+
+#[test]
+fn a_hidden_pixel_layer_refuses_hue_saturation() {
+    let mut s = session(8, "rgb");
+    s.execute("layer.setProps", json!({"visible": false})).unwrap();
+    assert_hue_saturation_refused(&mut s, "hidden pixel layer");
+    assert!(s.is_enabled("image.adjustments.brightnessContrast"), "the other adjustments still run on it");
+}
+
+#[test]
+fn a_targeted_layer_mask_refuses_hue_saturation() {
+    let mut s = session(8, "rgb");
+    s.execute("layer.layerMask.revealAll", json!({})).unwrap();
+    assert!(s.is_enabled(HUE_SATURATION_ID), "the layer's pixels are targeted");
+    assert!(!s.is_enabled_with(HUE_SATURATION_ID, &json!({"target": "mask"})), "an explicit mask target");
+    s.execute("view.layerMask", json!({"mode": "gray"})).unwrap();
+    assert_hue_saturation_refused(&mut s, "viewed layer mask");
+}
+
+#[test]
+fn a_multichannel_document_refuses_hue_saturation() {
+    let mut s = session(8, "rgb");
+    s.execute("image.mode.multichannel", json!({})).unwrap();
+    assert_hue_saturation_refused(&mut s, "Multichannel");
+}
+
+#[test]
+fn hue_saturation_on_an_empty_layer_stops_with_the_empty_layer_alert() {
+    let mut s = session(8, "rgb");
+    s.execute("layer.new.layer", json!({})).unwrap();
+    let before = history_steps(&s);
+    let err = s.execute(HUE_SATURATION_ID, json!({"saturation": -50})).unwrap_err().to_string();
+    assert!(err.contains(HUE_SATURATION_EMPTY), "{err}");
+    assert_eq!(history_steps(&s), before, "no history step");
+}
+
+#[test]
+fn hue_saturation_keeps_working_on_visible_pixels() {
+    let mut transparency_locked = session(8, "rgb");
+    transparency_locked.execute("layer.setProps", json!({"locks": {"transparency": true}})).unwrap();
+    let mut indexed = session(8, "rgb");
+    indexed.execute("image.mode.indexedColor", json!({})).unwrap();
+    for (mut s, case) in [
+        (session(8, "rgb"), "RGB 8 bit"),
+        (session(16, "rgb"), "RGB 16 bit"),
+        (session(32, "rgb"), "RGB 32 bit"),
+        (session(8, "cmyk"), "CMYK"),
+        (session(8, "lab"), "Lab"),
+        (indexed, "Indexed Color"),
+        (transparency_locked, "Lock transparent pixels"),
+    ] {
+        assert!(s.is_enabled(HUE_SATURATION_ID), "{case}: available");
+        let before = history_steps(&s);
+        s.execute(HUE_SATURATION_ID, json!({"saturation": -50})).unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert_eq!(history_steps(&s), before + 1, "{case}: one history step");
+    }
+}

@@ -121,6 +121,23 @@ fn lru_evicts_least_recent_by_cost() {
     assert!(l.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn disk_cache_misses_a_fifo_without_a_writer() {
+    let dir = temp_dir("fifo");
+    let cache = DiskCache::new(&dir, 40_000);
+    let key = hash_bytes(b"fifo");
+    let hex = key.to_string();
+    let shard = dir.join(&hex[..2]);
+    std::fs::create_dir_all(&shard).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(shard.join(format!("{hex}.jpg"))).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(cache.get(key).is_none()));
+    let missed = rx.recv_timeout(std::time::Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(missed, Ok(true), "a FIFO is a miss, not waited on");
+}
+
 #[test]
 fn disk_cache_roundtrip_and_prune() {
     let dir = temp_dir("disk");
@@ -470,4 +487,14 @@ fn a_closed_gate_leaves_the_cache_folder_as_it_is() {
     d.clear();
     assert!(!file(kept).exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_cached_image_header_past_the_pixel_cap_is_refused_before_decoding() {
+    let mut jpeg = encode_jpeg(&gradient(8, 8, 3)).unwrap();
+    assert!(decode_jpeg(&jpeg).is_some());
+    // the frame header's height and width, patched to 16384 x 16384: the decoder's own limit per side
+    let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    jpeg[sof + 5..sof + 9].copy_from_slice(&[0x40, 0x00, 0x40, 0x00]);
+    assert!(decode_jpeg(&jpeg).is_none());
 }

@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use li_raster::resample::ResampleChoice;
-use photocraft_doc::Document;
+use photocraft_doc::{ColorMode, Document};
 use serde_json::{Map, Value, json};
 
 use crate::state::DialogKind;
@@ -67,6 +67,10 @@ fn open_with_format(app: &mut PhotocraftApp, format: Option<&str>) -> Result<u64
         app.session.prefs().dialogs.get("vector.svg.exportOptions").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     app.ui.pdf_export.options =
         app.session.prefs().dialogs.get("vector.pdf.exportOptions").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    // The size limits are stored with the options, but no control sets them: the current ones apply.
+    let (svg, pdf) = (photocraft_svg::export::ExportOptions::default(), photocraft_pdf::export::ExportOptions::default());
+    (app.ui.svg_export.options.max_pixels, app.ui.svg_export.options.max_bytes) = (svg.max_pixels, svg.max_bytes);
+    (app.ui.pdf_export.options.max_pixels, app.ui.pdf_export.options.max_bytes) = (pdf.max_pixels, pdf.max_bytes);
     app.ui.svg_export.open(&app.session).map_err(|e| e.to_string())?;
     app.ui.pdf_export.open(&app.session).map_err(|e| e.to_string())?;
     let svg_scope = app.session.prefs().dialogs.get("vector.svg.exportScope").and_then(Value::as_str).unwrap_or("document");
@@ -517,7 +521,12 @@ pub fn confirm(app: &mut PhotocraftApp, f: &Map<String, Value>) -> Result<Value,
     let f = f.clone();
     app.pick_export(&suggested, move |app, path| {
         capture_current(app, &f)?;
-        let out = export_document(&doc, &f, None)?;
+        let mut out = export_document(&doc, &f, None)?;
+        if out.icc_profile.is_none() && matches!(out.mode, ColorMode::Rgb | ColorMode::Grayscale) {
+            // The encoder takes untagged pixels for sRGB or the default gray, whatever Color Settings says.
+            let profile = photocraft_engine::color_cmds::export_working_profile(&app.session, out.mode).map_err(|e| e.to_string())?;
+            out.icc_profile = Some(profile.to_bytes());
+        }
         let export = app.services.export.as_ref().ok_or("no exporter configured")?;
         let (bytes, warnings) = export(&out, &path, &settings(&f)).map_err(|error| format!("Could not export {path}: {error}"))?;
         let write = app.services.write.as_mut().ok_or("no writer configured")?;
@@ -543,7 +552,8 @@ pub fn quick_export_png(app: &mut PhotocraftApp) -> Result<Value, String> {
             return quick_export(app, json!({}));
         }
         let st = app.session.active().ok_or("no document")?;
-        let stem = st.doc.name.rsplit_once('.').map_or(st.doc.name.as_str(), |(a, _)| a);
+        let name = crate::file_open::document_name(st);
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a);
         let (suggested, doc) = (format!("{stem}.{fmt}"), st.doc.id);
         return app.pick_export(&suggested, move |app, path| {
             app.refocus(doc)?;
@@ -751,3 +761,7 @@ mod tests {
 #[cfg(test)]
 #[path = "export_dialog/unified_tests.rs"]
 mod unified_tests;
+
+#[cfg(test)]
+#[path = "export_dialog/working_profile_tests.rs"]
+mod working_profile_tests;

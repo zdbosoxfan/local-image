@@ -8,7 +8,12 @@
 //!   prefs.json     (library preferences: XMP sidecars, import defaults, cache size, last export)
 //!   thumbs/        (rendered thumbnail cache, safe to delete)
 //!   Originals/     (photos imported with "copy into library")
+//!   …              (the other [`DATA_FOLDERS`])
 //! ```
+//!
+//! People may keep their own photo folders in there too (a library made inside a folder of
+//! photos): importing the library's folder or one of those walks them and stays out of the
+//! [`DATA_FOLDERS`].
 //!
 //! The files live in [`Store`]s: a directory ([`FsStore`]) natively, or any other implementation
 //! via [`Session::open_library_in`] (the browser build keeps them in OPFS or IndexedDB).
@@ -28,6 +33,12 @@ use lightcraft_develop::Preset;
 use serde::{Deserialize, Serialize};
 
 use crate::{EngineError, LibrarySource, Result, Selection, Session};
+
+/// The folders the app keeps its own files in, directly inside a library's folder: the thumbnail
+/// cache, photos copied into the library, smart previews, camera and LUT profiles, enhance results,
+/// Smart Sort data, catalog backups and the originals of photos saved over.
+pub const DATA_FOLDERS: &[&str] =
+    &["thumbs", "Originals", "Smart Previews", "Profiles", "Patches", "AI", "Backups", crate::cmd::save_over::BACKUP_FOLDER];
 
 pub struct Library {
     /// Stable catalog identity qualified by its storage location. A copied catalog
@@ -422,6 +433,10 @@ impl Session {
         }
         let (mut journal, mut catalog, report) = Journal::open(catalog)?;
         let (identity, identity_warning) = load_identity(files.as_mut(), &dir, on_disk);
+        if self.interaction.as_ref().is_some_and(|drag| drag.deferred_sidecar) {
+            // opened without close_library: the preview goes, the edits committed during it reach their sidecar
+            self.cancel_interaction()?;
+        }
         self.close_ephemeral();
         // A loaded catalog counts revisions from 0, like every other one. Caches (sidebar counts,
         // keyword tree, the grid's list…) are keyed on the revision, so give each library loaded
@@ -434,10 +449,23 @@ impl Session {
         self.catalog = catalog;
         self.undo.clear();
         self.redo.clear();
+        // photo ids are per library: positions and capture times set in the last one say nothing about this one's
+        self.gps_edited.clear();
+        self.captured_edited.clear();
         self.interaction = None;
         self.pending_log.clear();
         self.selection = Selection::default();
         self.source = LibrarySource::All;
+        // album ids are per library too, and masks and spots belong to a photo
+        self.target_album = None;
+        self.previous_active = None;
+        self.active_mask = None;
+        self.active_spot = None;
+        self.before.clear();
+        // presets.json is per library too, and two libraries' presets can share an id
+        self.presets = crate::presets::builtin();
+        self.profile_favorites.clear();
+        self.profile_recent.clear();
         if report.created && seed_demo {
             crate::demo::load(self);
             journal.snapshot(&self.catalog)?;
@@ -445,20 +473,6 @@ impl Session {
         let mut settings = SettingsLoad::default();
         settings.warnings.extend(identity_warning);
         settings.warnings.extend(report.write_refusal.iter().cloned());
-        // presets
-        if let Some(f) = settings.read::<PresetsFile>(files.as_mut(), "presets.json") {
-            for p in &mut self.presets {
-                p.favorite = p.builtin && f.favorites.contains(&p.id) || (!p.builtin && p.favorite);
-            }
-            for u in f.user {
-                if !self.presets.iter().any(|p| p.id == u.id) {
-                    self.presets.push(u);
-                }
-            }
-            let known = |id: &String| crate::presets::profile(id).is_some();
-            self.profile_favorites = f.profile_favorites.into_iter().filter(known).collect();
-            self.profile_recent = f.profile_recent.into_iter().filter(known).take(crate::presets::RECENT_PROFILES).collect();
-        }
         // preferences
         let prefs = settings.read::<PrefsFile>(files.as_mut(), "prefs.json").unwrap_or_default();
         self.xmp = prefs.xmp;
@@ -473,7 +487,7 @@ impl Session {
         self.curve_presets = prefs.curve_presets;
         self.label_sets = prefs.label_sets;
         self.lut_profiles = prefs.lut_profiles;
-        crate::cmd::lut_profiles::register_all(self);
+        crate::cmd::lut_profiles::register_all(self, on_disk.then(|| dir.join("Profiles")).as_deref());
         self.keyword_sets = prefs.keyword_sets;
         self.keyword_set = prefs.keyword_set;
         self.recent_keywords = prefs.recent_keywords;
@@ -487,6 +501,20 @@ impl Session {
         if let Some(d) = &self.smart_previews_dir {
             self.media.smart_dir = Some(d.clone());
         }
+        // presets (after the preferences: favorites and recents can name an imported LUT)
+        if let Some(f) = settings.read::<PresetsFile>(files.as_mut(), "presets.json") {
+            for p in &mut self.presets {
+                p.favorite = p.builtin && f.favorites.contains(&p.id) || (!p.builtin && p.favorite);
+            }
+            for u in f.user {
+                if !self.presets.iter().any(|p| p.id == u.id) {
+                    self.presets.push(u);
+                }
+            }
+            let known = |id: &String| crate::presets::profile(id).is_some() || self.lut_profiles.iter().any(|p| p.id == *id);
+            self.profile_favorites = f.profile_favorites.into_iter().filter(known).collect();
+            self.profile_recent = f.profile_recent.into_iter().filter(known).take(crate::presets::RECENT_PROFILES).collect();
+        }
         // view state
         if let Some(v) = settings.read::<ViewFile>(files.as_mut(), "view.json") {
             self.source = v.source;
@@ -496,6 +524,8 @@ impl Session {
             self.selection.ids.retain(|id| self.catalog.photo(*id).is_some());
             self.selection.active = self.selection.active.filter(|id| self.catalog.photo(*id).is_some());
         }
+        // the saved view can name an album the library no longer has
+        self.reconcile_view();
         if self.selection.active.is_none()
             && let Some(first) = self.visible_cloned().first()
         {
@@ -591,9 +621,10 @@ impl Session {
         n
     }
 
-    /// Write pending ops to the log (fsynced), compact when due, and save changed presets.
-    /// Called after every top-level command; cheap when nothing changed. Fails (with
-    /// [`EngineError::NotSaved`]) only when the queued ops couldn't be written; they stay queued.
+    /// Write pending ops to the log (fsynced), compact when due, and save changed presets (both
+    /// of these only outside an interaction). Called after every top-level command; cheap when
+    /// nothing changed. Fails (with [`EngineError::NotSaved`]) only when the queued ops couldn't be
+    /// written; they stay queued.
     pub fn persist(&mut self) -> Result<()> {
         self.strip_ephemeral_log();
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
@@ -626,6 +657,11 @@ impl Session {
         {
             log::error!("library: compaction: {e}");
             lib.last_error = Some(format!("compaction: {e}"));
+        }
+        // Finding a changed preset means writing them all out as text: too much for every step of a
+        // drag. One changed meanwhile is saved by the first call after the interaction.
+        if self.interaction.is_some() {
+            return Ok(());
         }
         let presets = presets_json(self);
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
@@ -762,9 +798,9 @@ impl Session {
         new
     }
 
-    /// The thumbnail disk cache budget in bytes ([`Session::cache_mb`], else the default).
+    /// The thumbnail disk cache budget in bytes ([`Session::cache_mb`], else the default for the library's size).
     pub fn cache_bytes(&self) -> u64 {
-        if self.cache_mb == 0 { crate::media::DISK_CACHE_BYTES } else { u64::from(self.cache_mb) << 20 }
+        if self.cache_mb == 0 { crate::media::default_disk_cache_bytes(self.catalog.len()) } else { u64::from(self.cache_mb) << 20 }
     }
 
     /// Change the thumbnail disk cache budget (MB, 0 = default) in place: the cached thumbnails

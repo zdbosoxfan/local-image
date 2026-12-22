@@ -10,7 +10,8 @@
 //!    the platform convention (step 4).
 //! 3. `LOCAL_IMAGE_DATA_DIR`, when set and no portable marker was found.
 //! 4. The platform convention: macOS `~/Library/Application Support/Local Image`, Windows
-//!    `%APPDATA%\Local Image`, Linux `$XDG_CONFIG_HOME/local-image` or `~/.config/local-image`.
+//!    `%APPDATA%\Local Image`, Linux `$XDG_CONFIG_HOME/local-image` or `~/.config/local-image`. A
+//!    variable that doesn't hold an absolute path is ignored ([`user_folder`]).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ pub enum Mode {
 /// The resolved data directory.
 #[derive(Clone, Debug)]
 pub struct DataDir {
-    /// `None` only when no platform directory is known either (no `HOME`/`APPDATA`).
+    /// `None` only when no platform directory is known either (no usable `HOME`/`APPDATA`).
     pub dir: Option<PathBuf>,
     pub mode: Mode,
     /// Set when a portable marker was found but its data folder isn't writable.
@@ -91,14 +92,21 @@ pub fn resolve(env: impl Fn(&str) -> Option<OsString>, exe_dir: Option<&Path>) -
 
 /// The platform convention, from `env` (so tests can fake `HOME`/`APPDATA`/`XDG_CONFIG_HOME`).
 pub fn platform_dir(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let home = env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let home = user_folder(env, "HOME");
     if cfg!(target_os = "macos") {
         return home.map(|h| h.join("Library/Application Support/Local Image"));
     }
     if cfg!(windows) {
-        return env("APPDATA").filter(|a| !a.is_empty()).map(|a| PathBuf::from(a).join("Local Image"));
+        return user_folder(env, "APPDATA").map(|a| a.join("Local Image"));
     }
-    env("XDG_CONFIG_HOME").filter(|x| !x.is_empty()).map(PathBuf::from).or_else(|| home.map(|h| h.join(".config"))).map(|c| c.join("local-image"))
+    user_folder(env, "XDG_CONFIG_HOME").or_else(|| home.map(|h| h.join(".config"))).map(|c| c.join("local-image"))
+}
+
+/// The folder the environment variable `name` holds, if it is absolute. An empty or relative one, or on Windows one
+/// without its drive (`\data`, `C:data`), would put the app's files wherever it was launched from, where another
+/// user could have planted them.
+pub fn user_folder(env: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
+    env(name).map(PathBuf::from).filter(|folder| folder.is_absolute())
 }
 
 /// The first portable marker file in `exe_dir`, if any.
@@ -252,11 +260,93 @@ mod tests {
     }
 
     #[test]
+    fn override_accepts_a_relative_path() {
+        let custom = Path::new("custom/config");
+        let env = env_of(&[("LOCAL_IMAGE_CONFIG_DIR", custom), ("XDG_CONFIG_HOME", Path::new("/config")), ("HOME", Path::new("/home/test"))]);
+        let d = resolve(env, None);
+        assert_eq!((d.mode, d.dir), (Mode::Override, Some(custom.to_path_buf())));
+        assert!(d.warning.is_none());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn relative_xdg_config_home_is_ignored() {
+        for xdg in ["relative/config", ".", "~/config"] {
+            for (home, expected) in [(Some("/home/test"), Some("/home/test/.config/local-image")), (None, None), (Some(""), None)] {
+                let env = |key: &str| {
+                    match key {
+                        "HOME" => home,
+                        "XDG_CONFIG_HOME" => Some(xdg),
+                        _ => None,
+                    }
+                    .map(OsString::from)
+                };
+                assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn absolute_and_default_xdg_config_home_still_work() {
+        for (xdg, home, expected) in [
+            (Some("/config"), Some("/home/test"), Some("/config/local-image")),
+            (Some("/config"), None, Some("/config/local-image")),
+            (None, Some("/home/test"), Some("/home/test/.config/local-image")),
+            (Some(""), Some("/home/test"), Some("/home/test/.config/local-image")),
+            (None, None, None),
+            (Some(""), None, None),
+        ] {
+            let env = |key: &str| {
+                match key {
+                    "HOME" => home,
+                    "XDG_CONFIG_HOME" => xdg,
+                    _ => None,
+                }
+                .map(OsString::from)
+            };
+            assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+        }
+    }
+
+    #[test]
     fn missing_exe_dir_or_env_never_panics() {
         let d = resolve(|_| None, None);
         assert_eq!((d.mode, d.dir), (Mode::Platform, None));
         let empty = PathBuf::new();
         let d = resolve(env_of(&[("LOCAL_IMAGE_CONFIG_DIR", &empty), ("HOME", &empty), ("APPDATA", &empty)]), None);
         assert_eq!(d.dir, None, "empty variables are ignored");
+    }
+
+    #[test]
+    fn empty_or_relative_user_folders_are_ignored() {
+        for bad in ["", "relative", "./here", "../up"].map(Path::new) {
+            assert_eq!(platform_dir(&env_of(&[("HOME", bad), ("APPDATA", bad), ("XDG_CONFIG_HOME", bad)])), None, "{bad:?}");
+            if cfg!(all(unix, not(target_os = "macos"))) {
+                let home = env_of(&[("HOME", Path::new("/user")), ("XDG_CONFIG_HOME", bad)]);
+                assert_eq!(platform_dir(&home), Some(PathBuf::from("/user/.config/local-image")), "{bad:?} falls back to HOME");
+                let xdg = env_of(&[("HOME", bad), ("XDG_CONFIG_HOME", Path::new("/xdg"))]);
+                assert_eq!(platform_dir(&xdg), Some(PathBuf::from("/xdg/local-image")), "a usable XDG_CONFIG_HOME doesn't need HOME");
+            }
+        }
+    }
+
+    /// `\data` and `/data` follow the current drive, and `C:data` that drive's current folder.
+    #[cfg(windows)]
+    #[test]
+    fn windows_appdata_must_be_fully_qualified() {
+        for good in [r"C:\Users\me\AppData\Roaming", "D:/Data", r"\\server\share\Roaming", r"\\?\C:\Users\me\AppData\Roaming"].map(Path::new) {
+            assert_eq!(platform_dir(&env_of(&[("APPDATA", good)])), Some(good.join("Local Image")), "{good:?}");
+        }
+        for bad in [r"\data", "/data", "C:data", "C:", "c", r"\\"].map(Path::new) {
+            assert_eq!(platform_dir(&env_of(&[("APPDATA", bad)])), None, "{bad:?}");
+        }
+    }
+
+    /// The explicit override is the user's own choice of folder.
+    #[test]
+    fn override_may_be_relative() {
+        let d = resolve(env_of(&[("LOCAL_IMAGE_CONFIG_DIR", Path::new("isolated")), ("HOME", Path::new(""))]), None);
+        assert_eq!((d.mode, d.dir), (Mode::Override, Some(PathBuf::from("isolated"))));
     }
 }

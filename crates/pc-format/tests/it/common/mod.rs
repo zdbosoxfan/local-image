@@ -71,6 +71,7 @@ pub fn rich_doc(mode: ColorMode, depth: SampleType) -> Document {
     paint.psd_blocks.push((*b"vmsk", blob(4, 40)));
     paint.psd_blocks.push((*b"lnsr", blob(5, 4)));
     paint.psd_id = Some(42);
+    paint.psd_rect = Some(photocraft_doc::Rect::new(-3, 2, 40, 31));
 
     let mut inner = Layer::raster("Inner", pf);
     scribble(inner.surface_mut().unwrap(), 6, hdr);
@@ -83,6 +84,8 @@ pub fn rich_doc(mode: ColorMode, depth: SampleType) -> Document {
             lightness: 5.0,
             colorize: false,
             ranges: photocraft_doc::adjust::HueRange::defaults(),
+            // The Colorize set kept while Colorize is off.
+            inactive: Some([200.0, 40.0, -10.0]),
         }),
     );
     adj.visible = false;
@@ -168,6 +171,7 @@ pub fn rich_doc(mode: ColorMode, depth: SampleType) -> Document {
         "Smart",
         LayerContent::Smart(SmartObject {
             source: SmartSource::Embedded { file_name: "inner.png".into(), bytes: blob(11, 2000) },
+            source_size: None,
             transform: Affine::scale(0.5),
             smart_filters: vec![SmartFilter {
                 command: "filter.blur.gaussian".into(),
@@ -197,6 +201,7 @@ pub fn rich_doc(mode: ColorMode, depth: SampleType) -> Document {
         "Linked",
         LayerContent::Smart(SmartObject {
             source: SmartSource::Linked { path: "/tmp/linked.psd".into() },
+            source_size: Some(Size::new(17, 23)),
             transform: Affine::IDENTITY,
             smart_filters: vec![],
             cache: None,

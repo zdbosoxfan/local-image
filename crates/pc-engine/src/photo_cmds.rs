@@ -14,7 +14,7 @@ use photocraft_algo::hdr::{self, ToneMethod};
 use photocraft_algo::panorama::{self, Alignment, Placement};
 use photocraft_algo::scancrop;
 use photocraft_algo::tone::HdrToning;
-use photocraft_algo::transform::{Homography, Interp, warp_surface};
+use photocraft_algo::transform::{Homography, Interp, warp_source_rect, warp_surface};
 use photocraft_algo::warp::warp_mesh_surface;
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerMask, Size};
@@ -118,24 +118,66 @@ impl Sources {
     }
 }
 
-/// Flattens the open documents and files named by `p` into common-format sources. With a
-/// `budget` (bytes) each source is admitted before it is flattened, so an oversized set is refused
-/// while the earlier sources are all that is held.
-fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
-    let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
+/// Whether Photomerge or Merge to HDR Pro merges the open documents for `p`.
+pub fn uses_open_documents(p: &Value) -> bool {
+    p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// The files Photomerge and Merge to HDR Pro read for `p`.
+pub fn input_files(p: &Value) -> Result<Vec<String>> {
     // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
     // (a string), which is not scanned then. An explicit file list still adds to them.
-    let open = p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false);
-    if open {
+    match p.get("paths").or_else(|| p.get("input")).filter(|v| !(uses_open_documents(p) && v.is_string())) {
+        Some(Value::Array(a)) => Ok(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        Some(Value::String(dir)) => list_images(dir),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// A lower bound on the bytes an all-RGB JPEG set keeps once flattened, read from the files'
+/// headers. `None` leaves any other set to the checks made while it loads.
+fn jpeg_set_bytes(paths: &[String]) -> Option<u64> {
+    use std::io::Read as _;
+    const MAX_HEADER_BYTES: u64 = 64 << 10;
+    let mut header = Vec::new();
+    paths.iter().try_fold(0u64, |total, path| {
+        header.clear();
+        let file = li_fs::read::open_regular(std::path::Path::new(path), li_fs::read::MAX_FILE_BYTES).ok()?;
+        file.take(MAX_HEADER_BYTES).read_to_end(&mut header).ok()?;
+        let (w, h, layout) = photocraft_codecs::jpeg_frame(&header)?;
+        // RGB plus alpha, at least a byte each.
+        (layout == photocraft_codecs::ChannelLayout::Rgb).then(|| total.saturating_add(u64::from(w) * u64::from(h) * 4))
+    })
+}
+
+/// Flattens the open documents and files named by `p` into common-format sources. With a
+/// `budget` (bytes) each source is admitted before it is flattened, so an oversized set is refused
+/// while the earlier sources are all that is held; an RGB JPEG set whose headers already pass it is
+/// refused before any file is decoded.
+fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
+    let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
+    if uses_open_documents(p) {
         for d in s.documents() {
             src.add(d.doc.name.clone(), &d.doc, 0, cmd)?;
         }
     }
-    let paths: Vec<String> = match p.get("paths").or_else(|| p.get("input")).filter(|v| !(open && v.is_string())) {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        Some(Value::String(dir)) => list_images(dir)?,
-        _ => Vec::new(),
-    };
+    let paths = input_files(p)?;
+    if src.out.is_empty()
+        && paths.len() >= 2
+        && let Some(budget) = budget
+        && let Some(minimum) = jpeg_set_bytes(&paths)
+        && minimum > budget
+    {
+        return Err(crate::allocation::error(
+            cmd,
+            &format!(
+                "{} JPEG sources need at least {} MiB of retained pixels, which exceeds the {} MiB budget before decoding; use fewer or smaller images, or raise \"memoryBudget\"",
+                paths.len(),
+                minimum.div_ceil(1 << 20),
+                budget >> 20
+            ),
+        ));
+    }
     for path in &paths {
         let bytes = read_file(path)?;
         let name = file_name(path);
@@ -250,7 +292,7 @@ pub(crate) fn warp_placed(surf: &Surface, rect: Rect, origin: (f64, f64), pl: &P
     if let Some(h) = plane_matrix(&pl, origin) {
         return warp_surface(surf, rect, &h, interp);
     }
-    warp_mesh_surface(surf, rect, &|x, y| pl.forward(x - origin.0, y - origin.1), interp)
+    warp_mesh_surface(surf, warp_source_rect(surf, rect), &|x, y| pl.forward(x - origin.0, y - origin.1), interp)
 }
 
 /// The projective matrix of a planar, distortion-free placement (surface px → panorama px).
@@ -478,6 +520,46 @@ pub(crate) fn seam_order(warped: &[Surface], reference: usize) -> Vec<usize> {
 
 // Photomerge
 
+/// The result's `warning` when some or all of the images could not be aligned. Every source still
+/// gets a layer; `failed` names the unaligned ones.
+const PHOTOMERGE_UNALIGNED: &str = "Some images could not be automatically aligned";
+
+/// The gap between two sources in [`unaligned_merge`]'s canvas, in pixels.
+const UNALIGNED_GAP: usize = 10;
+
+/// Refuses a panorama canvas larger than a document can be.
+fn check_canvas(cw: f64, ch: f64) -> Result<()> {
+    if !(cw.is_finite() && ch.is_finite()) || cw > 30_000.0 || ch > 30_000.0 || cw * ch > 6.0e8 {
+        return Err(EngineError::Other(format!("the panorama would be {cw}×{ch} px; try another layout")));
+    }
+    Ok(())
+}
+
+/// Photomerge when no image could be aligned: a canvas as wide as the sources side by side with a
+/// gap between each two and as tall as the tallest, every source a layer of its own at 0,0, the
+/// first on top. Nothing is blended: there is no known overlap to blend over.
+fn unaligned_merge(srcs: Vec<Source>, fmt: PixelFormat, icc: Option<std::sync::Arc<Vec<u8>>>, doc_name: String, layout: Layout) -> Result<(Document, Value)> {
+    let cw = srcs.iter().map(|s| s.w).sum::<usize>() + UNALIGNED_GAP * srcs.len().saturating_sub(1);
+    let ch = srcs.iter().map(|s| s.h).max().unwrap_or(0);
+    check_canvas(cw as f64, ch as f64)?;
+    let mut doc = Document::new(doc_name, Size::new(cw as u32, ch as u32), fmt.mode, fmt.sample);
+    doc.icc_profile = icc;
+    let failed: Vec<String> = srcs.iter().map(|s| s.name.clone()).collect();
+    // `layers[0]` is the bottom layer.
+    doc.layers.extend(srcs.into_iter().rev().map(|s| Layer::new(s.name, LayerContent::Raster(s.surf))));
+    let info = json!({
+        "document": Value::Null,
+        "layout": layout.name(),
+        "placed": [],
+        "failed": failed,
+        "warning": PHOTOMERGE_UNALIGNED,
+        "width": cw,
+        "height": ch,
+        "layers": doc.layers.len(),
+    });
+    Ok((doc, info))
+}
+
 fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.automate.photomerge";
     let t0 = Stopwatch::start();
@@ -506,8 +588,9 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             ctx.report(0.0, "Photomerge: aligning images");
             let focal35 = focal_param.or_else(|| exif_focal(&srcs));
             let images: Vec<(&Surface, Rect)> = srcs.iter().map(|s| (&s.surf, Rect::new(0, 0, s.w as i32, s.h as i32))).collect();
-            let al = register(&images, layout, None, geometric, focal35)
-                .ok_or_else(|| EngineError::Other("Photomerge couldn't find enough matching detail between the images".into()))?;
+            let Some(al) = register(&images, layout, None, geometric, focal35) else {
+                return unaligned_merge(srcs, fmt, icc, doc_name, layout);
+            };
             let t_reg = t0.ms() / 1000.0;
             ctx.check()?;
             ctx.report(0.35, "Photomerge: warping images");
@@ -528,17 +611,21 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                 y1 = y1.max(b[3]);
             }
             let (cw, ch) = ((x1 - x0).ceil(), (y1 - y0).ceil());
-            if !(cw.is_finite() && ch.is_finite()) || cw > 30_000.0 || ch > 30_000.0 || cw * ch > 6.0e8 {
-                return Err(EngineError::Other(format!("the panorama would be {cw}×{ch} px; try another layout")));
-            }
+            check_canvas(cw, ch)?;
             let canvas = Rect::new(0, 0, cw as i32, ch as i32);
             let offset = (-x0.floor(), -y0.floor());
             // Refused here, before the warp and blend buffers exist. The estimate follows the
             // warped images (a pixel of slack for sub-pixel bounds), clipped to the canvas.
-            let source_sizes: Vec<(usize, usize)> = srcs.iter().map(|s| (s.w, s.h)).collect();
+            let sizes: Vec<(usize, usize)> = placed.iter().map(|&i| (srcs[i].w, srcs[i].h)).collect();
             let warped_sizes: Vec<(usize, usize)> =
                 extents.iter().map(|&(w, h)| ((w.ceil() + 1.0).max(0.0).min(cw) as usize, (h.ceil() + 1.0).max(0.0).min(ch) as usize)).collect();
-            let needed = estimate_photomerge_memory(&source_sizes, &warped_sizes, (cw as usize, ch as usize), fmt, blend, fill);
+            // The unplaced sources are held throughout: each stays as a layer of its own.
+            let unplaced = srcs
+                .iter()
+                .zip(&al.placements)
+                .filter(|(_, pl)| pl.is_none())
+                .fold(0u64, |a, (s, _)| a.saturating_add((s.w as u64).saturating_mul(s.h as u64).saturating_mul(fmt.bytes_per_pixel() as u64)));
+            let needed = estimate_photomerge_memory(&sizes, &warped_sizes, (cw as usize, ch as usize), fmt, blend, fill).saturating_add(unplaced);
             if needed > budget {
                 return Err(crate::allocation::error(
                     "Photomerge",
@@ -549,17 +636,12 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                     ),
                 ));
             }
-            // A source is freed once it is warped (an unplaced one now), as the estimate assumes.
-            for (i, src) in srcs.iter_mut().enumerate() {
-                if al.placements[i].is_none() {
-                    src.surf = Surface::new(fmt);
-                }
-            }
             let mut warped: Vec<Surface> = Vec::with_capacity(placed.len());
             for (k, (&i, pl)) in placed.iter().zip(&placements).enumerate() {
                 ctx.check()?;
                 ctx.report(0.35 + 0.25 * k as f32 / placed.len().max(1) as f32, "");
                 warped.push(warp_placed(&srcs[i].surf, Rect::new(0, 0, srcs[i].w as i32, srcs[i].h as i32), (0.0, 0.0), pl, offset, Interp::Bicubic));
+                // A source is freed once it is warped, as the estimate assumes.
                 srcs[i].surf = Surface::new(fmt);
             }
             let t_warp = t0.ms() / 1000.0;
@@ -568,33 +650,39 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             let mut doc = Document::new(doc_name, Size::new(cw as u32, ch as u32), fmt.mode, fmt.sample);
             doc.icc_profile = icc;
             let mut info = json!({});
+            // The sources' layers, by source index.
+            let mut layers: Vec<(usize, Layer)> = Vec::with_capacity(srcs.len());
+            let mut fill_layer = None;
             let ref_pos = placed.iter().position(|&i| i == al.reference).unwrap_or(0);
             if blend {
                 let pls: Vec<Placement> = placements.iter().map(|p| (*p).clone()).collect();
-                let sizes: Vec<(usize, usize)> = placed.iter().map(|&i| (srcs[i].w, srcs[i].h)).collect();
                 let order = seam_order(&warped, ref_pos);
                 let geo = vignette.then_some((pls.as_slice(), sizes.as_slice(), offset));
                 let b = seam_blend(&warped, canvas, &order, true, true, geo);
-                // `layers[0]` is the bottom layer, and the first source goes on top.
-                for (k, (px, mask)) in b.layers.into_iter().enumerate().rev() {
-                    let mut l = Layer::new(srcs[placed[k]].name.clone(), LayerContent::Raster(px));
+                for (&i, (px, mask)) in placed.iter().zip(b.layers) {
+                    let mut l = Layer::new(srcs[i].name.clone(), LayerContent::Raster(px));
                     let mut m = LayerMask::hide_all();
                     m.surface = mask;
                     l.mask = Some(m);
-                    doc.layers.push(l);
+                    layers.push((i, l));
                 }
                 info = json!({"gains": b.gains, "vignette": b.vignette});
                 ctx.check()?;
                 if fill {
                     ctx.report(0.85, "Photomerge: filling edges");
                     let filled = content_aware_fill(&b.composite, canvas);
-                    doc.layers.push(Layer::new("Content-Aware Fill", LayerContent::Raster(filled)));
+                    fill_layer = Some(Layer::new("Content-Aware Fill", LayerContent::Raster(filled)));
                 }
             } else {
-                for (k, px) in warped.into_iter().enumerate().rev() {
-                    doc.layers.push(Layer::new(srcs[placed[k]].name.clone(), LayerContent::Raster(px)));
-                }
+                layers.extend(placed.iter().zip(warped).map(|(&i, px)| (i, Layer::new(srcs[i].name.clone(), LayerContent::Raster(px)))));
             }
+            // A source that could not be aligned still gets its layer, unwarped at 0,0.
+            for (i, src) in srcs.iter().enumerate().filter(|(i, _)| al.placements[*i].is_none()) {
+                layers.push((i, Layer::new(src.name.clone(), LayerContent::Raster(src.surf.clone()))));
+            }
+            // `layers[0]` is the bottom layer: the first source goes on top, the fill above it.
+            layers.sort_by_key(|(i, _)| std::cmp::Reverse(*i));
+            doc.layers.extend(layers.into_iter().map(|(_, l)| l).chain(fill_layer));
             let n = doc.layers.len();
             ctx.check()?;
             ctx.report(1.0, "");
@@ -609,6 +697,7 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                     "rms": al.rms,
                     "pairs": al.pairs,
                     "placed": placed.iter().map(|&i| srcs[i].name.clone()).collect::<Vec<_>>(),
+                    "warning": (!failed.is_empty()).then_some(PHOTOMERGE_UNALIGNED),
                     "failed": failed,
                     "width": cw as u32,
                     "height": ch as u32,
@@ -619,7 +708,7 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             ))
         },
         |s, (doc, mut info): (Document, Value)| {
-            info["document"] = json!(s.add_document(doc, None));
+            info["document"] = json!(s.add_unsaved_document(doc));
             Ok(info)
         },
     )
@@ -714,7 +803,7 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
         false,
         move |ctx| merge_hdr_document(srcs, icc, &params, &name, t0, ctx),
         |s, (doc, mut info)| {
-            info["document"] = json!(s.add_document(doc, None));
+            info["document"] = json!(s.add_unsaved_document(doc));
             Ok(info)
         },
     )
@@ -837,7 +926,7 @@ fn merge_hdr_document(
     .map_err(|e| bad(cmd, e))?;
     ctx.check()?;
     ctx.report(0.8, "HDR: preparing document");
-    let mode = p.get("mode").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))).unwrap_or_else(|| "32".into());
+    let mode = p.get("mode").and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))).unwrap_or_else(|| "16".into());
     let (depth, mut px) = match mode.as_str() {
         "32" => (SampleType::F32, merged.px.clone()),
         "16" | "8" => {
@@ -845,9 +934,9 @@ fn merge_hdr_document(
             let f = |k: &str, d: f64| p.get(k).and_then(Value::as_f64).unwrap_or(d) as f32;
             let tm = match method {
                 "localAdaptation" => ToneMethod::LocalAdaptation(HdrToning {
-                    radius: f("radius", 7.0).clamp(1.0, 500.0),
-                    strength: f("strength", 0.52).clamp(0.1, 4.0),
-                    gamma: f("gamma", 1.0).clamp(0.1, 2.0),
+                    radius: f("radius", 6.0).round().clamp(1.0, 500.0),
+                    strength: f("strength", 0.53).clamp(0.1, 4.0),
+                    gamma: f("gamma", 1.0).clamp(0.01, 9.99),
                     exposure: f("exposure", 0.0).clamp(-5.0, 5.0),
                     detail: f("detail", 30.0).clamp(-100.0, 300.0),
                     shadow: f("shadow", 0.0).clamp(-100.0, 100.0),
@@ -856,7 +945,7 @@ fn merge_hdr_document(
                     saturation: f("saturation", 20.0).clamp(-100.0, 100.0),
                     curve: Vec::new(),
                 }),
-                "exposureGamma" => ToneMethod::ExposureGamma { exposure: f("exposure", 0.0), gamma: f("gamma", 1.0) },
+                "exposureGamma" => ToneMethod::ExposureGamma { exposure: f("exposure", 0.0).clamp(-5.0, 5.0), gamma: f("gamma", 1.0).clamp(0.01, 9.0) },
                 "highlightCompression" => ToneMethod::HighlightCompression,
                 "equalizeHistogram" => ToneMethod::EqualizeHistogram,
                 other => return Err(bad(cmd, format!("unknown method `{other}` (localAdaptation|exposureGamma|highlightCompression|equalizeHistogram)"))),
@@ -949,7 +1038,7 @@ fn crop_and_straighten(s: &mut Session, _p: &Value) -> Result<Value> {
         bg.locks.transparency = true;
         bg.locks.position = true;
         nd.layers.push(bg);
-        let idx = s.add_document(nd, None);
+        let idx = s.add_unsaved_document(nd);
         out.push(json!({"document": idx, "width": pw, "height": ph, "angle": f.angle, "center": f.center}));
     }
     Ok(json!({"photos": out}))
@@ -982,7 +1071,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Merge to HDR Pro…",
             menu: &["File", "Automate"],
             shortcut: None,
-            params: r##"{"paths":[str]|folder,"useOpenDocuments":bool=false,"exposures":[ev]? (default EXIF, else estimated),"align":bool=true,"removeGhosts":bool=false,"ghostBase":int?,"mode":"32|16|8","method":"localAdaptation|exposureGamma|highlightCompression|equalizeHistogram","radius":1..500=7,"strength":0.1..4=0.52,"gamma":0.1..2=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20} → new document (32-bit linear, or tone-mapped 16/8-bit)"##,
+            params: r##"{"paths":[str]|folder,"useOpenDocuments":bool=false,"exposures":[ev]? (default EXIF, else estimated),"align":bool=true,"removeGhosts":bool=false,"ghostBase":int?,"mode":"32|16|8"="16","method":"localAdaptation|exposureGamma|highlightCompression|equalizeHistogram","radius":1..500 (whole number)=6,"strength":0.1..4=0.53,"gamma":0.01..9.99 (exposureGamma: 0.01..9)=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20} → new document (32-bit linear, or tone-mapped 16/8-bit; Local Adaptation's `shadow` is accepted and has no effect yet)"##,
             enabled: always,
             run: merge_to_hdr,
             journal: true,
@@ -1003,6 +1092,9 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod merge_hdr_defaults;
+    mod photomerge_unaligned;
 
     /// A textured RGB scene (deterministic blobs on a gradient).
     fn scene(w: usize, h: usize, seed: u64) -> Vec<[f32; 4]> {
@@ -1124,6 +1216,36 @@ mod tests {
         assert_eq!(s.documents().len(), 4);
     }
 
+    #[test]
+    fn photomerge_rejects_an_over_budget_jpeg_sweep_before_decoding() {
+        use photocraft_codecs::{ChannelLayout, EncodeOptions, Format, Image};
+
+        let dir = std::env::temp_dir().join(format!("pc-photomerge-jpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (width, height) = (640u32, 480u32);
+        let rgb = [128, 91, 63].repeat(width as usize * height as usize);
+        let image = Image::from_u8(width, height, ChannelLayout::Rgb, rgb).unwrap();
+        let jpeg = photocraft_codecs::encode(&image, Format::Jpeg, &EncodeOptions::default()).unwrap();
+        let paths = ["left.jpg", "right.jpg"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, &jpeg).unwrap();
+            path.to_string_lossy().into_owned()
+        });
+        let minimum = 2 * u64::from(width) * u64::from(height) * 4;
+        let budget = minimum - 1;
+        assert_eq!(jpeg_set_bytes(&paths), Some(minimum));
+        let mut s = Session::new();
+        let error = s.execute("file.automate.photomerge", json!({"paths": &paths, "memoryBudget": budget})).unwrap_err().to_string();
+        assert!(error.contains("2 JPEG sources") && error.contains("before decoding"), "{error}");
+        assert!(s.documents().is_empty());
+
+        let (sources, _, _) = load_sources(&s, &json!({"paths": &paths}), "file.automate.photomerge", Some(16 << 20)).unwrap();
+        assert_eq!(sources.len(), 2, "a sufficiently funded JPEG sweep still loads");
+        std::fs::write(&paths[1], b"not a JPEG").unwrap();
+        assert_eq!(jpeg_set_bytes(&paths), None, "inconclusive headers defer to the ordinary importer");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// With "Use open documents" the dialog's prefilled folder is not scanned: a folder that
     /// cannot be read no longer fails the merge of the open documents.
     #[test]
@@ -1214,7 +1336,7 @@ mod tests {
             })));
             s.add_document(d, None);
         }
-        let r = s.execute("file.automate.mergeToHdrPro", json!({"useOpenDocuments": true})).unwrap();
+        let r = s.execute("file.automate.mergeToHdrPro", json!({"useOpenDocuments": true, "mode": "32"})).unwrap();
         assert_eq!(r["exposureSource"], "exif");
         let ev: Vec<f64> = r["ev"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
         assert!((ev[1] - 2.0).abs() < 1e-6 && (ev[2] - 4.0).abs() < 1e-6, "{ev:?}");

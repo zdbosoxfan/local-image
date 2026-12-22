@@ -1,5 +1,6 @@
 use super::*;
 use photocraft_color::{Color, ColorMode, SampleType};
+use photocraft_doc::adjust::ToneSpace;
 use photocraft_geom::Size;
 
 #[test]
@@ -189,6 +190,38 @@ fn opaque_fill_layers_skip_what_they_cover() {
     translucent.layers[5].content = LayerContent::Fill(Fill::Solid(Color::rgba(1.0, 0.0, 0.0, 0.5)));
     assert!(!photocraft_compose::occludes_below(&translucent.layers[5], ColorMode::Rgb));
     assert!(photocraft_compose::occludes_below(&d.layers[5], ColorMode::Rgb));
+}
+
+#[test]
+fn outer_glow_plan_knocks_out_see_through_fill() {
+    use photocraft_doc::{Contour, FxCommon, GlowSource, GlowTechnique};
+    for fill in [0.0, 0.4, 1.0] {
+        let mut d = Document::with_background("glow", Size::new(64, 64), ColorMode::Rgb, SampleType::U8, Color::WHITE);
+        let mut layer = Layer::raster("frame", d.pixel_format());
+        layer.surface_mut().unwrap().fill_rect(Rect::new(16, 16, 48, 48), &[1.0, 0.0, 0.0, 1.0]);
+        layer.fill_opacity = fill;
+        layer.effects.items.push(Effect::OuterGlow(Glow {
+            common: FxCommon::new(BlendMode::Normal, 1.0),
+            paint: FxPaint::Color(Color::rgb(1.0, 1.0, 0.0)),
+            technique: GlowTechnique::Softer,
+            spread: 0.3,
+            size: 8.0,
+            contour: Contour::Linear,
+            anti_alias: false,
+            range: 0.5,
+            jitter: 0.0,
+            noise: 0.0,
+            source: GlowSource::Edge,
+        }));
+        d.layers.push(layer);
+        let planned = plan(&d).unwrap();
+        let glow = planned
+            .passes
+            .iter()
+            .find(|p| p.kernel == Kernel::FxPaint && p.flags & F_KNOCKOUT != 0 && p.color[..3] == [1.0, 1.0, 0.0])
+            .expect("outer glow pass");
+        assert!((glow.extra[3] - (1.0 - fill)).abs() < 1e-6, "fill {fill}: {}", glow.extra[3]);
+    }
 }
 
 /// A document sized to exhaust GPU memory is refused, so the CPU composites it: nested

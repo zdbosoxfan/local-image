@@ -267,13 +267,14 @@ pub fn upsample_gain(proxy_l: &GrayFrame, gain: &GrayFrame, full_l: &GrayFrame) 
     GrayFrame::from_fn(full_l.width, full_l.height, |x, y| a.get(x, y) * full_l.get(x, y) + b.get(x, y))
 }
 
-/// A fixed-size proxy of the same geometric frame, independent of requested export/preview.
-pub fn proxy_for(src: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>) -> RgbFrame {
+/// A fixed-size proxy of the same geometric frame, independent of requested export/preview, and
+/// whether it may be kept for a later render (see [`crate::source_stage`]).
+pub fn proxy_for(src: &RgbFrame, info: &SourceInfo, plan: &Plan<'_>) -> (RgbFrame, bool) {
     let p = proxy_plan(src, plan);
     let mut img = p.frame.sample(src, p.w, p.h);
-    crate::source_stage(&mut img, info, &p);
+    let keep = crate::source_stage(&mut img, info, &p);
     crate::lin_cpu(&mut img, info, &p);
-    img
+    (img, keep)
 }
 
 /// The CPU and GPU proxy resolve precisely the same frame, WB, retouching and NR parameters.
@@ -292,6 +293,7 @@ pub fn proxy_plan<'a>(src: &RgbFrame, plan: &Plan<'a>) -> Plan<'a> {
         px_per_long,
         src_long: plan.src_long,
         geo: 0,
+        nr_key: plan.nr_key,
         lin_key: 0,
         eyes: Vec::new(),
     };

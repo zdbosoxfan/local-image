@@ -377,6 +377,10 @@ pub enum FilterParams {
         undefined: UndefinedAreas,
         #[serde(skip)]
         map: Option<std::sync::Arc<Image>>,
+        /// Whether the map has 8-bit levels: its zero is then level 128, as in Photoshop. A deeper
+        /// map's is half, its exact mid-grey.
+        #[serde(skip)]
+        map_8bit: bool,
     },
     /// Curve points `[t, offset]`: t 0–1 top→bottom, offset −1…1 of half the width.
     Shear {
@@ -776,8 +780,8 @@ pub fn kernel(params: &FilterParams, src: &Image, out: Rect, ctx: &Ctx) -> Vec<f
         }
         FilterParams::TraceContour { level, upper } => stylize2::trace_contour(src, out, ctx, *level, *upper),
         FilterParams::Wind { method, from_right, seed } => stylize2::wind(src, out, ctx, *method, *from_right, *seed),
-        FilterParams::Displace { horizontal, vertical, stretch, undefined, map } => {
-            distort2::displace(src, out, ctx, (*horizontal, *vertical), *stretch, *undefined, map.as_deref())
+        FilterParams::Displace { horizontal, vertical, stretch, map, map_8bit, .. } => {
+            distort2::displace(src, out, ctx, (*horizontal, *vertical), *stretch, map.as_deref(), *map_8bit)
         }
         FilterParams::Shear { points, undefined } => distort2::shear(src, out, ctx, points, *undefined),
         FilterParams::ZigZag { amount, ridges, style } => distort2::zigzag(src, out, ctx, *amount, *ridges, *style),
@@ -934,6 +938,19 @@ fn auto_tile(params: &FilterParams, bounds: Rect) -> i32 {
     }
 }
 
+/// The pixels a global filter reads for `area`: the bounds and the area, or for Displace the
+/// pixels its map can reach. Beyond `extent` the edge pixels repeat.
+pub(crate) fn global_source(surface: &Surface, params: &FilterParams, area: Rect, bounds: Rect, extent: Option<Rect>) -> Image {
+    if let FilterParams::Displace { horizontal, vertical, undefined, .. } = *params {
+        return distort2::displace_source(surface, area, bounds, (horizontal, vertical), undefined, extent);
+    }
+    let rect = bounds.union(&area);
+    match extent {
+        Some(e) => Image::read_clamped(surface, rect, e),
+        None => Image::read(surface, rect),
+    }
+}
+
 /// [`apply`] / [`apply_in`] with an explicit tile size (tests use it to check tile independence).
 pub fn apply_tiled(
     surface: &Surface,
@@ -971,15 +988,9 @@ pub fn apply_tiled_with(
     let fmt = surface.format();
     let ctx = Ctx { bounds, mode: fmt.mode, alpha: fmt.alpha };
     let halo = params.halo_for(bounds);
-    // Global filters read the bounds once; beyond `extent` the edge pixels repeat (as for the
-    // halo reads below), and beyond the read rectangle the samplers clamp to its edge.
-    let shared = (halo == Halo::Bounds).then(|| {
-        let rect = bounds.union(&area);
-        match extent {
-            Some(e) => Image::read_clamped(surface, rect, e),
-            None => Image::read(surface, rect),
-        }
-    });
+    // Global filters read their source once; beyond the read rectangle the samplers clamp to its
+    // edge.
+    let shared = (halo == Halo::Bounds).then(|| global_source(surface, params, area, bounds, extent));
     let mut tiles = Vec::new();
     let mut y = area.y0;
     while y < area.y1 {
@@ -1015,7 +1026,7 @@ pub fn apply_tiled_with(
             }
             // `shared` is always read for global filters; read the same image if it weren't.
             (None, Halo::Bounds) => {
-                owned = Image::read(surface, bounds.union(&area));
+                owned = global_source(surface, params, area, bounds, extent);
                 &owned
             }
         };

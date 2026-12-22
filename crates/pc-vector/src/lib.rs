@@ -239,10 +239,23 @@ pub fn coverage_surface(r: &Rasterizer, format: PixelFormat, clip: Rect) -> Surf
     s
 }
 
+/// Colours a caller computes for a fill this crate cannot render alone: a pattern, whose
+/// pixels live in the document's pattern table above this crate.
+pub trait PaintSource: Send + Sync + std::fmt::Debug {
+    /// Straight RGBA at the document point `(x, y)` (a pixel centre).
+    fn at(&self, x: f64, y: f64) -> [f32; 4];
+}
+
+/// Resolves a fill to a [`Paint`] given the shape's frame (`x0, y0, x1, y1`, the path's control
+/// bounds); `None` keeps [`Paint::from_fill`].
+pub type PaintResolver<'a> = &'a dyn Fn(&Fill, (f64, f64, f64, f64)) -> Option<Paint>;
+
 /// Colour source for fills and strokes.
 #[derive(Clone, Debug)]
 pub enum Paint {
     None,
+    /// Colours from the caller ([`PaintSource`]).
+    Source(std::sync::Arc<dyn PaintSource>),
     /// Straight RGBA.
     Solid([f32; 4]),
     Gradient {
@@ -270,8 +283,8 @@ impl Paint {
     /// gradient field is honoured (midpoints, opacity stops, centre offset, dither, unsorted
     /// stops), rendering the same pixels as the compositor's fill layers; the parity tests in
     /// `photocraft-compose` (which this crate cannot depend on) keep the two in step. Pattern
-    /// fills are not rendered (transparent): they need the document's pattern table, which
-    /// lives above this crate.
+    /// fills are transparent here: they need the document's pattern table, which lives above
+    /// this crate, so the caller resolves them ([`CompiledShape::with_paints`]).
     pub fn from_fill(f: &Fill, bounds: (f64, f64, f64, f64), canvas: (f64, f64, f64, f64)) -> Paint {
         let rgba = |c: &photocraft_color::Color| {
             let v = c.to_rgb();
@@ -310,6 +323,7 @@ impl Paint {
     pub fn at(&self, x: f64, y: f64) -> [f32; 4] {
         match self {
             Paint::None => [0.0; 4],
+            Paint::Source(source) => source.at(x, y),
             Paint::Solid(c) => *c,
             Paint::Gradient { method, stops, midpoints, opacity_stops, style, layout, reverse, dither: dith, frame } => {
                 let t = gradient_t(*style, layout.0, layout.1, *reverse, layout.2, *frame, x, y);
@@ -457,13 +471,19 @@ impl CompiledShape {
     /// Compiles the shape at flattening tolerance `tol`. `canvas` is the frame gradients
     /// without "Align with layer" are laid out in.
     pub fn new(shape: &ShapeLayer, tol: f64, canvas: Rect) -> Self {
+        Self::with_paints(shape, tol, canvas, &|_, _| None)
+    }
+
+    /// [`CompiledShape::new`] with the fill and stroke paints that `resolve` gives (a pattern
+    /// from the document's table) in place of [`Paint::from_fill`]'s.
+    pub fn with_paints(shape: &ShapeLayer, tol: f64, canvas: Rect, resolve: PaintResolver<'_>) -> Self {
         let pb = shape.path.control_bounds().unwrap_or((0.0, 0.0, 0.0, 0.0));
         let cb = (f64::from(canvas.x0), f64::from(canvas.y0), f64::from(canvas.x1), f64::from(canvas.y1));
         let area = fill_rasterizer(&shape.path, tol);
         let mut bounds = None;
         let fill = shape.fill.as_ref().map(|f| {
             bounds = area.pixel_bounds();
-            (area.clone(), Paint::from_fill(f, pb, cb))
+            (area.clone(), resolve(f, pb).unwrap_or_else(|| Paint::from_fill(f, pb, cb)))
         });
         let all_closed = shape.path.subpaths.iter().all(|s| s.closed);
         let mut align = None;
@@ -480,7 +500,7 @@ impl CompiledShape {
                 (Some(a), Some(b)) => Some(a.union(&b)),
                 (a, b) => a.or(b),
             };
-            (r, Paint::from_fill(&s.paint, pb, cb), s.opacity.clamp(0.0, 1.0))
+            (r, resolve(&s.paint, pb).unwrap_or_else(|| Paint::from_fill(&s.paint, pb, cb)), s.opacity.clamp(0.0, 1.0))
         });
         if shape.path.inverted && shape.fill.is_some() {
             bounds = Some(Rect::new(i32::MIN / 4, i32::MIN / 4, i32::MAX / 4, i32::MAX / 4));

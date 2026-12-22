@@ -185,7 +185,7 @@ fn build() -> Vec<CommandSpec> {
             "Fill…",
             ["Edit"],
             Some("Shift+F5"),
-            r##"{"contents":"foreground|background|color|contentAware|pattern|history|black|gray|white"="color","color":"#rrggbb|[r,g,b,a]"=foreground (contents=color),"pattern":id|name (contents=pattern),"scale":%=100,"angle":deg,"state":index? (contents=history; default the oldest state),"colorAdaptation":bool=true,"scaleAdaptation":bool=false,"mirror":bool=false,"rotationAdaptation":bool=false (contents=contentAware; rotation adds quarter-turn source copies),"mode":"normal|multiply|…"="normal","opacity":0..100=100,"preserveTransparency":bool=false,"target":"pixels"|{"channel":i}|"quickMask"?}"##,
+            r##"{"contents":"foreground|background|color|contentAware|pattern|history|black|gray|white"="color","color":"#rrggbb|[r,g,b,a]"=foreground (contents=color),"pattern":id|name (contents=pattern),"scale":%=100,"angle":deg,"state":index? (contents=history; default the document as opened),"colorAdaptation":bool=true,"scaleAdaptation":bool=false,"mirror":bool=false,"rotationAdaptation":bool=false (contents=contentAware; rotation adds quarter-turn source copies),"mode":"normal|multiply|…"="normal","opacity":0..100=100,"preserveTransparency":bool=false,"target":"pixels"|{"channel":i}|"quickMask"?}"##,
             has_pixel_or_channel,
             crate::fill_cmds::fill
         ),
@@ -560,8 +560,10 @@ fn build() -> Vec<CommandSpec> {
         cmd!("layer.flattenImage", "Flatten Image", ["Layer"], None, "{}", has_doc, |s, _| {
             s.edit("Flatten Image", |doc, active| {
                 let fmt = doc.pixel_format();
+                crate::allocation::check_layer(doc.bounds(), fmt.bytes_per_pixel() as u64, "Flatten Image")?;
                 let mut bg = Layer::raster("Background", fmt);
                 bg.locks.transparency = true;
+                bg.locks.position = true;
                 *crate::pixels_mut(&mut bg)? =
                     photocraft_compose::flatten_to_surface(&crate::vector_integration::project_for_output(doc)?, fmt, Some([1.0, 1.0, 1.0]));
                 *active = Some(bg.id);
@@ -716,6 +718,7 @@ fn build() -> Vec<CommandSpec> {
                     lightness: 0.0,
                     colorize: false,
                     ranges: photocraft_doc::adjust::HueRange::defaults(),
+                    inactive: None,
                 },
                 &Value::Null,
             )
@@ -866,7 +869,7 @@ fn build() -> Vec<CommandSpec> {
         (
             "hueSaturation",
             "Hue/Saturation…",
-            r##"{"hue":-180..180=0,"saturation":-100..100=0,"lightness":-100..100=0,"colorize":bool=false,"reds":json,"yellows":json,"greens":json,"cyans":json,"blues":json,"magentas":json} (per range {"hue","saturation","lightness","range":[4 hue degrees]}; colorize: hue 0..360, saturation 0..100)"##,
+            r##"{"hue":-180..180=0,"saturation":-100..100=0,"lightness":-100..100=0,"colorize":bool=false,"reds":json,"yellows":json,"greens":json,"cyans":json,"blues":json,"magentas":json,"masterValues":json,"colorizeValues":json} (per range {"hue","saturation","lightness","range":[4 hue degrees]}; colorize: hue 0..360, saturation 0..100; hue/saturation/lightness are the active set, masterValues and colorizeValues each {"hue","saturation","lightness"} keep both sets, and switching colorize shows the other set)"##,
         ),
         (
             "colorBalance",
@@ -934,9 +937,15 @@ fn build() -> Vec<CommandSpec> {
                 _ => None,
             },
             params,
-            enabled: has_pixel_or_channel,
+            enabled: match kind {
+                "hueSaturation" => crate::adjust_cmds::hue_saturation_enabled,
+                _ => has_pixel_or_channel,
+            },
             run: |s, p| {
                 let kind = p.get("__kind").and_then(Value::as_str).unwrap_or("invert").to_string();
+                if kind == "hueSaturation" {
+                    crate::adjust_cmds::refuse_empty_hue_saturation(s, p)?;
+                }
                 let gray_target = is_mask_target(p) || crate::channel_cmds::is_channel_target(p);
                 let mut tone = p.clone();
                 if gray_target

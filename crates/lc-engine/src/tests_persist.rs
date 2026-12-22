@@ -4,11 +4,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lightcraft_catalog::{Flag, MemStore, SnapshotPolicy, Store};
+use lightcraft_catalog::{CatalogError, Flag, MemStore, Op, PhotoId, SnapshotPolicy, Stack, StackId, Store};
 use serde_json::json;
 
 use crate::library::LibraryStores;
-use crate::{EngineError, Session};
+use crate::{EngineError, FolderMove, Session, UndoEntry};
 
 /// A store whose writes fail while `fail` is set (a full or unplugged disk).
 #[derive(Clone, Default)]
@@ -190,4 +190,93 @@ fn close_fails_when_nothing_can_be_saved() {
     store.set_failing(false);
     s.close_library().unwrap();
     assert_eq!(s.unsaved(), None);
+}
+
+/// Stack the first two photos and save; returns the stack and a batch that fails and can't be rolled back whole: the photo
+/// goes, then its stack, then an op fails, and putting the stack back needs the photo, which comes later.
+fn torn_batch(s: &mut Session) -> (StackId, Op) {
+    let ids: Vec<PhotoId> = s.catalog.photos().map(|p| p.id).take(2).collect();
+    let stack = s.catalog.alloc_stack_id();
+    let gone = ids[0];
+    s.commit("Stack", Op::AddStack { stack: Stack { id: stack, photos: ids, collapsed: false } }).unwrap();
+    s.persist().unwrap();
+    let ops = vec![Op::RemovePhoto { id: gone }, Op::RemoveStack { id: stack }, Op::SetRating { id: PhotoId(9_999), rating: 1 }];
+    (stack, Op::Batch { ops })
+}
+
+/// A batch that fails and whose rollback then fails halfway leaves the catalog changed. The change must reach the
+/// journal (a restart finds what the session had) and the person must be able to take it back.
+#[test]
+fn a_batch_that_cannot_be_rolled_back_whole_is_journaled_and_undoable() {
+    let store = Flaky::default();
+    let mut s = open(&store, true);
+    let (stack, batch) = torn_batch(&mut s);
+    let photos = s.catalog.photos().count();
+    let before = s.catalog.to_snapshot();
+
+    let undo_steps = s.undo.len();
+    let e = s.execute_fn("test.batch", |s| s.commit("Delete", batch).map(|()| json!({}))).unwrap_err();
+    assert!(matches!(e, EngineError::Catalog(CatalogError::PartlyApplied { .. })), "{e:?}");
+    assert!(e.to_string().contains("partly"), "the error says the change stayed in part: {e}");
+    let torn = s.catalog.to_snapshot();
+    assert_ne!(torn, before, "the rollback went only part of the way");
+    assert!(s.catalog.photos().count() == photos && s.catalog.stack(stack).is_none());
+
+    // a restart in the middle finds what the session had
+    assert_eq!(open(&store.crash_copy(), true).catalog.to_snapshot(), torn, "the journal and the memory agree");
+    assert_eq!(s.undo.len(), undo_steps + 1, "what is left of the batch is one undo step");
+
+    // undo finishes the rollback, and that too is journaled
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.catalog.to_snapshot(), before);
+    assert_eq!(open(&store.crash_copy(), true).catalog.to_snapshot(), before);
+}
+
+/// An undo whose catalog step fails and cannot be rolled back whole is journaled as well, and what is left of it is a
+/// step on the other stack that takes it back.
+#[test]
+fn an_undo_step_that_cannot_be_rolled_back_whole_is_journaled_and_can_be_taken_back() {
+    let store = Flaky::default();
+    let mut s = open(&store, true);
+    let (_, op) = torn_batch(&mut s);
+    let before = s.catalog.to_snapshot();
+    s.undo.push(UndoEntry {
+        group: None,
+        label: "Broken".into(),
+        op,
+        folder: None,
+        people: None,
+        stem_shares: Default::default(),
+        album_selection: None,
+    });
+    let (undo_len, redo_len) = (s.undo.len(), s.redo.len());
+
+    let e = s.execute("edit.undo", &json!({})).unwrap_err();
+    assert!(matches!(e, EngineError::Catalog(CatalogError::PartlyApplied { .. })), "{e:?}");
+    let torn = s.catalog.to_snapshot();
+    assert_ne!(torn, before);
+    assert_eq!((s.undo.len(), s.redo.len()), (undo_len - 1, redo_len + 1), "the step is not left to fail again");
+    assert_eq!(open(&store.crash_copy(), true).catalog.to_snapshot(), torn, "the journal and the memory agree");
+
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(s.catalog.to_snapshot(), before);
+    assert_eq!(open(&store.crash_copy(), true).catalog.to_snapshot(), before);
+}
+
+/// A folder step whose catalog part is only partly taken back keeps the folder move in its undo step.
+#[test]
+fn a_partly_applied_folder_step_keeps_its_folder_move() {
+    let mut s = open(&Flaky::default(), true);
+    let (_, batch) = torn_batch(&mut s);
+
+    // the folder was renamed before the commit: the step that takes the change back renames it back
+    let folder = FolderMove { from: "/new".into(), to: "/old".into() };
+    let e = s.commit_with_folder("Rename Folder", batch, folder.clone()).unwrap_err();
+    assert!(matches!(e, EngineError::Catalog(CatalogError::PartlyApplied { .. })), "{e:?}");
+    assert_eq!(s.undo.last().and_then(|u| u.folder.clone()), Some(folder.clone()));
+    // a failure that changed nothing leaves no step, so no folder to put on one
+    let steps = s.undo.len();
+    let other = FolderMove { from: "/a".into(), to: "/b".into() };
+    assert!(s.commit_with_folder("Rename Folder", Op::SetRating { id: PhotoId(9_999), rating: 1 }, other).is_err());
+    assert_eq!((s.undo.len(), s.undo.last().and_then(|u| u.folder.clone())), (steps, Some(folder)));
 }

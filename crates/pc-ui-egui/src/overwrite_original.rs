@@ -44,6 +44,7 @@ pub fn request(app: &mut PhotocraftApp, doc: DocId, show_library: bool) -> Resul
     if let Some(reason) = disabled_reason(app, doc) {
         return Err(reason.into());
     }
+    crate::transform_tool::commit_for_save(app)?;
     let state = app.session.documents().iter().find(|d| d.doc.id == doc).ok_or("document was closed")?;
     let (photo, path) = develop_layer::original_of(&state.doc).ok_or("no Library original")?;
     let origin = develop_layer::origin_of(&state.doc).ok_or("no Library original")?;

@@ -950,7 +950,7 @@ pub fn clone_source_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         None => app.session.active(),
     };
     let src_line = match (slot.source, slot.layer.and_then(|l| source_doc.and_then(|d| d.doc.layer(photocraft_doc::LayerId(l)).map(|x| x.name.clone())))) {
-        (Some(_), Some(l)) => format!("Source: {} : {l}", source_doc.map(|d| d.doc.name.clone()).unwrap_or_default()),
+        (Some(_), Some(l)) => format!("Source: {} : {l}", source_doc.map(crate::file_open::document_name).unwrap_or_default()),
         (Some(_), None) => "Source: set".to_string(),
         _ => li_i18n::fmt(tl!("Source: not set ({key}-click with Clone Stamp)"), &[("key", &crate::shortcuts::pretty("Alt"))]),
     };

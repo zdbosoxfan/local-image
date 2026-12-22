@@ -23,7 +23,10 @@ pub(super) fn library_dialog(request: FileDialogRequest) -> FileDialogSpec {
     }
 }
 
+/// Files, folders and links open detached: some `xdg-open` set-ups stay attached until the application
+/// that opened them closes, and these services run on the UI thread.
 pub(super) fn services(opens: Opens) -> Services {
+    let mut opened_in = None;
     Services {
         trash_file: li_fs::trash::available()
             .then(|| Box::new(|path: &str| li_fs::trash::move_to_trash(std::path::Path::new(path)).map(|_| ()).map_err(|e| e.to_string())) as _),
@@ -56,7 +59,7 @@ pub(super) fn services(opens: Opens) -> Services {
         })),
         open_with: Some(Box::new(move |path: &str, app: &str| {
             if app == lightcraft_ui_egui::SYSTEM_DEFAULT_APP {
-                return open::that(path).map_err(|e| e.to_string());
+                return open::that_detached(path).map_err(|e| e.to_string());
             }
             let app = app.trim();
             // No other editor chosen: Local Image's own editor, in this window.
@@ -64,25 +67,18 @@ pub(super) fn services(opens: Opens) -> Services {
                 opens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(path.to_owned());
                 return Ok(());
             }
-            let mut c = if cfg!(target_os = "macos") {
-                let mut c = std::process::Command::new("open");
-                c.args(["-a", app]);
-                c
-            } else {
-                std::process::Command::new(app)
-            };
-            c.arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+            open_in(app, path, &mut opened_in)
         })),
         open_url: Some(Box::new(|url: &str| {
             if !url.starts_with("https://") {
                 return Err("only https links are opened".into());
             }
-            open::that(url).map_err(|e| e.to_string())
+            open::that_detached(url).map_err(|e| e.to_string())
         })),
         reveal: Some(Box::new(|path: &str| {
             let p = std::path::Path::new(path);
             let target = if cfg!(target_os = "linux") { p.parent().unwrap_or(p) } else { p };
-            open::that(target).map_err(|e| e.to_string())
+            open::that_detached(target).map_err(|e| e.to_string())
         })),
         write_shared: Some(Arc::new(lightcraft_engine::export::write_file)),
         write: Some(Box::new(lightcraft_engine::export::write_file)),
@@ -92,5 +88,45 @@ pub(super) fn services(opens: Opens) -> Services {
         backup_library: None,
         restore_library: None,
         doc_layers: Some(Arc::new(crate::doc_layers::load)),
+        #[cfg(target_os = "macos")]
+        keep_awake: Some(crate::keep_awake::service()),
+        #[cfg(not(target_os = "macos"))]
+        keep_awake: None,
+    }
+}
+
+/// Opens the file at `path` in the application `app`: a name or a path on macOS, a program elsewhere.
+/// `opened_in` is the application that last opened a file.
+fn open_in(app: &str, path: &str, opened_in: &mut Option<String>) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        let mut open = std::process::Command::new("open");
+        open.args(["-a", app, path]);
+        // `open` starts even when there is no such application: its exit status says so. Only the first
+        // file waits for it, so that the files of a large export don't hold up the window.
+        if opened_in.as_deref() != Some(app) {
+            let out = open.output().map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                let why = String::from_utf8_lossy(&out.stderr);
+                return Err(if why.trim().is_empty() { out.status.to_string() } else { why.trim().to_string() });
+            }
+            *opened_in = Some(app.to_owned());
+            return Ok(());
+        }
+        return open.spawn().map(|_| ()).map_err(|e| e.to_string());
+    }
+    std::process::Command::new(app).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_application_that_does_not_exist_is_an_error() {
+        let file = std::env::temp_dir().join(format!("li-open-in-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let mut opened_in = None;
+        let opened = super::open_in("No Such Application 7731", &file.to_string_lossy(), &mut opened_in);
+        let _ = std::fs::remove_file(&file);
+        assert!(opened.as_ref().is_err_and(|e| !e.is_empty()), "{opened:?}");
+        assert_eq!(opened_in, None, "the next file waits for the answer too");
     }
 }

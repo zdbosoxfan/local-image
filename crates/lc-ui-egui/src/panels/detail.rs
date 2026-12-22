@@ -16,18 +16,24 @@ use crate::state::{BeforeAfter, RightPanel, Zoom};
 use crate::theme::Tokens;
 use crate::widgets::register;
 
+pub(crate) mod before_view;
 pub(crate) mod guided;
 mod loupe_labels;
 pub(crate) mod mask_tools;
 mod pan;
+mod red_eye;
 #[cfg(test)]
 mod tests_canvas_pan;
 #[cfg(test)]
 mod tests_crop_clip;
 #[cfg(test)]
+mod tests_crop_rotate;
+#[cfg(test)]
 mod tests_film_label;
 #[cfg(test)]
 mod tests_guided_guides;
+#[cfg(test)]
+mod tests_spot_stroke;
 
 /// An in-progress on-canvas gesture.
 #[derive(Clone, Debug)]
@@ -56,9 +62,13 @@ pub enum Gesture {
     AreaPick {
         a: Pos2,
     },
+    /// Turning the crop: the pointer started at angle `a0` about `pivot`, the middle of the crop
+    /// box on screen.
     CropRotate {
         start_angle: f64,
         a0: f32,
+        /// The crop box's centre on screen when the drag began: the pointer turns the box about it.
+        pivot: Pos2,
     },
     Pan {
         start: (f32, f32),
@@ -122,6 +132,12 @@ impl CanvasMap {
         let q = self.from_norm.apply(n);
         pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k)
     }
+    /// Screen points per unit of the uncropped photo's long edge, the unit of brush, spot and eye
+    /// sizes ([`Frame::px_per_long`]). `rect` is the cropped photo.
+    fn per_long(&self) -> f32 {
+        let o = self.screen(Point::new(0.0, 0.0));
+        self.screen(Point::new(1.0, 0.0)).distance(o).max(self.screen(Point::new(0.0, 1.0)).distance(o))
+    }
 }
 
 /// Pixels of `frame`'s output at the source's own resolution (the crop, after the user's
@@ -136,7 +152,8 @@ pub(crate) fn native_px(frame: &Frame) -> [usize; 2] {
 /// of it, at most its native pixels and the largest texture, when that is more than the loupe
 /// render holds across the frame. That render is capped at `max_edge`, and its source level has
 /// fewer pixels across a crop than the crop has (a 2560 px preview of an 8640 px frame puts 512
-/// across a fifth of it). `None` at Fit and Fill.
+/// across a fifth of it). Past 100% also when the loupe render holds them all: it enlarges and
+/// blends them, the 1:1 render shows them as they are. `None` at Fit and Fill.
 pub(crate) fn detail_edge(
     zoom: Zoom,
     target: Rect,
@@ -155,7 +172,8 @@ pub(crate) fn detail_edge(
     let main = crate::render::view_edge(shown, max_edge, false);
     let full_long = full_long.max(1);
     let across = SourceLevel::for_size(main).max_edge().min(full_long) as f32 * native_long / full_long as f32;
-    (edge as f32 > (main as f32).min(across) + 0.5).then_some(edge)
+    let enlarged = shown > native_long + 0.5 && edge.min(main) as f32 >= native_long;
+    (enlarged || edge as f32 > (main as f32).min(across) + 0.5).then_some(edge)
 }
 
 /// Where to draw a texture `tex` pixels large showing the photo at `img`: when `img` gives each
@@ -246,7 +264,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         return;
     };
     let Some(photo) = app.session.catalog.photo(id).cloned() else { return };
-    let d = (*photo.develop).clone();
+    let d = photo.develop.clone();
     // the full-screen preview shows the photo only: no tool overlays
     let right = if fullscreen { RightPanel::None } else { app.ui.right };
     let crop_tool = right == RightPanel::Crop;
@@ -297,6 +315,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let draft = interacting && !app.renderer.drafts_on_gpu(Slot::Main);
     let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, draft);
     let (rw, rh) = if aspect >= 1.0 { (want, (want as f32 / aspect) as usize) } else { ((want as f32 * aspect) as usize, want) };
+    app.renderer.retry_found_file(Slot::Main, &photo, &app.session.media.availability);
     if let Some(job) = app.session.loupe_job(id, rw.max(8), rh.max(8), !crop_tool) {
         let job = if interacting { job.draft() } else { job };
         let job = loupe_look(app, &d, job);
@@ -355,7 +374,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // once this photo is on screen: prepare its neighbours in filmstrip order (source decoded and
     // kept, view render cached) so stepping to them is instant
     if !interacting && !app.renderer.is_pending(Slot::Main) && app.renderer.textures.get(&Slot::Main).is_some_and(|t| t.photo == id) {
-        let ids = app.session.visible_cloned();
+        let ids = app.session.visible_shared().1;
         if let Some(i) = ids.iter().position(|p| *p == id) {
             let next = ids.get(i + 1).copied();
             let prev = i.checked_sub(1).and_then(|j| ids.get(j)).copied();
@@ -393,21 +412,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         app.renderer.request(Slot::Before, job, 90);
     }
     let p = ui.painter_at(canvas);
-    // what a view slot shows: its own render of this photo, else the stand-ins (no blank frame
-    // between photos, and the full render replaces them in place); and where its pixels went
+    // draws what a view slot shows: what that was, and where its pixels went. A wipe's After view
+    // stays on its side of the line: the edits never show on the Before side
     let draw = |slot: Slot, r: Rect| -> (&'static str, Rect) {
-        let mine = |s: Slot| app.renderer.textures.get(&s).filter(|t| t.photo == id);
-        let (tex, what) = if let Some(t) = mine(slot) {
-            (t, "render")
-        } else if let Some(t) = mine(Slot::Preview) {
-            (t, t.quick.map(quick_name).unwrap_or("preview"))
-        } else if let Some(t) = app.renderer.thumb(id) {
-            (t, "thumb")
-        } else {
-            return ("none", r);
-        };
+        let Some((tex, what)) = before_view::slot_view(app, id, slot) else { return ("none", r) };
         let at = pixel_rect(r, tex.size, ppp).unwrap_or(r);
-        p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let clip = if slot == Slot::Main { before_view::wipe_side(app.ui.before_after, false, at, canvas) } else { canvas };
+        p.with_clip_rect(clip).image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         (what, at)
     };
     // soft proofing: a paper-white surround and the proof's name, as Lightroom shows it
@@ -425,12 +436,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         composite_button = Some(button);
         (shown, drawn) = ("compositing", img_rect);
     } else if let Some(br) = before_img {
-        draw(Slot::Before, br);
+        if draw(Slot::Before, br).0 == "none" {
+            before_view::none_message(app, &p, &t, areas[0], id, Slot::Before);
+        }
         (shown, drawn) = draw(Slot::Main, img_rect);
         p.text(pos2(br.left(), br.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text_dim);
         p.text(pos2(img_rect.left(), img_rect.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("After"), t.font(12.0), t.text_dim);
     } else if show_before {
         (shown, drawn) = draw(Slot::Before, img_rect);
+        if shown == "none" {
+            before_view::none_message(app, &p, &t, canvas, id, Slot::Before);
+        }
         p.text(pos2(img_rect.left() + 8.0, img_rect.top() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text);
     } else if let Some((_key, label)) = &hover_key
         && let Some(tex) = app.renderer.textures.get(&Slot::Hover).filter(|t| t.photo == id)
@@ -453,39 +469,22 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 None => main,
             };
         if shown == "none" {
-            match app.renderer.failure(Slot::Main) {
-                Some(e) => {
-                    p.text(
-                        canvas.center() - vec2(0.0, 10.0),
-                        Align2::CENTER_CENTER,
-                        li_i18n::library::t("This photo can't be opened"),
-                        t.semibold(14.0),
-                        t.text,
-                    );
-                    p.text(canvas.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, e, t.font(12.0), t.text_dim);
-                }
-                None => {
-                    p.text(canvas.center(), Align2::CENTER_CENTER, li_i18n::library::t("Rendering…"), t.font(13.0), t.text_dim);
-                }
-            }
+            let after_side = before_view::wipe_side(app.ui.before_after, false, drawn, canvas);
+            before_view::none_message(app, &p, &t, after_side, id, Slot::Main);
         }
     }
     app.loupe_shown = Some((id, shown));
-    if split_view && app.ui.before_after == BeforeAfter::Split {
-        let mid = drawn.center().x;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let left = Rect::from_min_max(drawn.min, pos2(mid, drawn.bottom()));
-            p.image(tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
+    if split_view {
+        // (the held Before view covers the canvas: there is no side to draw)
+        if !show_before {
+            before_view::wipe_before(app, &p, &t, id, drawn, canvas, shown == "hover");
         }
-        p.line_segment([pos2(mid, drawn.top()), pos2(mid, drawn.bottom())], Stroke::new(1.5, Color32::WHITE));
-    }
-    if split_view && app.ui.before_after == BeforeAfter::SplitTopBottom {
-        let mid = drawn.center().y;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let top = Rect::from_min_max(drawn.min, pos2(drawn.right(), mid));
-            p.image(tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
-        }
-        p.line_segment([pos2(drawn.left(), mid), pos2(drawn.right(), mid)], Stroke::new(1.5, Color32::WHITE));
+        let line = if app.ui.before_after == BeforeAfter::Split {
+            [drawn.center_top(), drawn.center_bottom()]
+        } else {
+            [drawn.left_center(), drawn.right_center()]
+        };
+        p.line_segment(line, Stroke::new(1.5, Color32::WHITE));
     }
     if app.ui.show_clipping && !show_before && !fullscreen {
         clipping_overlay(app, &p, drawn);
@@ -526,9 +525,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     match right {
         _ if panning => {}
         RightPanel::Crop => crop_overlay(app, ui, &resp, &map, &frame, &d, id),
-        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => mask_tools::mask_overlay(app, ui, &resp, &map, &d),
+        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => {
+            mask_tools::mask_overlay(app, ui, &resp, &map, &d, if split { main_area } else { canvas })
+        }
         RightPanel::Remove => remove_overlay(app, ui, &resp, &map, &d),
-        RightPanel::RedEye => eye_overlay(app, ui, &resp, &map, &d),
+        RightPanel::RedEye => red_eye::eye_overlay(app, ui, &resp, &map, &d),
         _ => general_interaction(app, ui, &resp, &map, img_rect, canvas, native, aspect),
     }
     if matches!(right, RightPanel::Edit | RightPanel::Masking) {
@@ -1145,8 +1146,8 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             Some(h) => Gesture::CropHandle { handle: h as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if inside(q) => Gesture::CropHandle { handle: 8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - c).angle() }
+                let pivot = at((0.5, 0.5));
+                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - pivot).angle(), pivot }
             }
         });
     }
@@ -1168,11 +1169,12 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
                     }
                 }
             }
-            Some(Gesture::CropRotate { start_angle, a0 }) => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                let a = (q - c).angle();
-                let ang = (start_angle + (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
-                let _ = app.run("crop.straighten", json!({"angle": (ang * 100.0).round() / 100.0}));
+            Some(Gesture::CropRotate { start_angle, a0, pivot }) => {
+                // left of the pivot the pointer's angle jumps between -180° and 180°
+                let turn = egui::emath::normalized_angle((q - pivot).angle() - a0);
+                // the box on screen turns against the straighten angle
+                let ang = (start_angle - turn.to_degrees() as f64).clamp(-45.0, 45.0);
+                let _ = app.straighten((ang * 100.0).round() / 100.0);
             }
             _ => {}
         }
@@ -1209,6 +1211,14 @@ pub(super) fn pin(p: &egui::Painter, c: Pos2, sel: bool) {
 /// Grab radius of a spot's pin (screen points): only the pin grabs a spot, so painting next to
 /// (or over) an earlier spot always paints.
 const PIN_HIT: f32 = 8.0;
+
+/// Whether a pointer at `q` adds a point to a stroke of radius `r` whose last point is `last` (screen points): one
+/// every `r / 4` (at least 2 points), so a held or slowly dragged pointer stores nothing more. On release (`end`)
+/// the stroke only has to reach `q` within `r / 8`.
+fn adds_point(last: Pos2, q: Pos2, r: f32, end: bool) -> bool {
+    let d = last.distance(q);
+    d > 0.0 && d >= if end { r / 8.0 } else { (r / 4.0).max(2.0) }
+}
 
 /// The outline of the union of discs of radius `r` around `centres` (screen points), as polylines:
 /// a brushed spot shows as one clean contour, not a circle per dab.
@@ -1289,7 +1299,7 @@ fn spot_outline(p: &egui::Painter, s: &lightcraft_develop::Spot, map: &CanvasMap
 /// add one. In AI mode strokes gather in a draft that Remove (Enter) runs and Cancel (Esc) drops.
 fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
     use crate::state::SpotOverlay;
-    let long = (map.rect.width().max(map.rect.height())) as f64;
+    let long = map.per_long() as f64;
     let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
     let active = app.session.active_spot.filter(|i| *i < d.spots.len());
     let ai = app.ui.tool == "ai";
@@ -1397,13 +1407,21 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
         let _ = app.run("spot.select", json!({"index": spot}));
         return;
     }
+    let painting = resp.drag_started() || resp.dragged() || resp.clicked();
     if let Some(q) = resp.interact_pointer_pos()
-        && (resp.drag_started() || resp.dragged() || resp.clicked())
+        && (painting || resp.drag_stopped())
     {
         let n = map.norm(q);
         match &mut app.gesture {
-            Some(Gesture::Spot { points }) => points.push(n),
-            _ => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            Some(Gesture::Spot { points }) => {
+                // a lasso keeps every step of its outline
+                let adds = if lasso { painting } else { points.last().is_none_or(|l| adds_point(map.screen(*l), q, r, resp.drag_stopped())) };
+                if adds {
+                    points.push(n);
+                }
+            }
+            _ if painting => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            _ => {}
         }
     }
     // AI mode: what is painted but not removed yet, as removals being generated look
@@ -1421,13 +1439,17 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
     }
     if let Some(Gesture::Spot { points }) = &app.gesture {
         let alt = ui.input(|i| i.modifiers.alt) && ai;
-        let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+        let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
         if lasso {
-            let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
             p.add(egui::Shape::line(pts, Stroke::new(1.5, if alt { Color32::from_rgb(255, 120, 120) } else { Color32::WHITE })));
+        } else if ai {
+            let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+            for q in pts {
+                p.circle_filled(q, r, col);
+            }
         } else {
-            for q in points {
-                p.circle_filled(map.screen(*q), r, col);
+            for line in disc_union_outline(&pts, r) {
+                p.add(egui::Shape::line(line, Stroke::new(1.5, Color32::from_white_alpha(230))));
             }
         }
     }
@@ -1587,7 +1609,7 @@ pub fn remove_draft_keys(app: &mut LightcraftApp, ctx: &egui::Context) {
         app.ui.remove_draft = None;
         return;
     }
-    if ctx.egui_wants_keyboard_input() {
+    if app.text_focus || ctx.egui_wants_keyboard_input() {
         return;
     }
     let (enter, esc) =
@@ -1665,64 +1687,6 @@ fn spot_anchor(s: &lightcraft_develop::Spot) -> Option<Point> {
     s.patch.as_ref().map(|p| Point::new((p.rect[0] + p.rect[2]) / 2.0, (p.rect[1] + p.rect[3]) / 2.0))
 }
 
-// red eye
-
-/// Red Eye tool: drag an ellipse over an eye (a new correction), click one to select it.
-fn eye_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
-    // screen points per long-edge unit
-    let o = map.screen(Point::new(0.0, 0.0));
-    let (sx, sy) = (map.screen(Point::new(1.0, 0.0)).distance(o), map.screen(Point::new(0.0, 1.0)).distance(o));
-    let per_long = sx.max(sy);
-    let p = ui.painter();
-    for (i, e) in d.red_eye.iter().enumerate() {
-        let c = map.screen(e.center);
-        let r = vec2(e.rx as f32 * per_long, e.ry as f32 * per_long);
-        let sel = i == app.ui.eye;
-        let col = if sel { Color32::WHITE } else { Color32::from_white_alpha(150) };
-        p.add(egui::Shape::ellipse_stroke(c, r, Stroke::new(if sel { 1.5 } else { 1.0 }, col)));
-        p.line_segment([c - vec2(4.0, 0.0), c + vec2(4.0, 0.0)], Stroke::new(1.0, col));
-        p.line_segment([c - vec2(0.0, 4.0), c + vec2(0.0, 4.0)], Stroke::new(1.0, col));
-    }
-    if resp.hover_pos().is_some() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-    }
-    if resp.drag_started()
-        && let Some(q) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
-    {
-        // from where the button went down (a drag is recognized only after some movement)
-        app.gesture = Some(Gesture::Eye { a: map.norm(q) });
-    }
-    if let Some(Gesture::Eye { a }) = app.gesture
-        && let Some(q) = resp.interact_pointer_pos()
-    {
-        let (a, b) = (map.screen(a), q);
-        p.add(egui::Shape::ellipse_stroke(a.lerp(b, 0.5), ((b - a) / 2.0).abs(), Stroke::new(1.0, Color32::WHITE)));
-    }
-    if resp.drag_stopped()
-        && let Some(Gesture::Eye { a }) = app.gesture.take()
-        && let Some(q) = resp.interact_pointer_pos()
-    {
-        let (sa, sb) = (map.screen(a), q);
-        let half = ((sb - sa) / 2.0).abs() / per_long;
-        if half.x > 0.002 && half.y > 0.002 {
-            let c = map.norm(sa.lerp(sb, 0.5));
-            let r = app.run("redeye.add", json!({"center": [c.x, c.y], "rx": half.x, "ry": half.y, "pet": app.ui.eye_pet}));
-            if let Ok(v) = r {
-                app.ui.eye = v["index"].as_u64().unwrap_or(0) as usize;
-            }
-        }
-    } else if resp.clicked()
-        && let Some(q) = resp.interact_pointer_pos()
-        && let Some(i) = d.red_eye.iter().position(|e| {
-            let c = map.screen(e.center);
-            let (dx, dy) = ((q.x - c.x) / (e.rx as f32 * per_long).max(4.0), (q.y - c.y) / (e.ry as f32 * per_long).max(4.0));
-            dx * dx + dy * dy <= 1.0
-        })
-    {
-        app.ui.eye = i;
-    }
-}
-
 // filmstrip
 
 /// A filmstrip cell's file-name label: names longer than 14 characters are cut to 13 and an
@@ -1735,7 +1699,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_filled(r, 0.0, t.canvas);
     ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 4.0)), 0.0, Color32::from_gray(0x20));
-    let ids = app.session.visible_cloned();
+    let ids = app.session.visible_shared().1;
     let active = app.session.selection.active;
     let cell_w = 120.0;
     let ppp = ui.ctx().pixels_per_point();
@@ -1749,19 +1713,24 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     child.style_mut().always_scroll_the_only_direction = true;
     // only a new active photo (or the strip appearing) scrolls it; see `grid::follow_active`
     let follow = super::grid::follow_active(child.ctx(), egui::Id::new("film-follow-active"), active);
+    let mut keep = std::collections::HashSet::new();
     egui::ScrollArea::horizontal().id_salt("filmstrip").auto_shrink([false, false]).show_viewport(&mut child, |ui, vp| {
         let (area, _) = ui.allocate_exact_size(vec2(ids.len() as f32 * cell_w, r.height() - 16.0), Sense::hover());
         app.film_scroll = Some(vp.left());
-        for (i, id) in ids.iter().enumerate() {
-            let cr = Rect::from_min_size(pos2(area.left() + i as f32 * cell_w, area.top()), vec2(cell_w, area.height()));
-            let local = Rect::from_min_size(pos2(i as f32 * cell_w, 0.0), cr.size());
+        let cell = |i: usize| Rect::from_min_size(pos2(area.left() + i as f32 * cell_w, area.top()), vec2(cell_w, area.height()));
+        if follow && let Some(i) = ids.iter().position(|id| Some(*id) == active) {
+            let left = i as f32 * cell_w;
             // centred when it is (partly) off screen; a click on a visible thumbnail leaves the strip alone
-            if follow && Some(*id) == active && !(local.left() >= vp.left() && local.right() <= vp.right()) {
-                ui.scroll_to_rect(cr, Some(egui::Align::Center));
+            if left < vp.left() || left + cell_w > vp.right() {
+                ui.scroll_to_rect(cell(i), Some(egui::Align::Center));
             }
-            if !local.intersects(vp.expand2(vec2(cell_w * 4.0, 0.0))) {
-                continue;
-            }
+        }
+        // only the cells on screen and 4 more on either side
+        let first = (vp.left() / cell_w - 5.0).ceil() as usize;
+        let end = (vp.right() / cell_w + 5.0) as usize;
+        for (i, id) in ids.iter().enumerate().take(end).skip(first) {
+            let cr = cell(i);
+            keep.insert(*id);
             let resp = ui.interact(cr, egui::Id::new(("film", id.0)), Sense::click());
             register(ui.ctx(), format!("film:{}", id.0), cr);
             let sel = Some(*id) == active;
@@ -1817,6 +1786,20 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             resp.context_menu(|ui| super::grid::context_menu(app, ui, *id));
         }
     });
+    trim_thumbs(app, keep);
+}
+
+/// Once too many thumbnail textures have piled up, drop all but those of the photos on screen:
+/// `keep` (the filmstrip's cells) and the ones the loupe and the culling views show.
+pub(super) fn trim_thumbs(app: &mut LightcraftApp, mut keep: std::collections::HashSet<PhotoId>) {
+    if app.renderer.thumb_textures() <= super::grid::MAX_THUMBS {
+        return;
+    }
+    // these stand in with their thumbnails until they have rendered
+    let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
+    keep.extend(app.session.selection.active.into_iter().chain(compared));
+    keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
+    app.renderer.evict_thumbs(&keep, super::grid::MAX_THUMBS);
 }
 
 /// Rating, flag and edited badges along a filmstrip thumbnail's bottom edge (Settings → Interface).

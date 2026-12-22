@@ -21,6 +21,7 @@
 	Analyse {n} Photos	{n} Fotos analysieren
 	Analysing {done} of {total} — {file}	Analysiere {done} von {total} — {file}
 	Auto ({})	Automatisch ({})
+	Auto Import: {} added, {} failed	Automatischer Import: {} hinzugefügt, {} fehlgeschlagen
 	Auto Sync: edits apply to {n} photos	Automatisch synchronisieren: Bearbeitungen werden auf {n} Fotos angewendet
 	Auto: {lens}	Automatisch: {lens}
 	Automatic ({} MB)	Automatisch ({} MB)

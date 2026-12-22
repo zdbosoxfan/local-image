@@ -125,3 +125,46 @@ fn shared_decode_container_gamma_orientation_and_source_limits() {
     let opts = lightcraft_codecs::ThumbnailOptions { max_pixels: 5, ..lightcraft_codecs::ThumbnailOptions::new(1) };
     assert!(matches!(lightcraft_codecs::decode_thumbnail_with(&bytes, &opts), Err(lightcraft_codecs::Error::TooLarge(3, 2))));
 }
+
+/// A PQ or HLG PNG is linear light on the primaries its `cICP` names: BT.2408's 203 cd/m² reference
+/// white is 1.0. A profile beside the `cICP` described the encoded samples, so it is not kept, and
+/// the file's own sample format is reported, not that of the linear light.
+#[test]
+fn shared_decode_pq_and_hlg_png_to_linear_rec2020() {
+    use lightcraft_codecs::{NamedSpace, Trc, icc};
+    // reference white: PQ 0.5807, HLG 0.75
+    for (transfer, white) in [(16, 0.5807f64), (18, 0.75)] {
+        for (color, pixel) in
+            [(png::ColorType::Rgb, vec![white; 3]), (png::ColorType::Grayscale, vec![white]), (png::ColorType::GrayscaleAlpha, vec![white, 1.0])]
+        {
+            for bits in [8, 16] {
+                let what = format!("{bits}-bit {color:?}, transfer {transfer}");
+                let samples: Vec<u8> = if bits == 8 {
+                    pixel.repeat(2).iter().map(|v| (v * 255.0).round() as u8).collect()
+                } else {
+                    pixel.repeat(2).iter().flat_map(|v| ((v * 65535.0).round() as u16).to_be_bytes()).collect()
+                };
+                let mut info = png::Info::with_size(2, 1);
+                if color == png::ColorType::Rgb {
+                    info.icc_profile = Some(icc::write_named(NamedSpace::Srgb).into());
+                }
+                let mut bytes = Vec::new();
+                let mut encoder = png::Encoder::with_info(&mut bytes, info).unwrap();
+                encoder.set_color(color);
+                encoder.set_depth(if bits == 8 { png::BitDepth::Eight } else { png::BitDepth::Sixteen });
+                let mut writer = encoder.write_header().unwrap();
+                writer.write_chunk(png::chunk::cICP, &[9, transfer, 0, 1]).unwrap();
+                writer.write_image_data(&samples).unwrap();
+                writer.finish().unwrap();
+                let d = decode(&bytes, DecodeOptions::default()).unwrap();
+                assert_eq!(d.icc, None, "{what}");
+                assert_eq!(d.space.named, Some(NamedSpace::Rec2020), "{what}");
+                assert_eq!(d.space.trc, Some([Trc::Linear, Trc::Linear, Trc::Linear]), "{what}");
+                assert!(d.image.data[0].iter().all(|v| (v - 1.0).abs() < 0.03), "{what}: {:?}", d.image.data[0]);
+                let gray = color != png::ColorType::Rgb;
+                let alpha = color == png::ColorType::GrayscaleAlpha;
+                assert_eq!((d.bit_depth, d.float, d.grayscale, d.has_alpha), (bits, false, gray, alpha), "{what}");
+            }
+        }
+    }
+}

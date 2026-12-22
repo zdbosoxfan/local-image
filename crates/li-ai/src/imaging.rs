@@ -93,14 +93,14 @@ pub fn dilate(mask: &GrayImage, r: u32) -> GrayImage {
 }
 
 /// Splits a selection into independent regions at wide empty gaps (≥ `min_gap` px) so distant
-/// strokes are repaired one at a time with their own context. At most 8 regions, top-to-bottom,
-/// then left-to-right.
+/// strokes are repaired one at a time with their own context. Once there are 8 regions, every part
+/// still to be split stays whole, so the regions always cover the full selection. Ordered
+/// top-to-bottom, then left-to-right.
 pub fn plan_regions(mask: &GrayImage, min_gap: u32) -> Vec<Rect> {
     let Some(b) = bbox(mask, 0) else { return Vec::new() };
     let mut out = Vec::new();
     split(mask, b, min_gap, &mut out);
     out.sort_by_key(|r| (r.y0, r.x0));
-    out.truncate(8);
     out
 }
 
@@ -211,7 +211,8 @@ pub fn klein_highlight(crop: &RgbImage, region_in_crop: Rect) -> RgbImage {
 /// Seamless cloning: keeps the generated patch's gradients inside the selection while matching
 /// the original at the selection's edge, so the repair has no visible seam or colour shift.
 /// Solves Laplace's equation for the correction `c = blended − generated` (membrane
-/// interpolation) with a coarse-to-fine Gauss–Seidel solver. Pixels outside the selection are
+/// interpolation) with a coarse-to-fine Gauss–Seidel solver. Where the selection meets the image
+/// border there is nothing to match, so that side is free. Pixels outside the selection are
 /// returned untouched. Works on normalized frames: the boundary is matched against the
 /// unquantized original (a 16-bit or float document), and the result is not rounded.
 pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &GrayImage) -> RgbFrame {
@@ -234,8 +235,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
         for x in 0..rw {
             let (gx, gy) = (r.x0 + x as u32, r.y0 + y as u32);
             let i = y * rw + x;
-            let on_edge = gx == 0 || gy == 0 || gx == w - 1 || gy == h - 1;
-            if inside(gx, gy) && !on_edge {
+            if inside(gx, gy) {
                 unknown[i] = true;
             } else {
                 let o = original.get(gx as usize, gy as usize);
@@ -254,7 +254,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
                 continue;
             }
             let g = generated.get(gx, gy);
-            let c = if unknown[i] { field[i] } else { boundary[i] };
+            let c = field[i];
             out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + c[k]).clamp(0.0, 1.0)));
         }
     }
@@ -412,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn regions_cover_every_mark_past_the_split_limit() {
+        // 12 marks 100 px apart: more than the 8 that get a region of their own.
+        let m = GrayImage::from_fn(1200, 40, |x, y| Luma([if x % 100 < 10 && (10..20).contains(&y) { 255 } else { 0 }]));
+        let regions = plan_regions(&m, 64);
+        for (x, y, _) in m.enumerate_pixels().filter(|(_, _, p)| p[0] > 0) {
+            let n = regions.iter().filter(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y)).count();
+            assert_eq!(n, 1, "({x}, {y}) is in {n} of {regions:?}");
+        }
+    }
+
+    #[test]
     fn crop_box_has_context_and_stays_inside() {
         let b = klein_crop_box(4000, 3000, Rect { x0: 3900, y0: 10, x1: 3990, y1: 50 });
         assert_eq!((b.width(), b.height()), (768, 768));
@@ -531,6 +542,20 @@ mod poisson_tests {
             assert!(diff <= 1, "{w}x{h}: max difference {diff}");
             let differing = old.as_raw().iter().zip(new.as_raw()).filter(|(a, b)| a != b).count();
             eprintln!("poisson {w}x{h}: 8-bit input vs the previous blend max {diff} level(s), {differing} of {} samples differ", old.as_raw().len());
+        }
+    }
+
+    #[test]
+    fn poisson_repairs_a_selection_that_touches_the_photo_border() {
+        // A red object over the left 16 columns of a grey photo; the generated patch is the grey
+        // background, 0.08 too bright. Matched to its surroundings, the repair is grey everywhere.
+        let grey = [0.5f32; 3];
+        let original = RgbFrame::from_fn(64, 64, |x, _| if x < 16 { [0.9, 0.1, 0.1] } else { grey });
+        let generated = RgbFrame::filled(64, 64, [0.58; 3]);
+        let mask = GrayImage::from_fn(64, 64, |x, _| Luma([if x < 16 { 255 } else { 0 }]));
+        let out = poisson_blend_frame(&original, &generated, &mask);
+        for (i, p) in out.data.iter().enumerate() {
+            assert!(p.iter().all(|v| (v - 0.5).abs() < 0.02), "({}, {}) is {p:?}", i % 64, i / 64);
         }
     }
 

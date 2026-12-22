@@ -163,6 +163,18 @@ fn p3_icc_to_working() {
 }
 
 #[test]
+fn into_working_converts_in_the_decoded_buffer() {
+    let icc = write_named(NamedSpace::DisplayP3);
+    let data = [255u8, 0, 0, 0, 255, 0, 128, 128, 128];
+    let bytes = encode_png(&EncodeImage::new(3, 1, 3, Samples::U8(&data)), &EncodeMeta { icc: Some(&icc), ..Default::default() }).unwrap();
+    let d = decode(&bytes, DecodeOptions::default()).unwrap();
+    let (want, buffer) = (d.to_working(), d.image.data.as_ptr());
+    let got = d.into_working();
+    assert_eq!(got, want);
+    assert_eq!(got.data.as_ptr(), buffer);
+}
+
+#[test]
 fn custom_matrix_icc_is_exact() {
     // A non-standard space: goes through the generic matrix/TRC path, not the named one.
     let space = li_color::RgbSpace {

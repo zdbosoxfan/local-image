@@ -184,6 +184,39 @@ fn document_tab_close_button_sits_on_the_platform_side() {
     }
 }
 
+#[test]
+fn document_tab_shows_the_file_name_after_save_as() {
+    let _gpu_gate = crate::gpu_test_support::lock();
+    use egui_kittest::kittest::Queryable;
+    for theme in [crate::theme::ThemeKind::Pro, crate::theme::ThemeKind::Studio] {
+        let services = crate::Services {
+            export: Some(std::sync::Arc::new(|_, _, _| Ok((vec![1], Vec::new())))),
+            write: Some(Box::new(|_, _| Ok(()))),
+            ..Default::default()
+        };
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+        app.run("layer.new.layer", json!({})).unwrap();
+        app.save_as(Some("/pics/cover.psd".into())).unwrap();
+        app.sync_views();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(600.0, 40.0)).build_ui_state(
+            |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+                if *ready {
+                    tabs(app, ui);
+                }
+            },
+            (app, false),
+        );
+        PhotocraftApp::setup_context(&h.ctx, theme);
+        h.state_mut().1 = true;
+        h.run_steps(2);
+        h.get_by_label_contains("cover.psd");
+        assert!(h.state_mut().0.session.undo());
+        h.run_steps(2);
+        h.get_by_label_contains("cover.psd");
+    }
+}
+
 /// A refused close from the tab × is reported, as the same command from the tab menu is.
 #[test]
 fn document_tab_close_button_reports_a_refused_close() {
@@ -696,6 +729,71 @@ fn damage_grows_by_nested_effect_reach() {
     assert_eq!(effect_reach(&[group.clone()]), 2 * m);
     group.visible = false;
     assert_eq!(effect_reach(&[group]), 0);
+}
+
+/// The canvas redraws a live Brush stroke step by step, each step's dab rect grown by
+/// [`effect_reach`]. Painted into a feathered layer mask, the dabs blur past their rects, so the
+/// reach must include the feather or the stroke shows clipped to hard-edged blocks.
+#[test]
+fn live_strokes_into_a_feathered_mask_redraw_the_feathers_halo() {
+    use photocraft_engine::paint::StrokePoint;
+    let mut s = photocraft_engine::Session::new();
+    s.execute("file.new", json!({"width": 320, "height": 200, "background": "white"})).unwrap();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 320, "height": 200})).unwrap();
+    s.execute("edit.fill", json!({"color": "#3070a0"})).unwrap();
+    s.execute("select.deselect", json!({})).unwrap();
+    s.execute("layer.layerMask.revealAll", json!({})).unwrap();
+    let id = s.active().unwrap().active_layer.unwrap();
+    s.edit("feather", |doc, _| {
+        doc.layer_mut(id).unwrap().mask.as_mut().unwrap().feather = 10.0;
+        Ok(())
+    })
+    .unwrap();
+    let before = s.active().unwrap().doc.clone();
+    let p = json!({"points": [[60, 100]], "size": 16, "hardness": 100, "color": "#000000", "target": "mask"});
+    let mut live = photocraft_engine::brush_cmds::LiveStroke::begin(&s, &p).unwrap();
+    let mut steps = vec![live.bounds()];
+    for x in (70..=260).step_by(10) {
+        steps.push(live.push(&[StrokePoint::new(f64::from(x), 100.0, 1.0)]).unwrap());
+    }
+    let doc = live.doc.clone();
+    let reach = effect_reach(&doc.layers);
+    assert!(reach > 0, "a feathered mask reaches past the dabs");
+    assert_eq!(effect_reach(&before.layers), reach, "the reach is the mask's, before and during the stroke");
+    // What the canvas shows: the document before the stroke, with each step's damage redrawn.
+    let bounds = doc.bounds();
+    let w = bounds.width() as usize;
+    let mut shown = photocraft_compose::render(&before, bounds);
+    for d in steps.iter().filter(|d| !d.is_empty()) {
+        let r = d.inflate(reach).intersect(&bounds);
+        let patch = photocraft_compose::render(&doc, r);
+        for y in 0..r.height() as usize {
+            let at = (r.y0 as usize + y) * w + r.x0 as usize;
+            shown.px[at..at + r.width() as usize].copy_from_slice(&patch.px[y * r.width() as usize..][..r.width() as usize]);
+        }
+    }
+    let full = photocraft_compose::render(&doc, bounds);
+    let stale = shown.px.iter().zip(&full.px).filter(|(a, b)| a != b).count();
+    assert_eq!(stale, 0, "{stale} pixels of the feathered stroke were never redrawn (reach {reach})");
+}
+
+#[test]
+fn damage_grows_by_a_feathered_masks_reach() {
+    use photocraft_doc::{Effect, Layer, LayerMask};
+    let fmt = photocraft_color::PixelFormat::RGBA8;
+    let mut l = Layer::raster("masked", fmt);
+    l.mask = Some(LayerMask { feather: 10.0, ..LayerMask::reveal_all() });
+    let f = photocraft_compose::masks::pixel_feather_reach(&l);
+    assert!(f > 30, "three sigmas of a 10 px feather: {f}");
+    assert_eq!(effect_reach(std::slice::from_ref(&l)), f);
+    // Effects are drawn from the masked layer: they reach past the feather's halo.
+    l.effects.items.push(Effect::default_drop_shadow());
+    assert_eq!(effect_reach(std::slice::from_ref(&l)), f + photocraft_compose::effects::margin(&l));
+    // An unfeathered or disabled mask adds nothing.
+    l.effects.items.clear();
+    l.mask.as_mut().unwrap().enabled = false;
+    assert_eq!(effect_reach(std::slice::from_ref(&l)), 0);
 }
 
 #[cfg(test)]

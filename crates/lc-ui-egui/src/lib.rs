@@ -17,15 +17,18 @@ mod auto_settings;
 mod color_icons;
 pub mod control;
 mod crop_tools;
+mod dropped_files;
 pub mod export_task;
 pub mod file_dialog;
 pub mod headless;
 pub mod icons;
 pub mod import;
+mod keep_awake;
 #[cfg(test)]
 mod keymap_tests;
 pub mod library_labels;
 mod library_safety_ui;
+mod lights_out;
 pub mod links;
 pub mod mask_ui;
 pub mod menubar;
@@ -44,6 +47,7 @@ pub mod tasks;
 pub mod theme;
 #[cfg(test)]
 mod tool_icon_tests;
+mod unfinished_edits;
 pub mod vectorize_handoff;
 pub mod widgets;
 
@@ -63,6 +67,8 @@ mod tests_develop_view;
 mod tests_dialogs;
 #[cfg(test)]
 mod tests_doc_layers;
+#[cfg(test)]
+mod tests_edit_in;
 #[cfg(test)]
 mod tests_grid;
 #[cfg(test)]
@@ -98,6 +104,8 @@ mod tests_space_hand;
 #[cfg(test)]
 mod tests_switch_library;
 #[cfg(test)]
+mod tests_text_field_saves;
+#[cfg(test)]
 mod tests_unsaved;
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -107,6 +115,7 @@ use serde_json::Value;
 
 pub use control::{ControlRequest, ControlResponse};
 pub use file_dialog::{FileDialogAnswer, FileDialogFn, FileDialogReply, FileDialogRequest};
+pub use keep_awake::KeepAwakeFn;
 pub use state::UiState;
 
 pub type WriteFn = Box<dyn FnMut(&str, &[u8]) -> Result<(), String>>;
@@ -161,6 +170,9 @@ pub struct Services {
     /// read-only Layers list ([`panels::doc_layers`]); the host reads them (this crate has no
     /// layered-document reader). Runs on a worker thread.
     pub doc_layers: Option<panels::doc_layers::DocLayersFn>,
+    /// Keep the system from sleeping or slowing the app down while a long job runs (macOS idle
+    /// sleep and App Nap).
+    pub keep_awake: Option<KeepAwakeFn>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -222,6 +234,9 @@ pub struct LightcraftApp {
     /// Shortcuts the native menu bar currently handles (`Cmd+Z`, `G`…): the egui shortcut handler
     /// leaves them alone so nothing fires twice.
     pub native_shortcuts: std::collections::HashSet<String>,
+    /// A text field had the keyboard at the end of the last frame. egui drops the focus as Esc
+    /// arrives, before the shortcuts are read, so this is how Esc there stays the field's own.
+    pub text_focus: bool,
     /// The host is [`headless::Headless`] (it answers viewport screenshot commands itself).
     pub headless_host: bool,
     /// Warnings to show one at a time (damaged settings files…, issue #103).
@@ -272,6 +287,8 @@ pub struct LightcraftApp {
     pub scan: Option<import::ScanTask>,
     /// A background export in progress.
     pub export: Option<export_task::ExportTask>,
+    /// What `services.keep_awake` was last told.
+    kept_awake: bool,
     pub smart_sort: Option<smart_sort_task::SmartSortTask>,
     pub people_task: Option<people_task::PeopleTask>,
     pub people_images: people_task::SeedImages,
@@ -352,6 +369,7 @@ impl LightcraftApp {
             host_modal: false,
             shortcut_overrides: Default::default(),
             native_shortcuts: Default::default(),
+            text_focus: false,
             headless_host: false,
             notices: vec![],
             quit_prompt: None,
@@ -380,6 +398,7 @@ impl LightcraftApp {
             import_preview_queue: Default::default(),
             scan: None,
             export: None,
+            kept_awake: false,
             smart_sort: None,
             people_task: None,
             people_images: Default::default(),
@@ -406,6 +425,7 @@ impl LightcraftApp {
     /// local-image: work that must go on while the host shows another mode: renders, merges,
     /// imports, exports and other background tasks, library saves, and the quit check.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
+        self.save_edits_left_behind(ctx);
         if !self.styled {
             return;
         }
@@ -421,6 +441,7 @@ impl LightcraftApp {
         export_task::poll(self, ctx);
         smart_sort_task::poll(self, ctx);
         people_task::poll(self, ctx);
+        keep_awake::sync(self, ctx);
         self.session.persist_if_dirty();
     }
 
@@ -454,6 +475,17 @@ impl LightcraftApp {
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         if r.is_ok() && id == "library.toggleFilters" {
             self.ui.search = self.session.filter.text.clone();
+        }
+        // These answer Ok even when no sidecar could be written or read; `failed` lists the photos.
+        if let Ok(v) = &r
+            && matches!(id, "photo.saveMetadataToFile" | "photo.readMetadataFromFile")
+            && let Some(failed) = v["failed"].as_array()
+            && let Some(first) = failed.first()
+        {
+            let mut text = li_i18n::library::t(lightcraft_engine::find_command(id).map_or(id, |c| c.label)).to_string();
+            text += &li_i18n::tr_format!(" · {} failed: {}", failed.len(), first["error"].as_str().unwrap_or("error"));
+            let ctx = self.tasks.repaint.clone().unwrap_or_default();
+            self.toast_error(&ctx, text);
         }
         if let Err(e) = &r {
             log::warn!("{id}: {e}");
@@ -725,7 +757,10 @@ impl LightcraftApp {
         let memory = main.memory(|m| m.clone());
         view.ctx.memory_mut(|m| *m = memory);
         self.restyle(&view.ctx);
+        // the window's own keys are read after this frame
+        let text_focus = self.text_focus;
         view.run(headless::HeadlessView::raw_input(size, ppp, time, vec![]), |ui| self.ui(ui));
+        self.text_focus = text_focus;
         let img = capture.then(|| {
             let mut tex = self.renderer.cpu_textures();
             if let (Some((t, ..)), Some(px)) = (&self.merge.preview, &self.merge.preview_pixels) {
@@ -821,6 +856,7 @@ impl LightcraftApp {
             self.fonts_ready = true;
         }
         panels::notices::logic(self);
+        self.save_edits_left_behind(ctx);
         // closing the window (or Quit) with changes only in memory: retry, else ask first
         if ctx.input(|i| i.viewport().close_requested()) && !panels::notices::may_close(self) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -851,6 +887,7 @@ impl LightcraftApp {
         panels::enhance::poll(self, ctx);
         export_task::poll(self, ctx);
         people_task::poll(self, ctx);
+        keep_awake::sync(self, ctx);
         self.preview_build_status(ctx);
         self.save_status(ctx);
         self.slideshow_tick(ctx);
@@ -1040,6 +1077,7 @@ impl LightcraftApp {
             }
             panels::toast(self, &ctx);
             self.widgets = widgets::take_registry(&ctx);
+            self.text_focus = ctx.text_edit_focused();
             self.finish_slider_if_released(&ctx);
             self.end_frame(t0);
             return;
@@ -1102,6 +1140,7 @@ impl LightcraftApp {
         }
         panels::toast(self, &ctx);
         self.widgets = widgets::take_registry(&ctx);
+        self.text_focus = ctx.text_edit_focused();
         self.finish_slider_if_released(&ctx);
         self.end_frame(t0);
     }
@@ -1142,92 +1181,54 @@ pub struct HoverPreview {
 
 pub use lightcraft_pipeline::is_bw;
 
-/// Files dropped on the window that are presets rather than photos.
-pub fn is_preset_file(path: &str) -> bool {
-    let ext = std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    ["lcpreset", "lrtemplate", "xmp", "zip", "cube", "3dl", "look", "lmp", "mplumpack"].contains(&ext.as_str())
-}
+pub(crate) use dropped_files::is_lut_file;
+pub use dropped_files::{is_preset_file, split_presets};
 
-/// Formats routed through the shared LUT profile importer rather than the preset parser.
-pub(crate) fn is_lut_file(path: &str) -> bool {
-    std::path::Path::new(path).extension().is_some_and(|extension| ["cube", "3dl", "look"].iter().any(|kind| extension.eq_ignore_ascii_case(kind)))
-}
-
-/// Splits dropped files into presets and everything else. An `.xmp` dropped next to a photo with the
-/// same name (`IMG_1.xmp` or `IMG_1.CR2.xmp` beside `IMG_1.CR2`) is that photo's sidecar, not a preset,
-/// and is left out (the import reads it beside the photo). Ported from upstream LightCraft 2c85203.
-pub fn split_presets(dropped: Vec<String>) -> (Vec<String>, Vec<String>) {
-    let path = |p: &str| std::path::Path::new(p).to_path_buf();
-    let lower = |s: Option<&std::ffi::OsStr>| s.map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let dir_of = |p: &str| path(p).parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let stem_of = |p: &str| lower(path(p).file_stem());
-    let name_of = |p: &str| lower(path(p).file_name());
-    let is_xmp = |p: &str| path(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("xmp"));
-    let photo_names: std::collections::HashSet<(String, String)> =
-        dropped.iter().filter(|p| !is_preset_file(p)).flat_map(|p| [(dir_of(p), stem_of(p)), (dir_of(p), name_of(p))]).collect();
-    let (mut presets, mut photos) = (Vec::new(), Vec::new());
-    for p in dropped {
-        if !is_preset_file(&p) {
-            photos.push(p);
-        } else if is_xmp(&p) && photo_names.contains(&(dir_of(&p), stem_of(&p))) {
-            // a photo's sidecar travels with the photo
-        } else {
-            presets.push(p);
-        }
-    }
-    (presets, photos)
-}
-
-#[cfg(test)]
-mod drop_tests {
-    #[test]
-    fn photo_sidecars_are_not_presets() {
-        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let dropped = v(&["/a/IMG_1.CR2", "/a/IMG_1.xmp", "/a/IMG_2.jpg", "/a/IMG_2.jpg.XMP", "/a/Look.xmp", "/b/IMG_1.xmp"]);
-        let (presets, photos) = super::split_presets(dropped);
-        assert_eq!(photos, v(&["/a/IMG_1.CR2", "/a/IMG_2.jpg"]));
-        assert_eq!(presets, v(&["/a/Look.xmp", "/b/IMG_1.xmp"]));
-    }
-
-    #[test]
-    fn dropped_presets_are_told_apart_from_photos() {
-        for p in [
-            "/a/Look.lrtemplate",
-            "/a/b.XMP",
-            "/a/pack.zip",
-            "/a/x.lcpreset",
-            "/a/Magic Hour.mplumpack",
-            "/a/Pop.lmp",
-            "/a/Bundle.LMP",
-            "/a/Warm.cube",
-            "/a/Drone.3DL",
-            "/a/Final.LOOK",
-        ] {
-            assert!(super::is_preset_file(p), "{p}");
-        }
-        for p in ["/a/IMG_1.CR2", "/a/b.dng", "/a/c.jpg", "/a/folder"] {
-            assert!(!super::is_preset_file(p), "{p}");
-        }
-    }
-}
-
-/// Results recomputed only when the catalog (or their inputs) change.
+/// Results recomputed only when the catalog (or their inputs) change; a live edit counts once it ends.
 #[derive(Default)]
 pub struct Caches {
     keyword_tree: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>>)>,
     people: Option<(u64, lightcraft_catalog::Filter, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     imported_people: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::Person>>, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The Merge Keywords dialog's own [`Caches::suggestions`]: the Keywords panel behind it asks on
+    /// the same frames for other keywords, and in one entry each would throw out the other's.
+    merge_suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The count an open dialog shows ([`Caches::dialog_count`]).
+    dialog_count: Option<(u64, usize)>,
+    /// How often a dialog's count was recomputed (tests check that unchanged frames don't).
+    pub dialog_count_scans: usize,
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     filter_values: Option<(u64, std::sync::Arc<FilterValues>)>,
-    album_counts: Option<(u64, std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>>)>,
+    album_counts: Option<AlbumCounts>,
+    /// A count running off the UI thread; the counts above are shown until it is done.
+    album_recount: Option<AlbumRecount>,
     /// How often the album counts were recomputed (tests check that unchanged frames don't).
     pub album_count_scans: usize,
     /// The grid's date runs, layout and indexes (by the visible list's generation).
     pub grid: panels::grid::GridCache,
     /// What the grid did on its frames (benchmarks and tests check unchanged frames stay cheap).
     pub grid_stats: panels::grid::GridStats,
+}
+
+type AlbumCountMap = std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>>;
+
+/// The albums' counts as the sidebar shows them ([`Caches::album_counts`]).
+struct AlbumCounts {
+    /// The library they are of ([`lightcraft_engine::Session::library_generation`]).
+    library: u64,
+    /// [`key_of`] what they were counted from.
+    key: u64,
+    counts: AlbumCountMap,
+}
+
+/// A count on a worker thread ([`Caches::album_counts`]).
+struct AlbumRecount {
+    library: u64,
+    key: u64,
+    /// Set once the count ends: `None` when it failed.
+    counted: std::sync::Arc<std::sync::OnceLock<Option<AlbumCountMap>>>,
 }
 
 /// The left panel's counts.
@@ -1251,14 +1252,33 @@ pub(crate) fn key_of(parts: impl std::hash::Hash) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(parts)
 }
 
+/// The keyword suggestions kept in `slot`, looked up again when the catalog or the question changes.
+fn suggestions_in(
+    slot: &mut Option<(u64, std::sync::Arc<Vec<String>>)>,
+    cat: &lightcraft_catalog::Catalog,
+    current: &[String],
+    prefix: &str,
+    n: usize,
+) -> std::sync::Arc<Vec<String>> {
+    let k = key_of((cat.settled_revision(), current, prefix, n));
+    match slot {
+        Some((h, v)) if *h == k => v.clone(),
+        _ => {
+            let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
+            *slot = Some((k, v.clone()));
+            v
+        }
+    }
+}
+
 impl Caches {
     /// The library's keyword tree.
     pub fn keyword_tree(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>> {
         match &self.keyword_tree {
-            Some((r, t)) if *r == cat.revision => t.clone(),
+            Some((r, t)) if *r == cat.settled_revision() => t.clone(),
             _ => {
                 let t = std::sync::Arc::new(cat.keyword_tree());
-                self.keyword_tree = Some((cat.revision, t.clone()));
+                self.keyword_tree = Some((cat.settled_revision(), t.clone()));
                 t
             }
         }
@@ -1272,10 +1292,10 @@ impl Caches {
     ) -> std::sync::Arc<Vec<lightcraft_catalog::Person>> {
         let key = lightcraft_catalog::Filter { person: None, ..filter.clone() };
         match &self.people {
-            Some((r, f, t)) if *r == cat.revision && *f == key => t.clone(),
+            Some((r, f, t)) if *r == cat.settled_revision() && *f == key => t.clone(),
             _ => {
                 let t = std::sync::Arc::new(cat.people_in(&key));
-                self.people = Some((cat.revision, key, t.clone()));
+                self.people = Some((cat.settled_revision(), key, t.clone()));
                 t
             }
         }
@@ -1289,7 +1309,7 @@ impl Caches {
     ) -> std::sync::Arc<Vec<lightcraft_catalog::Person>> {
         let source = self.people(cat, filter);
         if let Some((revision, cached_source, imported)) = &self.imported_people
-            && *revision == cat.revision
+            && *revision == cat.settled_revision()
             && std::sync::Arc::ptr_eq(cached_source, &source)
         {
             return imported.clone();
@@ -1297,13 +1317,13 @@ impl Caches {
         let known: std::collections::HashSet<_> = data.people.iter().map(|p| p.name.to_ascii_lowercase()).collect();
         let imported: std::sync::Arc<Vec<lightcraft_catalog::Person>> =
             std::sync::Arc::new(source.iter().filter(|p| !known.contains(&p.name.to_ascii_lowercase())).cloned().collect());
-        self.imported_people = Some((cat.revision, source, imported.clone()));
+        self.imported_people = Some((cat.settled_revision(), source, imported.clone()));
         imported
     }
     /// All Photos / Picks / Recently Deleted counts.
     pub fn counts(&mut self, cat: &lightcraft_catalog::Catalog) -> LibraryCounts {
         if let Some((r, c)) = self.counts
-            && r == cat.revision
+            && r == cat.settled_revision()
         {
             return c;
         }
@@ -1318,16 +1338,16 @@ impl Caches {
                 c.deleted += 1;
             }
         }
-        self.counts = Some((cat.revision, c));
+        self.counts = Some((cat.settled_revision(), c));
         c
     }
     /// The By Date tree.
     pub fn date_groups(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<lightcraft_catalog::DateGroup>> {
         match &self.date_groups {
-            Some((r, g)) if *r == cat.revision => g.clone(),
+            Some((r, g)) if *r == cat.settled_revision() => g.clone(),
             _ => {
                 let g = std::sync::Arc::new(cat.date_groups());
-                self.date_groups = Some((cat.revision, g.clone()));
+                self.date_groups = Some((cat.settled_revision(), g.clone()));
                 g
             }
         }
@@ -1335,149 +1355,133 @@ impl Caches {
     /// Cameras, lenses and keywords in the library (filter bar pickers).
     pub fn filter_values(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<FilterValues> {
         match &self.filter_values {
-            Some((r, v)) if *r == cat.revision => v.clone(),
+            Some((r, v)) if *r == cat.settled_revision() => v.clone(),
             _ => {
-                let distinct = |mut v: Vec<String>| {
-                    v.retain(|s| !s.trim().is_empty());
-                    v.sort_by_key(|s| s.to_lowercase());
-                    v.dedup();
+                use std::collections::HashSet;
+                // the distinct spellings are few, so only they are copied and sorted
+                let (mut cameras, mut lenses) = (HashSet::new(), HashSet::new());
+                for p in cat.photos().filter(|p| p.in_library()) {
+                    for (names, name) in [(&mut cameras, &p.meta.camera), (&mut lenses, &p.meta.lens)] {
+                        if !name.trim().is_empty() {
+                            names.insert(name.as_str());
+                        }
+                    }
+                }
+                let sorted = |names: HashSet<&str>| {
+                    let mut v: Vec<String> = names.into_iter().map(str::to_string).collect();
+                    // by lowercase, then exact spelling: case variants stay together
+                    v.sort_by_cached_key(|s| (s.to_lowercase(), s.clone()));
                     v
                 };
-                let lib = || cat.photos().filter(|p| p.in_library());
                 let v = std::sync::Arc::new(FilterValues {
-                    cameras: distinct(lib().map(|p| p.meta.camera.clone()).collect()),
-                    lenses: distinct(lib().map(|p| p.meta.lens.clone()).collect()),
+                    cameras: sorted(cameras),
+                    lenses: sorted(lenses),
                     keywords: cat.keywords().into_iter().map(|(k, _)| k).collect(),
                 });
-                self.filter_values = Some((cat.revision, v.clone()));
+                self.filter_values = Some((cat.settled_revision(), v.clone()));
                 v
             }
         }
     }
     /// Keyword suggestions for a photo with `current` keywords and the typed `prefix`.
     pub fn suggestions(&mut self, cat: &lightcraft_catalog::Catalog, current: &[String], prefix: &str, n: usize) -> std::sync::Arc<Vec<String>> {
-        let k = key_of((cat.revision, current, prefix, n));
-        match &self.suggestions {
-            Some((h, v)) if *h == k => v.clone(),
-            _ => {
-                let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
-                self.suggestions = Some((k, v.clone()));
-                v
-            }
-        }
+        suggestions_in(&mut self.suggestions, cat, current, prefix, n)
     }
-    /// Every album's photo count for the sidebar (a smart album evaluates its rules, which
-    /// scans the catalog). Recomputed when the catalog changes (photos, metadata, album rules
-    /// all bump its revision) and — only while some smart album has an "in the last…" rule —
-    /// when `now` (the session clock, ISO) enters a new minute, so such counts follow the clock
-    /// within a minute without rescanning every frame.
-    pub fn album_counts(
+    /// What the Merge Keywords dialog offers to merge the keywords `from` into.
+    pub(crate) fn merge_suggestions(
         &mut self,
         cat: &lightcraft_catalog::Catalog,
-        now: &str,
-    ) -> std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>> {
+        from: &[String],
+        prefix: &str,
+        n: usize,
+    ) -> std::sync::Arc<Vec<String>> {
+        suggestions_in(&mut self.merge_suggestions, cat, from, prefix, n)
+    }
+    /// A count an open dialog shows (photos a filter matches, photos with a keyword): `count` runs
+    /// again only when the catalog or `what` (what is counted) changes, not every frame.
+    pub(crate) fn dialog_count(&mut self, cat: &lightcraft_catalog::Catalog, what: impl std::hash::Hash, count: impl FnOnce() -> usize) -> usize {
+        let k = key_of((cat.settled_revision(), what));
+        if let Some((h, n)) = self.dialog_count
+            && h == k
+        {
+            return n;
+        }
+        let n = count();
+        self.dialog_count_scans += 1;
+        self.dialog_count = Some((k, n));
+        n
+    }
+    /// Every album's photo count for the sidebar, in the library `library`
+    /// ([`lightcraft_engine::Session::library_generation`]). Recounted when the catalog changes (photos, metadata,
+    /// album rules all bump its settled revision) and — only while some smart album has an "in the last…" rule — when `now`
+    /// (the session clock, ISO) enters a new minute, so such counts follow the clock without rescanning every frame.
+    ///
+    /// A smart album evaluates its rules on every photo, seconds in a large library, so the count runs on a worker
+    /// thread. Until it is done (`ctx` then repaints) the counts shown before stay: none the first time, and none of
+    /// another library.
+    pub fn album_counts(&mut self, cat: &lightcraft_catalog::Catalog, library: u64, now: &str, ctx: &egui::Context) -> AlbumCountMap {
         let relative = cat.albums().any(|a| a.smart.as_ref().is_some_and(|f| f.depends_on_now()));
         let minute = if relative { now.get(..16).unwrap_or(now) } else { "" };
-        let k = key_of((cat.revision, minute));
-        match &self.album_counts {
-            Some((h, v)) if *h == k => v.clone(),
-            _ => {
-                if relative {
-                    // "in the last N days" counts back from the session clock, as in the grid
-                    lightcraft_catalog::rules::set_now(Some(now.to_string()));
-                }
-                let v: std::sync::Arc<std::collections::HashMap<_, _>> =
-                    std::sync::Arc::new(cat.albums().map(|a| (a.id, cat.album_count(a.id))).collect());
-                self.album_count_scans += 1;
-                self.album_counts = Some((k, v.clone()));
-                v
-            }
+        let key = key_of((library, cat.settled_revision(), minute));
+        self.collect_album_recount(library);
+        // album ids start again in every library: another one's counts would show on this one's albums
+        if self.album_counts.as_ref().is_some_and(|c| c.library != library) {
+            self.album_counts = None;
         }
+        if self.album_recount.is_none() && self.album_counts.as_ref().is_none_or(|c| c.key != key) {
+            if relative {
+                // "in the last N days" counts back from the session clock, as in the grid
+                lightcraft_catalog::rules::set_now(Some(now.to_string()));
+            }
+            self.recount_albums(cat, library, key, now, ctx);
+        }
+        self.album_counts.as_ref().map(|c| c.counts.clone()).unwrap_or_default()
+    }
+
+    /// Whether a count for [`Self::album_counts`] is running.
+    pub(crate) fn album_recount_running(&self) -> bool {
+        self.album_recount.as_ref().is_some_and(|job| job.counted.get().is_none())
+    }
+
+    fn recount_albums(&mut self, cat: &lightcraft_catalog::Catalog, library: u64, key: u64, now: &str, ctx: &egui::Context) {
+        self.album_count_scans += 1;
+        let counted = std::sync::Arc::new(std::sync::OnceLock::new());
+        self.album_recount = Some(AlbumRecount { library, key, counted: counted.clone() });
+        // (cheap: the copy shares the photos)
+        let (cat, now, ctx, out) = (cat.clone(), now.to_string(), ctx.clone(), counted.clone());
+        let work = move || {
+            let counts = lightcraft_engine::guard::catch("Counting the albums' photos", || -> AlbumCountMap {
+                // the rules' clock is per thread
+                lightcraft_catalog::rules::set_now(Some(now));
+                std::sync::Arc::new(cat.albums().map(|a| (a.id, cat.album_count(a.id))).collect())
+            });
+            out.get_or_init(|| counts.ok());
+            ctx.request_repaint();
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new().name("lc-album-counts".into()).spawn(work) {
+            log::error!("album counts: could not start a thread ({e})");
+            counted.get_or_init(|| None);
+        }
+        #[cfg(target_arch = "wasm32")]
+        work();
+    }
+
+    /// Show the worker's count once it is done; a count of another library is let go. One that failed (logged) leaves
+    /// the counts shown before, and isn't tried again until something changes.
+    fn collect_album_recount(&mut self, library: u64) {
+        let Some(job) = self.album_recount.take_if(|job| job.library != library || job.counted.get().is_some()) else { return };
+        if job.library != library {
+            return;
+        }
+        let before = self.album_counts.take().filter(|c| c.library == library).map(|c| c.counts);
+        let counts = job.counted.get().and_then(Option::clone).or(before).unwrap_or_default();
+        self.album_counts = Some(AlbumCounts { library, key: job.key, counts });
     }
 }
 
 #[cfg(test)]
-mod cache_tests {
-    use lightcraft_catalog::{Album, AlbumId, Catalog, Filter, Op, Photo, PhotoId, RuleSet, Source};
-
-    fn photo(id: u64, captured: &str, rating: u8) -> Op {
-        let mut p = Photo::new(PhotoId(id), Source::Demo { scene: 0 }, &format!("p{id}.jpg"), "JPEG", 60, 40, "2026-01-01T00:00:00");
-        p.captured = Some(captured.into());
-        p.rating = rating;
-        Op::AddPhoto { photo: Box::new(p) }
-    }
-
-    fn smart(id: u64, rules: serde_json::Value) -> Op {
-        let mut a = Album::new(AlbumId(id), format!("smart {id}"));
-        let rules: RuleSet = serde_json::from_value(rules).unwrap();
-        a.smart = Some(Box::new(Filter { rule_set: Some(rules), ..Default::default() }));
-        Op::AddAlbum { album: a }
-    }
-
-    /// Smart-album counts: unchanged frames reuse them; metadata and rule changes and (for
-    /// "in the last…" rules) the clock crossing into a new minute recompute them.
-    #[test]
-    fn smart_album_counts_are_cached_until_something_changes() {
-        let mut cat = Catalog::default();
-        let mut c = super::Caches::default();
-        for (i, d) in ["2026-09-30T11:59:30", "2026-09-29T08:00:00", "2026-01-01T08:00:00"].iter().enumerate() {
-            cat.apply(photo(i as u64 + 1, d, if i == 0 { 5 } else { 1 })).unwrap();
-        }
-        cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
-        cat.apply(smart(11, serde_json::json!({"rules": [{"field": "captureDate", "op": "inLast", "value": {"n": 1, "unit": "hours"}}]}))).unwrap();
-        let now = "2026-09-30T12:00:00";
-        let n = c.album_counts(&cat, now);
-        assert_eq!((n[&AlbumId(10)], n[&AlbumId(11)]), (1, 1));
-        assert_eq!(c.album_count_scans, 1);
-        for _ in 0..10 {
-            c.album_counts(&cat, "2026-09-30T12:00:40");
-        }
-        assert_eq!(c.album_count_scans, 1, "unchanged frames in the same minute don't rescan");
-        // metadata change
-        cat.apply(Op::SetRating { id: PhotoId(2), rating: 4 }).unwrap();
-        assert_eq!(c.album_counts(&cat, now)[&AlbumId(10)], 2);
-        // rule change
-        let rs: RuleSet = serde_json::from_value(serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 5}]})).unwrap();
-        cat.apply(Op::SetAlbumRules { id: AlbumId(10), rules: Box::new(Filter { rule_set: Some(rs), ..Default::default() }) }).unwrap();
-        assert_eq!(c.album_counts(&cat, now)[&AlbumId(10)], 1);
-        // an hour later the 11:59:30 photo has left "in the last hour", with no catalog change
-        assert_eq!(c.album_counts(&cat, "2026-09-30T13:00:10")[&AlbumId(11)], 0);
-        assert_eq!(c.album_count_scans, 4);
-        lightcraft_catalog::rules::set_now(None);
-    }
-
-    /// Without "in the last…" rules the clock never causes a rescan.
-    #[test]
-    fn absolute_rules_ignore_the_clock() {
-        let mut cat = Catalog::default();
-        let mut c = super::Caches::default();
-        cat.apply(photo(1, "2026-09-30T11:59:30", 5)).unwrap();
-        cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
-        c.album_counts(&cat, "2026-09-30T12:00:00");
-        c.album_counts(&cat, "2027-01-01T00:00:00");
-        assert_eq!(c.album_count_scans, 1);
-    }
-}
-
-impl LightcraftApp {
-    fn paint_lights_out(&self, ctx: &egui::Context) {
-        if self.ui.lights_out == 0 || self.ui.dialog.is_some() {
-            return;
-        }
-        let screen = ctx.content_rect();
-        let photo = self.canvas_rect.unwrap_or(screen).intersect(screen);
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("lights-out")));
-        let fill = egui::Color32::from_black_alpha(if self.ui.lights_out == 1 { 190 } else { 255 });
-        for rect in [
-            egui::Rect::from_min_max(screen.min, egui::pos2(screen.right(), photo.top())),
-            egui::Rect::from_min_max(egui::pos2(screen.left(), photo.bottom()), screen.max),
-            egui::Rect::from_min_max(egui::pos2(screen.left(), photo.top()), egui::pos2(photo.left(), photo.bottom())),
-            egui::Rect::from_min_max(egui::pos2(photo.right(), photo.top()), egui::pos2(screen.right(), photo.bottom())),
-        ] {
-            painter.rect_filled(rect, 0., fill);
-        }
-    }
-}
+mod cache_tests;
 
 impl Services {
     pub fn has_folder_picker(&self) -> bool {

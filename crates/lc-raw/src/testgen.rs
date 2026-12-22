@@ -369,6 +369,8 @@ pub struct DngSpec {
     pub orientation: u16,
     pub make: String,
     pub model: String,
+    /// More IFD0 entries.
+    pub ifd0_extra: Vec<(u16, Val)>,
 }
 
 impl DngSpec {
@@ -400,6 +402,7 @@ impl DngSpec {
             opcode_list2: None,
             make: "Photocraft".into(),
             model: "Synthetic".into(),
+            ifd0_extra: Vec::new(),
         }
     }
 
@@ -433,6 +436,11 @@ impl DngSpec {
     }
 
     pub fn build(&self) -> Vec<u8> {
+        self.build_with_gps_ifd(Vec::new())
+    }
+
+    /// Adds a GPS directory to IFD0 of the generated DNG.
+    pub fn build_with_gps_ifd(&self, gps: Vec<(u16, Val)>) -> Vec<u8> {
         let mut t = TiffBuilder { big_endian: self.big_endian, ..Default::default() };
         let mut raw: Vec<(u16, Val)> = vec![
             (254, Val::Long(vec![0])),
@@ -519,6 +527,11 @@ impl DngSpec {
         }
         if let Some(b) = self.baseline_exposure {
             ifd0.push((50730, Val::SRational(vec![srat(b)])));
+        }
+        ifd0.extend(self.ifd0_extra.iter().cloned());
+        if !gps.is_empty() {
+            let gps_ifd = t.ifd(gps);
+            ifd0.push((34853, Val::Ifds(vec![gps_ifd]))); // GPSInfoIFDPointer
         }
         let i0 = t.ifd(ifd0);
         t.chain = vec![i0];

@@ -45,6 +45,18 @@ fn camera_tone_and_relative_wb() {
         &RenderRequest::fit(320, 240),
     );
     check("camera chroma curve edited", &src, &info, &s, &RenderRequest::fit(320, 240));
+    // a scale that drops steeply and recovers, held back along saturated ramps
+    let curve = curve.with_chroma([1.1, 1.0, 0.8, 1.2, 0.9, 0.3, 0.7, 1.0]).unwrap();
+    let info = SourceInfo { camera_tone: Some(curve), ..info };
+    let ramp = Arc::new(RgbFrame::from_fn(512, 32, |x, y| {
+        let colour = if y < 16 { [1.0, 1.0, 0.1] } else { [1.0, 0.6, 0.2] };
+        colour.map(|v| v * x as f32 / 96.0)
+    }));
+    for hue in [75.0, 100.0] {
+        let mut s = DevelopSettings { look: lightcraft_develop::Look::Camera, ..Default::default() };
+        s.look_options.hue_preservation = hue;
+        check(&format!("camera chroma rebound, hue {hue}"), &ramp, &info, &s, &RenderRequest::fit(512, 32));
+    }
 }
 
 /// (mean |Δ|, max |Δ|, share of channels with |Δ| > 1).

@@ -503,6 +503,29 @@ fn rejects_unsupported_and_broken() {
     assert!(decode(&dng(raw, ByteOrder::Little)).is_err());
 }
 
+/// A strip count of only the ActiveArea columns still reads the full sensor raster, wherever the strip lies in
+/// the file, without making a genuinely truncated raster acceptable.
+#[test]
+fn active_width_strip_count_keeps_the_full_sensor_raster() {
+    let mut raw = synthetic(16, 16, Some(Cfa::bayer("RGGB").unwrap()), 1);
+    raw.active_area = Rect::new(0, 0, 12, 16);
+    raw.crop = raw.active_area;
+    let mut bytes = write_dng(&raw, &DngWriteOptions { compression: DngCompression::Uncompressed, order: ByteOrder::Little, xmp: None }).unwrap();
+    let tiff = lightcraft_tiff::Tiff::parse(&bytes).unwrap();
+    let value_at = |tag| tiff.ifds[0].get(tag).unwrap().offset as usize;
+    let (count_at, offset_at) = (value_at(t::STRIP_BYTE_COUNTS), value_at(t::STRIP_OFFSETS));
+    bytes[count_at..count_at + 4].copy_from_slice(&(12u32 * 16 * 2).to_le_bytes());
+    let decoded = decode(&bytes).unwrap();
+    assert_eq!((decoded.width, decoded.height), (16, 16));
+    assert_eq!(decoded.data, raw.data);
+    assert_eq!(decoded.active_area, raw.active_area);
+    assert_eq!(lightcraft_raw::probe_info(&bytes).unwrap(), decoded.info());
+    // the counted bytes are all there, but the full raster would run 8 bytes past the end of the file
+    let short = bytes.len() as u32 - (16 * 16 * 2 - 8);
+    bytes[offset_at..offset_at + 4].copy_from_slice(&short.to_le_bytes());
+    assert!(decode(&bytes).is_err(), "a short raster must still be refused");
+}
+
 /// A Lightroom-style DNG: profile look tags in IFD 0, LinearRaw data in a SubIFD (issue #138).
 fn profile_dng(order: ByteOrder, extra: impl FnOnce(&mut IfdBuilder)) -> Vec<u8> {
     let (w, h) = (8, 6);

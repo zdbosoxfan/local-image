@@ -27,6 +27,8 @@ use lightcraft_preview::JobPool;
 use photocraft_engine::display_color::{CanvasDisplay, rendered_display, view_space};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 
 /// Bound interactive work independently of zoom, monitor resolution and the settled preview
 /// preference. In particular, a 100%/200% view must never decode a full RAW for each drag step.
@@ -198,6 +200,20 @@ pub const VARIANT_TEXTURES: usize = 96;
 /// Priority of variant thumbnail jobs: below on-screen grid thumbnails and the loupe.
 const VARIANT_PRIORITY: u32 = 6;
 
+/// What a photo's last thumbnail request was for. The weak identity does not retain photo
+/// histories or force deep clones.
+struct ThumbInputs {
+    photo: std::sync::Weak<lightcraft_catalog::Photo>,
+    /// Size bucket.
+    bucket: usize,
+    /// Job key.
+    key: u64,
+    /// The request went through an embedded stand-in.
+    quick: bool,
+    /// The requests for this photo that failed: slot, size bucket and catalog revision.
+    failed: Vec<(Slot, usize, u64)>,
+}
+
 pub struct Renderer {
     #[cfg(test)]
     pub(crate) thumb_jobs_built: usize,
@@ -212,9 +228,7 @@ pub struct Renderer {
     /// Requests made before this id belong to a library or preview cache that is gone.
     epoch: u64,
     preview_generation: Option<(std::sync::Weak<lightcraft_preview::PreviewCache>, u64)>,
-    /// Last thumbnail inputs; weak identities do not retain photo histories or force deep clones.
-    /// (photo, size bucket, job key, whether the request went through an embedded stand-in)
-    thumb_inputs: HashMap<PhotoId, (std::sync::Weak<lightcraft_catalog::Photo>, usize, u64, bool)>,
+    thumb_inputs: HashMap<PhotoId, ThumbInputs>,
     pool: JobPool<Slot, DisplayResult>,
     display: Option<Arc<CanvasDisplay>>,
     /// On a monitor wider than sRGB: the space views ([`view_slot`]) render in, and how their
@@ -241,21 +255,24 @@ pub struct Renderer {
     stages: HashMap<Slot, Arc<StageCache>>,
     /// Slot → key of the last quick job requested for it (each is tried once).
     quick_tried: HashMap<Slot, u64>,
-    /// Jobs that failed (unreadable or missing file…), by slot and job key, with the error: not
-    /// requested again until the key changes (an edit, another size) — the grid asks every frame.
-    failed: HashMap<Slot, (u64, String, u64)>,
+    /// Jobs that failed (unreadable or missing file…), by slot and job key, with the error and the
+    /// photo (when known): not requested again until the key changes (an edit, another size) — the
+    /// grid asks every frame.
+    failed: HashMap<Slot, (u64, String, u64, Option<PhotoId>)>,
     /// The catalog revision seen at the last poll: a failure is retried once the catalog changes
     /// (a relinked or re-imported file).
     catalog_rev: u64,
+    /// Failed slots whose photo's file was known missing, see [`Self::retry_found_file`].
+    missing_failed: std::collections::HashSet<Slot>,
     /// Prefetch slot → key of the last job submitted (each runs once).
     prefetched: HashMap<Slot, u64>,
     /// Variant key → frame it was last asked for (LRU of [`Slot::Variant`] textures).
     variant_used: HashMap<u64, u64>,
     /// Frames polled so far.
     frame: u64,
-    /// Since when nothing has been pending, and whether the GPU pool was trimmed since.
+    /// Since when nothing has rendered, and how long after that the next idle trim is due.
     #[cfg(not(target_arch = "wasm32"))]
-    idle: Option<(std::time::Instant, bool)>,
+    idle: Option<(Instant, Option<Duration>)>,
     /// The window's renderer: with it, interactive drafts are drawn from the GPU render's texture
     /// instead of read back and uploaded.
     #[cfg(not(target_arch = "wasm32"))]
@@ -267,7 +284,11 @@ pub struct Renderer {
 
 /// After this long without renders the GPU renderer's pool of recycled buffers is freed.
 #[cfg(not(target_arch = "wasm32"))]
-const IDLE_TRIM: std::time::Duration = std::time::Duration::from_secs(3);
+const IDLE_TRIM: Duration = Duration::from_secs(3);
+
+/// After this long without renders the views' stage caches are dropped too.
+#[cfg(not(target_arch = "wasm32"))]
+const IDLE_STAGE_TRIM: Duration = Duration::from_secs(60);
 
 impl Default for Renderer {
     fn default() -> Self {
@@ -310,6 +331,7 @@ impl Renderer {
             quick_tried: HashMap::new(),
             failed: HashMap::new(),
             catalog_rev: 0,
+            missing_failed: std::collections::HashSet::new(),
             prefetched: HashMap::new(),
             variant_used: HashMap::new(),
             frame: 0,
@@ -440,12 +462,16 @@ impl Renderer {
 
     /// Would asking for this thumbnail again (at `priority`) change nothing?
     pub fn thumb_current(&self, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize, priority: u32) -> bool {
-        let Some(&(ref old, size, key, quick)) = self.thumb_inputs.get(&photo.id) else { return false };
-        if old.as_ptr() != Arc::as_ptr(photo) || size != bucket {
+        let Some(asked) = self.thumb_inputs.get(&photo.id) else { return false };
+        let slot = Slot::Thumb(photo.id);
+        if self.thumb_failed(slot, photo, bucket) {
+            return true;
+        }
+        if asked.photo.as_ptr() != Arc::as_ptr(photo) || asked.bucket != bucket {
             return false;
         }
-        let slot = Slot::Thumb(photo.id);
-        if quick && !self.textures.contains_key(&slot) {
+        let key = asked.key;
+        if asked.quick && !self.textures.contains_key(&slot) {
             // Stand-in path (`grid::request_thumb`): the embedded preview is still on its way, or
             // the real thumbnail is requested at the background priority whatever the caller's.
             return self.pending.get(&Slot::ThumbQuick(photo.id)).is_some_and(|p| p.0 == key)
@@ -454,17 +480,47 @@ impl Renderer {
         !self.request_needed(slot, key, priority)
     }
 
+    /// Whether `slot` (this photo's thumbnail or its stand-in) already failed at `bucket` for the
+    /// photo and the catalog as they are now. `failed` holds the last failure only, so a missing
+    /// file shown at two sizes (the grid or Compare and the filmstrip) would be asked for, fail and
+    /// be logged every frame. Another size is still asked once: it can be in the thumbnail cache.
+    /// Once `failed` forgets the slot (it rendered at some size) every size is asked again.
+    pub fn thumb_failed(&self, slot: Slot, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize) -> bool {
+        self.failed.contains_key(&slot)
+            && self
+                .thumb_inputs
+                .get(&photo.id)
+                .is_some_and(|asked| asked.photo.as_ptr() == Arc::as_ptr(photo) && asked.failed.contains(&(slot, bucket, self.catalog_rev)))
+    }
+
+    /// Remember that `slot`'s job `key`, for `photo` when known, failed.
+    fn note_failure(&mut self, slot: Slot, key: u64, error: String, photo: Option<PhotoId>) {
+        let failed_before = self.failed.contains_key(&slot);
+        if let Slot::Thumb(id) | Slot::ThumbQuick(id) = slot
+            && let Some(asked) = self.thumb_inputs.get_mut(&id)
+            && asked.key == key
+        {
+            asked.failed.retain(|f| f.2 == self.catalog_rev && (failed_before || f.0 != slot));
+            asked.failed.push((slot, asked.bucket, self.catalog_rev));
+        }
+        self.failed.insert(slot, (key, error, self.catalog_rev, photo));
+    }
+
     /// Remember the inputs of the thumbnail just requested (`quick`: through a stand-in).
     pub fn remember_thumb(&mut self, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize, key: u64, quick: bool) {
         if self.thumb_inputs.len() >= 1024 && !self.thumb_inputs.contains_key(&photo.id) {
-            self.thumb_inputs.retain(|_, (p, _, _, _)| p.strong_count() > 0);
+            self.thumb_inputs.retain(|_, asked| asked.photo.strong_count() > 0);
             if self.thumb_inputs.len() >= 1024
                 && let Some(id) = self.thumb_inputs.keys().next().copied()
             {
                 self.thumb_inputs.remove(&id);
             }
         }
-        self.thumb_inputs.insert(photo.id, (Arc::downgrade(photo), bucket, key, quick));
+        let failed = match self.thumb_inputs.remove(&photo.id) {
+            Some(asked) if asked.photo.as_ptr() == Arc::as_ptr(photo) => asked.failed,
+            _ => Vec::new(),
+        };
+        self.thumb_inputs.insert(photo.id, ThumbInputs { photo: Arc::downgrade(photo), bucket, key, quick, failed });
     }
 
     fn request_needed(&self, slot: Slot, key: u64, priority: u32) -> bool {
@@ -677,6 +733,7 @@ impl Renderer {
         self.stages.clear();
         self.quick_tried.clear();
         self.failed.clear();
+        self.missing_failed.clear();
         self.prefetched.clear();
         self.pending.clear();
         self.queue.clear();
@@ -689,6 +746,17 @@ impl Renderer {
     /// The texture to show for a grid/filmstrip thumbnail: the rendered one, else its stand-in.
     pub fn thumb(&self, id: PhotoId) -> Option<&Tex> {
         self.textures.get(&Slot::Thumb(id)).or_else(|| self.textures.get(&Slot::ThumbQuick(id)))
+    }
+
+    /// The thumbnail of `photo` only if its pixels are a render of the photo as it is now: the last
+    /// job remembered for it was built from this very `Photo` (an edit, undo or reload moves it to a
+    /// new allocation) and the texture is that job's result, not a stand-in.
+    pub fn thumb_of_current(&self, photo: &Arc<lightcraft_catalog::Photo>) -> Option<&Tex> {
+        let asked = self.thumb_inputs.get(&photo.id)?;
+        if asked.photo.as_ptr() != Arc::as_ptr(photo) {
+            return None;
+        }
+        self.textures.get(&Slot::Thumb(photo.id)).filter(|t| t.key == asked.key && t.quick.is_none())
     }
 
     pub fn queued(&self) -> usize {
@@ -712,9 +780,42 @@ impl Renderer {
         self.pending.len()
     }
 
+    /// Why the last render of `photo` for the view `slot` failed: a view shows one photo after
+    /// another, and another photo's error isn't this one's.
+    pub fn failure_of(&self, slot: Slot, photo: PhotoId) -> Option<&str> {
+        self.failed.get(&slot).filter(|f| f.3 == Some(photo)).map(|f| f.1.as_str())
+    }
+
     /// Why the last render for `slot` failed (until a render with another key succeeds).
     pub fn failure(&self, slot: Slot) -> Option<&str> {
         self.failed.get(&slot).map(|f| f.1.as_str())
+    }
+
+    /// Forget `slot`'s failure once the file of its `photo`, known missing since, is there again
+    /// (its drive is back), so the next request renders it. Any other failure stands until the
+    /// catalog changes: a damaged file must not go back to the decoder every frame.
+    pub fn retry_found_file(&mut self, slot: Slot, photo: &lightcraft_catalog::Photo, files: &lightcraft_engine::availability::Availability) {
+        if !self.failed.contains_key(&slot) {
+            return;
+        }
+        let lightcraft_catalog::Source::File { path } = &photo.source else { return };
+        match files.exists(path) {
+            Some(false) => {
+                self.missing_failed.insert(slot);
+            }
+            Some(true) if self.missing_failed.remove(&slot) => {
+                self.failed.remove(&slot);
+                if let Slot::Thumb(id) = slot {
+                    // its stand-in, tried once per job, failed with it
+                    let quick = Slot::ThumbQuick(id);
+                    self.failed.remove(&quick);
+                    if !self.pending.contains_key(&quick) {
+                        self.quick_tried.remove(&quick);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The slots with a render pending (diagnostics: `ui.inspect`).
@@ -819,7 +920,8 @@ impl Renderer {
         while let Some(failure) = self.pool.try_recv_failure() {
             if self.pending.get(&failure.slot).is_some_and(|(key, _)| *key == failure.key) {
                 self.pending.remove(&failure.slot);
-                self.failed.insert(failure.slot, (failure.key, failure.message, self.catalog_rev));
+                let photo = self.view_sources.get(&failure.slot).map(|source| source.0);
+                self.note_failure(failure.slot, failure.key, failure.message, photo);
             }
         }
         let mut finished = Vec::new();
@@ -833,6 +935,11 @@ impl Renderer {
                 .into_iter()
                 .map(|(slot, result, ms)| (slot, display_result(fit_texture(result, max_side), self.display_for(slot).as_deref(), display_key), ms)),
         );
+        // A render can start and finish between two polls, so that no poll saw it pending.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !finished.is_empty() {
+            self.idle = None;
+        }
         self.dispatch();
         let mut changed = false;
         for (mut slot, done, ms) in finished {
@@ -875,7 +982,7 @@ impl Renderer {
                 Err(e) => {
                     if !matches!(slot, Slot::Prefetch(_)) {
                         log::warn!("render {slot:?}: {e}");
-                        self.failed.insert(slot, (r.key, e, self.catalog_rev));
+                        self.note_failure(slot, r.key, e, Some(r.photo));
                     }
                     continue;
                 }
@@ -943,34 +1050,41 @@ impl Renderer {
         }
         self.evict_variants();
         #[cfg(not(target_arch = "wasm32"))]
-        self.trim_when_idle(ctx);
+        if let Some(wait) = self.trim_when_idle(Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
         if !self.pending.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         changed
     }
 
-    /// Free the GPU renderer's recycled buffers once nothing has rendered for [`IDLE_TRIM`] (they
-    /// are reallocated by the next render; while working, renders reuse them).
+    /// Free the GPU renderer's recycled buffers once nothing has rendered for [`IDLE_TRIM`], and
+    /// the views' stages after [`IDLE_STAGE_TRIM`]. The next render makes them again; the textures
+    /// on screen are separate and stay. Returns how long until the next trim is due.
     #[cfg(not(target_arch = "wasm32"))]
-    fn trim_when_idle(&mut self, ctx: &egui::Context) {
+    fn trim_when_idle(&mut self, now: Instant) -> Option<Duration> {
         if !self.pending.is_empty() {
             self.idle = None;
-            return;
+            return None;
         }
-        let now = std::time::Instant::now();
-        let (since, trimmed) = *self.idle.get_or_insert((now, false));
-        if trimmed {
-            return;
-        }
+        let (since, due) = *self.idle.get_or_insert((now, Some(IDLE_TRIM)));
+        let due = due?;
         let waited = now.duration_since(since);
-        if waited >= IDLE_TRIM {
-            lightcraft_engine::gpu::trim_pool(0);
-            lightcraft_engine::memory::release();
-            self.idle = Some((since, true));
-        } else {
-            ctx.request_repaint_after(IDLE_TRIM - waited);
+        if waited < due {
+            return Some(due - waited);
         }
+        let next = (waited < IDLE_STAGE_TRIM).then_some(IDLE_STAGE_TRIM);
+        if next.is_none() {
+            // before the pool: the buffers they drop go back to it
+            for stages in self.stages.values() {
+                stages.clear();
+            }
+        }
+        lightcraft_engine::gpu::trim_pool(0);
+        lightcraft_engine::memory::release();
+        self.idle = Some((since, next));
+        next.map(|due| due - waited)
     }
 
     /// What the renderer holds: per-view stage caches (CPU images and GPU buffers) and textures.

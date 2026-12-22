@@ -1,6 +1,6 @@
 //! A loaded model kept for the next run, and let go once it has gone unused for [`IDLE`], so the
-//! large ONNX Runtime sessions (SAM 3, SAM 2.1, LaMa, AI Denoise) do not all stay resident. A run
-//! in flight holds its own copy and keeps it until it ends.
+//! large models (Subject, Sky, Depth, SAM 3, SAM 2.1, LaMa, AI Denoise) do not all stay resident.
+//! A run in flight holds its own copy and keeps it until it ends.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -50,6 +50,11 @@ impl<K: PartialEq + Send + 'static, V: Clone + Send + 'static> Kept<K, V> {
     /// Lets the model go (after it is removed).
     pub(crate) fn forget(&self) {
         drop(self.slot().kept.take());
+    }
+
+    /// Lets the model go if `stale` picks the key it was loaded for.
+    pub(crate) fn forget_if(&self, stale: impl FnOnce(&K) -> bool) {
+        drop(self.slot().kept.take_if(|(key, ..)| stale(key)));
     }
 
     /// Starts the thread that lets the model go once it is idle; whether it started.
@@ -108,5 +113,15 @@ mod tests {
         assert_eq!(*second, 1, "only the caller held the first while the second loaded");
         KEPT.forget();
         assert_eq!(Arc::strong_count(&second), 1);
+    }
+
+    #[test]
+    fn only_a_model_whose_key_is_picked_is_forgotten() {
+        static KEPT: Kept<u32, Arc<u32>> = Kept::new();
+        let model = KEPT.get_or_load(1, || Ok(Arc::new(1))).unwrap();
+        KEPT.forget_if(|key| *key == 2);
+        assert!(Arc::ptr_eq(&model, &KEPT.get_or_load(1, || panic!("kept")).unwrap()));
+        KEPT.forget_if(|key| *key == 1);
+        assert_eq!(Arc::strong_count(&model), 1);
     }
 }

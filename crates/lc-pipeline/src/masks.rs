@@ -3,8 +3,10 @@
 //! Shapes are defined in normalized oriented-image coordinates; sizes are in "long-edge units".
 //! Components combine with Add (max), Subtract (a·(1−c)) and Intersect (a·c).
 
+use std::borrow::Cow;
+
 use li_raster::{GrayFrame, RgbFrame};
-use lightcraft_develop::{BrushStroke, LocalAdjustments, Mask, MaskOp, MaskShape, SegMask};
+use lightcraft_develop::{BrushStroke, DevelopSettings, LocalAdjustments, Mask, MaskOp, MaskShape, SegMask};
 use lightcraft_geom::Point;
 
 use crate::for_rows;
@@ -76,6 +78,50 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Most bytes of alpha planes a render keeps at once, and the fewest planes it always keeps: every spatial mask holds
+/// a full-size `f32` plane, so a document listing thousands of masks must not multiply the output size.
+const MAX_ALPHA_BYTES: u64 = 8 << 30;
+pub(crate) const MIN_PLANES: usize = 16;
+
+/// How many masks of a `w` × `h` render may hold an alpha plane at once.
+pub fn max_planes(w: usize, h: usize) -> usize {
+    let plane = (w as u64).saturating_mul(h as u64).saturating_mul(4).max(1);
+    usize::try_from(MAX_ALPHA_BYTES / plane).unwrap_or(usize::MAX).max(MIN_PLANES)
+}
+
+/// Whether `m` holds an alpha plane next to the other masks'. Under a layer stack (`stacked`) only imported
+/// adjustments are evaluated together: a layer's own plane is dropped once the layer is applied.
+fn holds_plane(m: &Mask, stacked: bool) -> bool {
+    m.visible && !m.is_empty_live() && scalar_alpha(m).is_none() && (!stacked || crate::layers::adjusts(m))
+}
+
+/// How many alpha planes a render of `s` holds at once without [`limit_planes`].
+pub(crate) fn planes_held(s: &DevelopSettings) -> usize {
+    let stacked = crate::layers::active(s);
+    s.masks.iter().filter(|m| holds_plane(m, stacked)).count()
+}
+
+/// Keeps the first [`max_planes`] masks that hold a plane in a `w` × `h` render. A later one loses its imported
+/// adjustments, and is left out altogether unless it has layer tools.
+pub(crate) fn limit_planes(s: &mut Cow<'_, DevelopSettings>, w: usize, h: usize) {
+    let max = max_planes(w, h);
+    if planes_held(s) <= max {
+        return;
+    }
+    let stacked = crate::layers::active(s);
+    let mut held = 0;
+    s.to_mut().masks.retain_mut(|m| {
+        if !holds_plane(m, stacked) {
+            return true;
+        }
+        held += 1;
+        if held > max {
+            m.adjust = LocalAdjustments { amount: m.adjust.amount, ..Default::default() };
+        }
+        held <= max || !m.tools.is_empty()
+    });
+}
+
 /// The visible masks with live components, evaluated in order.
 pub fn evaluate(masks: &[Mask], frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> Vec<Evaluated> {
     evaluate_all(masks, frame, w, h, img, log_l, ev, None)
@@ -144,6 +190,39 @@ pub fn evaluate_one_tone(
     ev: f32,
     tone: Option<&crate::ToneMap>,
 ) -> GrayFrame {
+    combine(m, frame, w, h, img, log_l, |shape| shape_alpha_tone(shape, frame, w, h, img, log_l, ev, tone))
+}
+
+/// The alpha plane of develop layer `m` over `input`, the finished image below it. Color Range
+/// compares the photo's own colours under the Background settings `s`, where
+/// [`color_range_sample`](crate::color_range_sample) picks them; every other shape reads `input`.
+pub(crate) fn evaluate_layer(
+    m: &Mask,
+    input: &RgbFrame,
+    prep: &crate::Prepared,
+    plan: &crate::Plan<'_>,
+    s: &lightcraft_develop::DevelopSettings,
+    info: &crate::SourceInfo,
+) -> GrayFrame {
+    let (frame, w, h) = (&plan.frame, plan.w, plan.h);
+    let log_l = input.map(crate::local::log_lum);
+    let photo = prep.selection.as_ref().map_or(&prep.img, |(img, _)| img);
+    combine(m, frame, w, h, input, &log_l, |shape| match shape {
+        MaskShape::ColorRange { .. } => shape_alpha_tone(shape, frame, w, h, photo, &log_l, s.light.exposure as f32, Some(&selection_tone(s, info))),
+        _ => shape_alpha(shape, frame, w, h, input, &log_l, 0.0),
+    })
+}
+
+/// Mask `m` from the plane `shape_plane` gives each live component; refined on `img` and `log_l`.
+fn combine(
+    m: &Mask,
+    frame: &Frame,
+    w: usize,
+    h: usize,
+    img: &RgbFrame,
+    log_l: &GrayFrame,
+    shape_plane: impl Fn(&MaskShape) -> GrayFrame,
+) -> GrayFrame {
     if let Some(a) = scalar_alpha(m) {
         return GrayFrame::from_fn(w, h, |_, _| a);
     }
@@ -153,7 +232,7 @@ pub fn evaluate_one_tone(
         if rank == 0 && !taken {
             continue;
         }
-        let mut c = shape_alpha_tone(&comp.shape, frame, w, h, img, log_l, ev, tone);
+        let mut c = shape_plane(&comp.shape);
         if comp.invert {
             c.data.iter_mut().for_each(|v| *v = 1.0 - *v);
         }
@@ -232,6 +311,19 @@ fn for_each_pos(frame: &Frame, w: usize, h: usize, out: &mut GrayFrame, f: impl 
             *v = f(Point::new(n.x * ow / l, n.y * oh / l), y * w + x);
         }
     });
+}
+
+/// Whether [`shape_alpha_tone`] may read `img` and `log_l` for `shape`: the one it never reads can
+/// be left empty.
+pub fn shape_reads(shape: &MaskShape) -> (bool, bool) {
+    match shape {
+        MaskShape::Subject { seg: Some(_) }
+        | MaskShape::Sky { seg: Some(_), .. }
+        | MaskShape::Landscape { seg: Some(_), .. }
+        | MaskShape::Background { seg: Some(_) } => (false, false),
+        MaskShape::Object { .. } | MaskShape::Prompt { .. } | MaskShape::People { .. } => (false, true),
+        _ => (true, true),
+    }
 }
 
 pub fn shape_alpha(shape: &MaskShape, frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> GrayFrame {
@@ -335,10 +427,9 @@ pub fn shape_alpha_tone(
             // (without them it is not found yet: nothing selected)
             sample_seg(seg.as_ref(), detail, 1.0, frame, w, h, Some(log_l), &mut out);
         }
-        // not computed yet (no clicks, or a build without the model): nothing selected
-        MaskShape::Object { hint, .. } if hint.is_empty() => {}
-        MaskShape::Prompt { .. } => {}
-        MaskShape::Subject { .. } | MaskShape::Object { .. } => {
+        // not computed (no clicks yet, the model still to run, or not installed): nothing selected
+        MaskShape::Object { .. } | MaskShape::Prompt { .. } => {}
+        MaskShape::Subject { .. } => {
             // Without a stored segmentation, a saliency heuristic: centre-weighted local contrast.
             let m = frame.out_to_norm(w, h);
             let blur = crate::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
@@ -744,7 +835,7 @@ fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, w: usize, h: usize, i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lightcraft_develop::{DevelopSettings, MaskComponent};
+    use lightcraft_develop::MaskComponent;
     use lightcraft_geom::Rect;
 
     fn frame(w: usize, h: usize) -> Frame {
@@ -883,6 +974,52 @@ mod tests {
         let k = MAX_STROKE_DABS / m;
         assert!(!brush_over_budget(&vec![s.clone(); k], &frame(w, h), w, h), "{k} strokes of {m} dabs fill the budget exactly");
         assert!(brush_over_budget(&vec![s; k + 1], &frame(w, h), w, h), "one more stroke is over it");
+    }
+
+    #[test]
+    fn the_alpha_planes_a_render_holds_are_bounded_by_their_memory() {
+        assert!(max_planes(6000, 4000) as u64 * 6000 * 4000 * 4 <= MAX_ALPHA_BYTES);
+        assert_eq!(max_planes(20_000, 20_000), MIN_PLANES);
+        assert!(max_planes(1, 1) >= 1000);
+        assert!(max_planes(0, 0) >= MIN_PLANES);
+    }
+
+    /// A render keeps the first masks that fit the plane budget; hidden, empty and Full-only masks
+    /// take no share of it, and a mask past it keeps its layer tools. `check_mask_budget` reports
+    /// a size at which masks would be left out.
+    #[test]
+    fn masks_past_the_plane_budget_are_left_out_and_reported() {
+        let src = RgbFrame::from_fn(4, 4, |_, _| [0.2; 3]);
+        let info = crate::SourceInfo::default();
+        let huge = crate::RenderRequest::fit(20_000, 20_000);
+        let mask = |id: u32, shape: MaskShape| Mask {
+            id,
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
+            adjust: LocalAdjustments { exposure: 0.1, ..Default::default() },
+            ..Default::default()
+        };
+        let linear = || MaskShape::Linear { start: Point::new(0.0, 0.0), end: Point::new(1.0, 0.0) };
+        let mut s = DevelopSettings::default();
+        s.masks.push(Mask { visible: false, ..mask(100, linear()) });
+        s.masks.push(Mask { components: Vec::new(), ..mask(101, linear()) });
+        s.masks.push(mask(102, MaskShape::Full));
+        s.masks.extend((1..=MIN_PLANES as u32).map(|id| mask(id, linear())));
+        assert!(crate::check_mask_budget(&src, &info, &s, &huge).is_ok());
+        s.masks.extend((17..=20).map(|id| mask(id, linear())));
+        let ids = |s: &DevelopSettings| s.masks.iter().map(|m| m.id).collect::<Vec<_>>();
+        let kept: Vec<u32> = [100, 101, 102].into_iter().chain(1..=16).collect();
+        assert_eq!(ids(&crate::plan(&src, &info, &s, &huge).settings), kept);
+        assert!(crate::check_mask_budget(&src, &info, &s, &huge).unwrap_err().starts_with("20 masks"));
+        let small = crate::RenderRequest::fit(64, 64);
+        assert_eq!(ids(&crate::plan(&src, &info, &s, &small).settings), ids(&s));
+        assert!(crate::check_mask_budget(&src, &info, &s, &small).is_ok());
+
+        // the last one is a layer as well: its tools stay, its imported adjustments don't
+        s.masks.last_mut().unwrap().tools.light = Some(lightcraft_develop::Light { exposure: 1.0, ..Default::default() });
+        let plan = crate::plan(&src, &info, &s, &huge);
+        assert_eq!(ids(&plan.settings), kept.into_iter().chain([20]).collect::<Vec<_>>());
+        let last = plan.settings.masks.last().unwrap();
+        assert_eq!((&last.tools, last.adjust), (&s.masks.last().unwrap().tools, LocalAdjustments::default()));
     }
 
     #[test]
@@ -1165,6 +1302,7 @@ mod tests {
         let (img, l) = (RgbFrame::new(30, 30), GrayFrame::new(30, 30));
         for shape in [
             MaskShape::Object { hint: vec![], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
+            MaskShape::Object { hint: vec![Point::new(0.1, 0.5)], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: Some(SegMask { side: 4, data: "damaged!".into(), rect: None }), detail: vec![], edge: 0.0 },
         ] {

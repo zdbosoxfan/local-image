@@ -48,6 +48,13 @@ impl Cx<'_> {
     }
 }
 
+/// The cache whose view texture takes the finished picture, when `req` wants it left on the GPU
+/// and nothing on the host needs its pixels.
+pub(super) fn view_stages<'a>(stages: Option<&'a GpuStages>, req: &RenderRequest) -> Option<&'a GpuStages> {
+    use lightcraft_pipeline::{OutputDepth, Overlay};
+    stages.filter(|_| req.to_texture && req.depth == OutputDepth::U8 && req.overlay == Overlay::None)
+}
+
 /// Put the view draft `out` (`w × h` RGBA8, then the scope grid) into the view texture of
 /// `stages`. Only the unwritten-pixel count and the scope grid are read back, with the checks the
 /// readback path makes.

@@ -47,18 +47,46 @@ fn hidden(p: &Path) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
+/// The open library's folder, as named and as resolved on disk.
+struct LibraryFolder<'a> {
+    named: &'a Path,
+    resolved: Option<PathBuf>,
+    /// The walk starts at the library's folder or in it.
+    from_inside: bool,
+}
+
+impl<'a> LibraryFolder<'a> {
+    fn new(named: &'a Path, root: &Path) -> Self {
+        LibraryFolder { named, resolved: std::fs::canonicalize(named).ok(), from_inside: root.starts_with(named) }
+    }
+
+    /// Whether the walk stays out of `folder`, by its name or through a link: out of the library's
+    /// data folders when it starts inside the library, else out of the whole library.
+    fn keeps_out(&self, folder: &Path) -> bool {
+        let out = |rest: &Path| {
+            !self.from_inside || rest.components().next().is_some_and(|c| crate::library::DATA_FOLDERS.iter().any(|d| c.as_os_str() == *d))
+        };
+        if folder.strip_prefix(self.named).is_ok_and(out) {
+            return true;
+        }
+        let Some(library) = &self.resolved else { return false };
+        std::fs::canonicalize(folder).is_ok_and(|f| f.strip_prefix(library).is_ok_and(out))
+    }
+}
+
 /// The files below folder `root` that `keep` accepts. Hidden entries (names starting with `.`)
-/// are left out, the folder `skip` (e.g. the library's own) is never entered, and the walk stops
-/// at `limits` (see [`Walked::truncated`]). Unreadable folders are skipped.
-pub fn files_in(root: &Path, skip: Option<&Path>, limits: Limits, mut keep: impl FnMut(&Path) -> bool) -> Walked {
+/// are left out, and the walk stops at `limits` (see [`Walked::truncated`]). The open `library` is
+/// never entered from outside; a walk that starts at its folder or in it goes through the photo
+/// folders there and stays out of the [`crate::library::DATA_FOLDERS`]. Unreadable folders are
+/// skipped.
+pub fn files_in(root: &Path, library: Option<&Path>, limits: Limits, mut keep: impl FnMut(&Path) -> bool) -> Walked {
     let mut out = Walked::default();
     // canonical folders reached through a link, so a link loop is walked at most once
     let mut linked: HashSet<PathBuf> = HashSet::new();
     if let Ok(c) = std::fs::canonicalize(root) {
         linked.insert(c);
     }
-    // Include aliases to the library in the exclusion, not just its lexical path.
-    let skip_canonical = skip.and_then(|p| std::fs::canonicalize(p).ok());
+    let library = library.map(|l| LibraryFolder::new(l, root));
     // (path, depth of the folder it is in, is a folder); popped in path order
     let mut stack: Vec<(PathBuf, usize, bool)> = vec![(root.to_path_buf(), 0, true)];
     while let Some((path, depth, is_dir)) = stack.pop() {
@@ -71,7 +99,7 @@ pub fn files_in(root: &Path, skip: Option<&Path>, limits: Limits, mut keep: impl
             }
             continue;
         }
-        if skip.is_some_and(|s| path == s) || skip_canonical.as_ref().is_some_and(|s| std::fs::canonicalize(&path).is_ok_and(|p| p.starts_with(s))) {
+        if library.as_ref().is_some_and(|l| l.keeps_out(&path)) {
             continue;
         }
         if depth >= limits.max_depth {
@@ -208,6 +236,36 @@ mod tests {
         // Scanning a subfolder already inside the excluded library is also forbidden.
         let inside = files_in(&library.join("Originals"), Some(&library), Limits::default(), |_| true);
         assert!(inside.files.is_empty(), "{inside:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A library made in a folder of photos: the photo folders beside its catalog are walked, from
+    /// the library's folder or from one of them; its data folders never are, by name or through a
+    /// link. A folder elsewhere that is merely named like one is a photo folder.
+    #[test]
+    fn photo_folders_inside_the_library_are_walked_but_not_its_data_folders() {
+        let d = tmp("in-library");
+        let library = d.join("TAKEN");
+        let misc = library.join("misc");
+        for folder in crate::library::DATA_FOLDERS {
+            std::fs::create_dir_all(library.join(folder)).unwrap();
+            std::fs::write(library.join(folder).join("data.jpg"), b"cache").unwrap();
+        }
+        let photos = [misc.join("a.jpg"), misc.join("day1").join("b.jpg"), misc.join("thumbs").join("c.jpg")];
+        for photo in &photos {
+            std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            std::fs::write(photo, b"photo").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(library.join("thumbs"), misc.join("cache-link")).unwrap();
+        for root in [&misc, &library] {
+            let walked = files_in(root, Some(&library), Limits::default(), |_| true);
+            assert_eq!(walked.files, photos, "{walked:?}");
+        }
+        for folder in crate::library::DATA_FOLDERS {
+            let walked = files_in(&library.join(folder), Some(&library), Limits::default(), |_| true);
+            assert!(walked.files.is_empty(), "{walked:?}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

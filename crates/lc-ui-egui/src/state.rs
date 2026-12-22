@@ -354,7 +354,8 @@ pub struct UiState {
     pub external_edits: Vec<u64>,
     #[serde(skip)]
     pub was_focused: bool,
-    /// When the watched folder was last scanned (egui time).
+    /// When the watched folder was last scanned (egui time); in the future while Auto Import waits to
+    /// try files again.
     #[serde(skip)]
     pub auto_import_at: f64,
     /// The develop control whose slider is being dragged (geometry sliders show a grid).
@@ -640,6 +641,9 @@ pub enum Dialog {
         /// The application for `openIn`.
         #[serde(default)]
         after_app: String,
+        /// Export these photos of the library with this generation (Export with Previous) instead of the selection.
+        #[serde(skip)]
+        photos: Option<(u64, Vec<lightcraft_catalog::PhotoId>)>,
     },
     /// File ▸ Save Over Original: what will happen (`photo.saveOverOriginalPlan`) and "Don't ask
     /// again". `beside`: Save Copy Beside was chosen instead of Overwrite.

@@ -61,6 +61,29 @@ fn get_set_reset_by_path() {
 }
 
 #[test]
+fn reset_rejects_an_empty_selector_before_changing_preferences() {
+    let mut s = session();
+    s.execute("prefs.set", json!({"values": {"performance.historyStates": 17, "general.beepWhenDone": true, "colorSettings.bpc": false}})).unwrap();
+    let prefs = s.prefs().clone();
+    let color = s.color.settings.clone();
+    let revision = s.prefs.rev();
+    for params in [json!({"path": "", "section": "performance"}), json!({"section": ""}), json!({"path": null, "section": ""})] {
+        let err = s.execute("prefs.reset", params).unwrap_err().to_string();
+        assert!(err.contains("the selected preference path must not be empty"), "{err}");
+        assert_eq!(s.prefs(), &prefs);
+        assert_eq!(s.color.settings, color);
+        assert_eq!(s.prefs.rev(), revision);
+    }
+
+    for section in ["colorSettings", ""] {
+        s.execute("prefs.set", json!({"path": "performance.historyStates", "value": 17})).unwrap();
+        s.execute("prefs.reset", json!({"path": "performance", "section": section})).unwrap();
+        assert_eq!(s.prefs().performance.history_states, 50);
+        assert_eq!(s.color.settings, color);
+    }
+}
+
+#[test]
 fn reset_one_colour_setting() {
     let mut s = session();
     s.execute("prefs.set", json!({"values": {"colorSettings.bpc": false, "colorSettings.workingRgb": "display-p3"}})).unwrap();
@@ -144,6 +167,15 @@ fn units_convert_both_ways() {
     assert_eq!(Unit::Percent.from_px(450.0, 300.0, 900.0, 72.0), 50.0);
     let r = UnitsAndRulers { rulers: Unit::Centimeters, ..Default::default() };
     assert_eq!(r.format(300.0, 300.0, 0.0), "2.54");
+}
+
+#[test]
+fn whole_metric_lengths_land_on_whole_pixels() {
+    for (u, v, dpi, px) in [(Unit::Centimeters, 1.0, 635.0, 250.0), (Unit::Millimeters, 12.7, 96.0, 48.0), (Unit::Millimeters, 25.4, 300.0, 300.0)] {
+        assert_eq!(u.to_px(v, dpi, 0.0, 72.0), px, "{v} {u:?} at {dpi} ppi");
+    }
+    let fractional = Unit::Millimeters.to_px(1.0, 96.0, 0.0, 72.0);
+    assert_ne!(fractional, fractional.round());
 }
 
 #[test]
@@ -559,6 +591,26 @@ fn gpu_memory_preference_defaults_for_old_files_and_round_trips() {
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 12288);
     restored.execute("prefs.reset", json!({"path":"performance"})).unwrap();
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 0);
+}
+
+/// History stays within 70 % of the machine's memory: the 8 GB default holds on a 16 GB machine, an
+/// 8 GB one gets 5.6 GB, and a machine whose RAM is unknown gets the preference as set.
+#[test]
+fn history_limit_stays_within_the_machine() {
+    let machine = |ram| lightcraft_sysmem::ComputeProfile {
+        hardware: lightcraft_sysmem::profile::hardware_from(Some(8), Default::default(), ram),
+        memory_percent_override: None,
+        ..lightcraft_sysmem::profile().clone()
+    };
+    let gib = 1u64 << 30;
+    let default = Performance::default();
+    for (ram, expected) in
+        [(None, 8_589_934_592), (Some(0), 8_589_934_592), (Some(64 * gib), 8_589_934_592), (Some(16 * gib), 8_589_934_592), (Some(8 * gib), 6_012_954_150)]
+    {
+        assert_eq!(default.history_limit_bytes(&machine(ram)), expected, "{ram:?}");
+    }
+    let small = Performance { memory_usage_mb: 1024, ..Performance::default() };
+    assert_eq!(small.history_limit_bytes(&machine(Some(8 * gib))), 1_073_741_824);
 }
 
 #[test]

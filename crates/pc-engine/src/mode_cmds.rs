@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::canvas_geom::Turn;
 use crate::commands::CommandSpec;
+use crate::prefs::Interpolation;
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -54,6 +55,17 @@ pub fn rotated_size(size: Size, deg: f64) -> Size {
     Size::new(nw as u32, nh as u32)
 }
 
+/// The `interpolation` Image Rotation › Arbitrary takes when it is given none, from Preferences ›
+/// General › Image Interpolation. The rotation has one bicubic, so the bicubic variants and
+/// Preserve Details all use it.
+pub fn preferred_rotation_interpolation(s: &Session) -> &'static str {
+    match s.prefs().general.image_interpolation {
+        Interpolation::Nearest => "nearest",
+        Interpolation::Bilinear => "bilinear",
+        _ => "bicubic",
+    }
+}
+
 fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "image.rotation.arbitrary";
     let angle = f64::from(num(p, "angle", 0.0));
@@ -88,7 +100,7 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"width": size.width, "height": size.height}));
     }
     let bg = s.tools.background;
-    let interp = Interp::parse(str_or(p, "interpolation", "bicubic")).map_err(|e| bad(CMD, e))?;
+    let interp = Interp::parse(str_or(p, "interpolation", preferred_rotation_interpolation(s))).map_err(|e| bad(CMD, e))?;
     let size = s.edit("Rotate Canvas", |doc, _| {
         let (size, _) = rotate_doc(doc, deg, interp, bg)?;
         // As in Photoshop, Image Rotation drops the selection; the step's one undo brings it back.
@@ -111,11 +123,10 @@ pub(crate) fn rotate_doc(doc: &mut Document, deg: f64, interp: Interp, bg: [f32;
     let a = Affine { m: [cs, sn, -sn, cs, nx - (cs * cx - sn * cy), ny - (sn * cx + cs * cy)] };
     let h = Homography([a.m[0], a.m[2], a.m[4], a.m[1], a.m[3], a.m[5], 0.0, 0.0, 1.0]);
     doc.size = new;
+    crate::image_cmds::clear_psd_rects(&mut doc.layers);
     let canvas = doc.bounds();
     let fmt = doc.pixel_format();
     let dpi = doc.resolution_dpi;
-    // Type in a font that isn't installed turns its own pixels, as it can't re-render.
-    crate::canvas_geom::map_missing_font_type(&mut doc.layers, &mut |c| photocraft_algo::transform::warp_surface(c, c.content_bounds(), &h, interp));
     for l in doc.layers.iter_mut() {
         let background = l.name == "Background" && l.locks.position && matches!(l.content, LayerContent::Raster(_));
         if background && let Some(surf) = l.surface_mut() {
@@ -158,10 +169,12 @@ pub(crate) fn rotate_doc(doc: &mut Document, deg: f64, interp: Interp, bg: [f32;
 
 // Flatten helpers
 
-/// The flattened image as straight RGBA (over white when `opaque`).
-fn composite(doc: &Document, opaque: bool) -> Vec<[f32; 4]> {
+/// The flattened image as straight RGBA (over white when `opaque`). Refuses a canvas past the
+/// working-memory budget, which is below the compositor's render limit (where a flatten is empty).
+fn composite(doc: &Document, opaque: bool, purpose: &str) -> Result<Vec<[f32; 4]>> {
+    crate::allocation::check_dense(doc.bounds(), std::mem::size_of::<[f32; 4]>() as u64, purpose)?;
     let buf = photocraft_compose::flatten(doc);
-    if opaque { buf.over_background([1.0, 1.0, 1.0]).px } else { buf.px }
+    Ok(if opaque { buf.over_background([1.0, 1.0, 1.0]).px } else { buf.px })
 }
 
 /// Replace the document's layers by one 8-bit layer holding `px` in `mode`'s storage format.
@@ -222,7 +235,7 @@ fn indexed_color(s: &mut Session, p: &Value) -> Result<Value> {
     let amount = num(p, "amount", 75.0).clamp(0.0, 100.0) / 100.0;
     let transparency = p.get("transparency").and_then(Value::as_bool).unwrap_or(true);
     let (pal_len, transparent) = s.edit("Indexed Color", |doc, active| {
-        let mut px = composite(doc, !transparency);
+        let mut px = composite(doc, !transparency, "Indexed Color")?;
         let has_clear = transparency && px.iter().any(|q| q[3] < 0.5);
         let mut pal = quantize::build_palette(&px, kind, if has_clear { colors.saturating_sub(1).max(2) } else { colors }, forced).map_err(|e| bad(CMD, e))?;
         // Exact must reserve one palette slot for clear pixels.
@@ -384,7 +397,7 @@ fn bitmap(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     s.edit("Bitmap", |doc, active| {
-        let px = composite(doc, true);
+        let px = composite(doc, true, "Bitmap")?;
         let mut gray: Vec<f32> = px.iter().map(|q| li_color::convert::rgb_to_gray([q[0], q[1], q[2]])).collect();
         quantize::to_bitmap(&mut gray, doc.size.width as usize, method);
         let out: Vec<[f32; 4]> = gray.iter().map(|g| [*g, *g, *g, 1.0]).collect();
@@ -469,7 +482,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "image.rotation.arbitrary",
             "Arbitrary…",
             ["Image", "Image Rotation"],
-            r##"{"angle":-359.99..359.99=0,"direction":"cw|ccw"="cw","interpolation":"bicubic|bilinear|nearest"="bicubic"}"##,
+            r##"{"angle":-359.99..359.99=0,"direction":"cw|ccw"="cw","interpolation":"bicubic|bilinear|nearest" (absent: Preferences › General › Image Interpolation; its bicubic variants and Preserve Details resample as bicubic)}"##,
             has_doc,
             rotate_arbitrary
         ),
@@ -528,6 +541,10 @@ pub fn display_document(doc: &Document) -> Option<Document> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "mode_cmds/rotate_canvas_interpolation_pref_tests.rs"]
+mod rotate_canvas_interpolation_pref_tests;
 
 #[cfg(test)]
 #[path = "mode_cmds/rotate_canvas_right_angle_tests.rs"]

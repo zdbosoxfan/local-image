@@ -42,12 +42,14 @@ enum Reach {
     All,
 }
 
-/// Every command that can throw away unsaved changes. A new one only needs a row here.
+/// Every command that can throw away unsaved changes. A new one needs a row here, and its callers
+/// to go through [`crate::menus::invoke`] or [`intercept`].
 const DISCARDING: &[(&str, Reach)] = &[
     ("file.close", Reach::Target),
     ("file.revert", Reach::Target),
     ("file.closeOthers", Reach::AllButTarget),
     ("file.closeAll", Reach::All),
+    ("channel.split", Reach::Target),
     (EXIT, Reach::All),
 ];
 
@@ -57,6 +59,8 @@ fn discarded(app: &PhotocraftApp, id: &str, params: &Value) -> (Option<DocId>, V
     let docs = app.session.documents();
     let target = params.get("document").and_then(Value::as_u64).map(|i| i as usize).or(app.session.active_index());
     let affected: Vec<usize> = match DISCARDING.iter().find(|(c, _)| *c == id) {
+        // Split Channels can keep the original open.
+        Some(_) if id == "channel.split" && params.get("closeOriginal").and_then(Value::as_bool) == Some(false) => Vec::new(),
         Some((_, Reach::Target)) => target.into_iter().collect(),
         Some((_, Reach::AllButTarget)) => (0..docs.len()).filter(|&i| Some(i) != target).collect(),
         Some((_, Reach::All)) => (0..docs.len()).collect(),
@@ -165,6 +169,10 @@ fn advance(app: &mut PhotocraftApp, ctx: &egui::Context) {
         // The tab may have moved since the command was issued; aim it at the same document.
         let Some(i) = index_of(app, target) else { return };
         params = json!({"document": i});
+        // Revert reads the active document and takes no document parameter.
+        if id == "file.revert" {
+            app.session.set_active(i);
+        }
     }
     if !discarded.is_empty() {
         if !params.is_object() {
@@ -230,7 +238,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let Some(p) = &app.discard else { return };
     let Some(&doc) = p.docs.first() else { return };
     let (exits, reverts) = (p.id == EXIT, p.id == "file.revert");
-    let Some(name) = index_of(app, doc).map(|i| app.session.documents()[i].doc.name.clone()) else {
+    let Some(name) = index_of(app, doc).map(|i| crate::file_open::document_name(&app.session.documents()[i])) else {
         // Closed by something else while the prompt was up: nothing left to ask about.
         advance(app, ctx);
         return;
@@ -632,6 +640,39 @@ mod tests {
         assert_eq!(*written.borrow(), ["/pics/kept.psd"]);
         assert!(h.state().discard.is_none());
         assert!(h.state().session.documents().is_empty());
+    }
+
+    #[test]
+    fn confirming_revert_reloads_the_tab_the_prompt_was_opened_for() {
+        let mut app = app_with_docs(2);
+        let dir = std::env::temp_dir().join(format!("photocraft-revert-tab-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("saved.png");
+        let bytes = photocraft_io::export(&app.session.documents()[0].doc, "saved.png", &Default::default()).unwrap().bytes;
+        std::fs::write(&path, bytes).unwrap();
+        // Both tabs have edits, so discarding either one shows.
+        make_dirty(&mut app, 1);
+        make_dirty(&mut app, 0);
+        app.session.active_mut().unwrap().path = Some(path.to_string_lossy().into_owned());
+        let target = doc_id(&app, 0);
+        let other = app.session.documents()[1].doc.clone();
+
+        let mut h = prompt_for(app, "file.revert", egui::os::OperatingSystem::Windows);
+        h.state_mut().session.set_active(1);
+        h.key_press(Key::R);
+        h.run_steps(2);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let app = h.state();
+        assert!(!app.ui.status_error, "{}", app.ui.status);
+        assert!(app.discard.is_none());
+        let documents = app.session.documents();
+        assert_eq!(documents.len(), 2);
+        assert_eq!(documents[0].doc.id, target);
+        assert!(!documents[0].is_dirty());
+        assert_eq!(documents[0].doc.layers.len(), 1, "the added layer is gone");
+        assert!(std::sync::Arc::ptr_eq(&documents[1].doc, &other), "the newly active tab is untouched");
+        assert!(documents[1].is_dirty());
     }
 
     /// One frame with the window's close button pressed; whether the guard cancelled the close.

@@ -196,6 +196,151 @@ fn layer_effects_update_incrementally() {
 }
 
 #[test]
+fn layer_effects_follow_a_move_drag_without_reading_the_shape() {
+    // A Move drag shows a layer and its linked mask moved from where the drag started, a new
+    // offset every frame. A frame whose mask stayed put, or whose pixels changed too, is checked
+    // and rebuilt.
+    let mut g = gpu();
+    let mut d = fx_doc(200, 150, SampleType::U8);
+    let mut l = noise_layer("photo", PixelFormat::RGBA8, Rect::new(30, 20, 150, 110), 3, 0.6);
+    let mut m = LayerMask::reveal_all();
+    m.surface.fill_rect(Rect::new(60, 40, 90, 70), &[0.0]);
+    l.mask = Some(m);
+    l.effects.items = vec![
+        Effect::DropShadow(shadow(BlendMode::Multiply, 0.8, 120.0, 6.0, 5.0, 0.0)),
+        Effect::Stroke(stroke(3.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(1.0, 1.0, 1.0)))),
+    ];
+    d.layers.push(l);
+    let first = fx_check(&mut g, &d, "initial");
+    assert!(first.fx_programs > 0 && first.fx_shapes == 1, "{first:?}");
+    let frame = |dx: i32, dy: i32, with_mask: bool| {
+        let mut f = d.clone();
+        let l = &mut f.layers[1];
+        let moved = l.surface().unwrap().translated(dx, dy);
+        *l.surface_mut().unwrap() = moved;
+        if let Some(m) = l.mask.as_mut().filter(|_| with_mask) {
+            m.surface = m.surface.translated(dx, dy);
+        }
+        f
+    };
+    for (dx, dy) in [(3, 2), (9, -4), (-5, 7), (1, 1)] {
+        let s = fx_check(&mut g, &frame(dx, dy, true), &format!("dragged by ({dx}, {dy})"));
+        assert_eq!((s.fx_checked, s.fx_shapes, s.fx_programs), (0, 0, 0), "dragged by ({dx}, {dy}): {s:?}");
+    }
+    let s = fx_check(&mut g, &frame(6, 2, false), "dragged without the mask");
+    assert!(s.fx_checked > 0 && s.fx_shapes == 1, "{s:?}");
+    let mut painted = frame(4, 3, true);
+    painted.layers[1].surface_mut().unwrap().fill_rect(Rect::new(100, 60, 120, 80), &[0.0, 0.0, 0.0, 0.0]);
+    let s = fx_check(&mut g, &painted, "dragged and painted");
+    assert!(s.fx_checked > 0 && s.fx_shapes == 1, "{s:?}");
+}
+
+#[test]
+fn layer_effects_move_with_a_layer_much_larger_than_the_canvas() {
+    // The effect region is cut to the canvas window, so it keeps its place while every tile of the
+    // layer changes. Only where the effect shape changed is rebuilt.
+    let mut g = gpu();
+    let mut d = fx_doc(160, 120, SampleType::U8);
+    let mut l = noise_layer("photo", PixelFormat::RGBA8, Rect::new(-220, -160, 380, 280), 5, 1.0);
+    // A hole inside the canvas, and one far outside the effect window.
+    l.surface_mut().unwrap().fill_rect(Rect::new(60, 40, 90, 70), &[0.0, 0.0, 0.0, 0.0]);
+    l.surface_mut().unwrap().fill_rect(Rect::new(300, 200, 340, 240), &[0.0, 0.0, 0.0, 0.0]);
+    l.effects.items = vec![
+        Effect::DropShadow(shadow(BlendMode::Multiply, 0.8, 120.0, 6.0, 5.0, 0.0)),
+        Effect::InnerGlow(glow(FxPaint::Color(Color::rgb(1.0, 0.9, 0.2)), GlowTechnique::Softer, 7.0, 0.1, GlowSource::Edge)),
+        Effect::Stroke(stroke(3.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(1.0, 1.0, 1.0)))),
+    ];
+    d.layers.push(l);
+    let first = fx_check(&mut g, &d, "initial");
+    assert!(first.fx_programs > 0 && first.fx_shapes == 1, "{first:?}");
+    let drag = |g: &mut Gpu, d: &mut Document, dx: i32, dy: i32, what: &str| {
+        let moved = d.layers[1].surface().unwrap().translated(dx, dy);
+        *d.layers[1].surface_mut().unwrap() = moved;
+        fx_check(g, d, what)
+    };
+    // The canvas hole moves: maps are redone around it only.
+    let s = drag(&mut g, &mut d, 3, 2, "moved with the hole in view");
+    assert!(s.fx_pixels < first.fx_pixels / 2, "partial {} vs full {}: {s:?}", s.fx_pixels, first.fx_pixels);
+    // With the canvas hole filled the window sees opaque pixels only, however the layer moves.
+    d.layers[1].surface_mut().unwrap().fill_rect(Rect::new(60, 40, 95, 75), &[0.3, 0.6, 0.9, 1.0]);
+    fx_check(&mut g, &d, "hole filled");
+    for (dx, dy) in [(5, -4), (-9, 7), (2, 3)] {
+        let s = drag(&mut g, &mut d, dx, dy, &format!("moved by ({dx}, {dy})"));
+        assert_eq!(s.fx_programs, 0, "moved by ({dx}, {dy}): {s:?}");
+    }
+}
+
+#[test]
+fn group_effects_move_with_the_group() {
+    // Each whole-pixel move reuses the group's maps; one that also changes its shape rebuilds.
+    let mut g = gpu();
+    let mut d = fx_doc(200, 160, SampleType::U8);
+    let a = blob("a", d.pixel_format(), 70.0, 70.0, 26.0, [0.9, 0.4, 0.2]);
+    let b = noise_layer("b", PixelFormat::RGBA8, Rect::new(90, 60, 140, 110), 7, 0.5);
+    let mut grp = Layer::group("g", vec![a, b]);
+    grp.effects.items = vec![
+        Effect::DropShadow(shadow(BlendMode::Multiply, 0.8, 120.0, 6.0, 5.0, 0.0)),
+        Effect::OuterGlow(glow(FxPaint::Color(Color::rgb(1.0, 0.9, 0.2)), GlowTechnique::Softer, 10.0, 0.3, GlowSource::Edge)),
+        Effect::InnerGlow(glow(FxPaint::Gradient(gradient()), GlowTechnique::Softer, 7.0, 0.1, GlowSource::Edge)),
+        Effect::GradientOverlay { common: FxCommon::new(BlendMode::Normal, 0.6), gradient: gradient(), dither: false },
+        Effect::Stroke(stroke(3.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(0.0, 0.0, 0.0)))),
+    ];
+    d.layers.push(grp);
+    let move_children = |d: &mut Document, dx: i32, dy: i32| {
+        for child in d.layers[1].children_mut().unwrap() {
+            let moved = child.surface().unwrap().translated(dx, dy);
+            *child.surface_mut().unwrap() = moved;
+        }
+    };
+    let first = fx_check(&mut g, &d, "initial");
+    assert!(first.fx_programs > 0, "{first:?}");
+    for (dx, dy) in [(3, 2), (5, -4), (-9, 7)] {
+        move_children(&mut d, dx, dy);
+        let s = fx_check(&mut g, &d, &format!("group moved by ({dx}, {dy})"));
+        assert_eq!(s.fx_programs, 0, "group moved by ({dx}, {dy}): {s:?}");
+    }
+    move_children(&mut d, 4, 4);
+    d.layers[1].children_mut().unwrap()[0].surface_mut().unwrap().fill_rect(Rect::new(70, 70, 80, 80), &[0.0, 0.0, 0.0, 0.0]);
+    let s = fx_check(&mut g, &d, "group moved and erased");
+    assert!(s.fx_programs > 0, "{s:?}");
+}
+
+#[test]
+fn unlinked_bevel_texture_stays_in_place_when_its_layer_or_group_moves() {
+    // An unlinked bevel texture is placed in document space: a move slides the bevel over it.
+    let mut g = gpu();
+    for grouped in [false, true] {
+        let mut d = fx_doc(160, 120, SampleType::U8);
+        d.patterns.push(checker_pattern());
+        let mut l = blob("a", d.pixel_format(), 60.0, 60.0, 26.0, [0.9, 0.4, 0.2]);
+        if grouped {
+            l = Layer::group("g", vec![l]);
+        }
+        l.effects.items = vec![Effect::BevelEmboss(Bevel {
+            texture: Some(photocraft_doc::BevelTexture {
+                name: "checker".into(),
+                id: String::new(),
+                scale: 1.4,
+                depth: -1.5,
+                invert: false,
+                link: false,
+                phase: (0.0, 0.0),
+            }),
+            ..bevel(BevelStyle::InnerBevel, true, 7.0, 1.0)
+        })];
+        d.layers.push(l);
+        fx_check(&mut g, &d, &format!("grouped {grouped}: initial"));
+        for (dx, dy) in [(3, 2), (5, -1)] {
+            let l = &mut d.layers[1];
+            let content = if grouped { &mut l.children_mut().unwrap()[0] } else { l };
+            let moved = content.surface().unwrap().translated(dx, dy);
+            *content.surface_mut().unwrap() = moved;
+            fx_check(&mut g, &d, &format!("grouped {grouped}: moved by ({dx}, {dy})"));
+        }
+    }
+}
+
+#[test]
 fn layer_effects_on_shape_layers() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, Subpath};
@@ -226,7 +371,8 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
-        for (fill_kind, vector_stroke, masked) in [(0, false, false), (1, false, true), (0, true, false), (1, true, true)] {
+        // Fill kind 2: no fill, so the interior effects cover the vector stroke.
+        for (fill_kind, vector_stroke, masked) in [(0, false, false), (1, false, true), (0, true, false), (1, true, true), (2, true, false)] {
             let mut d = fx_doc(90, 70, depth);
             let path = Path::new(vec![Subpath::polygon(&[(14.3, 12.6), (70.2, 18.1), (60.7, 58.4), (24.9, 50.2)])]);
             let mut clear = Color::rgb(0.9, 0.3, 0.1);
@@ -236,13 +382,14 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
             } else {
                 Fill::gradient(vec![(0.0, Color::rgb(0.9, 0.3, 0.1)), (1.0, clear)], 20.0, 1.0, GradientStyle::Linear, false)
             };
+            // Wider than the inside stroke effect, so the interior effects show on it.
             let stroke_v = vector_stroke.then(|| ShapeStroke {
-                width: 3.0,
+                width: if fill_kind == 2 { 8.0 } else { 3.0 },
                 align: StrokeAlign::Inside,
                 paint: Fill::Solid(Color::rgb(0.1, 0.8, 0.2)),
                 ..ShapeStroke::default()
             });
-            let mut sh = ShapeLayer { path, fill: Some(fill), stroke: stroke_v, live: None, cache: None, psd_raw: None };
+            let mut sh = ShapeLayer { path, fill: (fill_kind != 2).then_some(fill), stroke: stroke_v, live: None, cache: None, psd_raw: None };
             sh.cache = Some(photocraft_vector::render_shape(&sh, d.pixel_format(), d.bounds()));
             let mut l = Layer::new("shape", LayerContent::Shape(sh));
             if masked {
@@ -260,6 +407,30 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
             c.clipped = true;
             d.layers.push(c);
             fx_check(&mut g, &d, &format!("{depth:?} fill {fill_kind} vector stroke {vector_stroke} masked {masked}"));
+        }
+    }
+}
+
+/// Outside strokes fill the rest of an open line's edge pixels beneath it, as on the CPU, also
+/// where the line crosses from one page to the next.
+#[test]
+fn outside_strokes_under_the_edge_of_an_unfilled_line() {
+    let mut g = gpu();
+    use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
+    for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        for opacity in [1.0, 0.5] {
+            let mut d = fx_doc(300, 70, depth);
+            let path = Path::new(vec![Subpath::polyline(&[(8.0, 20.3), (220.0, 38.7), (292.0, 24.1)])]);
+            let line = ShapeStroke { width: 6.0, align: StrokeAlign::Center, opacity, paint: Fill::Solid(Color::rgb(0.9, 0.1, 0.1)), ..ShapeStroke::default() };
+            let mut sh = ShapeLayer { path, fill: None, stroke: Some(line), live: None, cache: None, psd_raw: None };
+            sh.cache = Some(photocraft_vector::render_shape(&sh, d.pixel_format(), d.bounds()));
+            let mut l = Layer::new("line", LayerContent::Shape(sh));
+            l.effects.items = vec![
+                Effect::Stroke(stroke(2.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(1.0, 1.0, 1.0)))),
+                Effect::Stroke(stroke(4.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(0.1, 0.0, 0.0)))),
+            ];
+            d.layers.push(l);
+            fx_check(&mut g, &d, &format!("{depth:?} unfilled line at {opacity}"));
         }
     }
 }
@@ -414,6 +585,34 @@ fn wide_glow_fields_remain_exact_inside_the_reference_region() {
     d.layers.push(l);
     // Corner pixels inside the reference map can be farther from the shape than MAX_REACH.
     fx_check(&mut g, &d, "wide glow/spread fields beyond 512 pixels");
+}
+
+/// A black Outer Glow with the Gaussian contour around an orange rectangle on white.
+fn gaussian_glow_doc(size: f32, spread: f32, anti_alias: bool) -> Document {
+    let mut d = Document::new("glow", Size::new(400, 300), ColorMode::Rgb, SampleType::U8);
+    let mut bg = Layer::raster("bg", PixelFormat::RGBA8);
+    bg.surface_mut().unwrap().fill_rect(d.bounds(), &[1.0; 4]);
+    let mut l = Layer::raster("rectangle", PixelFormat::RGBA8);
+    l.surface_mut().unwrap().fill_rect(Rect::new(100, 75, 300, 225), &[1.0, 0.5, 0.0, 1.0]);
+    let points = [(0.0, 0.0), (0.172, 0.055), (0.305, 0.234), (0.523, 0.688), (0.703, 0.891), (1.0, 1.0)];
+    l.effects.items = vec![Effect::OuterGlow(Glow {
+        common: FxCommon::new(BlendMode::Normal, 1.0),
+        contour: Contour::Custom { name: "Gaussian".into(), points: points.map(|(input, output)| Cp { input, output }).to_vec() },
+        anti_alias,
+        ..glow(FxPaint::Color(Color::BLACK), GlowTechnique::Softer, size, spread, GlowSource::Edge)
+    })];
+    d.layers = vec![bg, l];
+    d
+}
+
+#[test]
+fn anti_aliased_outer_glow_matches_cpu() {
+    let mut g = gpu();
+    check(&mut g, &gaussian_glow_doc(10.0, 0.0, false), "outer glow without Anti-aliased");
+    // Offset at the first three; a Spread that dilates or a 1 px blur gets none.
+    for (size, spread) in [(10.0, 0.0), (2.0, 0.0), (10.0, 0.04), (10.0, 0.05), (10.0, 0.5), (2.0, 0.5), (1.0, 0.0)] {
+        check(&mut g, &gaussian_glow_doc(size, spread, true), &format!("Anti-aliased outer glow, Size {size} Spread {spread}"));
+    }
 }
 
 #[test]

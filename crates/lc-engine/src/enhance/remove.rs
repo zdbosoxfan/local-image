@@ -23,7 +23,7 @@ use lightcraft_develop::DevelopSettings;
 use lightcraft_geom::Point;
 use lightcraft_pipeline::patches::{AiView, PatchPixels, PatchSource};
 use lightcraft_pipeline::spots::{PxBox, bbox, inflate};
-use lightcraft_preview::Hasher128;
+use lightcraft_preview::{Hash128, Hasher128};
 
 use super::store::{self, Kind};
 use super::{AiHost, AiStroke, Job, JobCtl, JobKind, Outcome, RemoveDone, RemoveRequest};
@@ -60,7 +60,7 @@ pub fn install() {
 /// another geometry no longer lines up and is offered for regeneration.
 pub fn geometry_tag(s: &DevelopSettings) -> String {
     let o = &s.optics;
-    let key = format!(
+    let mut key = format!(
         "{:?}|{}|{}|{:?}|{}|{:?}",
         s.orientation,
         s.section_enabled("optics"),
@@ -69,6 +69,17 @@ pub fn geometry_tag(s: &DevelopSettings) -> String {
         s.section_enabled("geometry"),
         s.geometry
     );
+    // Added only while in use, so patches made without them keep their stored tag. The database's
+    // vignetting and CA amounts move no content and are left out.
+    if o.lens_profile && s.section_enabled("optics") {
+        let l = &s.lens_db;
+        if l.enabled {
+            key += &format!("|{:?}", (&l.camera, &l.lens, l.distortion));
+        }
+        if !s.lens_profile.is_empty() {
+            key += &format!("|{}", s.lens_profile);
+        }
+    }
     Hasher128::new().str(&key).finish().to_string()
 }
 
@@ -140,9 +151,10 @@ impl Session {
         let job = Prepared {
             to: self.ai_store_root(),
             src: self.media.source_ref(&p, SourceLevel::Full),
-            header: crate::media::source_info(&p),
+            header: crate::media::job_info(&p, &settings),
             settings,
             source: super::source_hash(&p),
+            develops_raw: p.develops_raw(),
             stroke: stroke.clone(),
             mask,
             engine,
@@ -171,6 +183,7 @@ struct Prepared {
     header: lightcraft_pipeline::SourceInfo,
     settings: Arc<DevelopSettings>,
     source: String,
+    develops_raw: bool,
     stroke: AiStroke,
     mask: Option<lightcraft_develop::Mask>,
     engine: String,
@@ -188,8 +201,11 @@ impl Prepared {
         let info = decoded.info_or(self.header);
         ctl.check()?;
         let s = &*self.settings;
-        let (frame, mut img) = lightcraft_pipeline::patches::transformed(&decoded.image, &info, s);
+        // a render composites the patch on the AI Denoise result, so it is made from it too
+        let (image, _) = super::for_render(&decoded.image, &self.settings, Hash128::parse(&self.source), self.develops_raw);
         drop(decoded);
+        let (frame, mut img) = lightcraft_pipeline::patches::transformed(&image, &info, s);
+        drop(image);
         // what earlier removals and heals left (not this spot's own patch when regenerating, nor
         // patches made on another photo): the engine works on the photo as it looks now
         let earlier: Vec<lightcraft_develop::Spot> = s
@@ -455,6 +471,19 @@ mod tests {
         d.crop.geometry.rect = lightcraft_geom::Rect::new(0.1, 0.1, 0.9, 0.9);
         assert_eq!(g, geometry_tag(&d), "a crop keeps patches in place");
         d.optics.distortion = 20.0;
+        assert_ne!(g, geometry_tag(&d));
+        d.optics.lens_profile = true;
+        let g = geometry_tag(&d);
+        d.lens_db.distortion = 50.0;
+        assert_eq!(g, geometry_tag(&d), "the lens database is off");
+        d.lens_db.enabled = true;
+        let g = geometry_tag(&d);
+        d.lens_db.vignetting = 50.0;
+        assert_eq!(g, geometry_tag(&d), "vignetting moves nothing");
+        d.lens_db.distortion = 80.0;
+        assert_ne!(g, geometry_tag(&d));
+        let g = geometry_tag(&d);
+        d.lens_profile = "none".into();
         assert_ne!(g, geometry_tag(&d));
     }
 }

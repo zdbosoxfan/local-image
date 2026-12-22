@@ -286,6 +286,7 @@ pub fn cancel(app: &mut PhotocraftApp, id: JobId) {
 fn on_event(app: &mut PhotocraftApp, mut e: JobEvent, previous: Option<photocraft_doc::DocId>, document: Option<photocraft_doc::DocId>) {
     crate::filter_dialog::on_job_event(app, &e);
     crate::ai_remove_ui::on_job_event(app, &e);
+    crate::distort_ui::on_job_event(app, &e);
     if e.command == "clipboard.import"
         && let JobOutcome::Done(value) = &e.outcome
         && let Some(fields) = value.get("clipboardPrompt")
@@ -359,6 +360,7 @@ fn on_event(app: &mut PhotocraftApp, mut e: JobEvent, previous: Option<photocraf
             // A selection job that found nothing says so ("No sky was detected").
             app.ui.status = v.get("message").and_then(Value::as_str).filter(|_| non_modal_text(&e.command).is_some()).map_or(e.label, str::to_string);
             app.ui.status_error = false;
+            photomerge_landed(app, &e.command, &v);
         }
         JobOutcome::Failed(err) => {
             app.sync_views();
@@ -368,6 +370,14 @@ fn on_event(app: &mut PhotocraftApp, mut e: JobEvent, previous: Option<photocraf
             app.ui.status = li_i18n::fmt(tl!("Cancelled {label}"), &[("label", &e.label)]);
             app.ui.status_error = false;
         }
+    }
+}
+
+/// Photomerge keeps the images it could not align as plain layers: say so when its result, from
+/// the dialog or a background job, carries that warning.
+pub(crate) fn photomerge_landed(app: &mut PhotocraftApp, command: &str, result: &Value) {
+    if command == "file.automate.photomerge" && result.get("warning").is_some_and(Value::is_string) {
+        notices::io_warnings(app, tl!("Photomerge"), &[tl!("Some images could not be automatically aligned").to_string()]);
     }
 }
 

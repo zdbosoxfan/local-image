@@ -25,6 +25,8 @@ fn settle(s: &mut Session, limit: Duration) -> Vec<String> {
         messages.extend(s.segment_poll().messages);
         messages.extend(s.enhance_poll().errors);
         if !s.segmenter.busy() && s.segmenter.pending_clicks().is_none() && s.enhance.jobs().iter().all(|j| j.finished()) {
+            // what finished since the polls above
+            messages.extend(s.segment_poll().messages);
             messages.extend(s.enhance_poll().errors);
             return messages;
         }
@@ -98,6 +100,30 @@ fn background_clicks_build_on_each_other_and_land() {
     assert!(messages.is_empty(), "{messages:?}");
     assert!(covers(&object(&s), 0.3, 0.3) && covers(&object(&s), 0.6, 0.6));
     assert_eq!(s.undo_entry().unwrap().label, "Object Mask");
+}
+
+/// A click still on its way when the photo is turned names another place on the turned photo: it is
+/// dropped, and the clicks that turned with the photo stay, for a further click to build on.
+#[test]
+fn a_click_on_its_way_while_the_photo_is_turned_is_dropped() {
+    for again in [false, true] {
+        let mut s = Session::with_test_masker();
+        s.execute("mask.add", &json!({"kind": "object", "points": [[0.25, 0.25]]})).unwrap();
+        s.segmenter.background = true;
+        s.execute("mask.objectPoint", &json!({"x": 0.25, "y": 0.75})).unwrap();
+        s.execute("photo.rotateRight", &json!({})).unwrap();
+        let mut kept = vec![Point::new(0.75, 0.25)];
+        if again {
+            s.execute("mask.objectPoint", &json!({"x": 0.5, "y": 0.5})).unwrap();
+            kept.push(Point::new(0.5, 0.5));
+        }
+        let messages = settle(&mut s, Duration::from_secs(30));
+        assert!(messages.is_empty(), "{messages:?}");
+        let MaskShape::Object { hint, .. } = object(&s) else { panic!("object") };
+        assert_eq!(hint, kept);
+        assert!(kept.iter().all(|p| covers(&object(&s), p.x, p.y)));
+        assert!(!covers(&object(&s), 0.25, 0.75), "where the dropped click was before the turn");
+    }
 }
 
 /// Without the model, every request fails at once with the error the app offers the download on;
@@ -177,6 +203,31 @@ fn a_pasted_object_is_selected_again() {
     let pasted = &s.develop_of(b).unwrap().masks[0].components[0].shape;
     assert!(matches!(pasted, MaskShape::Object { boxes, seg: Some(_), .. } if boxes.len() == 1), "{pasted:?}");
     assert!(covers(pasted, 0.2, 0.2));
+}
+
+/// An Object pasted together with Geometry is found on the photo as the paste leaves it, the frame
+/// its clicks and its selection are drawn in.
+#[test]
+fn an_object_pasted_with_geometry_is_found_on_the_corrected_photo() {
+    let b = lightcraft_catalog::PhotoId(2);
+    for background in [false, true] {
+        let mut s = Session::with_test_masker();
+        let a = s.active().unwrap();
+        let mut d = (*s.develop_of(a).unwrap()).clone();
+        d.geometry.vertical = 40.0;
+        s.set_develop(a, d, "Geometry").unwrap();
+        s.execute("mask.add", &json!({"kind": "object", "points": [[0.3, 0.7]]})).unwrap();
+        s.execute("develop.copy", &json!({"groups": ["geometry", "masks"]})).unwrap();
+        s.selection = crate::Selection::single(b);
+        s.segmenter.background = background;
+        s.execute("develop.paste", &json!({})).unwrap();
+        let messages = settle(&mut s, Duration::from_secs(30));
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(s.develop_of(b).unwrap().geometry.vertical, 40.0);
+        assert!(covers(&object(&s), 0.3, 0.7));
+        let seen = s.test_masker.as_ref().unwrap().object_looks.lock().unwrap().last().copied();
+        assert_eq!(seen, s.segment_key(b).map(|(key, _)| key), "background: {background}");
+    }
 }
 
 /// Describe runs Greycard's SAM 3 people model in every build: a description names parts, and

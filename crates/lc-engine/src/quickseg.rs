@@ -163,9 +163,9 @@ impl Kind {
     }
 }
 
-/// The uncropped coordinate system of a quick-model mask. A stored automatic Upright solve
+/// The uncropped coordinate system of a model's mask. A stored automatic Upright solve
 /// completes the same mapping; crop and tone edits do not move these mask coordinates.
-fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
+pub(crate) fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
     let mut geometry = s.geometry.clone();
     if matches!(
         geometry.upright,
@@ -563,9 +563,9 @@ impl Session {
                         exclude: exclude.clone(),
                         boxes: boxes.clone(),
                     };
-                    self.segment_transferred_later(picks)
+                    self.segment_transferred_later(picks, &input_settings)
                 } else {
-                    self.segment_clicks(id, &crate::segment::clicks_of(hint, exclude), boxes).map(|s| *seg = Some(s))
+                    self.segment_clicks(id, Some(&input_settings), &crate::segment::clicks_of(hint, exclude), boxes).map(|s| *seg = Some(s))
                 };
                 if let Err(why) = done {
                     log::warn!("{QUICK_LABEL}: {why}");
@@ -573,6 +573,19 @@ impl Session {
             }
         }
         self.quick_segment_later(id, later, Made::Carried);
+    }
+
+    /// [`Session::transfer_settings`] for Paste and Sync: the sections `partial` replaces are
+    /// switched on.
+    pub(crate) fn paste_settings(
+        &mut self,
+        id: PhotoId,
+        current: &lightcraft_develop::DevelopSettings,
+        partial: &serde_json::Value,
+    ) -> lightcraft_develop::DevelopSettings {
+        let mut current = current.clone();
+        lightcraft_develop::presets::enable_replaced_sections(&mut current, partial);
+        self.transfer_settings(id, &current, partial)
     }
 
     pub(crate) fn transfer_settings(
@@ -914,7 +927,8 @@ impl Session {
 /// third) and a building (9 %). `fail` makes the next run fail; `slow_cpu` makes every CPU
 /// estimate too slow to admit ([`Session::cpu_estimate`]); `no_sky` finds no sky and
 /// `no_landscape` no part of the landscape; `scene_runs` counts the scene model's runs: the finds,
-/// and the Sky and Landscape shapes not made from a find's labels.
+/// and the Sky and Landscape shapes not made from a find's labels; `object_looks` holds the
+/// [`Session::segment_key`] each Object selection was made for, in turn.
 #[cfg(any(test, feature = "test-masker"))]
 #[derive(Clone, Debug, Default)]
 pub struct TestMasker {
@@ -926,6 +940,7 @@ pub struct TestMasker {
     pub people: std::sync::Arc<std::sync::Mutex<Vec<TestPerson>>>,
     pub no_landscape: bool,
     pub scene_runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub object_looks: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
 }
 
 /// A person the test masker finds: their face box (normalized x0, y0, x1, y1, on a square photo)

@@ -93,6 +93,69 @@ fn a_pass_through_clipping_base_keeps_its_adjustments_inside() {
     assert!(close4(px(&d, 1, 1), [1.0, 1.0, 1.0, 1.0]), "{:?}", px(&d, 1, 1));
 }
 
+/// A pass-through group at `opacity` holding a `child`-coloured layer, with a layer clipped to it:
+/// empty, or of the colour and opacity in `clip`.
+fn clipped_pass_through(depth: SampleType, child: [f32; 4], opacity: f32, clip: Option<([f32; 4], f32)>) -> Document {
+    let mut d = Document::new("t", Size::new(2, 2), ColorMode::Rgb, depth);
+    let mut inner = Layer::raster("inner", d.pixel_format());
+    inner.surface_mut().unwrap().fill_rect(d.bounds(), &child);
+    let mut group = Layer::group("group", vec![inner]);
+    group.opacity = opacity;
+    let mut clipped = Layer::raster("clipped", d.pixel_format());
+    clipped.clipped = true;
+    if let Some((color, opacity)) = clip {
+        clipped.surface_mut().unwrap().fill_rect(d.bounds(), &color);
+        clipped.opacity = opacity;
+    }
+    d.layers = vec![group, clipped];
+    d
+}
+
+fn assert_every_pixel(d: &Document, want: [f32; 4], what: &str) {
+    for p in &flatten(d).px {
+        assert!(p.iter().zip(want).all(|(v, w)| (v - w).abs() < 1e-6), "{what} in {:?}: {p:?} vs {want:?}", d.depth);
+    }
+}
+
+#[test]
+fn clips_on_a_pass_through_group_keep_float_highlights_and_negatives() {
+    let hdr = [2.0, -0.25, 0.5];
+    for opacity in [1.0, 0.5] {
+        for (clip, [r, g, b]) in [
+            // A clip that draws nothing changes nothing; the group's opacity only scales alpha.
+            (None, hdr),
+            (Some(([0.0, 1.0, 0.0, 1.0], 0.0)), hdr),
+            // Normal at half opacity is the mean of the two colours.
+            (Some(([0.25, 0.0, 0.75, 1.0], 0.5)), [1.125, -0.125, 0.625]),
+        ] {
+            let d = clipped_pass_through(SampleType::F32, [hdr[0], hdr[1], hdr[2], 1.0], opacity, clip);
+            assert_every_pixel(&d, [r, g, b, opacity], &format!("clip {clip:?} on a group at {opacity}"));
+        }
+    }
+}
+
+#[test]
+fn a_clip_on_a_transparent_pass_through_group_leaves_transparent_black() {
+    for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        for opacity in [1.0, 0.5] {
+            assert_every_pixel(&clipped_pass_through(depth, [1.0, 0.0, 1.0, 0.0], opacity, None), [0.0; 4], "transparent group");
+        }
+    }
+}
+
+#[test]
+fn clips_on_a_pass_through_group_stay_within_white_in_integer_documents() {
+    for depth in [SampleType::U8, SampleType::U16] {
+        // Black in Screen keeps the grey beneath; the opaque white clip then adds one to it.
+        let mut d = clipped_pass_through(depth, [0.0, 0.0, 0.0, 1.0], 1.0, Some(([1.0; 4], 1.0)));
+        d.layers[0].children_mut().unwrap()[0].blend = BlendMode::Screen;
+        let mut grey = Layer::raster("grey", d.pixel_format());
+        grey.surface_mut().unwrap().fill_rect(d.bounds(), &[0.5, 0.5, 0.5, 1.0]);
+        d.layers.insert(0, grey);
+        assert_every_pixel(&d, [1.0; 4], "white clip over grey");
+    }
+}
+
 #[test]
 fn shape_layer_bounds_includes_vector_bounds_clipped_to_canvas_and_preserves_effects() {
     let canvas = Rect::new(0, 0, 100, 100);

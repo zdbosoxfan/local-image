@@ -8,9 +8,15 @@
 //! document. Pixels are converted to the destination's colour profile (Color Settings' intent and
 //! black point compensation) and bit depth, as Photoshop converts dragged layers.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use photocraft_color::ColorMode;
-use photocraft_doc::{Document, Layer, LayerContent, LayerId};
+use photocraft_compose::{effects, masks};
+use photocraft_doc::{Document, Layer, LayerContent, LayerId, PsdGlobalBlock, SmartObject, SmartSource};
 use photocraft_geom::Rect;
+use photocraft_io::linked::{block_uuids, rebuild_block};
+use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -57,6 +63,51 @@ fn center(r: Rect) -> [f64; 2] {
     [(f64::from(r.x0) + f64::from(r.x1)) / 2.0, (f64::from(r.y0) + f64::from(r.y1)) / 2.0]
 }
 
+/// The bounds of the pixels of `area` where the given channel of every one of `planes` is above zero.
+fn lit_bounds(area: Rect, planes: &[(&Surface, usize)]) -> Rect {
+    let w = area.width() as usize;
+    let mut rows = vec![Vec::new(); planes.len()];
+    let mut lit = Rect::EMPTY;
+    // A row at a time, so a large sparse layer never needs its whole rectangle in memory.
+    for y in area.y0..area.y1 {
+        for ((surface, _), row) in planes.iter().zip(&mut rows) {
+            surface.read_region_into(Rect::new(area.x0, y, area.x1, y + 1), row);
+        }
+        let hit = |i: &usize| planes.iter().zip(&rows).all(|((surface, channel), row)| row[i * surface.channels() + channel] > 0.0);
+        if let (Some(a), Some(b)) = ((0..w).find(hit), (0..w).rev().find(hit)) {
+            lit = lit.union(&Rect::new(area.x0 + a as i32, y, area.x0 + b as i32 + 1, y + 1));
+        }
+    }
+    lit
+}
+
+/// The part of `l`'s pixels its layer masks show, which a centred copy is centred on. An enabled,
+/// fully dense mask crops the bounds to the ink it reveals (a group, or a layer with effects, which
+/// reach past its ink, to all it reveals), a feathered one as far as its blur carries. A disabled
+/// mask, or one below 100 % density, hides nothing completely and crops nothing.
+fn shown_bounds(l: &Layer) -> Option<Rect> {
+    let r = match &l.content {
+        LayerContent::Group(g) => g.children.iter().filter_map(shown_bounds).fold(Rect::EMPTY, |a, b| a.union(&b)),
+        _ => crate::layer_multi_cmds::layer_bounds(l)?,
+    };
+    let r = match l.mask.as_ref().filter(|m| m.enabled && m.density >= 1.0) {
+        Some(m) => {
+            let mask = (&m.surface, 0);
+            let ink = l.surface().filter(|s| s.format().alpha && !effects::has_effects(l)).map(|s| (s, s.channels() - 1));
+            let sigma = masks::feather_sigma(m.feather);
+            if sigma > 0.0 {
+                let open = lit_bounds(masks::grow(r, sigma), &[mask]);
+                let reached = masks::grow(open, sigma).intersect(&r);
+                ink.map_or(reached, |ink| lit_bounds(reached, &[ink]))
+            } else {
+                ink.map_or_else(|| lit_bounds(r, &[mask]), |ink| lit_bounds(r, &[mask, ink]))
+            }
+        }
+        None => r,
+    };
+    (!r.is_empty()).then_some(r)
+}
+
 /// Renders the shape caches of `layers` (groups included) for `doc`'s canvas and pixel format:
 /// every shape when `new_canvas`, otherwise only shapes that have no cache.
 fn prepare_shapes(layers: &mut [Layer], doc: &Document, new_canvas: bool) {
@@ -67,6 +118,30 @@ fn prepare_shapes(layers: &mut [Layer], doc: &Document, new_canvas: bool) {
             _ => {}
         }
     }
+}
+
+/// The linked-file blocks `dest` needs for the smart objects of `copies` that name their contents
+/// by uuid (as PSD import leaves them): only the files they name and `dest` doesn't hold yet.
+fn linked_files_to_land(copies: &mut Document, dest: &Document) -> Vec<PsdGlobalBlock> {
+    let mut named = HashSet::new();
+    let mut note = |l: &mut Layer| {
+        if let LayerContent::Smart(SmartObject { source: SmartSource::Linked { path }, .. }) = &l.content {
+            named.insert(path.clone());
+        }
+    };
+    crate::image_cmds::for_each_layer(&mut copies.layers, &mut note);
+    for master in &mut copies.symbols {
+        crate::image_cmds::for_each_layer(&mut master.layers, &mut note);
+    }
+    let mut blocks = Vec::new();
+    for (signature, key, data) in copies.metadata.psd_global_blocks.iter().filter(|(_, k, _)| matches!(k, b"lnk2" | b"lnk3" | b"lnkD" | b"lnkE")) {
+        let held: HashSet<String> = dest.metadata.psd_global_blocks.iter().filter(|(_, k, _)| k == key).flat_map(|(_, _, d)| block_uuids(d)).collect();
+        let lands = |uuid: &str| named.contains(uuid) && !held.contains(uuid);
+        if block_uuids(data).iter().any(|uuid| lands(uuid)) {
+            blocks.push((*signature, *key, rebuild_block(data, &lands, &[]).map_or_else(|| data.clone(), Arc::new)));
+        }
+    }
+    blocks
 }
 
 /// `layer.copyToDocument`.
@@ -142,13 +217,25 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         copies.layers.push(l);
     }
     crate::vector_packages::symbols::transfer_definitions(&sdoc, &ddoc, &mut copies)?;
+    // Smart objects imported from a PSD re-render from the files in these blocks.
+    copies.metadata.psd_global_blocks = sdoc.metadata.psd_global_blocks.clone();
     // A shape without a cache has no bounds to place it by: render it in the source's space.
     prepare_shapes(&mut copies.layers, &sdoc, false);
-    let bounds = copies.layers.iter().filter_map(crate::layer_multi_cmds::layer_bounds).fold(Rect::EMPTY, |a, b| a.union(&b));
-    let content = if bounds.is_empty() { sdoc.bounds() } else { bounds };
+    let centred = p.get("center").and_then(Value::as_bool).unwrap_or(false);
+    let at = if centred { None } else { point(p, "at")? };
+    // Measured before the copies convert and re-render for the destination, which may clip them.
+    let content = if centred || at.is_some() {
+        let bounds = copies.layers.iter().filter_map(shown_bounds).fold(Rect::EMPTY, |a, b| a.union(&b));
+        if bounds.is_empty() { sdoc.bounds() } else { bounds }
+    } else {
+        Rect::EMPTY
+    };
     if (copies.mode, &copies.icc_profile) != (ddoc.mode, &ddoc.icc_profile) {
-        let profile = crate::color_cmds::document_profile(&ddoc);
-        crate::color_cmds::convert_document(&mut copies, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
+        // Untagged documents are read in the working space they are shown in, so the copies keep
+        // their look on the destination's canvas.
+        let untagged = s.color.untagged_profile(&copies);
+        let profile = s.color.document_profile(&ddoc);
+        crate::color_cmds::convert_document_from(&mut copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
     }
     if copies.depth != ddoc.depth {
         crate::image_cmds::for_each_surface(&mut copies.layers, true, &mut |surf, _| {
@@ -167,10 +254,10 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     prepare_shapes(&mut copies.layers, &ddoc, new_canvas);
     // Placement: centred on the destination's canvas, centred on a point, or offset from where
     // the layers are in the source (default: the same canvas position).
-    let (dx, dy) = if p.get("center").and_then(Value::as_bool).unwrap_or(false) {
+    let (dx, dy) = if centred {
         let (c, d) = (center(content), center(ddoc.bounds()));
         (d[0] - c[0], d[1] - c[1])
-    } else if let Some(at) = point(p, "at")? {
+    } else if let Some(at) = at {
         let c = center(content);
         (at[0] - c[0], at[1] - c[1])
     } else {
@@ -193,11 +280,13 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         crate::vector_packages::symbols::validation::document(&copies).map_err(|e| EngineError::Other(e.to_string()))?;
     }
     let patterns: Vec<_> = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
+    let linked = linked_files_to_land(&mut copies, &ddoc);
     s.set_active(dest);
     let label = if ids.len() == 1 { "Duplicate Layer" } else { "Duplicate Layers" };
     let edited = s.edit(label, |doc, active| {
         doc.patterns.extend(patterns);
         doc.symbols.extend(copies.symbols);
+        doc.metadata.psd_global_blocks.extend(linked);
         let mut above = *active;
         let mut new = Vec::with_capacity(copies.layers.len());
         for l in copies.layers {

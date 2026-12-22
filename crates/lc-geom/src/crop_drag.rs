@@ -134,60 +134,74 @@ pub fn drag_crop(start: CropGeometry, handle: CropHandle, grab: Point, pointer: 
             let (mx0, _, my0, _) = sides(hd);
             let (min_w, min_h) = (min_side.max(min_side * a), min_side.max(min_side / a));
             let c = sr.center();
-            // Anchor: the opposite corner / edge midpoint. `build(n, o)` is the frame of width `n` that
-            // keeps it, shifted by `o` along the anchored edge (edge handles only).
-            let (target_w, build): (f64, Box<dyn Fn(f64, f64) -> Rect>) = match hd {
+            // Anchor: the opposite corner / edge midpoint. `build(n)` is the frame of width `n` that keeps it.
+            let (target_w, build): (f64, Box<dyn Fn(f64) -> Rect>) = match hd {
                 CropHandle::Top | CropHandle::Bottom => {
                     let (ay, sy, edge) = if my0 { (sr.y1, -1.0, sr.y0) } else { (sr.y0, 1.0, sr.y1) };
                     let nh = (sy * (edge + dy - ay)).max(min_h);
-                    (nh * a, Box::new(move |nw, o| vband(c.x + o, ay, sy, nw, a)))
+                    (nh * a, Box::new(move |nw| vband(c.x, ay, sy, nw, a)))
                 }
                 CropHandle::Left | CropHandle::Right => {
                     let (ax, sx, edge) = if mx0 { (sr.x1, -1.0, sr.x0) } else { (sr.x0, 1.0, sr.x1) };
                     let nw = (sx * (edge + dx - ax)).max(min_w);
-                    (nw, Box::new(move |nw, o| hband(ax, sx, c.y + o, nw, a)))
+                    (nw, Box::new(move |nw| hband(ax, sx, c.y, nw, a)))
                 }
                 _ => {
                     let (ax, sx, ex) = if mx0 { (sr.x1, -1.0, sr.x0) } else { (sr.x0, 1.0, sr.x1) };
                     let (ay, sy, ey) = if my0 { (sr.y1, -1.0, sr.y0) } else { (sr.y0, 1.0, sr.y1) };
                     let (wx, wy) = (sx * (ex + dx - ax), sy * (ey + dy - ay));
                     let nw = ((wx + wy * a) / 2.0).max(min_w);
-                    (nw, Box::new(move |nw, _| corner_rect(ax, sx, ay, sy, nw, a)))
+                    (nw, Box::new(move |nw| corner_rect(ax, sx, ay, sy, nw, a)))
                 }
             };
             let target_w = target_w.min(2.0 * w.max(h * a));
             let slides = matches!(hd, CropHandle::Top | CropHandle::Bottom | CropHandle::Left | CropHandle::Right);
-            let extent = if matches!(hd, CropHandle::Top | CropHandle::Bottom) { w } else { h };
+            let slide_x = matches!(hd, CropHandle::Top | CropHandle::Bottom);
+            let slide_axis = if slide_x { Vec2::new(1.0, 0.0) } else { Vec2::new(0.0, 1.0) };
+            let back = Affine::rotate_about(-base.angle.to_radians(), Point::new(w / 2.0, h / 2.0));
+            let direction = back.apply_vec(slide_axis);
             // Frame of width `n`, centred on the anchored edge if it fits, else slid the least distance.
             let place = |n: f64| -> Option<Rect> {
-                let at = |o: f64| build(n, o);
-                if feasible(at(0.0)) {
-                    return Some(at(0.0));
+                let r = build(n);
+                if feasible(r) {
+                    return Some(r);
                 }
                 if !slides {
                     return None;
                 }
-                const STEPS: u32 = 128;
-                let step = extent / STEPS as f64;
-                for k in 1..=STEPS {
-                    for sign in [1.0, -1.0] {
-                        let hi = sign * k as f64 * step;
-                        if feasible(at(hi)) {
-                            // closest feasible offset: bisect between the last infeasible and this one
-                            let (mut bad, mut good) = (sign * (k - 1) as f64 * step, hi);
-                            for _ in 0..40 {
-                                let mid = (bad + good) / 2.0;
-                                if feasible(at(mid)) {
-                                    good = mid;
-                                } else {
-                                    bad = mid;
-                                }
+                if base.angle == 0.0 {
+                    // The two image edges on the slide axis bound the allowed offset.
+                    let (lo, hi) = if slide_x { (-r.x0, w - r.x1) } else { (-r.y0, h - r.y1) };
+                    if lo <= hi {
+                        let o = 0.0_f64.clamp(lo, hi);
+                        let shifted = r.translate(if slide_x { Vec2::new(o, 0.0) } else { Vec2::new(0.0, o) });
+                        return feasible(shifted).then_some(shifted);
+                    }
+                    return None;
+                }
+                // In image coordinates each corner moves along the same line. Intersect
+                // its allowed offset on each axis with the intervals of the other corners.
+                let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+                for corner in r.corners() {
+                    let q = back.apply(corner);
+                    for (pos, step, limit) in [(q.x, direction.x, w), (q.y, direction.y, h)] {
+                        if step == 0.0 {
+                            if !(0.0..=limit).contains(&pos) {
+                                return None;
                             }
-                            return Some(at(good));
+                        } else {
+                            let a = -pos / step;
+                            let b = (limit - pos) / step;
+                            lo = lo.max(a.min(b));
+                            hi = hi.min(a.max(b));
                         }
                     }
                 }
-                None
+                if lo > hi {
+                    return None;
+                }
+                let shifted = r.translate(slide_axis * 0.0_f64.clamp(lo, hi));
+                feasible(shifted).then_some(shifted)
             };
             if place(min_w).is_some() {
                 let n = bisect_range(min_w, target_w.max(min_w), |n| place(n).is_some());
@@ -677,5 +691,42 @@ mod tests {
         let g = drag(start, BottomRight, p(start.rect.x1, 0.6), p(start.rect.x1 + 2.0 / W, 0.62), None);
         assert!(g.rect.width() * W >= MIN_CROP_FRACTION * H - EPS, "{:?}", g.rect);
         assert!(g.is_within_image(W, H) && near(g.rect.x0, 0.3) && near(g.rect.y0, 0.3), "{:?}", g.rect);
+    }
+
+    #[test]
+    fn given_off_center_locked_crop_when_bottom_dragged_to_image_edge_then_it_fills_the_image() {
+        let size = 1024.0;
+        let start = geo(132.0 / size, 0.0, 644.0 / size, 0.5);
+        let x = start.rect.center().x;
+        let r = drag_crop(start, Bottom, p(x, 0.5), p(x, 1.0), size, size, Some(1.0)).rect;
+        assert!(near(r.x0, 0.0) && near(r.y0, 0.0) && near(r.x1, 1.0) && near(r.y1, 1.0), "expected the crop to fill the image: {r:?}");
+    }
+
+    #[test]
+    fn rotated_locked_edges_reach_the_largest_fitting_crop() {
+        let a = W / H;
+        for angle in [-9.0, 9.0] {
+            let fit = crate::crop_fit_angle(W, H, angle, Some(a));
+            let r = fit.rect;
+            // Start in one corner of a known maximal frame. Recovering its size requires
+            // sliding along the anchor as well as extending the dragged edge.
+            for hd in [Top, Bottom, Left, Right] {
+                let (width, height) = (0.37 * r.width(), 0.37 * r.height());
+                let x = if hd == Left { r.x1 - width } else { r.x0 };
+                let y = if hd == Top { r.y1 - height } else { r.y0 };
+                let start = CropGeometry { rect: Rect::new(x, y, x + width, y + height), angle };
+                let target = if matches!(hd, Left | Top) { p(-2.0, -2.0) } else { p(2.0, 2.0) };
+                let g = drag(start, hd, start.rect.center(), target, Some(a));
+                assert!(g.is_within_image(W, H) && near(px_aspect(&g), a));
+                let anchored = match hd {
+                    Top => near(g.rect.y1, r.y1),
+                    Bottom => near(g.rect.y0, r.y0),
+                    Left => near(g.rect.x1, r.x1),
+                    _ => near(g.rect.x0, r.x0),
+                };
+                assert!(anchored, "{hd:?}: {:?}", g.rect);
+                assert!(g.rect.width() >= r.width() - EPS, "{hd:?} {angle}: {:?} should reach {r:?}", g.rect);
+            }
+        }
     }
 }

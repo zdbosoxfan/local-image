@@ -77,8 +77,7 @@ pub(super) fn history_brush(s: &mut Session, p: &Value) -> Result<Value> {
     let source_doc = match explicit {
         Some(i) if i == st.history.past_len() => st.doc.clone(),
         Some(i) => st.history.state(i).ok_or_else(|| bad(CMD, format!("no history state {i} (0..={})", st.history.past_len())))?,
-        // Default: the oldest state still held (the "Open" snapshot unless it was trimmed).
-        None => st.history.state(0).unwrap_or_else(|| st.doc.clone()),
+        None => st.opened.clone(),
     };
     // The same target (pixels, mask, channel) as it was in that state.
     let src_surface = crate::channel_cmds::read_target_surface(&source_doc, id, p)

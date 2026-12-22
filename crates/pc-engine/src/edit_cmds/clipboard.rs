@@ -2,7 +2,7 @@
 use crate::{EngineError, Result, color_cmds};
 use photocraft_cms::{Intent, Profile, Transform};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
-use photocraft_doc::Document;
+use photocraft_doc::{DocId, Document};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use std::sync::Arc;
@@ -13,6 +13,8 @@ pub struct Clip {
     pub surface: Surface,
     pub bounds: Rect,
     pub profile: Arc<Profile>,
+    /// The open document the pixels were copied from; `None` for images from outside.
+    pub source: Option<DocId>,
 }
 
 impl Clip {
@@ -20,7 +22,7 @@ impl Clip {
     /// OS RGBA8 is therefore explicitly interpreted as sRGB.
     pub fn new(surface: Surface, bounds: Rect) -> Self {
         let profile = color_cmds::working_profile(surface.format().mode);
-        Self { surface, bounds, profile }
+        Self { surface, bounds, profile, source: None }
     }
 
     /// Flatten without reducing precision or losing the document's ICC interpretation.
@@ -49,7 +51,7 @@ impl Clip {
         }
         let mut surface = Surface::new(target);
         let mut data = Vec::new();
-        photocraft_compose::render_bands(doc, doc.bounds(), 128, |band| -> Result<()> {
+        photocraft_compose::try_render_bands(doc, doc.bounds(), 128, |band| -> Result<()> {
             check()?;
             data.resize(band.px.len() * target.channels(), 0.0);
             transform.convert_f32(band.px.as_flattened(), 4, &mut data, target.channels(), true).map_err(cms_error)?;
@@ -57,7 +59,7 @@ impl Clip {
             check()
         })?;
         surface.prune();
-        Ok(Self { surface, bounds: doc.bounds(), profile })
+        Ok(Self { surface, bounds: doc.bounds(), profile, source: None })
     }
 
     pub fn for_document(&self, doc: &Document, preserve_numbers: bool, intent: Intent, bpc: bool) -> Result<Surface> {

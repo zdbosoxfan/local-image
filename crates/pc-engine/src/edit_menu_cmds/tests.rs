@@ -259,6 +259,21 @@ fn content_aware_fill_outputs_and_sampling() {
     assert!(!s.is_enabled("edit.contentAwareFill"));
 }
 
+#[test]
+fn content_aware_fill_adds_no_layer_to_a_locked_group() {
+    for lock in ["all", "pixels"] {
+        let mut s = blob_session(8);
+        let source = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.groupLayers", json!({"name": "G"})).unwrap();
+        s.execute("layer.lockLayers", json!({lock: true})).unwrap();
+        s.execute("layer.select", json!({"layer": source.0})).unwrap();
+        let before = s.active().unwrap().doc.clone();
+        let refusal = s.execute("edit.contentAwareFill", json!({"output": "new"})).unwrap_err().to_string();
+        assert!(refusal.contains("group is locked"), "{lock}: {refusal}");
+        assert_eq!(*s.active().unwrap().doc, *before, "{lock}: the document is unchanged");
+    }
+}
+
 /// On a layer that isn't pixels (a shape here; a Develop Smart Object from the Library behaves
 /// the same), Content-Aware Fill samples what shows and fills a new layer above it.
 #[test]
@@ -398,6 +413,28 @@ fn define_custom_shape_and_preset_manager() {
 }
 
 #[test]
+fn an_export_import_round_trip_keeps_two_shapes_of_one_name() {
+    let mut s = session(8);
+    for (name, at) in [("Star", 10.0), ("Other", 40.0)] {
+        s.edit("path", |doc, _| {
+            doc.work_path = Some(square_path(at, at, 10.0));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("edit.defineCustomShape", json!({"name": name})).unwrap();
+    }
+    s.execute("edit.presets.presetManager", json!({"action": "rename", "kind": "customShapes", "name": "Other", "newName": "Star"})).unwrap();
+    let exported = s.execute("edit.presets.exportImportPresets", json!({"action": "export", "kinds": ["customShapes"]})).unwrap();
+    let mut t = Session::new();
+    // Importing again replaces each by position.
+    for round in ["added", "replaced"] {
+        t.execute("edit.presets.exportImportPresets", json!({"action": "import", "data": exported["data"]})).unwrap();
+        let shapes: Vec<_> = custom_shapes(&t).iter().map(|c| (c.name.as_str(), c.path.clone())).collect();
+        assert_eq!(shapes, [("Star", square_path(10.0, 10.0, 10.0)), ("Star", square_path(40.0, 40.0, 10.0))], "{round}");
+    }
+}
+
+#[test]
 fn define_brush_preset_wraps_define_from_selection() {
     let mut s = session(8);
     assert!(!s.is_enabled("edit.defineBrushPreset"));
@@ -471,6 +508,65 @@ fn find_in_the_active_layer_finds_nothing_when_it_is_not_type() {
     assert_eq!((r["found"]["layer"].as_u64(), r["found"]["text"].as_str()), (Some(id), Some("abc")));
 }
 
+/// Two type layers reading "cat" in document X, a match found in X, then a copy of X (same layer
+/// ids and text) opened as document Y and made active. Returns the session, the indices of X and
+/// Y, the layer X's match is on and the other type layer.
+fn found_in_x_then_copy_opened() -> (Session, usize, usize, LayerId, LayerId) {
+    let mut s = session(8);
+    let mut type_layer = |y: i32| LayerId(s.execute("type.create", json!({"text": "cat", "x": 2, "y": y})).unwrap()["layer"].as_u64().unwrap());
+    let (t1, t2) = (type_layer(12), type_layer(30));
+    let x = s.active_index().unwrap();
+    let f = s.execute("edit.findAndReplaceText", json!({"find": "cat", "action": "find"})).unwrap();
+    let hit = LayerId(f["found"]["layer"].as_u64().unwrap());
+    let other = if hit == t1 { t2 } else { t1 };
+    let copy = (*s.active().unwrap().doc).clone();
+    let y = s.add_document(copy, None);
+    assert_ne!(s.documents()[x].doc.id, s.documents()[y].doc.id);
+    (s, x, y, hit, other)
+}
+
+fn text_in(s: &Session, doc: usize, id: LayerId) -> &str {
+    match &s.documents()[doc].doc.layer(id).unwrap().content {
+        LayerContent::Text(t) => &t.text,
+        _ => "",
+    }
+}
+
+#[test]
+fn change_in_another_document_does_not_reuse_the_remembered_match() {
+    let (mut s, x, y, hit, other) = found_in_x_then_copy_opened();
+    let steps = s.active().unwrap().history.past_len();
+    let c = s.execute("edit.findAndReplaceText", json!({"find": "cat", "replace": "dog", "action": "change"})).unwrap();
+    assert!(c["changed"].is_null(), "{c}");
+    assert_eq!((text_in(&s, y, hit), text_in(&s, y, other)), ("cat", "cat"));
+    assert_eq!((text_in(&s, x, hit), text_in(&s, x, other)), ("cat", "cat"));
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
+}
+
+#[test]
+fn change_find_in_another_document_starts_a_fresh_search_there() {
+    let (mut s, x, y, hit, other) = found_in_x_then_copy_opened();
+    let cf = s.execute("edit.findAndReplaceText", json!({"find": "cat", "replace": "dog", "action": "changeFind"})).unwrap();
+    assert!(cf["changed"].is_null(), "{cf}");
+    assert_eq!(cf["found"]["layer"].as_u64(), Some(hit.0), "a new round starts at Y's top type layer: {cf}");
+    assert_eq!((text_in(&s, y, hit), text_in(&s, y, other)), ("cat", "cat"));
+    // The match now remembered is Y's own: Change replaces it there.
+    let c = s.execute("edit.findAndReplaceText", json!({"find": "cat", "replace": "dog", "action": "change"})).unwrap();
+    assert_eq!(c["changed"]["layer"].as_u64(), Some(hit.0), "{c}");
+    assert_eq!((text_in(&s, y, hit), text_in(&s, y, other)), ("dog", "cat"));
+    assert_eq!((text_in(&s, x, hit), text_in(&s, x, other)), ("cat", "cat"));
+}
+
+#[test]
+fn change_back_in_the_document_the_match_was_found_in_still_replaces_it() {
+    let (mut s, x, y, hit, other) = found_in_x_then_copy_opened();
+    assert!(s.set_active(x));
+    let c = s.execute("edit.findAndReplaceText", json!({"find": "cat", "replace": "dog", "action": "change"})).unwrap();
+    assert_eq!(c["changed"]["layer"].as_u64(), Some(hit.0), "{c}");
+    assert_eq!((text_in(&s, x, hit), text_in(&s, x, other)), ("dog", "cat"));
+    assert_eq!((text_in(&s, y, hit), text_in(&s, y, other)), ("cat", "cat"));
+}
+
 #[test]
 fn find_and_replace_change_needs_a_match_remembered_for_the_same_search() {
     let mut s = session(8);
@@ -531,6 +627,99 @@ fn empty_layer_content_aware_fill_samples_visible_pixels() {
     assert!(px(&s, 30, 20)[3] > 0.5);
     assert_eq!(px(&s, 20, 20)[3], 0.0, "pixels outside the selection stay empty");
     s.undo();
-    s.execute("edit.contentAwareFill", json!({"sampleAllLayers": false, "colorAdaptation": "none"})).unwrap();
-    assert!(px(&s, 30, 20)[3] < 0.05);
+    let steps = s.active().unwrap().history.past_len();
+    let missed = s.execute("edit.contentAwareFill", json!({"sampleAllLayers": false, "colorAdaptation": "none"})).unwrap_err().to_string();
+    assert!(missed.contains("nothing to sample from"), "{missed}");
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
+    assert_eq!(px(&s, 30, 20)[3], 0.0, "sampling an empty layer leaves it untouched");
+}
+
+/// A transparent layer with an opaque blue left side, a selected hole at its edge and an opaque
+/// blue island to the right of the hole.
+fn transparency_fill_session(depth: u32) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 96, "height": 64, "depth": depth, "background": "transparent"})).unwrap();
+    s.edit("paint", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        surf.fill_rect(Rect::new(0, 0, 46, 64), &[0.16, 0.51, 0.78, 1.0]);
+        surf.fill_rect(Rect::new(33, 24, 46, 40), &[0.0; 4]);
+        surf.fill_rect(Rect::new(65, 22, 73, 30), &[0.16, 0.51, 0.78, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("select.rect", json!({"x": 33, "y": 24, "width": 13, "height": 16})).unwrap();
+    s
+}
+
+#[test]
+fn content_aware_fill_ignores_transparent_samples() {
+    for depth in [8, 16, 32] {
+        for p in [
+            json!({"sampling": "custom", "area": [20, 12, 60, 40], "mirror": true, "scale": true, "rotationAdaptation": "low"}),
+            json!({"sampling": "rectangular"}),
+            json!({"sampling": "auto"}),
+            // A small opaque patch competes with a wide expanse of transparent patches.
+            json!({"sampling": "custom", "area": [30, 21, 50, 22], "colorAdaptation": "veryHigh"}),
+            // A three-pixel rim is the only opaque donor; it cannot supply a full patch.
+            json!({"sampling": "custom", "area": [30, 21, 30, 22]}),
+            json!({"sampling": "custom", "area": [30, 21, 30, 22], "mirror": true}),
+        ] {
+            let mut s = transparency_fill_session(depth);
+            assert_eq!(s.execute("edit.contentAwareFill", p.clone()).unwrap()["filled"], 208);
+            let surf = active(&s).surface().unwrap();
+            for y in 24..40 {
+                for x in 33..46 {
+                    let v = surf.rgba(x, y);
+                    assert_eq!(v[3], 1.0, "depth {depth}, {p}: ({x},{y}) {v:?}");
+                    assert!(v[2] > 0.5 && v[2] > v[0], "depth {depth}, {p}: ({x},{y}) {v:?}");
+                }
+            }
+            assert_eq!(surf.rgba(46, 30)[3], 0.0, "outside the selection");
+            assert_eq!(surf.rgba(32, 30)[3], 1.0, "original opaque pixels");
+            s.undo();
+            assert_eq!(px(&s, 45, 30)[3], 0.0);
+        }
+    }
+}
+
+#[test]
+fn content_aware_fill_rejects_a_transparent_sampling_area() {
+    let mut s = transparency_fill_session(8);
+    let st = s.active().unwrap();
+    let before = (st.doc.clone(), st.history.past_len());
+    let err = s.execute("edit.contentAwareFill", json!({"sampling": "custom", "area": [78, 25, 10, 10]})).unwrap_err().to_string();
+    assert!(err.contains("nothing to sample from"), "{err}");
+    let st = s.active().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&st.doc, &before.0));
+    assert_eq!(st.history.past_len(), before.1);
+}
+
+/// A single selected sample, even when translucent, is sufficient for the fallback.
+#[test]
+fn content_aware_fill_keeps_translucent_samples() {
+    let mut s = transparency_fill_session(32);
+    s.edit("paint donor", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        surf.fill_rect(Rect::new(50, 30, 51, 31), &[0.2, 0.4, 0.6, 0.01]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("edit.contentAwareFill", json!({"sampling": "custom", "area": [50, 30, 2, 1]})).unwrap();
+    assert_eq!(px(&s, 39, 30), [0.2, 0.4, 0.6, 0.01]);
+    assert_eq!(px(&s, 51, 30)[3], 0.0);
+}
+
+/// The last channel of an RGB layer without alpha is blue, and zero blue is still a donor.
+#[test]
+fn content_aware_fill_respects_formats_without_alpha() {
+    let mut s = transparency_fill_session(8);
+    s.edit("paint opaque RGB", |doc, active| {
+        let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+        *surf = surf.convert(PixelFormat { alpha: false, ..surf.format() });
+        surf.fill_rect(Rect::new(0, 0, 96, 64), &[1.0, 0.0, 0.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("edit.contentAwareFill", json!({"sampling": "custom", "area": [0, 0, 20, 20]})).unwrap();
+    assert_eq!(active(&s).surface().unwrap().rgba(39, 30), [1.0, 0.0, 0.0, 1.0]);
 }

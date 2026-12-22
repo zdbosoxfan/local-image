@@ -39,17 +39,17 @@ const F_MASK: u32 = 1u;          // layer has an enabled mask
 const F_MASK_TEX: u32 = 2u;      // mask pixels live in `mask_tex`
 const F_TEX: u32 = 4u;           // layer pixels live in `layer_tex`
 const F_GRADIENT: u32 = 8u;      // gradient fill (stops in `lut_tex`)
-const F_KNOCKOUT: u32 = 16u;     // effect paint: the layer knocks out the coverage (drop shadow)
+const F_KNOCKOUT: u32 = 16u;     // effect paint: the layer knocks out the coverage (drop shadow, outer glow)
 const F_NO_LAYER: u32 = 32u;    // effect merge: A already holds the layer (only the opacity mix)
 const F_OUTLINE: u32 = 131072u;      // outside strokes: filled shape outline (effects::outline_share)
-const F_VECTOR: u32 = 64u;       // effect paint: shape layer (outside stroke never inside)
+const F_VECTOR: u32 = 64u;       // effect paint: shape layer (outside strokes along its estimated outline)
 const F_ATOP: u32 = 128u;        // effect merge: clipped layer over an opaque base
 const F_GATE: u32 = 256u;        // effect paint: coverage only inside the layer's shape
 const F_REL: u32 = 512u;         // effect paint: coverage relative to the layer's alpha
 const F_STROKE_OUT: u32 = 1024u; // effect paint: outside stroke band
 const F_FIRST: u32 = 2048u;      // outside strokes: nothing accumulated yet
 const F_CHANNELS: u32 = 4096u;   // lerp: per-channel weights in p0 (channel restrictions)
-const F_HDR: u32 = 262144u;     // float adjustment samples keep their numeric range
+const F_HDR: u32 = 262144u;     // float document: adjustments and ADD_DIFF keep signed values and highlights
 const F_LAB: u32 = 65536u;      // Lab document: Normal mixes in CIELAB
 const F_QUANT: u32 = 32768u;    // lerp: A rounded to p0.x steps (adjustment results, integer docs)
 const F_ADD_DIFF: u32 = 16384u;  // lerp: A + (B - C) premultiplied (clips on pass-through groups)
@@ -222,8 +222,9 @@ fn blend_rgb(mode: i32, cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
         case 25: { return set_lum(set_sat(cb, sat(cs)), lum(cb)); } // Saturation
         case 26: { return set_lum(cs, lum(cb)); }                  // Color
         case 27: { return set_lum(cb, lum(cs)); }                  // Luminosity
-        case 7: { return select(cb, cs, lum(cs) < lum(cb)); }      // DarkerColor
-        case 12: { return select(cb, cs, lum(cs) > lum(cb)); }     // LighterColor
+        // Luminosities within one 8-bit level tie, and a tie keeps the base.
+        case 7: { return select(cb, cs, lum(cs) < lum(cb) - 1.0 / 255.0); }  // DarkerColor
+        case 12: { return select(cb, cs, lum(cs) > lum(cb) + 1.0 / 255.0); } // LighterColor
         default: {
             return vec3(blend_channel(mode, cb.r, cs.r), blend_channel(mode, cb.g, cs.g), blend_channel(mode, cb.b, cs.b));
         }
@@ -676,8 +677,12 @@ fn color_lookup(c: vec3<f32>, n: i32, tetra: bool) -> vec3<f32> {
 // One Selective Color range: its CMYK percentages (LUT row 0, 4 per range) weighted by `w`.
 fn selective_row(r: i32, w: f32, c: vec3<f32>, relative: bool) -> vec3<f32> {
     let k = lut_at(r * 4 + 3) / 100.0;
-    var d = vec3(lut_at(r * 4), lut_at(r * 4 + 1), lut_at(r * 4 + 2)) / 100.0 + k;
+    let a = vec3(lut_at(r * 4), lut_at(r * 4 + 1), lut_at(r * 4 + 2)) / 100.0;
+    // Black compounds with the ink (a + k + a·k); relative scales by the ink present (1 − c).
+    var d = a + k + a * k;
     if (relative) { d = d * (1.0 - c); }
+    // Clamped to what the ink can take: −ink … 1 − ink, i.e. c − 1 … c.
+    d = min(max(d, c - 1.0), c);
     return select(vec3(0.0), d * w, w > 0.0);
 }
 
@@ -707,8 +712,16 @@ fn exposure(v: f32, p: vec4<f32>) -> f32 {
         if (p.z == 1.0) { return lin; }
         return sign(lin) * pow(abs(lin), 1.0 / p.z);
     }
+    if (p.x == 1.0 && p.y == 0.0 && p.z == 1.0) { return v; }
     let lin = pow(max(t_decode(v, p.w) * p.x + p.y, 0.0), 1.0 / p.z);
+    if (p.w == 2.2) { return clamp(exposure_encode(lin), 0.0, 1.0); }
     return clamp(t_encode(lin, p.w), 0.0, 1.0);
+}
+
+// compose::adjust::exposure_encode: an RGB document's 2.2 power with a linear toe near black.
+fn exposure_encode(v: f32) -> f32 {
+    if (v < 2.44e-4) { return max(v, 0.0) * 93.4; }
+    return pow(v, 1.0 / 2.2);
 }
 
 // Master, R, G, B records mirror adjust::levels_float, with identity records bypassed.
@@ -1041,7 +1054,9 @@ fn fs_lerp(in: VOut) -> @location(0) vec4<f32> {
         var pm = vec4(a.rgb * a.a, a.a) + vec4(b.rgb * b.a, b.a) - vec4(c.rgb * c.a, c.a);
         let al = clamp(pm.a, 0.0, 1.0);
         if (al <= 0.0) { return vec4(0.0); }
-        return vec4(clamp(pm.rgb / al, vec3(0.0), vec3(1.0)), al);
+        let rgb = pm.rgb / al;
+        if ((op.flags & F_HDR) != 0u) { return vec4(rgb, al); }
+        return vec4(clamp(rgb, vec3(0.0), vec3(1.0)), al);
     }
     let k = op.opacity * mask_value(doc_px(p));
     let wa = a.a * (1.0 - k);
@@ -1139,10 +1154,21 @@ fn fs_fxinit(in: VOut) -> @location(0) vec4<f32> {
             if (a <= INSIDE_EPS) { return vec4(c.rgb, 0.0); }
             return vec4(c.rgb, op.opacity * min(c.a / a, 1.0));
         }
-        case 6: { return vec4(0.0, c.a, 0.0, 0.0); }
+        case 6: { return vec4(0.0, c.a, local_coverage(doc_px(p)), 0.0); }
         case 7: { return vec4(c.rgb, max(c.a, map_value(doc_px(p), 0.0))); }
         default: { return vec4(c.rgb, c.a * op.opacity); }
     }
+}
+
+// effects::local_coverage of the effect shape (the map) at document pixel `d`.
+fn local_coverage(d: vec2<i32>) -> f32 {
+    let a = map_value(d, 0.0);
+    if (a <= INSIDE_EPS) { return a; }
+    var mx = a;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) { mx = max(mx, map_value(d + vec2(x, y), 0.0)); }
+    }
+    return min(a / mx, 1.0);
 }
 
 // effects::outline_share: an outside stroke's share of an edge pixel the outline covers `cov` of,
@@ -1178,8 +1204,9 @@ fn fs_fxpaint(in: VOut) -> @location(0) vec4<f32> {
         m = select(1.0, 0.0, (op.flags & F_VECTOR) != 0u);
     }
     if (i32(op.p2.z) == 4) {
-        // effects::paint_glow: the gradient at 1 - strength, opaque from strength 1 / gain (p0.x).
-        let k = min(m * op.p0.x, 1.0) * op.opacity;
+        // effects::paint_glow: the gradient at 1 - strength, opaque from strength 1 / gain (p0.x),
+        // or over the whole shape when p0.y is set (an inner glow).
+        let k = select(min(m * op.p0.x, 1.0), select(0.0, 1.0, inside_shape), op.p0.y > 0.5) * op.opacity;
         if (k <= 0.0) { return dst; }
         let t = 1.0 - clamp(m, 0.0, 1.0);
         return composite(op.mode, dst, vec4(lut(0, t), lut(1, t), lut(2, t), lut(3, t) * k), 1.0);
@@ -1191,7 +1218,7 @@ fn fs_fxpaint(in: VOut) -> @location(0) vec4<f32> {
 }
 
 // Outside strokes (A = the exterior result before them, B = the layer, C = coverage so far in
-// `.r` and the layer's alpha in `.g` for pixel layers or a filled shape's outline (F_OUTLINE), D
+// `.r`, the layer's alpha in `.g` and an unfilled shape's outline coverage (F_VECTOR) in `.b`, D
 // (`layer_tex`) = accumulated premultiplied colour). Each stroke takes its band × opacity not yet
 // covered above it; `kind` 0 accumulates that share of the stroke blended over A at full
 // coverage, `kind` 1 the coverage.
@@ -1202,26 +1229,15 @@ fn fs_fxstroke(in: VOut) -> @location(0) vec4<f32> {
     let a = textureLoad(tex_b, p, 0).a;
     let outline = (op.flags & F_OUTLINE) != 0u;
     let first = (op.flags & F_FIRST) != 0u;
-    var cover = 0.0;
-    var lay_a = 0.0;
-    let vector = (op.flags & F_VECTOR) != 0u;
-    if (!first || outline || !vector) {
-        let cv = textureLoad(tex_c, p, 0);
-        cover = cv.r;
-        lay_a = cv.g;
-    }
+    let cv = textureLoad(tex_c, p, 0);
+    let cover = cv.r;
+    let lay_a = cv.g;
     var k = map_value(d, 0.0);
-    if (outline) {
-        k = k * outline_share(a, lay_a);
-    } else if (a > INSIDE_EPS) {
-        if (vector) {
-            k = 0.0;
-        } else {
-            k = k * outline_share(a, lay_a);
-        }
+    if (outline || a > INSIDE_EPS) {
+        k = k * outline_share(select(a, cv.b, (op.flags & F_VECTOR) != 0u), lay_a);
     }
     let share = k * op.opacity * (1.0 - cover);
-    if (op.kind == 1) { return vec4(cover + share, lay_a, 0.0, 0.0); }
+    if (op.kind == 1) { return vec4(cover + share, lay_a, cv.b, 0.0); }
     var acc = vec4(0.0);
     if (!first) { acc = textureLoad(layer_tex, p, 0); }
     if (share > 0.0) {
@@ -1295,14 +1311,21 @@ fn ra(p: vec2<i32>) -> f32 {
 }
 fn mout(v: f32) -> vec4<f32> { return vec4(v, 0.0, 0.0, 1.0); }
 
-// Map::shifted by whole pixels: p0 = (dx, dy, outside, invert (1 - a before shifting)).
+// Map::shifted (bilinear): p0 = (dx, dy, outside, invert (1 - a before shifting)). A whole-pixel
+// shift weights one tap 1 and the others 0, so it copies the map unchanged.
+fn shift_tap(p: vec2<i32>) -> f32 {
+    if (!inside(p, chunk.size)) { return op.p0.z; }
+    let v = textureLoad(tex_a, p, 0).r;
+    return select(v, 1.0 - v, op.p0.w > 0.5);
+}
 @fragment
 fn fs_mshift(in: VOut) -> @location(0) vec4<f32> {
-    let s = local(in.pos) - vec2<i32>(i32(op.p0.x), i32(op.p0.y));
-    if (!inside(s, chunk.size)) { return mout(op.p0.z); }
-    var v = textureLoad(tex_a, s, 0).r;
-    if (op.p0.w > 0.5) { v = 1.0 - v; }
-    return mout(v);
+    let base = floor(op.p0.xy);
+    let k = op.p0.xy - base;
+    let s = local(in.pos) - vec2<i32>(base);
+    let top = shift_tap(s) * (1.0 - k.x) + shift_tap(s - vec2(1, 0)) * k.x;
+    let bot = shift_tap(s - vec2(0, 1)) * (1.0 - k.x) + shift_tap(s - vec2(1, 1)) * k.x;
+    return mout(top * (1.0 - k.y) + bot * k.y);
 }
 
 // effects::dilate: inside (distance < 0) min(A + r, 1), else max(A, clamp(r + 0.5 - dist_outside));
@@ -1337,11 +1360,12 @@ fn fs_mblur(in: VOut) -> @location(0) vec4<f32> {
     return mout(acc);
 }
 
-// Precise glow from a distance map: p0 = (solid, soft, invert).
+// Precise glow from a distance map (0.5 px short of centre to centre): p0 = (solid, soft, invert),
+// the first two from effects::precise_ramp.
 @fragment
 fn fs_mglow(in: VOut) -> @location(0) vec4<f32> {
-    let d = textureLoad(tex_a, local(in.pos), 0).r;
-    var m = clamp(1.0 - (d - op.p0.x) / op.p0.y, 0.0, 1.0);
+    let d = textureLoad(tex_a, local(in.pos), 0).r + 0.5;
+    var m = 0.5 * clamp(1.0 - (d - op.p0.x) / op.p0.y, 0.0, 1.0);
     if (d <= op.p0.x) { m = 1.0; }
     if (op.p0.z > 0.5) { m = 1.0 - m; }
     return mout(m);

@@ -36,6 +36,9 @@ pub const LOCK: &str = "catalog.lock";
 /// Who holds the lock (JSON, see [`LockOwner`]).
 pub const OWNER: &str = "catalog.lock.owner";
 
+/// Most bytes of an owner note that are read.
+const MAX_OWNER_BYTES: u64 = 64 << 10;
+
 /// Who has the library open (as written in [`OWNER`]).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -131,7 +134,8 @@ impl LibraryLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                let owner = std::fs::read(dir.join(OWNER)).ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());
+                let note = li_fs::read::file_with_chunk(&dir.join(OWNER), MAX_OWNER_BYTES, 4096);
+                let owner = note.ok().and_then(|b| serde_json::from_slice::<LockOwner>(&b).ok());
                 return Err(LockError::InUse(owner));
             }
             Err(TryLockError::Error(e)) => return Ok(unlocked(e)),

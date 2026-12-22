@@ -34,7 +34,7 @@ fn active_smart(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
-fn rect_f(r: Rect) -> [f64; 4] {
+pub(crate) fn rect_f(r: Rect) -> [f64; 4] {
     [f64::from(r.x0), f64::from(r.y0), f64::from(r.x1), f64::from(r.y1)]
 }
 

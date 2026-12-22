@@ -642,3 +642,75 @@ fn date_groups_ignores_a_non_ascii_captured() {
     assert_eq!((g[0].year.as_str(), g[0].count), ("2026", 1));
     assert_eq!(g[0].days.iter().map(|d| d.1).sum::<usize>(), 1);
 }
+
+/// A batch that succeeded inside a batch that fails is taken back by its inverse, which is a batch
+/// too. When that inverse cannot go through as a whole (it puts the stack back before the photo the
+/// stack holds), its ops are taken back one by one, so the photo is not lost with the stack.
+#[test]
+fn the_inverse_of_a_nested_batch_is_taken_back_op_by_op() {
+    let mut c = Catalog::new();
+    let ids = ["a.jpg", "b.jpg"].map(|name| photo(&mut c, name, "2026-01-01T10:00:00"));
+    let stack = c.alloc_stack_id();
+    c.apply(Op::AddStack { stack: Stack { id: stack, photos: ids.to_vec(), collapsed: false } }).unwrap();
+    let before = c.clone();
+    // the inner batch goes through (the photo goes, then its stack); the outer one fails after it
+    let inner = Op::Batch { ops: vec![Op::RemovePhoto { id: ids[0] }, Op::RemoveStack { id: stack }] };
+    c.apply(Op::Batch { ops: vec![inner, Op::SetRating { id: PhotoId(9_999), rating: 1 }] }).unwrap_err();
+    assert_eq!(c.photos().collect::<Vec<_>>(), before.photos().collect::<Vec<_>>());
+}
+
+/// A Lightroom made in another language names its default colour labels in that language and keeps
+/// those names in its sidecars (`Rot`, `Rouge`, `Roja`, `Rossa`), so they stand for the colours too;
+/// a custom name still comes first, and a name no table has stays no label.
+#[test]
+fn lightroom_default_label_names_in_other_languages_stand_for_their_colours() {
+    let mut c = Catalog::new();
+    for (name, label) in [
+        ("Rot", ColorLabel::Red),
+        ("Jaune", ColorLabel::Yellow),
+        ("Grün", ColorLabel::Green),
+        ("Azul", ColorLabel::Blue),
+        ("Púrpura", ColorLabel::Purple),
+        ("Rossa", ColorLabel::Red),
+        ("gialla", ColorLabel::Yellow),
+        ("VIOLET", ColorLabel::Purple),
+    ] {
+        assert_eq!(c.label_from_name(name), Some(label), "{name}");
+    }
+    assert_eq!(c.label_from_name("Orange"), None);
+    c.apply(Op::SetLabelName { label: ColorLabel::Blue, name: Some("Rot".into()) }).unwrap();
+    assert_eq!(c.label_from_name("Rot"), Some(ColorLabel::Blue), "a custom name comes first");
+}
+
+/// A batch that fails, and whose rollback fails halfway, says so and hands out what is left of the rollback.
+#[test]
+fn a_batch_that_cannot_be_rolled_back_whole_hands_out_what_is_left_of_the_rollback() {
+    let mut c = Catalog::new();
+    let ids = ["a.jpg", "b.jpg"].map(|name| photo(&mut c, name, "2026-01-01T10:00:00"));
+    let stack = c.alloc_stack_id();
+    c.apply(Op::AddStack { stack: Stack { id: stack, photos: ids.to_vec(), collapsed: false } }).unwrap();
+    let before = c.to_snapshot();
+    let missing = PhotoId(9_999);
+    // the photo goes, then its stack, then an op fails: putting the stack back needs the photo, which comes later
+    let torn = |fail: Op| Op::Batch { ops: vec![Op::RemovePhoto { id: ids[0] }, Op::RemoveStack { id: stack }, fail] };
+    let fail = Op::SetRating { id: missing, rating: 1 };
+
+    let revision = c.revision;
+    let e = c.apply(torn(fail.clone())).unwrap_err();
+    assert_eq!(c.revision, revision + 1, "the catalog changed, so what is derived from its revision is out of date");
+    let CatalogError::PartlyApplied { cause, remaining } = e else { panic!("expected a partly applied batch, got {e:?}") };
+    assert_eq!(*cause, CatalogError::NoPhoto(missing));
+    assert_ne!(c.to_snapshot(), before, "the rollback went only part of the way");
+    // what is left finishes the rollback
+    c.apply(*remaining).unwrap();
+    assert_eq!(c.to_snapshot(), before);
+
+    // a batch in a batch: what the inner one could not take back is taken back by the outer one's rollback, when it can
+    let nested = Op::Batch { ops: vec![Op::SetRating { id: ids[1], rating: 5 }, torn(fail.clone())] };
+    assert_eq!(c.apply(nested), Err(CatalogError::NoPhoto(missing)));
+    assert_eq!(c.to_snapshot(), before);
+
+    // an op that fails plainly is not partly applied
+    assert_eq!(c.apply(fail), Err(CatalogError::NoPhoto(missing)));
+    assert_eq!(c.to_snapshot(), before);
+}

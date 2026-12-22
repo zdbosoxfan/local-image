@@ -211,14 +211,32 @@ fn other_pin_at(grips: &[(u32, usize, u8, Pos2)], active: Option<u32>, q: Pos2) 
         .map(|g| g.0)
 }
 
+/// Where the last press (of any button) went down. egui clears its press origin on release, before the
+/// click is reported, so the press is kept here: call this every frame. `None` before any press.
+fn last_press(ui: &egui::Ui, id: egui::Id) -> Option<Pos2> {
+    let key = id.with("press");
+    let press = ui.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
+            _ => None,
+        })
+    });
+    if let Some(q) = press {
+        ui.data_mut(|m| m.insert_temp(key, q));
+    }
+    ui.data(|m| m.get_temp(key))
+}
+
 /// The mask tools on the photo: outlines and handles of the selected mask, a pin per mask
 /// component (click selects its mask, drag moves the component), the picks of its Object and Sky
 /// shapes, and the tool in hand. The mask itself shows as a rendered overlay ([`super::view_overlay`]).
-pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
+///
+/// `pane` is where the photo shows. Side by side that is the After pane only, while `resp` covers the
+/// Before pane too: no mask is drawn or grabbed there.
+pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings, pane: Rect) {
     let t = Tokens::get(ui.ctx());
     let active = app.session.active_mask;
-    let clip = app.canvas_rect.unwrap_or(map.rect);
-    let p = &ui.painter_at(clip);
+    let p = &ui.painter_at(pane);
     let outline = Stroke::new(1.5, t.overlay_fg);
     // (mask, component, handle, screen position) of everything that can be grabbed
     let mut grips: Vec<(u32, usize, u8, Pos2)> = Vec::new();
@@ -284,8 +302,9 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
         }
     }
     draw_picks(app, p, &t, map, d);
+    let pressed = last_press(ui, resp.id).filter(|q| pane.contains(*q));
     match Tool::of(&app.ui.tool) {
-        Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips),
+        Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips, pressed),
         Tool::Brush => return brush(app, ui, resp, map, d),
         Tool::Person => return person(app, ui, resp, map),
         _ => {}
@@ -337,6 +356,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
             .copied()
     };
     if resp.clicked()
+        && pressed.is_some()
         && let Some(q) = resp.interact_pointer_pos()
         && let Some((mid, ..)) = hit(q)
         && Some(mid) != active
@@ -345,6 +365,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     }
     if resp.drag_started()
         && let Some(q) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
+        && pane.contains(q)
     {
         let grip = hit(q).map(|(m, c, h, _)| (m, c, h)).or_else(|| {
             // anywhere on the photo drags the selected linear gradient
@@ -470,17 +491,25 @@ fn person(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map
 /// out (each one undo step). An Object press dragged past [`MIN_BOX`] draws a box, asked for live
 /// while it moves and committed on release (the whole drag one undo step). A click on another
 /// mask's pin selects that mask instead; the tool stays only if that mask has a shape to refine.
-fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings, grips: &[(u32, usize, u8, Pos2)]) {
+/// `pressed` is where the press went down, `None` when that was off the photo's pane: it picks nothing.
+fn pick(
+    app: &mut LightcraftApp,
+    ui: &mut egui::Ui,
+    resp: &egui::Response,
+    map: &CanvasMap,
+    d: &DevelopSettings,
+    grips: &[(u32, usize, u8, Pos2)],
+    pressed: Option<Pos2>,
+) {
     let tool = Tool::of(&app.ui.tool);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
     let alt = ui.input(|i| i.modifiers.alt);
     if resp.drag_started_by(PointerButton::Primary)
-        && let Some(q) = ui.input(|i| i.pointer.press_origin())
         && let Some(placing) = app.ui.mask.placing.as_mut()
     {
-        placing.press = Some(map.norm(q));
+        placing.press = pressed.map(|q| map.norm(q));
         placing.boxed = false;
     }
     let press = app.ui.mask.placing.as_ref().and_then(|p| p.press);
@@ -522,7 +551,7 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
     } else {
         None
     };
-    let Some((q, exclude)) = at else { return };
+    let Some((q, exclude)) = at.filter(|_| pressed.is_some()) else { return };
     if let Some(mid) = other_pin_at(grips, app.session.active_mask, q) {
         let _ = app.run("mask.select", json!({"id": mid}));
         let refine = d.masks.iter().find(|m| m.id == mid).and_then(|m| {
@@ -578,7 +607,6 @@ fn box_due(app: &LightcraftApp, d: &DevelopSettings, map: &CanvasMap, b: [Point;
 fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
-    let long = (map.rect.width().max(map.rect.height())) as f64;
     // holding ⌥ (Alt) paints with the other mode: Erase while adding or subtracting, Add while erasing
     let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
     let mode = match (app.ui.mask.brush_mode, alt) {
@@ -592,7 +620,7 @@ fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map:
             app.ui.brush_size = (app.ui.brush_size * WHEEL_STEP.powi(steps)).clamp(0.002, 0.5);
         }
     }
-    let r = (app.ui.brush_size as f64 * long) as f32;
+    let r = app.ui.brush_size * map.per_long();
     if let Some(h) = resp.hover_pos() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         let colour = match mode {
@@ -753,4 +781,30 @@ fn frame_long_norm(map: &CanvasMap) -> (f64, f64) {
     let y = map.screen(Point::new(0.0, 1.0)).distance(o) as f64;
     let l = x.max(y);
     (l / x.max(1e-9), l / y.max(1e-9))
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Event, Modifiers, pos2};
+
+    use super::*;
+
+    #[test]
+    fn a_click_is_known_by_its_press_not_its_release() {
+        let ctx = egui::Context::default();
+        let frame = |events: Vec<Event>| {
+            let mut seen = None;
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| seen = last_press(ui, egui::Id::new("canvas")));
+            out.textures_delta.clear();
+            seen
+        };
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let (press, release) = (pos2(100.0, 100.0), pos2(104.0, 100.0));
+        assert_eq!(frame(vec![]), None);
+        frame(vec![Event::PointerMoved(press), button(press, true)]);
+        assert_eq!(frame(vec![Event::PointerMoved(release), button(release, false)]), Some(press));
+        // a tap: both in one frame
+        let tap = pos2(300.0, 100.0);
+        assert_eq!(frame(vec![Event::PointerMoved(tap), button(tap, true), button(release, false)]), Some(tap));
+    }
 }

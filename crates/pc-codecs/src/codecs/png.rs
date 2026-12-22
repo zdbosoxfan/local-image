@@ -5,6 +5,7 @@ use li_color::{Mat3, NamedSpace, RgbSpace, Trc, Xy};
 use std::io::{Cursor, Write};
 
 use crate::Format;
+use crate::cicp::Cicp;
 use crate::error::CodecError;
 use crate::fidelity::Plan;
 use crate::image::{ChannelLayout, DecodeWarning, Image, Metadata, SampleType};
@@ -136,6 +137,7 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
     let mut buf = alloc_zeroed::<u8>(size)?;
     let out = reader.next_frame(&mut buf).map_err(map_png_err)?;
     buf.truncate(out.buffer_size());
+    let cicp = reader.info().coding_independent_code_points.map(|c| Cicp { primaries: c.color_primaries.into(), transfer: c.transfer_function.into() });
     let x = finish_reader(reader)?;
     if sample == SampleType::U16 {
         be_to_native(&mut buf);
@@ -145,6 +147,7 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
     img.source_bit_depth = Some(x.source_bit_depth);
     img.source_float = Some(false);
     img.color_hint = x.color_hint;
+    img.cicp = cicp;
     img.icc = x.icc;
     img.meta = x.meta;
     img.warnings = x.warnings;

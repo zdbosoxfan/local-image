@@ -1,3 +1,4 @@
+use photocraft_cms::{Builtin, Transform};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, MAX_GROUP_DEPTH, Pattern};
 use photocraft_geom::Rect;
@@ -101,6 +102,29 @@ fn converts_to_the_destinations_depth_and_colour_mode() {
 }
 
 #[test]
+fn a_layer_copied_into_an_untagged_document_lands_in_its_space() {
+    // Both documents are made under the default settings, so the destination stays untagged.
+    let (mut s, paint) = two_docs(40, 30, 8);
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    let v = [0.9, 0.2, 0.2];
+    s.edit("block", |doc, _| {
+        doc.layer_mut(paint).unwrap().surface_mut().unwrap().fill_rect(Rect::new(4, 6, 14, 16), &[v[0], v[1], v[2], 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    let id = copied(&s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0]})).unwrap());
+    assert!(doc(&s, 1).icc_profile.is_none(), "the destination is still untagged");
+    let px = doc(&s, 1).layer(id).unwrap().surface().unwrap().pixel(5, 7);
+    // It keeps its look, so it is re-encoded into the space the destination is shown in.
+    let mut want = [0.0f32; 3];
+    let (working, settings) = (s.color.working(ColorMode::Rgb), &s.color.settings);
+    Transform::new(Builtin::Srgb.profile(), &working, settings.intent(), settings.bpc).unwrap().eval(&v, &mut want).unwrap();
+    assert!((0..3).all(|c| (px[c] - want[c]).abs() <= 2.0 / 255.0), "the copy landed as {px:?}, not in the destination's space ({want:?})");
+    assert!((0..3).any(|c| (px[c] - v[c]).abs() > 8.0 / 255.0), "the fixture must tell a raw copy from a re-encoded one: {px:?} vs {v:?}");
+}
+
+#[test]
 fn places_the_copies_centred_on_the_canvas_on_a_point_or_offset() {
     let (mut s, paint) = two_docs(40, 30, 8);
     let place = |s: &mut Session, p: Value| {
@@ -115,6 +139,62 @@ fn places_the_copies_centred_on_the_canvas_on_a_point_or_offset() {
     assert_eq!(place(&mut s, json!({"at": [10.0, 40.0]})), Rect::new(5, 35, 15, 45));
     assert_eq!(place(&mut s, json!({"offset": [-4, 20]})), Rect::new(0, 26, 10, 36));
     assert_eq!(doc(&s, 1).layers.len(), 4);
+}
+
+/// The 10×10 square at x 4..14 keeps x ≥ 9 (or x < 7) visible; the pixels its mask hides don't
+/// count towards the centre.
+#[test]
+fn a_centred_copy_centres_the_part_its_mask_shows() {
+    let shown = |keep: Value, mask: Option<Value>| {
+        let (mut s, paint) = two_docs(40, 30, 8);
+        s.execute("select.rect", keep).unwrap();
+        s.execute("layer.layerMask.revealSelection", json!({"layer": paint.0})).unwrap();
+        if let Some(m) = mask {
+            s.execute("layer.layerMask.enabled", m).unwrap();
+        }
+        let r = s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0], "center": true})).unwrap();
+        bounds(&s, 1, copied(&r))
+    };
+    let right = json!({"x": 9, "y": 0, "width": 31, "height": 30});
+    // Visible x 9..14 (5 px) centred on the 60-wide canvas: 27.5..32.5, rounded to 28..33.
+    assert_eq!(shown(right.clone(), None), Rect::new(23, 20, 33, 30), "the unmasked square sits 5 px left of its visible part");
+    // Visible x 4..7 (3 px) centred: 28.5..31.5, rounded to 29..32.
+    assert_eq!(shown(json!({"x": 0, "y": 0, "width": 7, "height": 30}), None), Rect::new(29, 20, 39, 30));
+    // A disabled mask hides nothing, so the whole square is centred.
+    assert_eq!(shown(right, Some(json!({"enabled": false}))), Rect::new(25, 20, 35, 30));
+}
+
+/// A second square at x 30..34 sits outside the mask, and the mask's opening (x 0..20) also covers
+/// empty pixels right of the first square: neither pulls the centre right.
+#[test]
+fn a_centred_copy_ignores_empty_pixels_the_mask_reveals() {
+    let (mut s, paint) = two_docs(40, 30, 8);
+    s.execute("select.rect", json!({"x": 30, "y": 6, "width": 4, "height": 10})).unwrap();
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 20, "height": 30})).unwrap();
+    s.execute("layer.layerMask.revealSelection", json!({"layer": paint.0})).unwrap();
+    let r = s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0], "center": true})).unwrap();
+    // The shown square (x 4..14, y 6..16) lands centred on the 60×50 canvas: dx 21, dy 14.
+    assert_eq!(bounds(&s, 1, copied(&r)), Rect::new(25, 20, 55, 30));
+}
+
+/// A feathered mask shows pixels as far out as the compositor carries its blur (three sigmas and
+/// two pixels): a 3 px feather shows the whole square (x 4..14) through an opening that starts
+/// inside it (x 9) or just past it (x 15).
+#[test]
+fn a_feathered_masks_shown_part_reaches_as_far_as_its_blur() {
+    for x in [9, 15] {
+        let (mut s, paint) = two_docs(40, 30, 8);
+        s.execute("select.rect", json!({"x": x, "y": 0, "width": 40 - x, "height": 30})).unwrap();
+        s.execute("layer.layerMask.revealSelection", json!({"layer": paint.0})).unwrap();
+        s.edit("feather", |d, _| {
+            d.layer_mut(paint).and_then(|l| l.mask.as_mut()).expect("mask").feather = 3.0;
+            Ok(())
+        })
+        .unwrap();
+        let r = s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0], "center": true})).unwrap();
+        assert_eq!(bounds(&s, 1, copied(&r)), Rect::new(25, 20, 35, 30), "opening at x {x}");
+    }
 }
 
 #[test]
@@ -146,6 +226,28 @@ fn the_sources_patterns_come_along_once() {
     s.set_active(0);
     s.execute("layer.copyToDocument", json!({"document": 1})).unwrap();
     assert_eq!(doc(&s, 1).patterns.iter().filter(|p| p.id == pat.id).count(), 1, "not twice");
+}
+
+#[test]
+fn a_pasted_style_brings_its_pattern_to_the_other_document() {
+    let (mut s, paint) = two_docs(40, 30, 8);
+    let mut tile = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, true));
+    tile.fill_rect(Rect::new(0, 0, 2, 2), &[0.0, 1.0, 0.0, 1.0]);
+    let pat = Pattern::new("dots", tile, 2, 2);
+    s.edit("add pattern", |d, _| {
+        d.patterns.push(pat.clone());
+        Ok(())
+    })
+    .unwrap();
+    s.execute("layer.layerStyle.patternOverlay", json!({"pattern": pat.id})).unwrap();
+    s.execute("layer.layerStyle.copyLayerStyle", json!({"layer": paint.0})).unwrap();
+    s.set_active(1);
+    s.execute("layer.new.layer", json!({})).unwrap();
+    assert!(!doc(&s, 1).patterns.iter().any(|p| p.id == pat.id));
+    for _ in 0..2 {
+        s.execute("layer.layerStyle.pasteLayerStyle", json!({})).unwrap();
+        assert_eq!(doc(&s, 1).patterns.iter().filter(|p| p.id == pat.id).count(), 1, "once, also on a second paste");
+    }
 }
 
 #[test]
@@ -339,5 +441,37 @@ fn shapes_copied_to_a_smaller_document_are_placed_by_their_source_bounds() {
                 }
             }
         }
+    }
+}
+
+/// A smart object imported from a PSD can still be opened after its layer is copied to another
+/// document, and after undo and redo there.
+#[test]
+fn layers_copied_to_another_document_keep_psd_embedded_sources() {
+    let contents = |s: &Session, i: usize, id: LayerId| {
+        let LayerContent::Smart(sm) = &doc(s, i).layer(id).unwrap().content else { panic!("smart object") };
+        crate::smart_cmds::source_bytes(&doc(s, i).metadata, &sm.source).map(|(_, bytes)| bytes)
+    };
+    for depth in [8, 16] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let psd = photocraft_io::export(doc(&s, 0), "psd", &Default::default()).unwrap().bytes;
+        let mut s = Session::new();
+        s.add_document(photocraft_io::import("placed.psd", &psd).unwrap().document, None);
+        let original = doc(&s, 0).layers.last().unwrap().id;
+        let expected = contents(&s, 0, original);
+        assert!(expected.is_some());
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        let r = s.execute("layer.copyToDocument", json!({"source": 0, "document": 1, "layers": [original.0]})).unwrap();
+        let id = copied(&r);
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}");
+        assert!(s.undo());
+        assert!(s.redo());
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}, after redo");
+        s.execute("layer.smartObjects.editContents", json!({"layer": id.0})).unwrap();
+        assert_eq!(photocraft_compose::flatten(&s.active().unwrap().doc).px[0], [1.0, 0.0, 0.0, 1.0]);
     }
 }

@@ -72,6 +72,31 @@ fn rotate_arbitrary_grows_canvas_and_keeps_background() {
     assert_eq!(s.active().unwrap().history.past_len(), n, "a full turn changes nothing");
 }
 
+/// Rotating the canvas turns a type layer whose font is missing as the pixels it shows, as Free
+/// Transform does, instead of setting it again in a substitute font.
+#[test]
+fn rotation_turns_a_missing_font_type_layer_as_its_pixels() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 40, "height": 20})).unwrap();
+    let r = s.execute("type.create", json!({"x": 2, "y": 10, "text": "Hi", "size": 8, "font": "No Such Font"})).unwrap();
+    let id = LayerId(r["layer"].as_u64().unwrap());
+    s.edit("Rotate Canvas", |doc, _| {
+        // The pixels a PSD brings, set in the real font: a block the fallback face would never draw.
+        let LayerContent::Text(t) = &mut doc.layer_mut(id).unwrap().content else { panic!("not a type layer") };
+        let mut c = Surface::new(t.cache.as_ref().unwrap().format());
+        c.fill_rect(Rect::new(20, 4, 30, 10), &[1.0, 0.0, 0.0, 1.0]);
+        t.cache = Some(c);
+        // The resampling path: the command turns right angles exactly.
+        rotate_doc(doc, 90.0, Interp::Bicubic, [1.0; 4])
+    })
+    .unwrap();
+    let LayerContent::Text(t) = &doc(&s).layer(id).unwrap().content else { panic!("still a type layer") };
+    // 40 x 20 turns to 20 x 40: (x, y) lands on (20 - y, x).
+    let c = t.cache.as_ref().unwrap();
+    assert!(c.pixel(13, 25)[0] > 0.99, "the block turned with the canvas: {:?}", c.pixel(13, 25));
+    assert!(Rect::new(9, 19, 17, 31).contains_rect(&c.content_bounds()), "nothing else is drawn: {:?}", c.content_bounds());
+}
+
 /// As in Photoshop, Image Rotation › Arbitrary drops the selection inside its one history step.
 #[test]
 fn rotate_arbitrary_drops_the_selection_and_undo_restores_it() {

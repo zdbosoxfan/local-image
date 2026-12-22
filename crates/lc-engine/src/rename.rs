@@ -18,6 +18,9 @@
 //!   unlink where the volume supports it);
 //! - the moves happen before the catalog changes; if one fails, the ones already done are moved
 //!   back and nothing is committed;
+//! - a stem sidecar (`IMG_1.xmp`) that several catalogued files share moves only with the file that owns it (see
+//!   [`crate::Session::sidecar_naming`]), under that file's own `<file>.xmp` name where another file owns the stem
+//!   sidecar of the new name; undo and redo treat it as the rename did;
 //! - the catalog op ([`Op::SetFile`]) is undoable: undo/redo move the files back and forth (see
 //!   [`crate::Session::undo_step`]);
 //! - virtual copies follow their master's file.
@@ -30,6 +33,10 @@ use serde::Serialize;
 
 use crate::sidecar::SidecarNaming;
 use crate::{EngineError, Result, Session};
+
+mod stem_shares;
+use stem_shares::{StemShare, share_of};
+pub(crate) use stem_shares::{StemShares, overlay_shares};
 
 /// One planned rename.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -324,6 +331,9 @@ pub(crate) trait MoveFs {
     /// Something (file, folder, link) answers to `p`.
     fn exists(&self, p: &Path) -> bool;
     fn is_file(&self, p: &Path) -> bool;
+    /// The folder lists an entry spelled exactly like `p`, letter case included: on a case-insensitive volume `a.XMP`
+    /// "exists" when only `a.xmp` is there. `true` when the folder can't be listed, so nothing is skipped.
+    fn listed(&self, p: &Path) -> bool;
     /// `a` and `b` name the same file (e.g. `IMG.JPG` and `img.jpg` on a case-insensitive
     /// volume). Decided by file identity, never by comparing names: on a case-sensitive volume
     /// they are two different photos. When in doubt: `false`.
@@ -348,6 +358,14 @@ impl MoveFs for RealFs {
 
     fn is_file(&self, p: &Path) -> bool {
         p.is_file()
+    }
+
+    fn listed(&self, p: &Path) -> bool {
+        let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return true };
+        match std::fs::read_dir(dir) {
+            Ok(entries) => entries.flatten().any(|e| e.file_name() == name),
+            Err(_) => true,
+        }
     }
 
     fn same_file(&self, a: &Path, b: &Path) -> bool {
@@ -404,6 +422,16 @@ impl MoveFs for RealFs {
     }
 }
 
+/// Whether the file at `original` has a sidecar named by `naming` on `fs`.
+fn has_packet(fs: &dyn MoveFs, original: &str, naming: SidecarNaming) -> bool {
+    sidecars(original).iter().any(|(sc, n, _)| *n == naming && fs.is_file(sc))
+}
+
+/// Whether the stem sidecar of the file at `original` and its own `<file>.xmp` are one path: a file without an extension.
+fn one_sidecar_name(original: &str) -> bool {
+    crate::sidecar::sidecar_path(original, SidecarNaming::Stem) == crate::sidecar::sidecar_path(original, SidecarNaming::Full)
+}
+
 /// `from` → `to` differs only in letter case and `to` is that very file (a case-insensitive
 /// volume): the rename must go through a temporary name.
 fn is_respelling(fs: &dyn MoveFs, from: &Path, to: &Path) -> bool {
@@ -456,6 +484,11 @@ pub fn move_file(from: &str, to: &str) -> std::result::Result<(), MoveError> {
 
 /// [`move_file`] on the file system `fs`.
 pub(crate) fn move_file_with(fs: &dyn MoveFs, from: &str, to: &str) -> std::result::Result<(), MoveError> {
+    move_file_shared(fs, from, to, StemShare::Alone)
+}
+
+/// [`move_file_with`] for a file that stands to the sidecar of its stem as `share` says.
+fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> std::result::Result<(), MoveError> {
     if Path::new(from) == Path::new(to) {
         return Ok(());
     }
@@ -466,20 +499,44 @@ pub(crate) fn move_file_with(fs: &dyn MoveFs, from: &str, to: &str) -> std::resu
     if fs.exists(t) && !is_respelling(fs, f, t) {
         return Err(fail(format!("{to} already exists")));
     }
+    if matches!(share, StemShare::Demoted | StemShare::DemotedAlone) && has_packet(fs, from, SidecarNaming::Stem) {
+        // its stem sidecar and its own one would both become `<file>.xmp`, and one of them would stay behind
+        if !one_sidecar_name(from) && has_packet(fs, from, SidecarNaming::Full) {
+            return Err(fail(format!(
+                "rename {from}: its stem sidecar and its own sidecar would both become the sidecar of {to}; move one of them aside first"
+            )));
+        }
+        // `<file>.xmp` is the stem sidecar there, which the file that owns that stem reads
+        if one_sidecar_name(to) {
+            return Err(fail(format!("rename {from}: its sidecar would become the stem sidecar of another file at {to}; move it aside first")));
+        }
+    }
     move_one(fs, f, t).map_err(|e| fail(format!("rename {from}: {e}")))?;
     // sidecars moved (or copied: `true`)
     let mut done: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for (sc, naming, upper) in sidecars(from) {
-        if !fs.is_file(&sc) {
+        // a stem sidecar another catalogued file owns isn't this file's
+        if naming == SidecarNaming::Stem && matches!(share, StemShare::Sibling | StemShare::Promoted) {
             continue;
         }
-        let mut dst = crate::sidecar::sidecar_path(to, naming);
+        // an upper-case `.XMP` that only answers through a case-insensitive volume is the lower-case sidecar: it moves
+        // under its own name, so `a.xmp` doesn't become `b.XMP`
+        if !fs.is_file(&sc) || (upper && !fs.listed(&sc)) {
+            continue;
+        }
+        // a demoted file's stem packet is named for the file, and a promoted file's own packet for the stem
+        let dst_naming = match (share, naming) {
+            (StemShare::Demoted | StemShare::DemotedAlone, SidecarNaming::Stem) => SidecarNaming::Full,
+            (StemShare::Promoted, SidecarNaming::Full) => SidecarNaming::Stem,
+            _ => naming,
+        };
+        let mut dst = crate::sidecar::sidecar_path(to, dst_naming);
         if upper {
             dst = dst.with_extension("XMP");
         }
         // a stem sidecar another file still uses (`IMG_1.xmp` of `IMG_1.CR3` and `IMG_1.JPG`)
-        // is copied, not taken away from it (issue #92)
-        let shared = naming == SidecarNaming::Stem && fs.stem_sibling(&sc).is_some();
+        // is copied, not taken away from it (issue #92), unless the library says it is this file's
+        let shared = naming == SidecarNaming::Stem && !matches!(share, StemShare::Owner | StemShare::Demoted) && fs.stem_sibling(&sc).is_some();
         if fs.exists(&dst) && (shared || !is_respelling(fs, &sc, &dst)) {
             continue; // never overwrite: the old sidecar stays where it was
         }
@@ -520,11 +577,13 @@ pub(crate) struct BatchMoveError {
 }
 
 /// Move the files `moves` names, all or nothing: after a failure the earlier moves are undone.
-/// Moves that can't be undone (e.g. the network share went away) are reported, not ignored.
-pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)]) -> std::result::Result<(), BatchMoveError> {
+/// Moves that can't be undone (e.g. the network share went away) are reported, not ignored. Each
+/// file stands to the sidecar of its stem as `shares` says.
+pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)], shares: &StemShares) -> std::result::Result<(), BatchMoveError> {
+    let share = |a: &str, b: &str| share_of(shares, a, b).unwrap_or_default();
     let mut done: Vec<&(String, String)> = Vec::new();
     for m in moves {
-        let Err(e) = move_file_with(fs, &m.0, &m.1) else {
+        let Err(e) = move_file_shared(fs, &m.0, &m.1, share(&m.0, &m.1)) else {
             done.push(m);
             continue;
         };
@@ -534,7 +593,7 @@ pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)]) -> std::resu
             stuck.push(m.clone());
         }
         for d in done.iter().rev() {
-            if let Err(e) = move_file_with(fs, &d.1, &d.0) {
+            if let Err(e) = move_file_shared(fs, &d.1, &d.0, share(&d.1, &d.0)) {
                 message.push_str(&format!("; {} could not be moved back to {}: {}", d.1, d.0, e.message));
                 if !e.moved {
                     stuck.push((*d).clone());
@@ -544,6 +603,30 @@ pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)]) -> std::resu
         return Err(BatchMoveError { message, stuck });
     }
     Ok(())
+}
+
+/// `rest`, what is left of a rollback that failed part-way, once the files were moved back (`moved_back`: what [`move_all`]
+/// returned for the moves back). The `SetFile`s of a photo whose file did go back become `Relink`s, the same change to the
+/// catalog that moves no file; those of a photo whose file stayed where it went keep moving it. A photo is judged by the
+/// path its last `SetFile` points to: where its file was before the moves.
+pub(crate) fn rest_after_move_back(rest: Op, moved_back: &std::result::Result<(), BatchMoveError>) -> Op {
+    fn relink(op: Op, back: &HashSet<PhotoId>) -> Op {
+        match op {
+            Op::Batch { ops } => Op::Batch { ops: ops.into_iter().map(|op| relink(op, back)).collect() },
+            Op::SetFile { id, file_name, source } if back.contains(&id) => Op::Relink { id, file_name, source, format: None },
+            op => op,
+        }
+    }
+    let back: HashSet<PhotoId> = file_sources(&rest)
+        .into_iter()
+        .filter(|(_, path)| match moved_back {
+            Ok(()) => true,
+            // the moves back that stayed done
+            Err(e) => e.stuck.iter().any(|m| Path::new(&m.1) == Path::new(path)),
+        })
+        .map(|(id, _)| id)
+        .collect();
+    relink(rest, &back)
 }
 
 /// The `SetFile` ops in `op` (nested batches included) that point a photo at one of `to`.
@@ -691,18 +774,31 @@ impl Session {
                 _ => None,
             })
             .collect();
-        if let Err(e) = move_all(fs, &moves) {
-            return Err(EngineError::Other(self.follow_stuck(&op, e, true)));
+        let shares = self.stem_shares(fs, &moves);
+        let commits = self.commits();
+        if let Err(e) = move_all(fs, &moves, &shares) {
+            let message = self.follow_stuck(&op, e, true);
+            self.keep_stem_shares(commits, shares);
+            return Err(EngineError::Other(message));
         }
         if n > 0
             && let Err(err) = self.commit(&format!("Rename {n} Photo{}", if n == 1 { "" } else { "s" }), op)
         {
             let back: Vec<(String, String)> = moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect();
-            if let Err(e) = move_all(fs, &back) {
+            let moved_back = move_all(fs, &back, &shares);
+            if err.is_partly_applied()
+                && let Some(step) = self.undo.last_mut()
+            {
+                // what is left of the rollback must follow the files as far as they went back, not move them again
+                step.op = rest_after_move_back(step.op.clone(), &moved_back);
+                step.stem_shares = shares;
+            }
+            if let Err(e) = moved_back {
                 return Err(EngineError::Other(format!("{err}; the renamed files could not all be moved back: {}", e.message)));
             }
             return Err(err);
         }
+        self.keep_stem_shares(commits, shares);
         Ok(n)
     }
 
@@ -721,17 +817,7 @@ impl Session {
         let n = e.stuck.len();
         let s = if n == 1 { "" } else { "s" };
         let fix = Op::Batch { ops: keep };
-        let applied = if undoable {
-            self.commit(&format!("Rename {n} Photo{s} (partly)"), fix)
-        } else {
-            match self.catalog.apply(fix.clone()) {
-                Ok(_) => {
-                    self.pending_log.push(fix);
-                    Ok(())
-                }
-                Err(e) => Err(e.into()),
-            }
-        };
+        let applied = if undoable { self.commit(&format!("Rename {n} Photo{s} (partly)"), fix) } else { self.apply_system(fix) };
         match applied {
             Ok(()) => msg
                 .push_str(&format!(". {n} file{s} could not be moved back and kept the new name; the library now points there: {}", list.join(", "))),
@@ -743,28 +829,40 @@ impl Session {
         msg
     }
 
-    /// File moves an undo/redo op implies: `SetFile` ops whose source path differs from the photo's
-    /// current one.
+    /// File moves an undo/redo op implies: from each photo's current path to the one `op` leaves it at. An op that renames
+    /// a photo several times (a merged step) moves its file once.
     pub(crate) fn file_moves(&self, op: &Op) -> Vec<(String, String)> {
-        fn rec(s: &Session, op: &Op, v: &mut Vec<(String, String)>) {
-            match op {
-                Op::Batch { ops } => ops.iter().for_each(|o| rec(s, o, v)),
-                Op::SetFile { id, source: Source::File { path: to }, .. } => {
-                    if let Some(Source::File { path: from }) = s.catalog.photo(*id).map(|p| &p.source)
-                        && Path::new(from) != Path::new(to)
-                        && !v.iter().any(|(f, _)| f == from)
-                    {
-                        v.push((from.clone(), to.clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut v = Vec::new();
-        rec(self, op, &mut v);
-        v
+        // virtual copies share one file
+        let mut seen = HashSet::new();
+        file_sources(op)
+            .into_iter()
+            .filter_map(|(id, to)| {
+                let Source::File { path: from } = &self.catalog.photo(id)?.source else { return None };
+                (Path::new(from) != Path::new(&to) && seen.insert(from)).then(|| (from.clone(), to))
+            })
+            .collect()
     }
 }
+
+/// The file path each photo ends at after `op` (its last `SetFile`, nested batches included), in the order the photos
+/// first appear.
+fn file_sources(op: &Op) -> Vec<(PhotoId, String)> {
+    fn rec<'a>(op: &'a Op, order: &mut Vec<PhotoId>, last: &mut HashMap<PhotoId, &'a String>) {
+        match op {
+            Op::Batch { ops } => ops.iter().for_each(|op| rec(op, order, last)),
+            Op::SetFile { id, source: Source::File { path }, .. } if last.insert(*id, path).is_none() => order.push(*id),
+            _ => {}
+        }
+    }
+    let (mut order, mut last) = (Vec::new(), HashMap::new());
+    rec(op, &mut order, &mut last);
+    order.into_iter().filter_map(|id| last.remove(&id).map(|path| (id, path.clone()))).collect()
+}
+
+#[cfg(test)]
+mod tests_history;
+#[cfg(test)]
+mod tests_stem_shares;
 
 #[cfg(test)]
 mod tests {
@@ -791,6 +889,10 @@ mod tests {
         pub ci: bool,
         pub files: RefCell<Vec<(String, Vec<u8>)>>,
         pub fail: RefCell<Vec<String>>,
+        /// Renames made so far, and the numbers (from 0) of the ones that fail: a failure at a given moment, which a
+        /// source path alone cannot name.
+        pub renames: std::cell::Cell<usize>,
+        pub fail_renames: RefCell<Vec<usize>>,
     }
 
     impl FakeFs {
@@ -799,6 +901,8 @@ mod tests {
                 ci,
                 files: RefCell::new(files.iter().map(|(p, c)| (p.to_string(), c.as_bytes().to_vec())).collect()),
                 fail: RefCell::new(Vec::new()),
+                renames: std::cell::Cell::new(0),
+                fail_renames: RefCell::new(Vec::new()),
             }
         }
         /// The model volume spells paths with `/`; the code under test joins them with the host's separator.
@@ -824,11 +928,17 @@ mod tests {
         fn is_file(&self, p: &Path) -> bool {
             self.exists(p)
         }
+        fn listed(&self, p: &Path) -> bool {
+            let p = Self::norm(p);
+            self.files.borrow().iter().any(|(f, _)| *f == p)
+        }
         fn same_file(&self, a: &Path, b: &Path) -> bool {
             self.idx(a).is_some() && self.idx(a) == self.idx(b)
         }
         fn rename_no_replace(&self, a: &Path, b: &Path) -> std::io::Result<()> {
-            if self.fail.borrow().iter().any(|f| Self::norm(a).contains(f.as_str())) {
+            let nth = self.renames.get();
+            self.renames.set(nth + 1);
+            if self.fail_renames.borrow().contains(&nth) || self.fail.borrow().iter().any(|f| Self::norm(a).contains(f.as_str())) {
                 return Err(std::io::Error::other("injected failure"));
             }
             if self.exists(b) {
@@ -908,7 +1018,7 @@ mod tests {
         let moves = s.file_moves(undo);
         assert_eq!(moves.len(), 1);
         assert_eq!(Path::new(&moves[0].1), Path::new("N:/photos/other.jpg"));
-        move_all(&fs, &moves).unwrap();
+        move_all(&fs, &moves, &StemShares::new()).unwrap();
         s.catalog.apply(undo.clone()).unwrap();
         assert_eq!(fs.listing(), before);
     }

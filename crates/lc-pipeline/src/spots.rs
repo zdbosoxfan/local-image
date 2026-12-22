@@ -30,21 +30,26 @@ fn radius_px(size: f64, ppl: f64) -> f64 {
     (size * ppl).max(1.0)
 }
 
-/// Samples of `img` on an annulus (24 angles x inner/mid/outer radius).
-fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
-    let mut out = Vec::with_capacity(72);
-    let n = 24;
-    for i in 0..n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        for rr in [r0, (r0 + r1) / 2.0, r1] {
+/// A spot's feather as 0..1: a hard edge for one that is not a number.
+fn feather_unit(feather: f64) -> f32 {
+    if feather.is_nan() { 0.0 } else { (feather / 100.0).clamp(0.0, 1.0) as f32 }
+}
+
+/// Samples of `img` on an annulus (24 angles x inner/mid/outer radius); `None` for one that falls outside the image.
+fn ring_samples(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> impl Iterator<Item = Option<[f32; 3]>> {
+    (0..24).flat_map(move |i| {
+        let a = i as f32 / 24.0 * std::f32::consts::TAU;
+        [r0, (r0 + r1) / 2.0, r1].map(|rr| {
             let (x, y) = (c.0 + a.cos() * rr, c.1 + a.sin() * rr);
-            if x < 0.0 || y < 0.0 || x >= img.width as f32 || y >= img.height as f32 {
-                return None;
-            }
-            out.push(img.sample_bilinear(x, y));
-        }
-    }
-    Some(out)
+            let outside = x < 0.0 || y < 0.0 || x >= img.width as f32 || y >= img.height as f32;
+            (!outside).then(|| img.sample_bilinear(x, y))
+        })
+    })
+}
+
+/// [`ring_samples`], `None` when any falls outside the image.
+fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
+    ring_samples(img, c, r0, r1).collect()
 }
 
 /// Mismatch of the source's surroundings against the target's ring samples `a`.
@@ -67,23 +72,128 @@ fn score(img: &RgbFrame, a: &[[f32; 3]], source: (f32, f32), r: f32) -> f32 {
     s
 }
 
+/// [`score`] over the samples that lie inside the image for both target and source, as a mean so that fewer samples
+/// don't score better; `f32::MAX` when they share none. For spots whose own surroundings the photo's edge cuts off.
+fn score_partial(img: &RgbFrame, target: (f32, f32), source: (f32, f32), r: f32) -> f32 {
+    let (mut sum, mut mean_a, mut n) = (0.0f32, 0.0f32, 0usize);
+    for (p, q) in ring_samples(img, target, r * 1.05, r * 1.6).zip(ring_samples(img, source, r * 1.05, r * 1.6)) {
+        let (Some(p), Some(q)) = (p, q) else { continue };
+        for c in 0..3 {
+            let (u, v) = (p[c].max(0.0).sqrt(), q[c].max(0.0).sqrt());
+            sum += (u - v) * (u - v);
+        }
+        mean_a += p[1].max(0.0).sqrt();
+        n += 1;
+    }
+    if n == 0 {
+        return f32::MAX;
+    }
+    mean_a /= n as f32;
+    let mut s = sum / n as f32;
+    let inside: Vec<f32> = ring_samples(img, source, r * 0.2, r * 0.9).flatten().map(|p| p[1].max(0.0).sqrt()).collect();
+    if !inside.is_empty() {
+        s += inside.iter().map(|g| (g - mean_a).powi(2)).sum::<f32>() / inside.len() as f32 * 0.5;
+    }
+    s
+}
+
+/// The source offsets (output pixels) tried for a spot of radius `r`: 16 directions on each of three rings.
+fn candidates(r: f32) -> impl Iterator<Item = (f32, f32)> {
+    [2.4f32, 3.2, 4.2].into_iter().flat_map(move |ring| {
+        (0..16).map(move |i| {
+            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
+            (ang.cos() * r * ring, ang.sin() * r * ring)
+        })
+    })
+}
+
+/// The most dabs of a stroke a source is scored on.
+const SCORED_DABS: usize = 16;
+/// The most points a stroke's path is sampled at to find where a source overlaps it.
+const PATH_SAMPLES: usize = 256;
+
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// The path through `dabs` as points at most half a radius apart along it (fewer, further apart, for a path longer
+/// than [`PATH_SAMPLES`] half radii), so its cost stays bounded however many dabs it has.
+fn path_samples(dabs: &[(f32, f32)], r: f32) -> Vec<(f32, f32)> {
+    let len: f32 = dabs.windows(2).map(|w| distance(w[0], w[1])).sum();
+    let n = ((len / (r * 0.5)).ceil() as usize).clamp(1, PATH_SAMPLES - 1);
+    let step = len / n as f32;
+    let mut out: Vec<(f32, f32)> = dabs.first().copied().into_iter().collect();
+    let (mut walked, mut next) = (0.0f32, step);
+    for w in dabs.windows(2) {
+        let seg = distance(w[0], w[1]);
+        while out.len() <= n && next <= walked + seg && seg > 0.0 {
+            let f = (next - walked) / seg;
+            out.push((w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f));
+            next += step;
+        }
+        walked += seg;
+    }
+    // rounding can leave the end short of the last step
+    if out.len() <= n {
+        out.extend(dabs.last());
+    }
+    out
+}
+
+/// Whether `path` shifted by `d` comes within two radii of `path` (its segments, so a path sampled sparsely still
+/// counts as the line it is).
+fn overlaps_itself(path: &[(f32, f32)], d: (f32, f32), r: f32) -> bool {
+    let to_segment = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| {
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = vx * vx + vy * vy;
+        let t = if len2 > 0.0 { (((p.0 - a.0) * vx + (p.1 - a.1) * vy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        distance(p, (a.0 + vx * t, a.1 + vy * t))
+    };
+    path.iter().any(|q| path.windows(2).any(|w| to_segment((q.0 + d.0, q.1 + d.1), w[0], w[1]) < 2.0 * r))
+}
+
+/// The source offsets tried for a stroke too long for the rings around its first point to clear it: 16 directions at
+/// its extent (the furthest `path` gets from its first point) plus 2.4 and plus 4.2 radii.
+fn far_candidates(r: f32, path: &[(f32, f32)]) -> impl Iterator<Item = (f32, f32)> {
+    let first = path.first().copied().unwrap_or_default();
+    let extent = path.iter().map(|p| distance(*p, first)).fold(0.0f32, f32::max);
+    [2.4f32, 4.2].into_iter().flat_map(move |ring| {
+        (0..16).map(move |i| {
+            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
+            (ang.cos() * (extent + r * ring), ang.sin() * (extent + r * ring))
+        })
+    })
+}
+
+/// The one of `offsets` that keeps the stroke two radii off itself (`path`: [`path_samples`] of its `dabs`) and
+/// matches best, on average over up to [`SCORED_DABS`] dabs spread along it (the first and the last among them).
+fn best_along_stroke(
+    img: &RgbFrame,
+    r: f32,
+    dabs: &[(f32, f32)],
+    path: &[(f32, f32)],
+    offsets: impl Iterator<Item = (f32, f32)>,
+) -> Option<(f32, f32)> {
+    let m = dabs.len().min(SCORED_DABS);
+    let scored: Vec<(f32, f32)> = (0..m).map(|k| dabs[k * (dabs.len() - 1) / (m - 1).max(1)]).collect();
+    offsets
+        .filter(|d| !overlaps_itself(path, *d, r))
+        .filter_map(|d| {
+            let scores: Vec<f32> = scored.iter().map(|p| score_partial(img, *p, (p.0 + d.0, p.1 + d.1), r)).filter(|s| *s < f32::MAX).collect();
+            (!scores.is_empty()).then(|| (scores.iter().sum::<f32>() / scores.len() as f32, d))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d)
+}
+
 /// Candidate source offsets (output pixels) for a spot of radius `r` at `target`, best first
 /// (candidates reaching outside the image are left out).
 pub fn ranked_sources(img: &RgbFrame, target: (f32, f32), r: f32) -> Vec<(f32, f32)> {
     // the target's ring is the same for every candidate: sample it once
     let Some(a) = ring_stats(img, target, r * 1.05, r * 1.6) else { return Vec::new() };
-    let mut cand: Vec<(f32, (f32, f32))> = Vec::with_capacity(48);
-    for ring in [2.4f32, 3.2, 4.2] {
-        for i in 0..16 {
-            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
-            cand.push((0.0, (ang.cos() * r * ring, ang.sin() * r * ring)));
-        }
-    }
     // (48 candidates x ~150 samples: too little work to be worth the thread hand-off)
-    for c in &mut cand {
-        c.0 = score(img, &a, (target.0 + c.1.0, target.1 + c.1.1), r);
-    }
-    cand.retain(|c| c.0 < f32::MAX);
+    let mut cand: Vec<(f32, (f32, f32))> =
+        candidates(r).map(|d| (score(img, &a, (target.0 + d.0, target.1 + d.1), r), d)).filter(|c| c.0 < f32::MAX).collect();
     cand.sort_by(|a, b| a.0.total_cmp(&b.0));
     cand.into_iter().map(|(_, d)| d).collect()
 }
@@ -95,7 +205,10 @@ pub fn auto_source(img: &RgbFrame, target: (f32, f32), r: f32) -> (f32, f32) {
 
 /// A source offset (normalized, as [`Spot::source_offset`]) for `spot` on `src` developed with
 /// `s`: the best match, or with `avoid` (the current offset) the best one at least a spot radius
-/// away from it ("refresh source"). `None` when no candidate fits in the image.
+/// away from it ("refresh source"). Unlike [`auto_source`], which a saved Clone spot without a source renders with, this
+/// takes the whole stroke into account: the source stays inside the photo where it can, keeps off the stroke's own
+/// path, and is matched along the stroke, not only at its start. `None` when no candidate has even its centre inside
+/// the photo.
 ///
 /// The candidates are scored on the photo with `s`'s AI removals and heals composited
 /// ([`crate::patches::apply_spots`]), so a source is never taken from what one of them removed.
@@ -115,27 +228,76 @@ pub fn pick_source(
     let mut img = frame.sample(src, w, h);
     crate::patches::apply_spots(&mut img, &s.spots, &frame);
     let (to_out, to_norm) = (frame.norm_to_out(w, h), frame.out_to_norm(w, h));
-    let t = to_out.apply(*spot.points.first()?);
+    let pts: Vec<Point> = spot.points.iter().map(|p| to_out.apply(*p)).collect();
+    let first = *pts.first()?;
+    if !pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
+        return None;
+    }
     let r = radius_px(spot.size, frame.px_per_long(w)) as f32;
     let avoid = avoid.map(|o| {
         let (a, b) = (to_out.apply(Point::new(0.0, 0.0)), to_out.apply(o));
         ((b.x - a.x) as f32, (b.y - a.y) as f32)
     });
     let far = |d: &(f32, f32)| avoid.is_none_or(|a| ((d.0 - a.0).powi(2) + (d.1 - a.1).powi(2)).sqrt() > r);
-    let d = ranked_sources(&img, (t.x as f32, t.y as f32), r).into_iter().find(far)?;
-    let (n0, n1) = (to_norm.apply(t), to_norm.apply(Point::new(t.x + d.0 as f64, t.y + d.1 as f64)));
-    Some(Point::new(n1.x - n0.x, n1.y - n0.y))
+    let offset = |d: (f32, f32)| {
+        let (n0, n1) = (to_norm.apply(first), to_norm.apply(Point::new(first.x + d.0 as f64, first.y + d.1 as f64)));
+        Point::new(n1.x - n0.x, n1.y - n0.y)
+    };
+    // the box the stroke writes, clipped to the photo
+    let (pw, ph, pr) = (w as f64, h as f64, r as f64);
+    let (mut x0, mut y0, mut x1, mut y1) = (pw, ph, 0.0f64, 0.0f64);
+    for p in &pts {
+        (x0, y0, x1, y1) = (x0.min(p.x - pr), y0.min(p.y - pr), x1.max(p.x + pr), y1.max(p.y + pr));
+    }
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(pw), y1.min(ph));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    // how far that box moved by `d` passes a side of the photo (moved along a side, `d`'s rounding doesn't count)
+    let overrun = |d: &(f32, f32)| {
+        let (dx, dy) = (d.0 as f64, d.1 as f64);
+        let over = (-(x0 + dx)).max(-(y0 + dy)).max(x1 + dx - pw).max(y1 + dy - ph);
+        if over < 1e-3 { 0.0 } else { over }
+    };
+    let fits = |d: &(f32, f32)| far(d) && overrun(d) == 0.0;
+    if pts.len() > 1 {
+        let dabs: Vec<(f32, f32)> = pts.iter().map(|p| (p.x as f32, p.y as f32)).collect();
+        let path = path_samples(&dabs, r);
+        let along = best_along_stroke(&img, r, &dabs, &path, candidates(r).filter(fits))
+            .or_else(|| best_along_stroke(&img, r, &dabs, &path, far_candidates(r, &path).filter(fits)));
+        if let Some(d) = along {
+            return Some(offset(d));
+        }
+    }
+    if let Some(d) = ranked_sources(&img, (first.x as f32, first.y as f32), r).into_iter().find(fits) {
+        return Some(offset(d));
+    }
+    // Near an edge: the candidate that passes the photo least, then matches best on what both it and the target have
+    // inside.
+    let in_photo = |x: f64, y: f64| x >= 0.0 && y >= 0.0 && x < pw && y < ph;
+    let at = pts.iter().find(|p| in_photo(p.x, p.y)).unwrap_or(&first);
+    let target = (at.x as f32, at.y as f32);
+    candidates(r)
+        .filter(|d| far(d) && in_photo(at.x + d.0 as f64, at.y + d.1 as f64))
+        .map(|d| (overrun(&d), score_partial(&img, target, (target.0 + d.0, target.1 + d.1), r), d))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, _, d)| offset(d))
 }
 
 /// Apply all spots to `img` (output resolution). `ppl` = output pixels per long-edge unit.
 pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
-    if spots.is_empty() {
+    // (AI removals are composited from their stored patches: `crate::patches`)
+    let mut active = spots.iter().filter(|s| !s.is_ai() && s.opacity > 0.0).peekable();
+    if active.peek().is_none() {
         return;
     }
     let (w, h) = (img.width, img.height);
     let to_out = frame.norm_to_out(w, h);
-    // (AI removals are composited from their stored patches: `crate::patches`)
-    for spot in spots.iter().filter(|s| !s.is_ai() && s.opacity > 0.0) {
+    // Every spot reads its source and the tones it heals into from the image as it was before any spot, so none
+    // copies what another one wrote. It is blended onto the current image, so overlapping spots keep the earlier
+    // corrections.
+    let original = img.clone();
+    for spot in active {
         let r = radius_px(spot.size, ppl) as f32;
         let pts: Vec<(f32, f32)> = spot
             .points
@@ -147,7 +309,7 @@ pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
             .collect();
         let Some(&first) = pts.first() else { continue };
         if spot.mode != SpotMode::Clone {
-            apply_source_heal(img, spot, &pts, r, to_out);
+            apply_source_heal(img, &original, spot, &pts, r, to_out);
             continue;
         }
         let offset = match spot.source_offset {
@@ -156,7 +318,7 @@ pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
                 let b = to_out.apply(o);
                 ((b.x - a.x) as f32, (b.y - a.y) as f32)
             }
-            None => auto_source(img, first, r),
+            None => auto_source(&original, first, r),
         };
         // Bounding box of the stroke.
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -173,23 +335,20 @@ pub fn apply(img: &mut RgbFrame, spots: &[Spot], frame: &Frame, ppl: f64) {
             continue;
         }
         let (bw, bh) = (bx1 - bx0, by1 - by0);
-        let feather = (spot.feather / 100.0).clamp(0.0, 1.0) as f32;
+        let feather = feather_unit(spot.feather);
         let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
         // per pixel of the box: [stroke alpha, source r, g, b]
         let mut asrc = vec![[0.0f32; 4]; bw * bh];
-        {
-            let img = &*img;
-            par_rows(&mut asrc, bw, |y, row| {
-                let py = (by0 + y) as f32 + 0.5;
-                for (x, px4) in row.iter_mut().enumerate() {
-                    let px = (bx0 + x) as f32 + 0.5;
-                    let d = pts.iter().map(|p| ((px - p.0).powi(2) + (py - p.1).powi(2)).sqrt()).fold(f32::MAX, f32::min);
-                    let inner = r * (1.0 - feather * 0.8);
-                    let s = img.sample_bilinear(px + offset.0, py + offset.1);
-                    *px4 = [(1.0 - smooth(inner, r, d)) * opacity, s[0], s[1], s[2]];
-                }
-            });
-        }
+        par_rows(&mut asrc, bw, |y, row| {
+            let py = (by0 + y) as f32 + 0.5;
+            for (x, px4) in row.iter_mut().enumerate() {
+                let px = (bx0 + x) as f32 + 0.5;
+                let d = pts.iter().map(|p| ((px - p.0).powi(2) + (py - p.1).powi(2)).sqrt()).fold(f32::MAX, f32::min);
+                let inner = r * (1.0 - feather * 0.8);
+                let s = original.sample_bilinear(px + offset.0, py + offset.1);
+                *px4 = [(1.0 - smooth(inner, r, d)) * opacity, s[0], s[1], s[2]];
+            }
+        });
         par_rows(&mut img.data[by0 * w..by1 * w], w, |y, row| {
             for x in 0..bw {
                 let i = y * bw + x;
@@ -343,7 +502,8 @@ pub fn inflate(b: PxBox, m: usize, w: usize, h: usize) -> PxBox {
 
 /// Source-based spots keep their coordinates, source pin, feather and opacity. The work is
 /// restricted to the stroke plus three diameters of context, just like the background worker.
-fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine) {
+/// Healed from `original` (the image before any spot) and blended onto `img`.
+fn apply_source_heal(img: &mut RgbFrame, original: &RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32, to_out: lightcraft_geom::Affine) {
     let margin = (r * 6.0).ceil().clamp(48.0, 600.0);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for &(x, y) in pts {
@@ -355,8 +515,8 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
         return;
     }
     let (w, h) = (ex - bx, ey - by);
-    let pixels: Vec<_> = (0..w * h).map(|i| img.get(bx + i % w, by + i / w)).collect();
-    let inner = r * (1.0 - (spot.feather / 100.0).clamp(0.0, 1.0) as f32 * 0.8);
+    let pixels: Vec<_> = (0..w * h).map(|i| original.get(bx + i % w, by + i / w)).collect();
+    let inner = r * (1.0 - feather_unit(spot.feather) * 0.8);
     let cov: Vec<_> = (0..w * h)
         .map(|i| {
             let (x, y) = ((bx + i % w) as f32 + 0.5, (by + i / w) as f32 + 0.5);
@@ -367,7 +527,7 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
     let source = spot.source_offset.map(|offset| {
         let (a, b) = (to_out.apply(Point::new(0.0, 0.0)), to_out.apply(offset));
         (0..w * h)
-            .map(|i| img.sample_bilinear((bx + i % w) as f32 + 0.5 + (b.x - a.x) as f32, (by + i / w) as f32 + 0.5 + (b.y - a.y) as f32))
+            .map(|i| original.sample_bilinear((bx + i % w) as f32 + 0.5 + (b.x - a.x) as f32, (by + i / w) as f32 + 0.5 + (b.y - a.y) as f32))
             .collect::<Vec<_>>()
     });
     let Ok((out, _)) = heal_patch_from(&pixels, w, h, &cov, 1, source.as_deref(), &lightcraft_sysmem::jobs::Interrupt::NONE) else { return };
@@ -375,7 +535,9 @@ fn apply_source_heal(img: &mut RgbFrame, spot: &Spot, pts: &[(f32, f32)], r: f32
     for (i, p) in out.iter().enumerate() {
         let a = cov[i] * opacity;
         if a > 0.0 {
-            img.set(bx + i % w, by + i / w, std::array::from_fn(|c| (pixels[i][c] + (p[c] - pixels[i][c]) * a).max(0.0)));
+            let (x, y) = (bx + i % w, by + i / w);
+            let t = img.get(x, y);
+            img.set(x, y, std::array::from_fn(|c| (t[c] + (p[c] - t[c]) * a).max(0.0)));
         }
     }
 }
@@ -576,6 +738,101 @@ mod tests {
         assert!(img.get(5, 50)[0] < 0.2);
     }
 
+    #[test]
+    fn spots_do_not_read_each_others_output() {
+        // spot 1 copies bright columns onto the left side; spot 2's source patch
+        // overlaps the pixels spot 1 wrote. Each spot must read from the original
+        // image, so the result must not depend on spot order.
+        let mut base = RgbFrame::from_fn(100, 100, |_, _| [0.1; 3]);
+        for x in 68..72 {
+            for y in 0..100 {
+                base.set(x, y, [0.9; 3]);
+            }
+        }
+        let frame = Frame::new(100, 100, &DevelopSettings::default(), true);
+        let ppl = frame.px_per_long(100);
+        let spot1 = Spot {
+            mode: SpotMode::Clone,
+            points: vec![Point::new(0.30, 0.50)],
+            size: 4.0 / 100.0,
+            feather: 0.0,
+            opacity: 100.0,
+            source_offset: Some(Point::new(0.40, 0.0)),
+            ..Default::default()
+        };
+        let spot2 = Spot { points: vec![Point::new(0.60, 0.50)], source_offset: Some(Point::new(-0.30, 0.0)), ..spot1.clone() };
+        let mut first = base.clone();
+        apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);
+        let mut second = base.clone();
+        apply(&mut second, &[spot2, spot1], &frame, ppl);
+        assert!(first.get(30, 50)[0] > 0.5, "spot 1 copied the bright columns");
+        assert_eq!(first.data, second.data, "spot 2 read spot 1's output when spot 1 ran first");
+    }
+
+    #[test]
+    fn overlapping_spots_preserve_earlier_correction() {
+        // Two overlapping clone spots at the same target: the first paints it
+        // bright, the second paints it half-dark. Blending against the pre-spot
+        // snapshot resets the pixel to the original (the last spot wins); blending
+        // against the current output preserves the earlier correction.
+        let mut img = RgbFrame::from_fn(100, 100, |_, _| [0.1; 3]);
+        for y in 60..62 {
+            for x in 60..62 {
+                img.set(x, y, [0.9; 3]);
+            }
+        }
+        let frame = Frame::new(100, 100, &DevelopSettings::default(), true);
+        let ppl = frame.px_per_long(100);
+        let spot1 = Spot {
+            mode: SpotMode::Clone,
+            points: vec![Point::new(0.5, 0.5)],
+            size: 10.0 / 100.0,
+            feather: 0.0,
+            opacity: 100.0,
+            source_offset: Some(Point::new(0.1, 0.1)),
+            ..Default::default()
+        };
+        let spot2 = Spot { opacity: 50.0, source_offset: Some(Point::new(0.0, 0.0)), ..spot1.clone() };
+        apply(&mut img, &[spot1, spot2], &frame, ppl);
+        let c = img.get(50, 50);
+        assert!(c[0] > 0.4, "second spot should blend against the current output, preserving the first correction: {c:?}");
+    }
+
+    #[test]
+    fn clone_picks_its_automatic_source_from_the_original_image() {
+        // Two equal bright discs on a dark ground, the right one with a black blemish. The left disc is the only clean
+        // match for the blemish's surroundings, and spot 1 paints it dark.
+        let (left, right) = ((43.0, 50.0), (60.0, 50.0));
+        let base = RgbFrame::from_fn(100, 100, |x, y| {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            if distance(p, right) < 2.0 {
+                [0.0; 3]
+            } else if distance(p, left) < 8.0 || distance(p, right) < 8.0 {
+                [0.6; 3]
+            } else {
+                [0.1; 3]
+            }
+        });
+        let frame = Frame::new(100, 100, &DevelopSettings::default(), true);
+        let ppl = frame.px_per_long(100);
+        let spot1 = Spot {
+            mode: SpotMode::Clone,
+            points: vec![Point::new(0.43, 0.50)],
+            size: 8.0 / 100.0,
+            feather: 0.0,
+            source_offset: Some(Point::new(-0.20, 0.0)),
+            ..Default::default()
+        };
+        let spot2 = Spot { points: vec![Point::new(0.60, 0.50)], size: 4.0 / 100.0, source_offset: None, ..spot1.clone() };
+        let mut first = base.clone();
+        apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);
+        let mut second = base.clone();
+        apply(&mut second, &[spot2, spot1], &frame, ppl);
+        assert!((first.get(43, 50)[0] - 0.1).abs() < 1e-5, "spot 1 painted the left disc dark: {:?}", first.get(43, 50));
+        assert!((first.get(60, 50)[0] - 0.6).abs() < 1e-5, "spot 2 covered the blemish from the left disc: {:?}", first.get(60, 50));
+        assert_eq!(first.data, second.data, "spot 2 chose its source on spot 1's output when spot 1 ran first");
+    }
+
     /// Deterministic textured test image: gradients, a hash noise grain and a few dark blemishes.
     fn synthetic(w: usize, h: usize) -> RgbFrame {
         RgbFrame::from_fn(w, h, |x, y| {
@@ -730,5 +987,43 @@ mod tests {
         assert_eq!(alpha, cov, "feather is never promoted to a hard binary patch");
         assert_eq!(out[0], pixels[0]);
         assert!(out.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_remove_spot_does_not_read_an_earlier_spots_output() {
+        // Spot 1 copies bright columns onto the left side, where spot 2, a Remove spot, takes its
+        // source: it reads the pixels from before any spot, so the order changes nothing.
+        let mut base = RgbFrame::from_fn(100, 100, |_, _| [0.1; 3]);
+        for x in 68..72 {
+            for y in 0..100 {
+                base.set(x, y, [0.9; 3]);
+            }
+        }
+        let frame = Frame::new(100, 100, &DevelopSettings::default(), true);
+        let ppl = frame.px_per_long(100);
+        let spot1 = Spot {
+            mode: SpotMode::Clone,
+            points: vec![Point::new(0.30, 0.50)],
+            size: 4.0 / 100.0,
+            feather: 0.0,
+            opacity: 100.0,
+            source_offset: Some(Point::new(0.40, 0.0)),
+            ..Default::default()
+        };
+        let spot2 = Spot {
+            mode: SpotMode::Remove,
+            points: vec![Point::new(0.60, 0.50)],
+            size: 4.0 / 100.0,
+            feather: 0.0,
+            opacity: 100.0,
+            source_offset: Some(Point::new(-0.30, 0.0)),
+            ..Default::default()
+        };
+        let mut first = base.clone();
+        apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);
+        let mut second = base.clone();
+        apply(&mut second, &[spot2.clone(), spot1.clone()], &frame, ppl);
+        assert_eq!(first.data, second.data, "the Remove spot read the other spot's output");
+        assert!(first.get(30, 50)[0] > 0.5, "earlier clone correction was lost: {:?}", first.get(30, 50));
     }
 }

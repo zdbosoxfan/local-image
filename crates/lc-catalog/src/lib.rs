@@ -66,6 +66,11 @@ pub enum CatalogError {
         "this library was made by an earlier version of Local Image ({0}), which this version can't open. Create a new Library and import your photos again. The library was left unchanged."
     )]
     Older(String),
+    /// A batch failed, and so did part of its rollback: the catalog changed, and some of the batch stays. `remaining`,
+    /// applied in order, finishes the rollback. The batch itself is the record to keep of the change: applied again to the
+    /// same catalog, it fails the same way and leaves the same changes.
+    #[error("{cause}; the change was only partly taken back, so part of it stays")]
+    PartlyApplied { cause: Box<CatalogError>, remaining: Box<Op> },
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;
@@ -227,6 +232,33 @@ pub enum Op {
     },
 }
 
+/// The names Lightroom Classic's default colour label set gives the colours in German, French,
+/// Spanish and Italian, as it writes them into `xmp:Label`. The set takes the names in the interface
+/// language when it is chosen and keeps them, so a sidecar made in German says `Rot` for red.
+/// Observed, not derived: the Spanish and Italian names are feminine (`Roja`, `Rossa`). No name
+/// stands for two colours; Italian green is Spanish `Verde`.
+const LIGHTROOM_LABEL_NAMES: [(&str, ColorLabel); 19] = [
+    ("Rot", ColorLabel::Red),
+    ("Gelb", ColorLabel::Yellow),
+    ("Grün", ColorLabel::Green),
+    ("Blau", ColorLabel::Blue),
+    ("Lila", ColorLabel::Purple),
+    ("Rouge", ColorLabel::Red),
+    ("Jaune", ColorLabel::Yellow),
+    ("Vert", ColorLabel::Green),
+    ("Bleu", ColorLabel::Blue),
+    ("Violet", ColorLabel::Purple),
+    ("Roja", ColorLabel::Red),
+    ("Amarilla", ColorLabel::Yellow),
+    ("Verde", ColorLabel::Green),
+    ("Azul", ColorLabel::Blue),
+    ("Púrpura", ColorLabel::Purple),
+    ("Rossa", ColorLabel::Red),
+    ("Gialla", ColorLabel::Yellow),
+    ("Blu", ColorLabel::Blue),
+    ("Viola", ColorLabel::Purple),
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     photos: BTreeMap<PhotoId, Arc<Photo>>,
@@ -243,9 +275,12 @@ pub struct Catalog {
     /// When each Local folder was last browsed (folder path → ISO 8601), see [`local`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     browsed: BTreeMap<String, String>,
-    /// Increments on every applied op.
+    /// Increments on every applied op, and when a batch fails and part of it stays ([`CatalogError::PartlyApplied`]).
     #[serde(skip)]
     pub revision: u64,
+    /// How many of the latest revisions are previews of a live edit ([`Self::apply_preview`]).
+    #[serde(skip)]
+    previews: u64,
     #[serde(skip)]
     album_index: AlbumIndex,
 }
@@ -271,6 +306,15 @@ impl PartialEq for AlbumIndex {
 impl std::fmt::Debug for AlbumIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AlbumIndex")
+    }
+}
+
+/// `op` and, when it is a batch, the ops in it (nested batches too), each alone and in the order the
+/// batch lists them.
+fn unbatch(op: Op, out: &mut Vec<Op>) {
+    match op {
+        Op::Batch { ops } => ops.into_iter().for_each(|op| unbatch(op, out)),
+        op => out.push(op),
     }
 }
 
@@ -408,10 +452,18 @@ impl Catalog {
     pub fn custom_label_name(&self, l: ColorLabel) -> Option<&str> {
         self.label_names.get(&l).map(String::as_str)
     }
-    /// The label a name stands for: a custom name first, then a colour's own name (any case).
+    /// The label a name stands for: a custom name first, then a colour's own name, then the name
+    /// Lightroom's default label set gives it in another language (any case).
     pub fn label_from_name(&self, name: &str) -> Option<ColorLabel> {
         let name = name.trim();
-        self.label_names.iter().find(|(_, n)| n.trim().eq_ignore_ascii_case(name)).map(|(l, _)| *l).or_else(|| ColorLabel::parse(name))
+        // any case, accents included (Été / été)
+        let name_lower = name.to_lowercase();
+        self.label_names
+            .iter()
+            .find(|(_, n)| n.trim().to_lowercase() == name_lower)
+            .map(|(l, _)| *l)
+            .or_else(|| ColorLabel::parse(name))
+            .or_else(|| LIGHTROOM_LABEL_NAMES.iter().find(|(n, _)| n.to_lowercase() == name_lower).map(|(_, l)| *l))
     }
 
     // writes
@@ -423,14 +475,51 @@ impl Catalog {
         self.albums.get_mut(&id).ok_or(CatalogError::NoAlbum(id))
     }
 
-    /// Apply an op; returns its inverse. On error nothing changes.
+    /// Apply an op; returns its inverse. On error nothing changes, except when a batch fails and can't be rolled back
+    /// whole: that is [`CatalogError::PartlyApplied`], and the caller must record the op as if it had gone through.
     pub fn apply(&mut self, op: Op) -> Result<Op> {
-        let inv = self.apply_inner(op)?;
-        self.revision += 1;
+        let inv = self.apply_counted(op)?;
+        self.previews = 0;
         Ok(inv)
     }
 
-    fn apply_inner(&mut self, op: Op) -> Result<Op> {
+    /// Apply one step of a live edit, such as a slider drag. [`Self::settled_revision`] stays as it
+    /// was, so what is derived from the whole library is worked out once, when the edit ends.
+    pub fn apply_preview(&mut self, op: Op) -> Result<()> {
+        self.apply_counted(op)?;
+        self.previews += 1;
+        Ok(())
+    }
+
+    /// Count the previews as a change: the live edit ended without an op of its own.
+    pub fn settle_previews(&mut self) {
+        self.previews = 0;
+    }
+
+    /// The revision without the previews of a live edit still going on.
+    pub fn settled_revision(&self) -> u64 {
+        self.revision - self.previews
+    }
+
+    /// Apply an op and count a revision when the catalog changed, also when a batch was only partly rolled back.
+    fn apply_counted(&mut self, op: Op) -> Result<Op> {
+        let mut leftover = Vec::new();
+        match self.apply_inner(op, &mut leftover) {
+            Ok(inv) => {
+                self.revision += 1;
+                Ok(inv)
+            }
+            Err(cause) if leftover.is_empty() => Err(cause),
+            Err(cause) => {
+                self.revision += 1;
+                Err(CatalogError::PartlyApplied { cause: Box::new(cause), remaining: Box::new(Op::Batch { ops: leftover }) })
+            }
+        }
+    }
+
+    /// [`Self::apply`] without counting a revision. When a batch fails, `leftover` takes the inverses its rollback could
+    /// not apply, in the order they are to be applied; it stays empty otherwise.
+    fn apply_inner(&mut self, op: Op, leftover: &mut Vec<Op>) -> Result<Op> {
         Ok(match op {
             Op::AddPhoto { mut photo } => {
                 if self.photos.contains_key(&photo.id) {
@@ -661,13 +750,23 @@ impl Catalog {
             Op::Batch { ops } => {
                 let mut inverses = Vec::with_capacity(ops.len());
                 for op in ops {
-                    match self.apply_inner(op) {
+                    match self.apply_inner(op, leftover) {
                         Ok(inv) => inverses.push(inv),
                         Err(e) => {
-                            // roll back what was applied
-                            for inv in inverses.into_iter().rev() {
-                                let _ = self.apply_inner(inv);
+                            // Roll back what was applied: first what a batch inside this one could not take back
+                            // (it was done last), then the inverses, newest first. A batch among them (that of a
+                            // nested batch that went through) goes op by op, in the order it lists them: as a whole
+                            // it would stop at the first op that cannot go yet, and its later ops (the one that makes
+                            // the first possible) never run.
+                            let mut todo = std::mem::take(leftover);
+                            inverses.into_iter().rev().for_each(|inv| unbatch(inv, &mut todo));
+                            let mut left = Vec::new();
+                            for inv in todo {
+                                if self.apply_inner(inv.clone(), leftover).is_err() {
+                                    left.push(inv);
+                                }
                             }
+                            *leftover = left;
                             return Err(e);
                         }
                     }

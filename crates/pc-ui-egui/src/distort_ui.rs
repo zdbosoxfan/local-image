@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use egui::{Color32, ColorImage};
 use photocraft_doc::{Document, LayerContent, LayerId};
+use photocraft_engine::jobs::{JobEvent, JobId, JobOutcome};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
@@ -30,6 +31,15 @@ pub struct Distort {
     /// The document the open on-canvas sessions belong to, noted by [`drop_foreign`] on the first
     /// frame they are open.
     owner: Option<photocraft_doc::DocId>,
+    /// Committed modes whose edit runs as a background job ([`keep_committed`]).
+    committing: Vec<Committing>,
+}
+
+/// A committed mode, kept until its job ends: a failed or cancelled job gives it back.
+struct Committing {
+    job: JobId,
+    layer: LayerId,
+    give_back: Box<dyn FnOnce(&mut Distort)>,
 }
 
 impl Distort {
@@ -263,6 +273,30 @@ pub fn drop_foreign(app: &mut PhotocraftApp) {
     }
 }
 
+/// Keeps a committed mode while its command (`started` is the command's result) runs as a
+/// background job; `give_back` opens the mode again as it was.
+pub(crate) fn keep_committed(app: &mut PhotocraftApp, started: &Value, layer: LayerId, give_back: impl FnOnce(&mut Distort) + 'static) {
+    if started["pending"].as_bool() == Some(true)
+        && let Some(job) = started["job"].as_u64().map(JobId)
+    {
+        app.distort.committing.push(Committing { job, layer, give_back: Box::new(give_back) });
+    }
+}
+
+/// A job ended (see [`crate::jobs_ui`]): when it was a commit that failed or was cancelled, the
+/// mode comes back as it was, as after an inline error, so the user can fix the cause and retry.
+/// Only when no mode is open, the document is still the active one and the layer still exists.
+pub(crate) fn on_job_event(app: &mut PhotocraftApp, e: &JobEvent) {
+    let Some(i) = app.distort.committing.iter().position(|c| c.job == e.id) else { return };
+    let committed = app.distort.committing.remove(i);
+    if matches!(e.outcome, JobOutcome::Done(_)) || app.distort.active() {
+        return;
+    }
+    if app.session.active().is_some_and(|st| Some(st.doc.id) == e.document && st.doc.layer(committed.layer).is_some()) {
+        (committed.give_back)(&mut app.distort);
+    }
+}
+
 /// Full-window dialogs (Liquify, Filter Gallery).
 pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     drop_foreign(app);
@@ -278,4 +312,82 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
 pub(crate) fn tolerance(app: &PhotocraftApp) -> f64 {
     let z = app.session.active_index().and_then(|i| app.ui.views.get(i)).map_or(1.0, |v| v.zoom.max(0.01));
     8.0 / f64::from(z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A painted layer with `command`'s mode open and an edit ready to commit.
+    fn edited(ctx: &egui::Context, command: &str) -> PhotocraftApp {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+        app.session.execute("file.new", json!({"width": 100, "height": 80, "depth": 8})).unwrap();
+        app.session.execute("layer.new.layer", json!({})).unwrap();
+        app.session
+            .edit("paint", |doc, active| {
+                doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap().fill_rect(Rect::new(20, 20, 80, 60), &[1.0, 0.0, 0.0, 1.0]);
+                Ok(())
+            })
+            .unwrap();
+        app.sync_views();
+        app.background_jobs = true;
+        menu(&mut app, ctx, command, &json!({})).unwrap().unwrap();
+        let mut ui = |v: Value| menu(&mut app, ctx, command, &json!({ "ui": v })).unwrap().unwrap();
+        match command {
+            "edit.perspectiveWarp" => {
+                let src = [[20, 20], [80, 20], [80, 60], [20, 60]];
+                ui(json!({"mode": "warp", "planes": [{"src": src, "dst": [[30, 20], [70, 20], [80, 60], [20, 60]]}]}));
+            }
+            "edit.transform.cage" => {
+                for p in [[30, 30], [60, 30], [60, 50], [30, 50]] {
+                    ui(json!({"point": p}));
+                }
+                ui(json!({"close": true, "move": {"index": 1, "to": [70, 25]}}));
+            }
+            // Liquify pushes from the first point to the last; Puppet Warp pins the first and
+            // drags the pin at the second.
+            _ => {
+                for ev in [
+                    ToolEvent::Down { x: 30.0, y: 40.0, pressure: 1.0 },
+                    ToolEvent::Up { x: 30.0, y: 40.0 },
+                    ToolEvent::Down { x: 60.0, y: 40.0, pressure: 1.0 },
+                    ToolEvent::Move { x: 60.0, y: 35.0, pressure: 1.0 },
+                    ToolEvent::Up { x: 60.0, y: 30.0 },
+                ] {
+                    assert!(pointer(&mut app, ev, egui::Modifiers::NONE));
+                }
+            }
+        }
+        app
+    }
+
+    #[test]
+    fn a_cancelled_commit_brings_the_mode_back_ready_to_retry() {
+        let ctx = egui::Context::default();
+        for command in ["filter.liquify", "edit.puppetWarp", "edit.perspectiveWarp", "edit.transform.cage"] {
+            let mut app = edited(&ctx, command);
+            let mode = app.distort.describe();
+            let doc = app.session.active().unwrap().doc.clone();
+            let steps = app.session.active().unwrap().history.past_len();
+            let commit = |app: &mut PhotocraftApp| {
+                menu(app, &ctx, command, &json!({"ui": {"commit": true}})).unwrap().unwrap();
+                assert!(!app.distort.active(), "{command}: the mode closes while the job runs");
+                app.session.active_job().unwrap().id
+            };
+
+            // Cancelled before its result is polled, so it never lands whatever the worker has done.
+            let job = commit(&mut app);
+            assert!(app.session.cancel_job(job), "{command}");
+            app.session.join_cancelled_jobs();
+            crate::jobs_ui::tick(&mut app, &ctx);
+            assert_eq!(app.distort.describe(), mode, "{command}: the mode comes back as it was");
+            assert!(Arc::ptr_eq(&app.session.active().unwrap().doc, &doc), "{command}: nothing applied");
+
+            let job = commit(&mut app);
+            app.session.wait_job(job).unwrap();
+            crate::jobs_ui::tick(&mut app, &ctx);
+            assert!(!app.distort.active() && app.distort.committing.is_empty(), "{command}: an applied commit stays closed");
+            assert_eq!(app.session.active().unwrap().history.past_len(), steps + 1, "{command}");
+        }
+    }
 }

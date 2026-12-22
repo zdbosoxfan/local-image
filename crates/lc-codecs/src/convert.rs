@@ -159,9 +159,22 @@ pub(crate) fn from_shared(format: Format, mut image: photocraft_codecs::Image, s
         bit_depth: image.source_bit_depth.unwrap_or((sample.bytes() * 8) as u8),
         buf: match sample {
             S::U8 => Buf::U8(image.into_data()),
-            S::U16 => Buf::U16(image.to_u16_samples().unwrap_or_default()),
-            S::F16 => Buf::F32(image.to_f16_samples().unwrap_or_default().into_iter().map(|v| v.to_f32()).collect()),
-            S::F32 => Buf::F32(image.to_f32_samples().unwrap_or_default()),
+            // The other types are copied out; the decoded bytes are freed before `finish` allocates its frame.
+            S::U16 => {
+                let samples = image.to_u16_samples().unwrap_or_default();
+                drop(image);
+                Buf::U16(samples)
+            }
+            S::F16 => {
+                let samples = image.to_f16_samples().unwrap_or_default();
+                drop(image);
+                Buf::F32(samples.into_iter().map(|v| v.to_f32()).collect())
+            }
+            S::F32 => {
+                let samples = image.to_f32_samples().unwrap_or_default();
+                drop(image);
+                Buf::F32(samples)
+            }
         },
     };
     let mut decoded = finish(format, raw, meta, source_dims, opts)?;

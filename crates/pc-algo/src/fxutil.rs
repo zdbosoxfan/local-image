@@ -131,7 +131,15 @@ pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 /// average many samples; unpremultiply the sum once at the end.
 #[inline]
 pub(crate) fn add_sample_premul(src: &Image, x: f32, y: f32, clip: Rect, alpha: bool, acc: &mut [f32]) {
-    let n = src.ch;
+    if src.ch == 4 { accumulate::<4>(src, x, y, clip, alpha, acc) } else { accumulate::<0>(src, x, y, clip, alpha, acc) }
+}
+
+/// [`add_sample_premul`] for `N` channels, which must be `src.ch`; 0 reads the count from `src`.
+/// A fixed count lets the compiler unroll the channel loops; the arithmetic is the same.
+#[inline]
+pub(crate) fn accumulate<const N: usize>(src: &Image, x: f32, y: f32, clip: Rect, alpha: bool, acc: &mut [f32]) {
+    let n = if N == 0 { src.ch } else { N };
+    let acc = &mut acc[..n];
     let fx = (x - 0.5).clamp(clip.x0 as f32, (clip.x1 - 1) as f32);
     let fy = (y - 0.5).clamp(clip.y0 as f32, (clip.y1 - 1) as f32);
     let (x0, y0) = (fx.floor() as i32, fy.floor() as i32);

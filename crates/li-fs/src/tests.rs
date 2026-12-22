@@ -159,6 +159,31 @@ fn only_durable_writers_sync() {
     dir.clean();
 }
 
+/// An SMB share mounted by macOS refuses the full flush with ENOTSUP, but accepts a plain `fsync`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_volume_without_a_full_flush_still_gets_durable_files() {
+    let dir = Dir::new();
+    let target = dir.target();
+    let new = dir.0.join("new");
+    fs::write(&target, OLD).unwrap();
+    let file_fsyncs = || FILE_FSYNCS.with(Cell::get);
+    let before = file_fsyncs();
+    let previous = NO_FULL_FLUSH.with(|flag| flag.replace(true));
+    let replaced = write_atomic(&target, b"replacement");
+    let after_replace = file_fsyncs();
+    let created = write_new(&new, b"new file");
+    let after_create = file_fsyncs();
+    NO_FULL_FLUSH.with(|flag| flag.set(previous));
+    replaced.unwrap();
+    created.unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    assert_eq!(fs::read(&new).unwrap(), b"new file");
+    assert!(after_replace > before, "the replacement was not flushed");
+    assert!(after_create > after_replace, "the new file was not flushed");
+    dir.clean();
+}
+
 #[test]
 fn faults_preserve_destination_and_cleanup_across_all_entry_points() {
     let dir = Dir::new();

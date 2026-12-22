@@ -444,6 +444,20 @@ fn file_command(fields: &Fields) -> Option<&'static str> {
     }
 }
 
+/// Layers to Files refused its destination: brings the dialog back with every value, under an
+/// alert that says why.
+fn layers_to_files_destination_alert(app: &mut PhotocraftApp, d: &Dialog, error: &str) {
+    let message = if error == "Please specify destination." {
+        tl!("Please specify destination.")
+    } else if error.starts_with("Destination does not exist:") {
+        tl!("Destination does not exist.")
+    } else {
+        return;
+    };
+    app.ui.dialogs.push(d.clone());
+    app.ui.open_dialog(DialogKind::Error, Fields::from_iter([("message".into(), json!(message))]));
+}
+
 /// Confirm a dialog: run its action and close it. Used by the OK button and by automation.
 pub fn confirm(app: &mut PhotocraftApp, id: u64) -> Result<Value, String> {
     if let Some(dialog) = app.ui.dialogs.iter().find(|dialog| dialog.id == id) {
@@ -510,7 +524,12 @@ pub fn confirm(app: &mut PhotocraftApp, id: u64) -> Result<Value, String> {
             app.filter_preview = None;
             let cmd = d.fields.get("__command").and_then(|v| v.as_str().map(str::to_string)).ok_or("dialog has no command")?;
             let (cmd, params) = crate::smart_ui::confirm_command(&d.fields, cmd, crate::filter_dialog::params_of(&d.fields));
-            crate::filter_dialog::confirm(app, &d.fields, cmd, params)
+            let layers_to_files = cmd == "file.export.layersToFiles";
+            let result = crate::filter_dialog::confirm(app, &d.fields, cmd, params);
+            if layers_to_files && let Err(error) = &result {
+                layers_to_files_destination_alert(app, &d, error);
+            }
+            result
         }
         DialogKind::LayerStyle => crate::layer_style::confirm(app, &d.fields),
         DialogKind::About | DialogKind::Error => Ok(Value::Null),

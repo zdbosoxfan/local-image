@@ -164,7 +164,7 @@ impl Unit {
     /// This unit → document pixels (inverse of [`Unit::from_px`]).
     pub fn to_px(self, v: f64, dpi: f64, extent: f64, ppi: f64) -> f64 {
         let dpi = dpi.max(1e-6);
-        match self {
+        let px = match self {
             Unit::Pixels => v,
             Unit::Inches => v * dpi,
             Unit::Centimeters => v / 2.54 * dpi,
@@ -172,7 +172,11 @@ impl Unit {
             Unit::Points => v / ppi.max(1e-6) * dpi,
             Unit::Picas => v * 12.0 / ppi.max(1e-6) * dpi,
             Unit::Percent => v * extent / 100.0,
-        }
+        };
+        // Rounding error leaves whole lengths like 1 cm at 635 ppi at 249.99999999999997 px, a pixel
+        // short once floored; no single operation order avoids it for every unit and resolution.
+        let whole = px.round();
+        if (px - whole).abs() <= whole.abs().max(1.0) * 1e-9 { whole } else { px }
     }
     /// Short suffix for readouts ("px", "in", "cm", …).
     pub fn suffix(self) -> &'static str {
@@ -500,10 +504,20 @@ pub struct SystemResources {
 }
 
 impl Performance {
-    /// Pixel memory a document and its History may hold (Memory Usage), in bytes: beyond it
-    /// the oldest history states are dropped.
+    /// Memory Usage as set, in bytes.
     pub fn history_budget_bytes(&self) -> usize {
         (self.memory_usage_mb as usize).saturating_mul(1 << 20)
+    }
+
+    /// Pixel memory a document and its History may hold on `machine`, in bytes: beyond it the
+    /// oldest history states are dropped. Memory Usage, within the machine's memory budget when its
+    /// RAM is known: the 8 GB default would otherwise let History fill an 8 GB machine.
+    pub fn history_limit_bytes(&self, machine: &lightcraft_sysmem::ComputeProfile) -> usize {
+        let set = self.history_budget_bytes();
+        if machine.hardware.fallbacks.contains(&"ram") {
+            return set;
+        }
+        set.min(usize::try_from(machine.memory_budget()).unwrap_or(usize::MAX))
     }
 }
 
@@ -1510,7 +1524,7 @@ impl Session {
     /// the layer-effect cache budget.
     pub fn apply_prefs(&mut self) {
         let n = self.prefs().performance.history_states.max(1) as usize;
-        let bytes = self.prefs().performance.history_budget_bytes();
+        let bytes = self.prefs().performance.history_limit_bytes(lightcraft_sysmem::profile());
         let budget = self.prefs().performance.effect_cache_mb as usize;
         for st in &mut self.docs {
             st.history.max_states = n;
@@ -1715,7 +1729,10 @@ fn prefs_set(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn prefs_reset(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = p.get("path").or_else(|| p.get("section")).and_then(Value::as_str);
+    let path = ["path", "section"].into_iter().find_map(|key| p.get(key)?.as_str());
+    if path == Some("") {
+        return Err(bad("prefs.reset", "the selected preference path must not be empty"));
+    }
     match path {
         Some("colorSettings") => s.color.settings = Default::default(),
         // One colour setting: `Preferences` has no `colorSettings`, so take the default

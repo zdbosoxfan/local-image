@@ -214,6 +214,10 @@ fn build(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // explicit ids, else the selection, else everything in view
     let ids = if p.get("ids").is_some() || p.get("id").is_some() || !s.selection.ids.is_empty() { s.targets(p)? } else { s.visible_cloned() };
+    // the library may have grown since its cache was attached
+    if let Some(disk) = s.media.rendered.disk() {
+        disk.set_budget(s.cache_bytes());
+    }
     let jobs: Vec<(u64, Vec<BuildJob>)> = ids
         .iter()
         .map(|id| {

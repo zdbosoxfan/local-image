@@ -207,6 +207,8 @@ pub fn print_pdf(page: &PrintPage) -> Vec<u8> {
 
 /// The flattened, colour-handled document as 8-bit samples in its print colour space.
 fn print_image(doc: &Document, p: &Value, cmd: &str) -> Result<(PrintImage, Value)> {
+    // The composite (16 bytes a pixel) and the 8-bit print image (up to 4) over the whole canvas.
+    crate::allocation::check_dense(doc.bounds(), 20, "printing")?;
     let projected = crate::vector_integration::project_for_output(doc)?;
     let doc = &projected;
     let mut t = Session::new();
@@ -437,6 +439,12 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let target = match copied.iter().find(|(src, _)| src == path) {
             Some((_, t)) => t.clone(),
             None => {
+                // The path comes from the document, so the check of the params never saw it: a file
+                // the session's gate refuses is packaged as missing.
+                if s.authorize.is_some_and(|gate| gate(cmd, &json!({"path": path})).is_err()) {
+                    missing.push(path.clone());
+                    continue;
+                }
                 let base = file_name(path);
                 let taken = |name: &str| {
                     copied.iter().any(|(_, target)| file_name(target).to_lowercase() == name.to_lowercase())

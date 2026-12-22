@@ -829,7 +829,7 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
     if !no_params(params) {
         return None;
     }
-    let doc = app.session.active().map(|d| (d.doc.size.width, d.doc.size.height, d.doc.name.clone()));
+    let doc = app.session.active().map(|d| (d.doc.size.width, d.doc.size.height, crate::file_open::document_name(d)));
     let dir = default_dir(app);
     let label = photocraft_engine::commands::find(id).map_or(id, |c| c.label);
     let dialog = |app: &mut PhotocraftApp, fields: Value, choices: Value| Some(Ok(json!({"dialog": form(app, id, label, fields, choices)})));
@@ -892,6 +892,8 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
         }
         "file.export.layersToFiles" => {
             let (_, _, name) = doc?;
+            // An unsaved document has no folder of its own: the user names one.
+            let dir = if app.session.active().is_some_and(|d| d.path.is_some()) { dir } else { String::new() };
             dialog(
                 app,
                 json!({"dir": dir, "prefix": name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), "format": "png", "visibleOnly": true}),
@@ -936,8 +938,8 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
         ),
         "file.automate.mergeToHdrPro" => dialog(
             app,
-            json!({"paths": dir, "useOpenDocuments": false, "align": true, "removeGhosts": false, "mode": "32", "method": "localAdaptation", "radius": 7.0, "strength": 0.52, "gamma": 1.0, "exposure": 0.0, "detail": 30.0, "saturation": 20.0}),
-            json!({"mode": ["32", "16", "8"], "method": ["localAdaptation", "exposureGamma", "highlightCompression", "equalizeHistogram"]}),
+            json!({"paths": dir, "useOpenDocuments": false, "align": true, "removeGhosts": false, "mode": "16", "method": "localAdaptation", "radius": 6, "strength": 0.53, "gamma": 1.0, "exposure": 0.0, "detail": 30.0, "saturation": 20.0}),
+            json!({"mode": ["32", "16", "8"], "method": ["localAdaptation", "equalizeHistogram", "exposureGamma", "highlightCompression"]}),
         ),
         "file.automate.lensCorrection" => dialog(
             app,
@@ -1050,8 +1052,10 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
 /// File › Save a Copy: pick a name, encode with the export service, write; the document's path
 /// and saved state are untouched.
 fn save_a_copy(app: &mut PhotocraftApp) -> Result<Value, String> {
-    let doc = app.session.active().ok_or("no document")?.doc.clone();
-    let stem = doc.name.rsplit_once('.').map_or(doc.name.as_str(), |(a, _)| a);
+    crate::transform_tool::commit_for_save(app)?;
+    let st = app.session.active().ok_or("no document")?;
+    let (doc, name) = (st.doc.clone(), crate::file_open::document_name(st));
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a);
     let suggested = format!("{stem} copy.psd");
     // The copy is of the document as it was when asked.
     app.pick_save(&suggested, move |app, path| {

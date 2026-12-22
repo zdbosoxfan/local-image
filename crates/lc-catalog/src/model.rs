@@ -400,6 +400,9 @@ impl Photo {
         let wb = if self.relative_wb() { Some((6500.0, 0.0)) } else { self.as_shot_wb };
         let mut d = match wb {
             Some((t, tint)) => DevelopSettings::for_raw(t, tint),
+            // a raw whose as-shot white hasn't been read from its file (one catalogued before its
+            // format could be decoded): still a raw's sharpening and colour noise reduction
+            None if self.develops_raw() => DevelopSettings::for_raw(6500.0, 0.0),
             None => DevelopSettings::default(),
         };
         if self.embedded_lens.is_some() {
@@ -412,21 +415,18 @@ impl Photo {
     pub fn in_library(&self) -> bool {
         !self.deleted && !self.local
     }
-    /// Edited by the user: settings differ from what import gave the photo. As Shot renders the
-    /// white balance the source reports, so the numbers stored with it (they label the sliders)
-    /// don't count.
+    /// Whether the photo's settings are `defaults`. As Shot renders the white balance the source
+    /// reports, so the numbers stored with it (they label the sliders) don't count: they can predate
+    /// a decoder update or be the 6500 / 0 of a raw imported on the relative scale.
+    pub fn develop_matches(&self, mut defaults: DevelopSettings) -> bool {
+        if self.develop.wb.mode == WbMode::AsShot && defaults.wb.mode == WbMode::AsShot {
+            defaults.wb = self.develop.wb;
+        }
+        *self.develop == defaults
+    }
+    /// Edited by the user: settings differ from what import gave the photo.
     pub fn is_edited(&self) -> bool {
-        let base = self.import_defaults();
-        if *self.develop == base || self.develop.is_unedited() {
-            return false;
-        }
-        let (wb, base_wb) = (self.develop.wb, base.wb);
-        if wb.mode == WbMode::AsShot && base_wb.mode == WbMode::AsShot && wb != base_wb {
-            let mut same_wb = (*self.develop).clone();
-            same_wb.wb = base_wb;
-            return same_wb != base;
-        }
-        true
+        !self.develop_matches(self.import_defaults()) && !self.develop.is_unedited()
     }
     /// Capture time if known, else import time (sort key).
     pub fn date(&self) -> &str {
@@ -514,6 +514,29 @@ mod edited_tests {
         d.wb.mode = WbMode::Custom;
         p.develop = Arc::new(d);
         assert!(p.is_edited(), "a custom balance is an edit");
+    }
+
+    /// A raw whose as-shot white hasn't been read from its file yet still starts from a raw's
+    /// defaults: sharpening and colour noise reduction, as import gives it. A raw shown from its
+    /// embedded preview and a rendered photo don't.
+    #[test]
+    fn a_raw_whose_as_shot_white_is_not_read_yet_keeps_a_raws_defaults() {
+        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "IMG_1370.CR3", "CR3", 10, 10, "2026-10-01T00:00:00");
+        p.kind = MediaKind::Raw;
+        assert!(!p.relative_wb());
+        assert_eq!(p.as_shot_wb, None);
+        let raw = DevelopSettings::for_raw(6500.0, 0.0);
+        let d = p.camera_defaults();
+        assert_eq!(d.detail, raw.detail, "a raw's sharpening and noise reduction");
+        assert_eq!(d.wb.mode, WbMode::AsShot);
+        p.develop = Arc::new(raw);
+        assert!(!p.is_edited());
+        // a raw shown from its embedded preview develops nothing from raw data: no raw defaults
+        p.preview_only = Some("not decodable yet".into());
+        assert_eq!(p.camera_defaults(), DevelopSettings::default());
+        // nor does a rendered photo
+        let jpeg = Photo::new(PhotoId(2), Source::Demo { scene: 0 }, "a.jpg", "JPEG", 10, 10, "2026-10-01T00:00:00");
+        assert_eq!(jpeg.camera_defaults(), DevelopSettings::default());
     }
 
     #[test]

@@ -145,6 +145,38 @@ struct Plan {
     offset: (i32, i32),
 }
 
+/// Refuses, before anything changes, to use `tool` in an Indexed Color image, on a hidden or locked
+/// layer, or where the layer `is_empty`. All but the first concern the layer's own pixels only, not a
+/// mask or channel target.
+pub(super) fn refuse(tool: &str, doc: &Document, p: &Value, id: Option<LayerId>, is_empty: impl FnOnce(&Surface) -> bool) -> Result<()> {
+    let no = |why: &str| Err(EngineError::Other(format!("Could not use the {tool} because {why}.")));
+    if doc.mode == ColorMode::Indexed {
+        return no("it does not work with Indexed Color images (convert image to RGB Color mode to edit)");
+    }
+    if !targets_pixels(p) {
+        return Ok(());
+    }
+    let Some((id, path)) = id.and_then(|id| Some((id, doc.path_of(id)?))) else { return Ok(()) };
+    if !doc.shown_at(&path) {
+        return no("the target layer is hidden");
+    }
+    crate::commands::check_layer_unlocked(doc, id, true)?;
+    let empty = doc.layer_at(&path).and_then(|l| l.surface()).is_some_and(is_empty);
+    if empty { no("the selected area is empty") } else { Ok(()) }
+}
+
+/// Whether `surf` is fully transparent over `area`, or over the part of it that `sel` selects.
+pub(super) fn transparent(surf: &Surface, area: Rect, sel: Option<&Surface>) -> bool {
+    let Some(a) = alpha_index(&surf.format()) else { return false };
+    let n = surf.channels();
+    // Row by row, so a layer with pixels there is through at its first painted row.
+    (area.y0..area.y1).all(|y| {
+        let row = Rect::new(area.x0, y, area.x1, y + 1);
+        let selected = sel.map(|sel| coverage(sel, row));
+        surf.read_region(row).chunks_exact(n).enumerate().all(|(i, px)| px[a] <= 0.0 || selected.as_ref().is_some_and(|c| c[i] <= 0.0))
+    })
+}
+
 fn plan(s: &Session, p: &Value) -> Result<Plan> {
     let mode = match string(p, "mode", "source") {
         "source" => PatchMode::Source,
@@ -175,6 +207,7 @@ fn plan(s: &Session, p: &Value) -> Result<Plan> {
         PatchMode::Source => ((0, 0), (dx, dy)),
         PatchMode::Destination => ((dx, dy), (-dx, -dy)),
     };
+    refuse("patch tool", &d.doc, p, id, |surf| transparent(surf, area.translate(dst_shift.0, dst_shift.1), None))?;
     Ok(Plan { id, canvas, area, dst_shift, src_shift, destination: mode == PatchMode::Destination, offset: (dx, dy) })
 }
 

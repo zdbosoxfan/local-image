@@ -23,6 +23,9 @@
 //! `Error::Wgpu`, before any app code runs) re-launches itself (`main.rs`). On Linux it first tries
 //! the compatible GPU set ([`after_init_failure`], [`RETRY_ENV`]), and only then the CPU renderer.
 //!
+//! A window whose device is lost later (a driver reset) can't draw again: the app starts again on
+//! the CPU renderer ([`window_lost`]).
+//!
 //! The choice that worked is remembered in `performance.gpuBackend` (Preferences › Performance,
 //! where it can be reset). `gpu-recovery.json` ([`Recovery`]) keeps the adapter to avoid for the
 //! Linux compatible GPU set and why. A CPU fallback is temporary and writes no note: its reason
@@ -252,6 +255,47 @@ pub fn describe(b: GpuBackend, os: Os) -> &'static str {
 /// Windows and macOS go straight to the CPU renderer, as before. `None`: use the CPU renderer.
 pub fn after_init_failure(plan: &Plan, os: Os) -> Option<GpuBackend> {
     (os == Os::Other && plan.env.is_none() && matches!(plan.backend, GpuBackend::Auto | GpuBackend::Vulkan)).then_some(GpuBackend::Gl)
+}
+
+/// Whether the window's panic was the renderer drawing on a lost graphics device: wgpu can unwrap
+/// `Err(Lost)` after a driver reset before any device-lost callback runs.
+fn lost_device_panic(payload: &(dyn std::any::Any + Send)) -> bool {
+    let message = lightcraft_engine::guard::panic_message(payload);
+    let lower = message.to_ascii_lowercase();
+    message.trim_end().ends_with("`Err` value: Lost") || lower.contains("device is lost") || lower.contains("device lost")
+}
+
+/// Why the window's graphics device was lost while the app ran, or `None` if it wasn't. `started` is
+/// how the window ended: the editor closes it on a lost device
+/// (`photocraft_ui_egui::gpu_status::check_window`), elsewhere the renderer panics. Read before the
+/// shared device is released.
+pub fn window_lost(started: &std::thread::Result<eframe::Result>) -> Option<String> {
+    let device = li_gpu::device::current();
+    let fault = device.as_ref().and_then(|d| d.health.fault()).filter(li_gpu::Fault::is_lost);
+    let lost = match started {
+        Ok(_) => device.is_some_and(|d| d.health.device_lost()),
+        // An error naming the lost device can come before wgpu's own report of the loss.
+        Err(panic) => fault.is_some() || lost_device_panic(panic.as_ref()),
+    };
+    lost.then(|| fault.map_or_else(|| "GPU device lost".to_string(), |f| f.to_string()))
+}
+
+/// The arguments for starting again after [`window_lost`]: the options, without the files and
+/// folders named at launch (they were opened or imported already).
+pub fn restart_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut kept = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--control" | "--control-token" | "--control-token-file" | "--automation-read-root" | "--automation-write-root") => {
+                kept.push(a);
+                kept.extend(args.next());
+            }
+            Some(option) if option.starts_with("--") => kept.push(a),
+            _ => {}
+        }
+    }
+    kept
 }
 
 /// A handled graphics error only needs a marker when a later launch can choose a safer backend.
@@ -659,6 +703,29 @@ mod tests {
         let compatible = Plan { backend: Gl, remember: true, reason: Some("failed Vulkan".into()), ..Default::default() };
         assert_eq!(Recovery::from_plan(&compatible, Os::Other).unwrap().reason, "failed Vulkan");
         assert!(Recovery::applies(Gl, RenderingMode::Auto, Os::Other));
+    }
+
+    #[test]
+    fn a_lost_window_device_is_recognised_from_the_panic() {
+        for lost in [
+            "called `Result::unwrap()` on an `Err` value: Lost",
+            "Validation Error\n\nCaused by:\n  Parent device is lost",
+            "device lost (Unknown): Device is lost",
+        ] {
+            assert!(lost_device_panic(&lost.to_string()), "{lost}");
+            assert!(lost_device_panic(&lost), "{lost}");
+        }
+        for other in ["index out of bounds: the len is 3 but the index is 7", "called `Result::unwrap()` on an `Err` value: Lost connection to peer"] {
+            assert!(!lost_device_panic(&other.to_string()), "{other}");
+        }
+        assert!(!lost_device_panic(&42u32), "not a message");
+    }
+
+    #[test]
+    fn a_restart_keeps_the_options_but_not_the_launch_files() {
+        let args = ["--control", "7980", "C:\\photos\\a.jpg", "--automation-read-root", "D:\\Lib", "--in-window-menus", "b.arw"];
+        let kept = restart_args(args.map(std::ffi::OsString::from));
+        assert_eq!(kept, ["--control", "7980", "--automation-read-root", "D:\\Lib", "--in-window-menus"]);
     }
 
     #[test]

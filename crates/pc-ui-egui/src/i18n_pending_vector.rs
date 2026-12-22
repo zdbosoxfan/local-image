@@ -1358,6 +1358,8 @@
     "There are no matching layers for this command.",
     "Saving is unavailable in this session.",
     "Finish or cancel the current transform first.",
+    "Rasterize the type layer first.",
+    "Some images could not be automatically aligned",
     "There are no recent files to clear.",
     "Copy a matching path style first.",
     "Select a suitable path first.",
@@ -1407,4 +1409,7 @@
     "Keep colour numbers (appearance may change)",
     "Cancel leaves the document unchanged.",
     "{layer} Mask",
+    // Layers to Files alerts.
+    "Please specify destination.",
+    "Destination does not exist.",
 ]

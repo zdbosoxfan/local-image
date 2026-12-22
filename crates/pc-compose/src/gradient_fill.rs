@@ -61,10 +61,16 @@ pub fn dither(c: &mut [f32; 4], x: i32, y: i32) {
 /// Renders a gradient fill over `rect`, laid out in `frame` (row-major RGBA).
 pub fn render(f: &Fill, rect: Rect, frame: Rect) -> Vec<[f32; 4]> {
     let mut px = vec![[0.0f32; 4]; rect.width() as usize * rect.height() as usize];
-    let (Some(ramp), Fill::Gradient { angle, scale, style, reverse, offset, dither: dith, .. }) = (Ramp::new(f), f) else { return px };
+    render_into(f, rect, frame, &mut px);
+    px
+}
+
+/// [`render`] into `px`, the transparent pixels of `rect`.
+pub(crate) fn render_into(f: &Fill, rect: Rect, frame: Rect, px: &mut [[f32; 4]]) {
+    let (Some(ramp), Fill::Gradient { angle, scale, style, reverse, offset, dither: dith, .. }) = (Ramp::new(f), f) else { return };
     let w = rect.width() as usize;
     if w == 0 {
-        return px;
+        return;
     }
     // Linear and Reflected end points on whole pixels, as Photoshop (crate::fill_layout).
     let (angle, scale, offset) = &crate::fill_layout::gradient_layout(*style, *angle, *scale, *offset, frame);
@@ -87,7 +93,6 @@ pub fn render(f: &Fill, rect: Rect, frame: Rect) -> Vec<[f32; 4]> {
     for (j, out) in px.chunks_mut(w).enumerate() {
         row(rect.y0 + j as i32, out);
     }
-    px
 }
 
 fn frame_dims(frame: Rect) -> (f32, f32) {

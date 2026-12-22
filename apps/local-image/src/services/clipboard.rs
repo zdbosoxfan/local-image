@@ -52,7 +52,8 @@ impl NativeClipboard {
     fn read(&mut self, request: Read, wait: Duration) -> Option<Answer> {
         if self.reads.is_none() {
             let mut reader: Option<arboard::Clipboard> = None;
-            self.reads = Loads::spawn("clipboard-read", finish(on_data_control()), move |request| {
+            let data_control = on_data_control();
+            self.reads = Loads::spawn("clipboard-read", finish(data_control), move |request| {
                 let cb = match reader {
                     Some(ref mut cb) => cb,
                     None => match arboard::Clipboard::new() {
@@ -62,7 +63,10 @@ impl NativeClipboard {
                 };
                 match request {
                     Read::Image => Answer::Image(read_image(cb)),
-                    Read::Files => Answer::Files(cb.get().file_list().unwrap_or_default()),
+                    Read::Files => {
+                        let offered = if data_control { None } else { x11_clipboard_has_uri_list(Instant::now() + X11_TARGETS_WAIT) };
+                        Answer::Files(read_file_list(offered, || cb.get().file_list().unwrap_or_default()))
+                    }
                 }
             });
         }
@@ -120,6 +124,81 @@ const X11_READ_LIMIT: Duration = Duration::from_secs(25);
 #[cfg(target_os = "linux")]
 fn on_data_control() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some() && wl_clipboard_rs::utils::is_primary_selection_supported().is_ok()
+}
+
+/// The longest a file-list read waits for the X11 clipboard's target list before it asks anyway.
+#[cfg(target_os = "linux")]
+const X11_TARGETS_WAIT: Duration = Duration::from_millis(250);
+
+/// Whether the X11 clipboard offers `text/uri-list`, or `None` with no owner or when the owner
+/// doesn't answer `TARGETS` before `deadline`.
+#[cfg(target_os = "linux")]
+fn x11_clipboard_has_uri_list(deadline: Instant) -> Option<bool> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::Event;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, WindowClass};
+
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let screen = conn.setup().roots.get(screen_num)?;
+    let intern = |name: &[u8]| conn.intern_atom(false, name).ok()?.reply().ok().map(|r| r.atom);
+    let clipboard = intern(b"CLIPBOARD")?;
+    let targets = intern(b"TARGETS")?;
+    let uri_list = intern(b"text/uri-list")?;
+    let property = intern(b"LOCAL_IMAGE_CLIPBOARD_TARGETS")?;
+    if conn.get_selection_owner(clipboard).ok()?.reply().ok()?.owner == x11rb::NONE {
+        return None;
+    }
+    let window = conn.generate_id().ok()?;
+    conn.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        window,
+        screen.root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        x11rb::COPY_FROM_PARENT,
+        &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )
+    .ok()?;
+    conn.convert_selection(window, clipboard, targets, property, x11rb::CURRENT_TIME).ok()?;
+    conn.flush().ok()?;
+    while Instant::now() < deadline {
+        let Some(event) = conn.poll_for_event().ok()? else {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        };
+        let Event::SelectionNotify(event) = event else { continue };
+        if event.requestor != window || event.selection != clipboard || event.target != targets {
+            continue;
+        }
+        if event.property == x11rb::NONE {
+            return None;
+        }
+        let reply = conn.get_property(true, window, event.property, AtomEnum::ATOM, 0, 1024).ok()?.reply().ok()?;
+        return x11_target_list_offers_uri_list(reply.type_, reply.format, reply.bytes_after, reply.value32()?, uri_list);
+    }
+    None
+}
+
+/// What a `TARGETS` reply says about `uri_list`: only a complete 32-bit atom list tells what the
+/// clipboard offers, so a truncated list or a reply of another type gives `None`.
+#[cfg(target_os = "linux")]
+fn x11_target_list_offers_uri_list(reply_type: u32, format: u8, bytes_after: u32, atoms: impl IntoIterator<Item = u32>, uri_list: u32) -> Option<bool> {
+    if bytes_after != 0 || reply_type != u32::from(x11rb::protocol::xproto::AtomEnum::ATOM) || format != 32 {
+        return None;
+    }
+    Some(atoms.into_iter().any(|atom| atom == uri_list))
+}
+
+/// The copied files, not asked for when the clipboard is known to offer none (`offered`): an owner
+/// of a large image can answer that request with a transfer arboard abandons, and then never
+/// serves the image read that follows.
+#[cfg(any(target_os = "linux", test))]
+fn read_file_list(offered: Option<bool>, read: impl FnOnce() -> Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if offered == Some(false) { vec![] } else { read() }
 }
 
 /// How long after an unanswered read was sent dropping the reads waits for it to end: on X11 the
@@ -269,6 +348,26 @@ mod tests {
         assert!(image_from_offers(&["image/unknown".into()], |_| Some(crate::services::tests::tga_1x1())).is_none());
         assert!(image_from_offers(&["image/png".into()], |_| Some(vec![0; 8])).is_none());
         assert!(image_from_offers(&[], |_| panic!("no offers to fetch")).is_none());
+    }
+
+    #[test]
+    fn an_image_only_target_list_never_asks_for_files() {
+        let files = || vec![std::path::PathBuf::from("a.png")];
+        assert_eq!(read_file_list(None, files), files(), "an unknown target list still asks");
+        assert_eq!(read_file_list(Some(true), files), files());
+        assert!(read_file_list(Some(false), || panic!("must not request text/uri-list")).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_x11_target_list_reply_maps_only_a_complete_atom_list() {
+        let atom_type = u32::from(x11rb::protocol::xproto::AtomEnum::ATOM);
+        let uri_list = 9;
+        assert_eq!(x11_target_list_offers_uri_list(atom_type, 32, 0, [1, 2], uri_list), Some(false));
+        assert_eq!(x11_target_list_offers_uri_list(atom_type, 32, 0, [1, uri_list], uri_list), Some(true));
+        assert_eq!(x11_target_list_offers_uri_list(atom_type, 32, 4, [1, uri_list], uri_list), None, "a truncated list is unknown");
+        assert_eq!(x11_target_list_offers_uri_list(3, 32, 0, [uri_list], uri_list), None, "not an atom list");
+        assert_eq!(x11_target_list_offers_uri_list(atom_type, 8, 0, [uri_list], uri_list), None, "not a 32-bit list");
     }
 
     #[test]

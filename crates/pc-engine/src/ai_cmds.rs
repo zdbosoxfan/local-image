@@ -106,14 +106,14 @@ pub fn bridged<T>(ctx: &JobCtl, f: impl FnOnce(&JobControl) -> anyhow::Result<T>
 }
 
 /// The visible composite of `rect` at full precision (encoded sRGB over white, normalized): what
-/// AI engines receive, so 16-bit and float documents are quantized only at a ComfyUI wire.
+/// AI engines receive, so 16-bit and float documents are quantized only at a ComfyUI wire. A NaN in
+/// a float document reads as 0, as in the flat export, so it cannot spread through a repair.
 fn composite_frame(doc: &Document, rect: Rect) -> Result<RgbFrame> {
     let buf = crate::color_cmds::composite_to_srgb(doc, photocraft_compose::render(doc, rect))?;
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     Ok(RgbFrame::from_fn(w, h, |x, y| {
-        let p = buf.px[y * w + x];
-        let a = p[3].clamp(0.0, 1.0);
-        [0, 1, 2].map(|k| p[k].clamp(0.0, 1.0) * a + (1.0 - a))
+        let p = buf.px[y * w + x].map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) });
+        [0, 1, 2].map(|k| p[k] * p[3] + (1.0 - p[3]))
     }))
 }
 
@@ -529,7 +529,7 @@ fn enhance(s: &mut Session, p: &Value) -> Result<Value> {
             let mut l = Layer::raster("Background", fmt);
             *crate::pixels_mut(&mut l)? = surf;
             d.layers.push(l);
-            let idx = s.add_document(d, None);
+            let idx = s.add_unsaved_document(d);
             Ok(json!({ "document": idx }))
         },
     )
@@ -982,5 +982,15 @@ mod deep_document_tests {
             assert!(err(&after) <= 1.0, "{sample:?}: no 8-bit step remains ({})", err(&after));
             assert!(err(&before) > 50.0);
         }
+    }
+
+    #[test]
+    fn ai_frame_reads_a_nan_pixel_of_a_float_document_as_black() {
+        let mut doc = deep_document(SampleType::F32, PixelFormat::RGBA32F);
+        let rect = doc.bounds();
+        let mut want = composite_frame(&doc, rect).unwrap();
+        want.set(5, 1, [0.0; 3]);
+        crate::pixels_mut(&mut doc.layers[0]).unwrap().write_region(Rect::from_xywh(5, 1, 1, 1), &[f32::NAN, f32::NAN, f32::NAN, 1.0]);
+        assert_eq!(composite_frame(&doc, rect).unwrap().data, want.data);
     }
 }

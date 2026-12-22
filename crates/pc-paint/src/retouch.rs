@@ -15,7 +15,7 @@
 //! model); colour-space-specific work happens in the callbacks.
 
 use photocraft_color::{BlendMode, PixelFormat};
-use photocraft_geom::Rect;
+use photocraft_geom::{Rect, TILE_SIZE};
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 
 use crate::{Dab, Stroke, dabs};
@@ -113,11 +113,25 @@ pub fn stroke_coverage(stroke: &Stroke) -> (Rect, Vec<f32>) {
 /// [`stroke_coverage`] that admits the **rendered** extent before it is made dense: `None` when the
 /// stroke covers more than `max_pixels`.
 ///
-/// Rendering itself is tiled, so it holds only the tiles the dabs touch. The bounds are read from
-/// those tiles, after tips, dynamics and scattering have placed every dab, so this is the stroke's
-/// real extent rather than an estimate from the input points. Only then is the `width × height`
-/// buffer allocated, which is what callers need bounded.
+/// Two gates, because the precise one cannot come first. The stroke's points are checked against
+/// the budget before anything is drawn: their box estimates the least the dabs cover, and a stroke
+/// already too wide there is refused. Only then is it rendered, and the
+/// bounds read from the tiles, after tips, dynamics and scattering have placed every dab, so the
+/// decision is made on the stroke's real extent rather than on an estimate. Only then is the
+/// `width × height` buffer allocated.
+///
+/// Rendering is tiled and holds only the tiles the dabs touch, but that is not the same as cheap:
+/// a two-point stroke spanning the accepted coordinate range fills 93,754 of them, 1.5 GB, which
+/// is why the cheap gate exists at all.
 pub fn stroke_coverage_within(stroke: &Stroke, max_pixels: u64) -> Option<(Rect, Vec<f32>)> {
+    // Rendering is what the budget is for, so it cannot be the first thing that happens: the
+    // tiles are built by `push` and held until the dense buffer is made, and a two-point stroke
+    // spanning the accepted coordinate range fills 93,754 of them (1.5 GB) before the check
+    // below ever runs. The dabs land along the points' own box, so a stroke already too wide at
+    // its points is refused without rendering at all. Loose on purpose: it only has to catch the absurd ones.
+    if points_extent(stroke) > max_pixels {
+        return None;
+    }
     let mut r = crate::StrokeRenderer::new(&stroke.brush, None, 1.0);
     r.push(&stroke.points);
     r.finish();
@@ -126,6 +140,27 @@ pub fn stroke_coverage_within(stroke: &Stroke, max_pixels: u64) -> Option<(Rect,
         return None;
     }
     Some(r.dense_coverage())
+}
+
+/// Pixels the stroke's own points span, as an estimate of the least its dabs will cover: a dab is
+/// centred on the path through the points; scattering or a wide spacing can leave it smaller.
+/// An empty stroke spans nothing. Saturating throughout: the points are input-derived and may be
+/// far apart, and this must answer rather than overflow.
+fn points_extent(stroke: &Stroke) -> u64 {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in &stroke.points {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            continue;
+        }
+        (x0, y0) = (x0.min(p.x), y0.min(p.y));
+        (x1, y1) = (x1.max(p.x), y1.max(p.y));
+    }
+    if x1 < x0 || y1 < y0 {
+        return 0;
+    }
+    // `as` on an out-of-range or non-finite f64 saturates, which is the answer wanted here.
+    let side = |lo: f64, hi: f64| (hi - lo).max(0.0).ceil().min(u64::MAX as f64) as u64;
+    side(x0, x1).saturating_mul(side(y0, y1))
 }
 
 /// Index of the alpha channel, if the format has one.
@@ -276,41 +311,57 @@ pub fn apply_dab_stroke(
     if !fits_dab_stroke_budget(outer, target.channels()) {
         return Err(StrokeTooLarge);
     }
-    let orig = Region::read(target, outer);
-    let mut work = orig.clone();
+    let mut work = Region::read(target, outer);
     for (i, d) in ds.iter().enumerate() {
         effect(&mut work, &ctx.footprint(d, i));
     }
-    let fmt = target.format();
-    let a = alpha_index(&fmt);
-    let mut out = orig.crop(bounds);
-    let n = out.ch;
-    let opacity = stroke.brush.opacity.clamp(0.0, 1.0);
-    for y in bounds.y0..bounds.y1 {
-        for x in bounds.x0..bounds.x1 {
-            let k = opacity * selection.map_or(1.0, |s| s.sample_channel(x, y, 0));
-            if k <= 0.0 {
-                continue;
+    mix_back(target, &work, bounds, stroke.brush.opacity.clamp(0.0, 1.0), selection, lock_transparency);
+    Ok(bounds)
+}
+
+/// Mix `work` into `target` over `rect` at `opacity × selection`. `target` still holds the
+/// pre-stroke pixels, so they are read back one tile row at a time instead of being kept in a
+/// second dense copy, and every tile is read and written once.
+fn mix_back(target: &mut Surface, work: &Region, rect: Rect, opacity: f32, selection: Option<&Surface>, lock_transparency: bool) {
+    let a = alpha_index(&target.format());
+    let n = target.channels();
+    let w = rect.width() as usize;
+    let mut band = Vec::new();
+    let mut sel = vec![1.0f32; w];
+    let mut y0 = rect.y0;
+    while y0 < rect.y1 {
+        let y1 = (y0.div_euclid(TILE_SIZE) + 1).saturating_mul(TILE_SIZE).min(rect.y1);
+        let rows = Rect::new(rect.x0, y0, rect.x1, y1);
+        target.read_region_into(rows, &mut band);
+        for y in y0..y1 {
+            if let Some(s) = selection {
+                s.sample_row_strided(y, rect.x0, 1, 0, &mut sel);
             }
-            let wv = work.px(x, y);
-            let i = out.index(x, y) * n;
-            let o = &mut out.data[i..i + n];
-            match a {
-                // Alpha changes: mix premultiplied, so colour under transparent pixels doesn't bleed in.
-                Some(a) if !lock_transparency => mix_premultiplied(o, wv, a, k),
-                _ => {
-                    for c in 0..n {
-                        if lock_transparency && Some(c) == a {
-                            continue;
+            let start = (y - y0) as usize * w * n;
+            let row = &mut band[start..start + w * n];
+            for ((x, o), s) in (rect.x0..rect.x1).zip(row.chunks_exact_mut(n)).zip(&sel) {
+                let k = opacity * s;
+                if k <= 0.0 {
+                    continue;
+                }
+                let wv = work.px(x, y);
+                match a {
+                    // Alpha changes: mix premultiplied, so colour under transparent pixels doesn't bleed in.
+                    Some(a) if !lock_transparency => mix_premultiplied(o, wv, a, k),
+                    _ => {
+                        for c in 0..n {
+                            if lock_transparency && Some(c) == a {
+                                continue;
+                            }
+                            o[c] += (wv[c] - o[c]) * k;
                         }
-                        o[c] += (wv[c] - o[c]) * k;
                     }
                 }
             }
         }
+        target.write_region(rows, &band);
+        y0 = y1;
     }
-    out.write(target);
-    Ok(bounds)
 }
 
 /// A sequential-dab stroke whose dense working copy would exceed the memory budget.
@@ -325,11 +376,11 @@ impl std::fmt::Display for StrokeTooLarge {
 
 impl std::error::Error for StrokeTooLarge {}
 
-/// Bytes a sequential-dab stroke's dense buffers may take: the original and working copies over the
-/// grown stroke rectangle and the mixed result, `f32` samples.
+/// Size limit of a sequential-dab stroke, in bytes of three dense `f32` planes over the grown stroke
+/// rectangle. The stroke holds one such plane, so its real use stays well below this.
 const MAX_DAB_STROKE_BYTES: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 1 << 30 };
 
-/// Whether [`apply_dab_stroke`]'s three `channels`-deep planes over `outer` fit [`MAX_DAB_STROKE_BYTES`].
+/// Whether a stroke over `outer` with `channels` channels is within [`MAX_DAB_STROKE_BYTES`].
 fn fits_dab_stroke_budget(outer: Rect, channels: usize) -> bool {
     u64::from(outer.width())
         .checked_mul(u64::from(outer.height()))
@@ -606,6 +657,85 @@ mod tests {
         assert_eq!(s.pixel(40, 10)[0], 0.0, "outside the selection untouched");
     }
 
+    /// [`apply_dab_stroke`] with the original, working and mixed pixels each in a dense plane.
+    fn three_plane_dab_stroke(
+        target: &mut Surface,
+        stroke: &Stroke,
+        selection: Option<&Surface>,
+        lock: bool,
+        halo: i32,
+        mut effect: impl FnMut(&mut Region, &Footprint),
+    ) -> Rect {
+        let ctx = crate::BrushContext::new(&stroke.brush);
+        let ds = dabs(stroke);
+        let bounds = ds.iter().fold(Rect::EMPTY, |r, d| r.union(&ctx.dab_rect(d, false)));
+        let orig = Region::read(target, bounds.inflate(halo));
+        let mut work = orig.clone();
+        for (i, d) in ds.iter().enumerate() {
+            effect(&mut work, &ctx.footprint(d, i));
+        }
+        let a = alpha_index(&target.format());
+        let mut out = orig.crop(bounds);
+        for y in bounds.y0..bounds.y1 {
+            for x in bounds.x0..bounds.x1 {
+                let k = stroke.brush.opacity * selection.map_or(1.0, |s| s.sample_channel(x, y, 0));
+                if k <= 0.0 {
+                    continue;
+                }
+                let (wv, o) = (work.px(x, y), out.px_mut(x, y));
+                match a {
+                    Some(a) if !lock => mix_premultiplied(o, wv, a, k),
+                    _ => {
+                        for c in (0..o.len()).filter(|c| !(lock && Some(*c) == a)) {
+                            o[c] += (wv[c] - o[c]) * k;
+                        }
+                    }
+                }
+            }
+        }
+        out.write(target);
+        bounds
+    }
+
+    /// The stroke crosses tile rows and columns at negative coordinates, over painted and missing
+    /// tiles (whose default pixel is not zero), under a graded selection with missing tiles.
+    #[test]
+    fn dab_stroke_mixes_back_the_same_bits_as_dense_planes() {
+        let mut st = stroke(&[(-20.0, -20.0), (30.0, 270.0)], 12.0, 0.5);
+        let mut sel = Surface::new(PixelFormat::GRAY8);
+        let sel_rect = Rect::new(-40, -40, 60, 200);
+        let grades: Vec<f32> =
+            (sel_rect.y0..sel_rect.y1).flat_map(|y| (sel_rect.x0..sel_rect.x1).map(move |x| (x * 3 + y * 5).rem_euclid(17) as f32 / 16.0)).collect();
+        sel.write_region(sel_rect, &grades);
+        let invert = |work: &mut Region, fp: &Footprint| {
+            for y in fp.rect.y0..fp.rect.y1 {
+                for x in fp.rect.x0..fp.rect.x1 {
+                    let k = fp.at(x, y);
+                    work.px_mut(x, y).iter_mut().for_each(|v| *v += (1.0 - 2.0 * *v) * k);
+                }
+            }
+        };
+        for fmt in [PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F, PixelFormat::CMYKA8, PixelFormat::GRAY8] {
+            let n = fmt.channels() as i32;
+            let mut base = Surface::with_default(fmt, &vec![0.25; fmt.channels()]);
+            let painted = Rect::new(-40, -40, 60, 250);
+            let px: Vec<f32> = (painted.y0..painted.y1)
+                .flat_map(|y| (painted.x0..painted.x1).flat_map(move |x| (0..n).map(move |c| (x * 7 + y * 13 + c * 31).rem_euclid(101) as f32 / 100.0)))
+                .collect();
+            base.write_region(painted, &px);
+            for (opacity, selection, lock) in [(1.0, None, false), (0.6, None, true), (0.6, Some(&sel), false), (0.6, Some(&sel), true)] {
+                st.brush.opacity = opacity;
+                let (mut want, mut got) = (base.clone(), base.clone());
+                let bounds = three_plane_dab_stroke(&mut want, &st, selection, lock, 3, invert);
+                assert!(bounds.x0 < 0 && bounds.x1 > 0 && bounds.y0 < 0 && bounds.y1 > 256, "{bounds:?} crosses tiles");
+                assert_eq!(apply_dab_stroke(&mut got, &st, selection, lock, 3, invert), Ok(bounds));
+                assert_ne!(got, base, "the stroke painted");
+                let bits = |s: &Surface| s.read_region(bounds.inflate(2)).iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&got), bits(&want), "{fmt:?} opacity {opacity} selection {} lock {lock}", selection.is_some());
+            }
+        }
+    }
+
     #[test]
     fn smudge_drags_colour_along_the_stroke() {
         for fmt in [PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F] {
@@ -695,5 +825,64 @@ mod tests {
         let mut d = [0.0, 0.0, 0.0, 1.0];
         mix_premultiplied(&mut d, &[1.0, 0.0, 0.0, 1.0e-8], 3, 1.0);
         assert_eq!(d, [1.0, 0.0, 0.0, 1.0e-8]);
+    }
+}
+
+#[cfg(test)]
+mod extent_tests {
+    use super::*;
+    use crate::{BrushSettings, StrokePoint};
+
+    fn stroke(points: &[(f64, f64)]) -> Stroke {
+        Stroke {
+            brush: BrushSettings { pressure_size: false, spacing: 0.25, ..Default::default() },
+            points: points.iter().map(|&(x, y)| StrokePoint::new(x, y, 1.0)).collect(),
+        }
+    }
+
+    #[test]
+    fn the_points_span_is_measured_without_overflowing() {
+        assert_eq!(points_extent(&stroke(&[])), 0, "nothing spans nothing");
+        assert_eq!(points_extent(&stroke(&[(5.0, 5.0)])), 0, "one point has no area");
+        assert_eq!(points_extent(&stroke(&[(0.0, 0.0), (10.0, 4.0)])), 40);
+        assert_eq!(points_extent(&stroke(&[(10.0, 4.0), (0.0, 0.0)])), 40, "order does not matter");
+        // A fractional span is rounded up, so the bound never reads smaller than the pixels.
+        assert_eq!(points_extent(&stroke(&[(0.0, 0.0), (10.5, 4.5)])), 55);
+        // Input-derived and hostile: the far corners of the accepted range, and non-finite
+        // values, answer instead of overflowing or panicking.
+        assert_eq!(points_extent(&stroke(&[(-1e6, -1e6), (1e6, 1e6)])), 4_000_000_000_000);
+        assert_eq!(points_extent(&stroke(&[(f64::MIN, f64::MIN), (f64::MAX, f64::MAX)])), u64::MAX);
+        assert_eq!(points_extent(&stroke(&[(f64::NAN, 0.0), (f64::INFINITY, 1.0), (0.0, 0.0), (3.0, 2.0)])), 6);
+        assert_eq!(points_extent(&stroke(&[(f64::NAN, f64::NAN)])), 0, "no finite point is no span");
+    }
+
+    /// #4961 follow-up: a stroke whose points already span more than the budget is refused
+    /// before anything is rendered. Rendering it first builds the tiles the budget exists to
+    /// prevent: measured at 93,754 tiles holding 1.5 GB for this very stroke.
+    #[test]
+    fn a_stroke_wider_than_the_budget_is_refused_without_rendering() {
+        let huge = stroke(&[(-1e6, -1e6), (1e6, 1e6)]);
+        assert!(points_extent(&huge) > 4_000_000_000);
+        let started = std::time::Instant::now();
+        assert!(stroke_coverage_within(&huge, 67_108_864).is_none());
+        // Rendering this stroke takes seconds and gigabytes; refusing it takes neither. The
+        // bound is loose (whole seconds) so a slow machine cannot make this flaky.
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "it was rendered after all: {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_stroke_inside_the_budget_still_renders_its_real_extent() {
+        let s = stroke(&[(0.0, 0.0), (40.0, 0.0)]);
+        let (bounds, cov) = stroke_coverage_within(&s, 67_108_864).expect("a small stroke fits");
+        assert!(bounds.width() > 40 && bounds.height() > 0, "the dabs reach past the points: {bounds:?}");
+        assert_eq!(cov.len(), bounds.width() as usize * bounds.height() as usize);
+        assert!(cov.iter().any(|&c| c > 0.0), "something was drawn");
+        // The precise check still has the last word: the rendered extent is wider than the
+        // points, so a budget between the two refuses even though the points would pass.
+        let points_only = points_extent(&s);
+        let rendered = u64::from(bounds.width()) * u64::from(bounds.height());
+        assert!(rendered > points_only, "the rendered box is the larger one: {rendered} vs {points_only}");
+        assert!(stroke_coverage_within(&s, rendered - 1).is_none(), "the post-render check still decides");
+        assert!(stroke_coverage_within(&s, rendered).is_some(), "and admits the exact extent");
     }
 }

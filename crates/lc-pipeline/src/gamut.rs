@@ -99,6 +99,11 @@ fn mats() -> &'static Mats {
     })
 }
 
+/// Linear Rec. 2020 → linear sRGB.
+pub(crate) fn srgb_from_working() -> &'static M3 {
+    &mats().to_srgb
+}
+
 #[inline]
 fn mul3(m: &M3, v: [f32; 3]) -> [f32; 3] {
     [

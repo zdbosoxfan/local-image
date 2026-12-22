@@ -1,6 +1,8 @@
 //! Displace, Shear, ZigZag (inverse mapping over the reference bounds).
 
+use li_raster::frame::Edge;
 use photocraft_geom::Rect;
+use photocraft_raster::Surface;
 
 use crate::distort::{centre, remap};
 use crate::image::Image;
@@ -24,23 +26,110 @@ fn map_sample(map: &Image, u: f32, v: f32, c: usize) -> f32 {
     top + (bot - top) * ay
 }
 
+/// Displace's horizontal or vertical scale in %, bounded to the filter's own ±999 % so that
+/// [`displace_source`]'s reach and [`displace`]'s shift agree and stay small. A non-finite scale
+/// moves nothing.
+fn displace_scale(s: f32) -> f32 {
+    if s.is_finite() { s.clamp(-999.0, 999.0) } else { 0.0 }
+}
+
+/// A map value's shift as a fraction of the full one. On an 8-bit map Photoshop's zero is level
+/// 128, and each level is one 128th, so at 100 % a level moves one pixel (160 moves 32 px, 255
+/// moves 127, 0 moves -128). A deeper map has no level 128: its zero is its exact mid-grey, half
+/// (Photoshop's 16-bit 16384 of 32768).
+///
+/// Values past the map's range (a 32-bit map's) shift no further than its ends, which bounds what
+/// Displace reads ([`displace_source`]).
+fn shift(m: f32, levels: bool) -> f32 {
+    let m = m.clamp(0.0, 1.0);
+    if levels { (m * 255.0 - 128.0) / 128.0 } else { (m - 0.5) * 2.0 }
+}
+
+/// The pixels Displace samples for output `area` in the frame `bounds`, with the frame's undefined
+/// areas filled in. The map moves a pixel by at most the full shift, so `area` grown by it (and by
+/// the bilinear neighbours) is all it reads: a frame reaching to one far off-canvas pixel costs
+/// nothing for the gap to it. Wrapping reads the frame's far side, so each axis reads its runs of
+/// source pixels separately. Beyond `extent` the edge pixels repeat, as in [`Image::read_clamped`].
+pub(crate) fn displace_source(surface: &Surface, area: Rect, bounds: Rect, scale: (f32, f32), undefined: UndefinedAreas, extent: Option<Rect>) -> Image {
+    let (sx, sy) = (displace_scale(scale.0), displace_scale(scale.1));
+    let reach = (sx.abs().max(sy.abs()) / 100.0 * DISPLACE_PX).ceil() as i32 + 2;
+    let rect = area.inflate(reach);
+    let mut img = Image::new(rect, surface.channels());
+    if bounds.is_empty() {
+        return img;
+    }
+    let edge = edge_of(undefined);
+    let whole = bounds.union(&area);
+    let inner = extent.map(|e| whole.intersect(&e)).filter(|r| !r.is_empty()).unwrap_or(whole);
+    // The surface coordinate each of the rect's coordinates on an axis reads (`None`: transparent)
+    // in the frame's `f0..f1`, kept to the extent's `i0..i1`.
+    let axis = |lo: i32, hi: i32, (f0, f1): (i32, i32), (i0, i1): (i32, i32)| -> Vec<Option<i32>> {
+        let len = i64::from(f1) - i64::from(f0);
+        (lo..hi).map(|v| edge.resolve(v.into(), 0, f0.into(), 0, len, 1).map(|(v, _)| (v as i32).clamp(i0, i1 - 1))).collect()
+    };
+    let xs = axis(rect.x0, rect.x1, (bounds.x0, bounds.x1), (inner.x0, inner.x1));
+    let ys = axis(rect.y0, rect.y1, (bounds.y0, bounds.y1), (inner.y0, inner.y1));
+    // The runs of consecutive coordinates an axis reads.
+    let runs = |m: &[Option<i32>]| {
+        let mut v: Vec<i32> = m.iter().flatten().copied().collect();
+        v.sort_unstable();
+        v.dedup();
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        for c in v {
+            match runs.last_mut() {
+                Some(r) if r.1 == c => r.1 += 1,
+                _ => runs.push((c, c + 1)),
+            }
+        }
+        runs
+    };
+    let (xr, yr) = (runs(&xs), runs(&ys));
+    // A row's spans `(at, x run, first x, width)` of pixels read side by side from one x run.
+    let mut spans: Vec<(usize, usize, i32, i32)> = Vec::new();
+    for (i, sx) in xs.iter().enumerate() {
+        let Some(sx) = *sx else { continue };
+        let run = xr.partition_point(|r| r.1 <= sx);
+        match spans.last_mut() {
+            Some((at, r, x0, n)) if *r == run && *at + *n as usize == i && *x0 + *n == sx => *n += 1,
+            _ => spans.push((i, run, sx, 1)),
+        }
+    }
+    // Source rows are read a band at a time, so the copy holds little more than the result.
+    const BAND: i32 = 64;
+    let (w, ch) = (rect.width() as usize, img.ch);
+    for &(y0, y1) in &yr {
+        for b0 in (y0..y1).step_by(BAND as usize) {
+            let b1 = (b0 + BAND).min(y1);
+            let band: Vec<Image> = xr.iter().map(|&(x0, x1)| Image::read(surface, Rect::new(x0, b0, x1, b1))).collect();
+            for (j, sy) in ys.iter().enumerate() {
+                let Some(sy) = sy.filter(|sy| (b0..b1).contains(sy)) else { continue };
+                for &(at, run, x0, n) in &spans {
+                    let d = (j * w + at) * ch;
+                    img.data[d..d + n as usize * ch].copy_from_slice(band[run].row(Rect::new(x0, sy, x0 + n, sy + 1)));
+                }
+            }
+        }
+    }
+    img
+}
+
 /// Displace: the map's first channel shifts pixels horizontally and its
-/// second (or first, for one-channel maps) vertically; mid-gray = no shift.
-/// The map is stretched over the bounds or tiled from their top-left.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn displace(src: &Image, out: Rect, ctx: &Ctx, scale: (f32, f32), stretch: bool, undefined: UndefinedAreas, map: Option<&Image>) -> Vec<f32> {
+/// second (or first, for one-channel maps) vertically; level 128 (half, on a deeper map) = no shift.
+/// The map is stretched over the bounds or tiled from their top-left. `src` is
+/// [`displace_source`]'s: the bounds' undefined areas are already filled in around `out`.
+pub(crate) fn displace(src: &Image, out: Rect, ctx: &Ctx, scale: (f32, f32), stretch: bool, map: Option<&Image>, map_8bit: bool) -> Vec<f32> {
     let Some(map) = map.filter(|m| !m.rect.is_empty()) else { return src.crop(out) };
     let b = ctx.bounds;
     let (mw, mh) = (map.rect.width() as f32, map.rect.height() as f32);
     let (bw, bh) = (b.width().max(1) as f32, b.height().max(1) as f32);
     // Colour channels of the map (alpha excluded when present: 2 = gray+alpha, 4 = RGBA…).
     let vc = if map.ch >= 3 { 1 } else { 0 };
-    let (sx, sy) = (scale.0 / 100.0 * DISPLACE_PX, scale.1 / 100.0 * DISPLACE_PX);
-    remap(src, out, ctx, edge_of(undefined), |x, y| {
+    let (sx, sy) = (displace_scale(scale.0) / 100.0 * DISPLACE_PX, displace_scale(scale.1) / 100.0 * DISPLACE_PX);
+    remap(src, out, &Ctx { bounds: src.rect, ..*ctx }, Edge::Repeat, |x, y| {
         let (lx, ly) = (x - b.x0 as f32, y - b.y0 as f32);
         let (u, v) = if stretch { (lx / bw * mw, ly / bh * mh) } else { (lx.rem_euclid(mw), ly.rem_euclid(mh)) };
-        let dx = (map_sample(map, u, v, 0) - 0.5) * 2.0 * sx;
-        let dy = (map_sample(map, u, v, vc) - 0.5) * 2.0 * sy;
+        let dx = shift(map_sample(map, u, v, 0), map_8bit) * sx;
+        let dy = shift(map_sample(map, u, v, vc), map_8bit) * sy;
         (x + dx, y + dy)
     })
 }

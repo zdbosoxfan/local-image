@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::headless::Headless;
 use crate::mask_ui::{self, BrushMode, Tool};
-use crate::state::{RightPanel, ViewMode};
+use crate::state::{BeforeAfter, RightPanel, ViewMode};
 use crate::tests_masking::{T, click_new_mask, develop, exec, pick_shape};
 use crate::theme::Tokens;
 use crate::{LightcraftApp, Services};
@@ -171,6 +171,28 @@ fn the_wheel_sizes_the_brush_in_hand_and_nothing_else() {
     let before = (h.app.ui.brush_size, h.app.ui.zoom, h.app.ui.pan);
     h.request("ui.scroll", json!({"dy": line}), T);
     assert_eq!((h.app.ui.brush_size, h.app.ui.zoom, h.app.ui.pan), before);
+}
+
+/// Brush and spot sizes are in units of the uncropped photo's long edge, so on a cropped photo the
+/// rings are as large as what the render paints, not sized from the crop on screen.
+#[test]
+fn brush_rings_on_a_cropped_photo_are_the_size_the_render_paints() {
+    for panel in [RightPanel::Masking, RightPanel::Remove] {
+        let mut h = canvas(panel);
+        if panel == RightPanel::Masking {
+            key(&mut h, "k", false);
+        }
+        exec(&mut h, "crop.set", json!({"rect": [0.25, 0.25, 0.75, 0.75]}));
+        assert!(h.settle(T));
+        let photo = h.app.image_rect.expect("the photo on screen");
+        h.request("ui.move", json!({"x": photo.center().x, "y": photo.center().y}), T);
+        let size = if panel == RightPanel::Masking { h.app.ui.brush_size } else { h.app.ui.remove_size };
+        // the crop shows half of each edge
+        let want = size * 2.0 * photo.width().max(photo.height());
+        let radii: Vec<f32> =
+            h.view.shapes().iter().filter_map(|s| if let egui::Shape::Circle(c) = &s.shape { Some(c.radius) } else { None }).collect();
+        assert!(radii.iter().any(|r| (r - want).abs() < 0.5), "{panel:?}: no ring of radius {want} in {radii:?}");
+    }
 }
 
 #[test]
@@ -576,4 +598,58 @@ fn an_undrawn_gradient_is_taken_back_when_another_layer_is_clicked() {
     assert_eq!(develop(&h).masks[1].components.len(), 1, "no gradient left behind");
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
     assert!(h.app.ui.tool.is_empty());
+}
+
+/// Before and After side by side: a quarter of the canvas in from its left is on the Before pane, as far in
+/// from its right on the After pane.
+fn side_by_side(h: &mut Headless) -> [egui::Pos2; 2] {
+    h.app.ui.before_after = BeforeAfter::SideBySide;
+    assert!(h.settle(T));
+    let c = h.app.canvas_rect.expect("the loupe");
+    [0.25, 0.75].map(|x| egui::pos2(c.left() + x * c.width(), c.center().y))
+}
+
+/// Press at `at` on the canvas, move `by` points down in steps and let go.
+fn drag_from(h: &mut Headless, at: egui::Pos2, by: f32) {
+    let img = h.app.image_rect.expect("the photo");
+    let x = (at.x - img.left()) / img.width();
+    let y = |k: f32| (at.y + by * k - img.top()) / img.height();
+    pointer(
+        h,
+        json!([{"kind": "down", "x": x, "y": y(0.0)}, {"kind": "move", "x": x, "y": y(0.5)}, {"kind": "move", "x": x, "y": y(1.0)},
+               {"kind": "up", "x": x, "y": y(1.0)}]),
+        json!({}),
+    );
+}
+
+#[test]
+fn a_press_on_the_before_pane_drags_no_mask() {
+    let mut h = canvas(RightPanel::Masking);
+    exec(&mut h, "mask.add", json!({"kind": "linear", "start": [0.5, 0.2], "end": [0.5, 0.6]}));
+    let [before, after] = side_by_side(&mut h);
+    let (placed, undo) = (last_shape(&h), h.app.session.undo.len());
+    drag_from(&mut h, before, 60.0);
+    assert_eq!((last_shape(&h), h.app.session.undo.len()), (placed.clone(), undo));
+    drag_from(&mut h, after, 60.0);
+    assert_ne!(last_shape(&h), placed, "a drag on the After pane moves the chosen gradient");
+}
+
+#[test]
+fn object_picks_nothing_on_the_before_pane() {
+    let mut h = canvas(RightPanel::Masking);
+    object_in_hand(&mut h);
+    let [before, after] = side_by_side(&mut h);
+    let picks = |h: &Headless| {
+        let MaskShape::Object { hint, boxes, .. } = last_shape(h) else { panic!("an Object") };
+        (hint.len(), boxes.len())
+    };
+    // a click, then a box
+    for by in [0.0, 60.0] {
+        drag_from(&mut h, before, by);
+        landed(&mut h);
+        assert_eq!(picks(&h), (0, 0), "{by}");
+    }
+    drag_from(&mut h, after, 0.0);
+    landed(&mut h);
+    assert_eq!(picks(&h), (1, 0));
 }

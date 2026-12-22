@@ -29,3 +29,17 @@ fn menu_command_toasts_show_after_a_while() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Save and Read Metadata answer Ok and list the photos that failed (a demo photo has no file), so
+/// the window names the command, how many failed and the first reason.
+#[test]
+fn a_metadata_save_that_fails_says_so() {
+    let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), crate::Services::default());
+    for (command, label) in [("photo.saveMetadataToFile", "Save Metadata to File"), ("photo.readMetadataFromFile", "Read Metadata from File")] {
+        app.ui.toast = None;
+        let r = app.run(command, json!({})).unwrap();
+        let reason = r["failed"][0]["error"].as_str().unwrap();
+        let toast = app.ui.toast.as_ref().map(|t| t.0.clone());
+        assert_eq!(toast, Some(format!("{label} · 1 failed: {reason}")), "{command}: {r}");
+    }
+}

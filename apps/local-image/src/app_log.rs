@@ -8,7 +8,7 @@
 //! - With `LOCAL_IMAGE_CONFIG_DIR` or in portable mode: `<data dir>/logs/local-image.log`
 //!
 //! Each launch moves the previous run's log to `local-image.1.log` (so the last two runs are kept),
-//! except a process the app re-launched itself after a GPU start-up failure
+//! except a process the app re-launched itself after a GPU failure
 //! ([`APPEND_ENV`]), which appends to the same file so the whole recovery is in one place. A file
 //! that grows past [`MAX_BYTES`] during a run is rotated the same way, so the logs never take more
 //! than about twice that.
@@ -33,7 +33,7 @@ pub const LOG_FILE: &str = "local-image.log";
 pub const PREVIOUS_LOG_FILE: &str = "local-image.1.log";
 /// A log file is rotated once it is larger than this.
 pub const MAX_BYTES: u64 = 4 << 20;
-/// Set on a process the app starts itself (GPU start-up recovery): append instead of rotating.
+/// Set on a process the app starts itself (GPU recovery): append instead of rotating.
 pub const APPEND_ENV: &str = "LOCAL_IMAGE_LOG_APPEND";
 
 /// Crate (target) prefixes logged at info level by default.
@@ -41,12 +41,12 @@ const INFO_TARGETS: &[&str] = &["local_image", "photocraft", "lightcraft", "li_"
 
 /// The log directory for a data directory chosen as `mode` (see the module docs).
 pub fn log_dir(env: &impl Fn(&str) -> Option<OsString>, data: &lightcraft_sysmem::app_dirs::DataDir) -> Option<PathBuf> {
-    use lightcraft_sysmem::app_dirs::Mode;
+    use lightcraft_sysmem::app_dirs::{Mode, user_folder};
     let in_data = || data.dir.as_ref().map(|d| d.join("logs"));
     if data.mode != Mode::Platform {
         return in_data();
     }
-    let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |k: &str| user_folder(env, k);
     let platform = if cfg!(target_os = "macos") {
         var("HOME").map(|h| h.join("Library/Logs/Local Image"))
     } else if cfg!(windows) {
@@ -227,6 +227,13 @@ mod tests {
         }
         // No home at all: beside the settings.
         assert_eq!(log_dir(&|_: &str| None, &platform), Some(PathBuf::from("/home/u/.config/local-image/logs")));
+    }
+
+    #[test]
+    fn a_relative_user_folder_never_holds_the_log() {
+        let relative = |_: &str| Some(OsString::from("relative"));
+        let nowhere = DataDir { dir: None, mode: Mode::Platform, warning: None };
+        assert_eq!(log_dir(&relative, &nowhere), None);
     }
 
     #[test]

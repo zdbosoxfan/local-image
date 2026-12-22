@@ -3,7 +3,7 @@
 //! Photos view, the Rename dialog and an import keep drawing frames quickly, the probe never runs
 //! on the UI thread, and the background answers still arrive.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -113,6 +113,59 @@ fn offline_originals_never_block_a_frame() {
 
     assert!(calls.n.load(Ordering::SeqCst) > 0, "the probe was asked");
     assert_eq!(calls.on(ui_thread), 0, "the slow probe never ran on the UI thread");
+}
+
+/// The sidebar's Missing Photos check, on a drive so slow that one check outlasts the 5 s between
+/// checks: its end does not start the next one, nor does a rating; a file that moved does.
+#[test]
+fn the_missing_photos_check_does_not_restart_itself_or_follow_a_rating() {
+    let mut s = offline_library(&Calls::default());
+    let (calls, asleep) = (Calls::default(), Arc::new(AtomicBool::new(true)));
+    let (c, a) = (calls.clone(), asleep.clone());
+    s.media.availability.set_probe(Arc::new(move |_| {
+        while a.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        c.record();
+        false
+    }));
+    // a view without photos: only the sidebar asks for files
+    s.execute("library.source", &json!({"kind": "picks"})).unwrap();
+    let app = LightcraftApp::new(s, Services { png: None, ..Default::default() });
+    let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.app.ui.right = RightPanel::None;
+    h.app.ui.left_panel = true;
+    let checked = || calls.n.load(Ordering::SeqCst);
+    let n = N as usize;
+
+    // frames are 1/60 s apart, so the check is still running after more than 5 s
+    for _ in 0..310 {
+        h.step();
+    }
+    assert_eq!(checked(), 0, "the drive is still asleep");
+    asleep.store(false, Ordering::SeqCst);
+    let counted = |h: &Headless| h.app.widgets.iter().any(|(id, _)| id == "source:missing");
+    assert!(h.step_until(Duration::from_secs(60), counted), "the missing files are counted");
+    for _ in 0..60 {
+        h.step();
+    }
+    assert_eq!(checked(), n, "the end of a long check does not start another");
+
+    h.app.session.catalog.apply(Op::SetRating { id: PhotoId(1), rating: 3 }).unwrap();
+    for _ in 0..60 {
+        h.step();
+    }
+    assert_eq!(checked(), n, "a rating moves no file");
+
+    let source = Source::File { path: "/lightcraft-offline-nas/moved/IMG_000.jpg".into() };
+    h.app.session.catalog.apply(Op::Relink { id: PhotoId(1), file_name: "IMG_000.jpg".into(), source, format: None }).unwrap();
+    h.step();
+    let t0 = Instant::now();
+    while checked() < 2 * n && t0.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(checked(), 2 * n, "a moved file is looked for at once");
 }
 
 /// An import whose files take long to read (probe: decoding headers and hashing on a slow drive)

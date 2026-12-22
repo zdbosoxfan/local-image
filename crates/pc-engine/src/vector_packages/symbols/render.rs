@@ -58,7 +58,7 @@ fn composite_surface(doc: &Document, layers: Vec<Layer>, bounds: Rect) -> Result
     let fmt = doc.pixel_format();
     let n = fmt.channels();
     let mut cache = Surface::new(fmt);
-    photocraft_compose::render_bands(&projected, bounds, 256, |band| -> Result<()> {
+    photocraft_compose::try_render_bands(&projected, bounds, 256, |band| -> Result<()> {
         let mut pixels = vec![0.; band.px.len() * n];
         for (p, out) in band.px.iter().zip(pixels.chunks_exact_mut(n)) {
             photocraft_raster::from_rgba_into(&fmt, *p, out);
@@ -133,7 +133,13 @@ fn prepare_expansion_with(doc: &Document, mut ex: expansion::Expansion, refresh_
                 // Keep linked masks out of transform_layer; all masks below are projected once.
                 let mask = layer.mask.take();
                 let vector_mask = layer.vector_mask.take();
+                // Type is set again from its text below or by the exporter. Without its pixels the
+                // transform has no missing font to look up under the shared text lock.
+                let type_pixels = if let LayerContent::Text(t) = &mut layer.content { t.cache.take() } else { None };
                 crate::transform_cmds::transform_layer(None, Locks::default(), layer, &h, Some(a), Interp::Bicubic)?;
+                if let LayerContent::Text(t) = &mut layer.content {
+                    t.cache = type_pixels;
+                }
                 layer.mask = mask;
                 layer.vector_mask = vector_mask;
                 layer.locks = locks;

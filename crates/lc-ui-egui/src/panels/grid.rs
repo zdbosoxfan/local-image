@@ -14,6 +14,10 @@ use crate::state::ViewMode;
 use crate::theme::Tokens;
 use crate::widgets::register;
 
+/// Thumbnail textures that pile up before the off-screen ones are dropped (here, and by
+/// `detail::trim_thumbs` while the grid is off screen).
+pub(super) const MAX_THUMBS: usize = 600;
+
 /// Thumbnail render size (pixels, long edge) for a cell of `pts` points.
 fn thumb_px(pts: f32, ppp: f32) -> usize {
     let px = (pts * ppp).ceil() as usize;
@@ -60,8 +64,9 @@ type RunsKey = (u64, Option<SortKey>, GroupBy);
 
 /// What the grid derives from the visible photos, kept across frames. Everything is keyed by the
 /// session's visible-list generation ([`lightcraft_engine::Session::visible_shared`]), which
-/// changes whenever the list is recomputed (any catalog change: crops, orientation, dates, stacks;
-/// or another source, filter or sort) — so an unchanged frame neither copies nor hashes the ids.
+/// changes whenever the list is recomputed (any catalog change: crops, orientation, dates, stacks,
+/// a live edit only once it ends; or another source, filter or sort) — so an unchanged frame
+/// neither copies nor hashes the ids.
 #[derive(Default)]
 pub struct GridCache {
     runs: Option<(RunsKey, Arc<Vec<DateRun>>)>,
@@ -294,7 +299,7 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
     });
     app.caches.grid_stats.cells_visited += visited;
-    app.renderer.evict_thumbs(&visible_ids, 600);
+    app.renderer.evict_thumbs(&visible_ids, MAX_THUMBS);
     let _ = (Color32::BLACK, StrokeKind::Inside, Stroke::NONE);
 }
 
@@ -474,10 +479,11 @@ pub fn request_thumb(app: &mut LightcraftApp, id: PhotoId, size: usize, priority
         return;
     }
     let bucket = lightcraft_engine::media::thumb_bucket(size);
-    if let Some(photo) = app.session.catalog.photo(id)
-        && app.renderer.thumb_current(photo, bucket, priority)
-    {
-        return;
+    if let Some(photo) = app.session.catalog.photo(id) {
+        app.renderer.retry_found_file(Slot::Thumb(id), photo, &app.session.media.availability);
+        if app.renderer.thumb_current(photo, bucket, priority) {
+            return;
+        }
     }
     let Some(mut job) = app.session.thumb_job(id, size) else { return };
     #[cfg(test)]
@@ -497,7 +503,9 @@ pub fn request_thumb(app: &mut LightcraftApp, id: PhotoId, size: usize, priority
     }
     match quick {
         Some(q) => {
-            app.renderer.request_quick(Slot::ThumbQuick(id), q, priority + 1);
+            if !app.session.catalog.photo(id).is_some_and(|p| app.renderer.thumb_failed(Slot::ThumbQuick(id), p, bucket)) {
+                app.renderer.request_quick(Slot::ThumbQuick(id), q, priority + 1);
+            }
             if !interacting && !app.renderer.is_pending(Slot::ThumbQuick(id)) {
                 app.renderer.request(Slot::Thumb(id), job, BACKGROUND_THUMB_PRIORITY);
             }

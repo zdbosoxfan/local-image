@@ -3,6 +3,7 @@
 //! A global matrix can't follow the camera's hue-dependent rendering (the best matrix rendered a
 //! lime shirt olive that the camera kept lime): a hue/saturation table fitted to the residuals
 //! (applied like a DNG `ProfileHueSatMap`) corrects that when it also improves the held-out pixels.
+use li_color::perceptual::oklab_from_2020;
 use li_color::{D50, D65, Mat3, PROPHOTO, REC2020, bradford, luminance_2020};
 use li_raster::RgbFrame;
 use li_raster::resample::Filter;
@@ -41,12 +42,15 @@ pub(crate) fn fit_preview(
     // A camera profile pooled from many photos knows colours this photo shows too little of;
     // only the tone and chroma curves are fitted per photo (DRO and picture styles vary).
     let profile = raw.metadata.model.as_deref().and_then(crate::camera_profiles::get);
-    let colour = if !transform.matrix_is_fallback {
-        Some((Mat3::IDENTITY, None))
-    } else {
-        profile.as_ref().and_then(|p| Some((p.matrix().mul(&transform.matrix.inverse()?), p.hue_sat.clone())))
-    };
-    let look = fit_pairs_with(&sensor, &reference, colour)?;
+    let profile_colour = profile
+        .as_ref()
+        .filter(|_| transform.matrix_is_fallback)
+        .and_then(|p| Some((p.matrix().mul(&transform.matrix.inverse()?), p.hue_sat.clone())));
+    let colour = if transform.matrix_is_fallback { profile_colour.clone() } else { Some((Mat3::IDENTITY, None)) };
+    let fitted = fit_pairs_with(&sensor, &reference, colour);
+    let look = with_profile_colour(fitted, profile_colour, || {
+        lightcraft_pipeline::basecurves::camera(raw.metadata.make.as_deref().unwrap_or_default(), raw.metadata.model.as_deref().unwrap_or_default())
+    })?;
     if lightcraft_pipeline::profiling() {
         log::debug!(
             "[profile] {:?} camera look: {:?}, {:?}, hue/sat table {}, camera profile {}",
@@ -58,6 +62,20 @@ pub(crate) fn fit_preview(
         );
     }
     Some(look)
+}
+
+/// `fitted`, the photo's own look, or when its JPEG is too dark or too colourless to fit one, its camera profile's
+/// `colour` with the `maker` base curve (the curve the Camera look has without a fit), so that an underexposed
+/// photo pushed back up does not lose the profile's colour to the generic camera matrix.
+fn with_profile_colour(
+    fitted: Option<CameraLook>,
+    colour: Option<(Mat3, Option<HsvTable>)>,
+    maker: impl FnOnce() -> Option<CameraTone>,
+) -> Option<CameraLook> {
+    fitted.or_else(|| {
+        let (matrix, hue_sat) = colour?;
+        Some(CameraLook { matrix, tone: maker()?, hue_sat })
+    })
 }
 
 /// Same-size proxies of the sensor (white-balanced, baseline exposure, through `transform`'s
@@ -72,7 +90,7 @@ fn proxies(
     let jpeg = lightcraft_raw::embedded_preview(bytes)?;
     let edge = (2 * size).max(384) as u32;
     let decoded = lightcraft_codecs::decode(&jpeg, lightcraft_codecs::DecodeOptions { max_size: Some((edge, edge)), max_pixels: 64_000_000 }).ok()?;
-    let mut reference = decoded.to_working();
+    let mut reference = decoded.into_working();
     let (a, crop) = (raw.active_area, raw.crop.clipped(raw.active_area.width, raw.active_area.height));
     if crop.width == 0 || crop.height == 0 || reference.width == 0 || reference.height == 0 {
         return None;
@@ -127,7 +145,7 @@ pub(crate) fn profile_pairs(raw: &RawImage, bytes: &[u8]) -> Option<Vec<([f64; 3
 /// A camera profile's colour model (matrix from white-balanced camera RGB, hue/saturation table)
 /// fitted to pairs pooled from many photos.
 pub(crate) fn fit_profile(pairs: &[([f64; 3], [f64; 3])]) -> Option<(Mat3, Option<HsvTable>)> {
-    let matrix = fit_matrix(pairs)?;
+    let (matrix, _) = fit_matrix(pairs, false)?;
     Some((matrix, fit_hue_sat(pairs, &matrix)))
 }
 
@@ -206,8 +224,66 @@ fn collect_pairs(sensor: &RgbFrame, reference: &RgbFrame) -> Option<(Pairs, Pair
     (pairs.len() >= 256).then_some((pairs, bright))
 }
 
+/// How many times a row's own weight must exceed any positive weight of another channel's input
+/// ([`plausible_matrix`]). Refused fits measured 0.87 to 1.15 on their blue rows and turned oranges magenta or
+/// greens blue; a Canon EOS 6D fit that renders a turquoise scene like its camera JPEG has 2.08.
+const MIN_OWN_TO_CROSS: f64 = 1.5;
+
+/// Whether a matrix fitted to camera JPEGs can be a camera's colour: in every row the channel's own input weighs
+/// at least [`MIN_OWN_TO_CROSS`] times any other channel's positive weight. A fit on a proxy with few saturated
+/// colours can pass the holdout gates with a row such as blue = 2.97·R - 4.50·G + 2.57·B, which gives a saturated
+/// orange as much blue as red.
+pub(crate) fn plausible_matrix(m: &Mat3) -> bool {
+    (0..3).all(|r| (0..3).all(|c| c == r || m.0[r][c] <= 0.0 || m.0[r][r] >= MIN_OWN_TO_CROSS * m.0[r][c]))
+}
+
+/// How much a matrix tints grey: the largest over the smallest row sum, i.e. of the channels of the image of
+/// (1, 1, 1). 1 is neutral; infinite when a row sum is not positive or not finite.
+fn neutral_tint(m: &Mat3) -> f64 {
+    let sums = m.0.map(|row| row.iter().sum::<f64>());
+    let (min, max) = sums.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    if sums.iter().all(|v| v.is_finite()) && min > 0.0 { max / min } else { f64::INFINITY }
+}
+
+/// The largest [`neutral_tint`] a single photo's fit keeps without anchoring grey. Camera JPEGs render greys neutral
+/// at the as-shot white the fit trains on, so a good fit is near 1: a Nikon Z 7II photo's 1.013, pooled profiles 1.010
+/// to 1.070. A Sony ILCE-7RM3 frame of almost only olive and yellow bokeh passed the holdout gates with 1.45, which
+/// renders whites cream and blues grey.
+const MAX_NEUTRAL_TINT: f64 = 1.10;
+
+/// Weights of the grey anchor tried by [`fit_matrix`], in increasing order, as multiples of the training gram's mean
+/// diagonal.
+const ANCHOR_SHARES: [f64; 8] = [1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0, 1.0 / 2.0, 1.0, 2.0, 4.0, 8.0];
+
+/// Solve the ridge-regularised least squares `M·gram = cross` with the pair grey to grey added at weight `anchor`
+/// (0 is the plain fit).
+fn solve_matrix(gram: &[[f64; 3]; 3], cross: &[[f64; 3]; 3], regularization: f64, anchor: f64) -> Option<Mat3> {
+    let (mut gram, mut cross) = (*gram, *cross);
+    for row in 0..3 {
+        for col in 0..3 {
+            gram[row][col] += anchor;
+            cross[row][col] += anchor;
+        }
+        gram[row][row] += regularization;
+        cross[row][row] += regularization;
+    }
+    Some(Mat3(cross).mul(&Mat3(gram).inverse()?))
+}
+
+fn bounded_matrix(m: &Mat3) -> bool {
+    m.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0)
+}
+
 /// Ridge-regularised 3×3 chromaticity matrix (luminance-normalised RGB) on the training pairs.
-fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
+///
+/// A proxy dominated by one hue leaves grey extrapolated: the fit can pass every holdout gate and still tint it
+/// ([`MAX_NEUTRAL_TINT`]). With `keep_grey` such a fit is solved again with the pair grey to grey added at the smallest
+/// of [`ANCHOR_SHARES`] that brings grey back, so the colours the JPEG did measure keep as much weight as possible; when
+/// none does, the fit is refused. The pairs of a camera profile, pooled from many photos, measure grey themselves.
+///
+/// Returned with the plain least-squares solution of the same pairs, without the ridge's pull toward identity or the
+/// grey anchor and not checked (see [`improves_chromaticity`]).
+fn fit_matrix(pairs: &[([f64; 3], [f64; 3])], keep_grey: bool) -> Option<(Mat3, Mat3)> {
     let mut gram = [[0.0; 3]; 3];
     let mut cross = [[0.0; 3]; 3];
     for (i, (x, y)) in pairs.iter().enumerate() {
@@ -232,27 +308,93 @@ fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
     if trace <= 0.0 || !condition.is_finite() || condition > 1e6 {
         return None;
     }
+    let least_squares = Mat3(cross).mul(&inverse);
     let regularization = trace * 1e-4;
-    for i in 0..3 {
-        gram[i][i] += regularization;
-        cross[i][i] += regularization;
+    let matrix = solve_matrix(&gram, &cross, regularization, 0.0)?;
+    if !bounded_matrix(&matrix) {
+        return None;
     }
-    let matrix = Mat3(cross).mul(&Mat3(gram).inverse()?);
-    matrix.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0).then_some(matrix)
+    let tint = neutral_tint(&matrix);
+    if !keep_grey || tint <= MAX_NEUTRAL_TINT {
+        let plausible = plausible_matrix(&matrix);
+        if !plausible && lightcraft_pipeline::profiling() {
+            log::debug!("[profile] fitted matrix {:?} refused: a row's own weight is under {MIN_OWN_TO_CROSS}× another channel's", matrix.0);
+        }
+        return plausible.then_some((matrix, least_squares));
+    }
+    let anchored = ANCHOR_SHARES.iter().find_map(|share| {
+        let candidate = solve_matrix(&gram, &cross, regularization, share * trace / 3.0)?;
+        (bounded_matrix(&candidate) && plausible_matrix(&candidate) && neutral_tint(&candidate) <= MAX_NEUTRAL_TINT).then_some(candidate)
+    });
+    if lightcraft_pipeline::profiling() {
+        log::debug!("[profile] fitted matrix {:?} tints grey by {tint:.3}×; with grey anchored: {:?}", matrix.0, anchored.map(|m| m.0));
+    }
+    anchored.map(|matrix| (matrix, least_squares))
+}
+
+/// Whether the plain `least_squares` matrix is one a photo may use and follows the held-out pairs' chromaticity clearly
+/// better than the `regularized` one. The ridge penalty scales with the whole gram matrix: in a mostly neutral photo
+/// the neutral direction dominates it, so it can suppress even a well-measured difference between channels (a small
+/// green subject turns olive).
+fn improves_chromaticity(pairs: &[([f64; 3], [f64; 3])], regularized: &Mat3, least_squares: &Mat3) -> bool {
+    if !bounded_matrix(least_squares) || !plausible_matrix(least_squares) || neutral_tint(least_squares) > MAX_NEUTRAL_TINT {
+        return false;
+    }
+    let (mut before, mut after) = (0.0, 0.0);
+    for (x, y) in pairs.iter().step_by(3) {
+        let (lx, ly) = (luma(*x), luma(*y));
+        let (x, y) = (x.map(|v| v / lx), y.map(|v| v / ly));
+        let (a, b) = (regularized.apply(x), least_squares.apply(x));
+        for c in 0..3 {
+            before += (a[c] - y[c]).powi(2);
+            after += (b[c] - y[c]).powi(2);
+        }
+    }
+    after < before * MIN_IMPROVEMENT
 }
 
 /// The photo's look: its own matrix (with and without a hue/saturation table), or the given
 /// colour model (a camera profile's, in the sensor proxy's space), each completed with a tone
-/// and chroma curve fitted to this photo.
+/// and chroma curve fitted to this photo. The plain least-squares matrix replaces the accepted ridge
+/// fit when the held-out pixels show its colour is better.
 fn fit_pairs_with(sensor: &RgbFrame, reference: &RgbFrame, colour: Option<(Mat3, Option<HsvTable>)>) -> Option<CameraLook> {
     let (pairs, bright) = collect_pairs(sensor, reference)?;
-    let candidates = match colour {
-        Some(given) => vec![given],
-        None => {
-            let matrix = fit_matrix(&pairs)?;
-            vec![(matrix, fit_hue_sat(&pairs, &matrix)), (matrix, None)]
-        }
-    };
+    if let Some(given) = colour {
+        return fit_colour(&pairs, &bright, vec![given]);
+    }
+    let (matrix, least_squares) = fit_matrix(&pairs, true)?;
+    let own = |m: Mat3| fit_colour(&pairs, &bright, vec![(m, fit_hue_sat(&pairs, &m)), (m, None)]);
+    let ridge = own(matrix)?;
+    if improves_chromaticity(&pairs, &matrix, &least_squares)
+        && let Some(plain) = own(least_squares)
+        && held_colour_error(&pairs, &plain) < held_colour_error(&pairs, &ridge)
+    {
+        return Some(plain);
+    }
+    Some(ridge)
+}
+
+/// The held-out error of a completed look in the two colour axes of Oklab, as rendered: a luminance difference in a
+/// bright neutral area must not outweigh missing colour on a subject.
+fn held_colour_error(pairs: &[([f64; 3], [f64; 3])], look: &CameraLook) -> f64 {
+    let tone = ToneMap::camera(&look.tone, 0.0, 0.0, 0.0);
+    let table = look.hue_sat.as_ref().and_then(HueSat::new);
+    pairs
+        .iter()
+        .step_by(3)
+        .map(|(x, y)| {
+            let scene = look.matrix.apply(*x);
+            let scene = table.as_ref().map_or(scene, |t| t.apply(scene.map(|v| v as f32)).map(f64::from));
+            let p = oklab_from_2020(displayed(scene, &tone).map(|v| v as f32));
+            let target = oklab_from_2020(y.map(|v| v as f32));
+            f64::from((p[1] - target[1]).powi(2) + (p[2] - target[2]).powi(2))
+        })
+        .sum()
+}
+
+/// The best of the colour models `candidates`, completed with a tone and chroma curve; `None` when it fails the
+/// acceptance gates.
+fn fit_colour(pairs: &[([f64; 3], [f64; 3])], bright: &[([f64; 3], [f64; 3])], candidates: Vec<(Mat3, Option<HsvTable>)>) -> Option<CameraLook> {
     // Matrix + table when the table helps the held-out pixels, else the matrix alone. Chosen by
     // error in gamma-encoded display values (closer to what is seen: in linear values a slightly
     // missed bright rock outweighs a clearly wrong dark shirt); the acceptance gates below stay linear.
@@ -267,7 +409,7 @@ fn fit_pairs_with(sensor: &RgbFrame, reference: &RgbFrame, colour: Option<(Mat3,
             pairs.iter().enumerate().filter(|(i, _)| i % 3 != 0).map(|(_, (x, y))| (luma(colour(*x).map(|v| v.max(0.0))), luma(*y))).collect();
         let Some(curve) = fit_tone(tone_pairs) else { continue };
         let mut look = CameraLook { matrix, tone: curve, hue_sat: hue_sat.clone() };
-        if let Some(tone) = fit_chroma(&bright, &look) {
+        if let Some(tone) = fit_chroma(bright, &look) {
             look.tone = tone;
         }
         let tone = ToneMap::camera(&look.tone, 0.0, 0.0, 0.0);
@@ -773,6 +915,39 @@ mod tests {
         assert!(fit_pairs(&sensor, &reference).is_some());
     }
 
+    /// A mostly neutral scene still measures a second colour direction in a small patch. Pulling
+    /// the matrix toward identity using the energy of the entire scene leaves that patch nearly grey.
+    #[test]
+    fn a_small_colour_patch_keeps_its_camera_chromaticity() {
+        let camera = Mat3([[3.0, -2.0, 0.0], [-0.658, 1.772, -0.114], [-0.45, -0.85, 2.30]]);
+        let mut sensor = RgbFrame::new(96, 64);
+        let mut reference = sensor.clone();
+        let patch = |i: usize| (24..32).contains(&(i / 96)) && (48..52).contains(&(i % 96));
+        for (i, (src, dst)) in sensor.data.iter_mut().zip(&mut reference.data).enumerate() {
+            let level = 0.13 + ((i * 37) % 77) as f32 / 230.0;
+            let red = if patch(i) { -0.12 } else { (i as i32 % 7 - 3) as f32 * 0.0004 };
+            let blue = if i % 5 == 1 { 0.23 } else { (i as i32 % 13 - 6) as f32 * 0.008 };
+            *src = [level * (1.0 + red), level, level * (1.0 + blue)];
+            let rgb = camera.apply_f32(*src);
+            let y = luminance_2020(rgb);
+            *dst = rgb.map(|v| v * (1.0 - (-2.0 * y).exp()) / y);
+        }
+        let look = fit_pairs(&sensor, &reference).expect("a full look");
+        let table = look.hue_sat.as_ref().and_then(HueSat::new);
+        let tone = ToneMap::camera(&look.tone, 0.0, 0.0, 0.0);
+        let (mut error, mut target_chroma) = (0.0, 0.0);
+        for i in (0..sensor.data.len()).step_by(3).filter(|&i| patch(i)) {
+            let rgb = look.matrix.apply_f32(sensor.data[i]);
+            let p = displayed(table.as_ref().map_or(rgb, |t| t.apply(rgb)).map(f64::from), &tone);
+            let target = reference.data[i].map(f64::from);
+            for c in 0..3 {
+                error += (p[c] / luma(p) - target[c] / luma(target)).powi(2);
+                target_chroma += (target[c] / luma(target) - 1.0).powi(2);
+            }
+        }
+        assert!(error < 0.1 * target_chroma, "held-out patch error {error}, chroma {target_chroma}");
+    }
+
     /// A camera that rotates saturated yellow-greens toward green (like Sony's "Standard" on a lime
     /// shirt) can't be followed by a matrix alone: the fitted hue/saturation table must close most
     /// of the gap, keep neutrals neutral and keep luminance.
@@ -928,6 +1103,88 @@ mod tests {
             .sum::<f64>()
             / samples as f64;
         assert!(error.sqrt() < 0.02, "this photo's own tone is followed: RMS {}", error.sqrt());
+    }
+
+    /// Matrices fitted to real files: rows led by another channel's input are refused, ordinary ones kept.
+    #[test]
+    fn a_fitted_matrix_led_by_another_channel_is_refused() {
+        let eos_400d = Mat3([[1.105, 0.017, -0.158], [-0.301, 1.387, -0.076], [2.970, -4.496, 2.569]]);
+        assert!(!plausible_matrix(&eos_400d), "blue row led by red");
+        // only the blue row of this fit is known; the first two are ordinary
+        let x_s10_row = Mat3([[1.2, -0.1, -0.1], [-0.2, 1.3, -0.1], [-1.9, 1.58, 1.39]]);
+        assert!(!plausible_matrix(&x_s10_row), "blue row led by green");
+        let eos_400d_all = Mat3([[1.063, 0.073, -0.169], [-0.205, 1.267, -0.055], [2.066, -3.371, 2.376]]);
+        assert!(!plausible_matrix(&eos_400d_all), "red at 2.07 under a blue of only 2.38");
+        let z7_ii = Mat3([[1.791, -0.633, -0.149], [-0.305, 1.390, -0.089], [-0.020, -1.653, 2.675]]);
+        assert!(plausible_matrix(&z7_ii));
+        // only the blue row of this fit is known; the first two are the Z 7II's
+        let eos_6d_row = Mat3([z7_ii.0[0], z7_ii.0[1], [1.862, -4.651, 3.871]]);
+        assert!(plausible_matrix(&eos_6d_row), "a cross weight of 1.86 under a blue of 3.87 is kept");
+        assert!(plausible_matrix(&Mat3::IDENTITY));
+    }
+
+    /// Training pairs spanning only olive and yellow, made by a matrix fitted to such a photo that tints grey by 1.45,
+    /// are fitted with grey pulled back to neutral; the same kind of fit from a diverse scene is kept as the
+    /// least-squares solution.
+    #[test]
+    fn a_fit_from_one_hue_keeps_grey_neutral_and_a_diverse_fit_is_unchanged() {
+        let pairs_of = |m: &Mat3, inputs: &[[f64; 3]]| -> Vec<([f64; 3], [f64; 3])> { inputs.iter().map(|x| (*x, m.apply(*x))).collect() };
+        let a7r3 = Mat3([[2.1826, -1.3582, 0.2936], [-0.5026, 1.6480, -0.1712], [0.5071, -1.3923, 1.6567]]);
+        assert!(neutral_tint(&a7r3) > 1.4, "the reported fit tints grey");
+        // olive and yellow hues only, at three brightness levels
+        let mut olive = Vec::new();
+        for level in [0.15, 0.4, 0.8] {
+            for r in 0..5 {
+                for g in 0..5 {
+                    for b in 0..5 {
+                        let (r, g, b) = (0.8 + 0.1 * f64::from(r), 0.9 + 0.05 * f64::from(g), 0.2 + 0.075 * f64::from(b));
+                        olive.push([level * r, level * g, level * b]);
+                    }
+                }
+            }
+        }
+        let fitted = fit_matrix(&pairs_of(&a7r3, &olive), true).expect("an anchored fit is kept").0;
+        assert!(neutral_tint(&fitted) <= MAX_NEUTRAL_TINT, "grey is back near neutral: {:?}", fitted.0);
+        assert!(neutral_tint(&fitted) < neutral_tint(&a7r3));
+
+        let z7_ii = Mat3([[1.791, -0.633, -0.149], [-0.305, 1.390, -0.089], [-0.020, -1.653, 2.675]]);
+        assert!(neutral_tint(&z7_ii) <= MAX_NEUTRAL_TINT);
+        let levels = [0.1, 0.35, 0.7, 1.0];
+        let mut diverse = Vec::new();
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    diverse.push([r, g, b]);
+                    diverse.push([0.5 * r + 0.05, 0.5 * g + 0.05, 0.5 * b + 0.05]);
+                }
+            }
+        }
+        let kept = fit_matrix(&pairs_of(&z7_ii, &diverse), true).expect("a neutral fit is kept").0;
+        for (row, want) in kept.0.iter().zip(&z7_ii.0) {
+            for (got, want) in row.iter().zip(want) {
+                assert!((got - want).abs() < 0.03, "{:?} vs {:?}", kept.0, z7_ii.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_photo_no_look_fits_keeps_its_camera_profiles_colour() {
+        let table = HsvTable { hue_divisions: 1, sat_divisions: 2, val_divisions: 1, data: vec![[5.0, 1.2, 1.0]; 2], srgb_value: false };
+        let colour = (Mat3([[1.8, -0.6, -0.2], [-0.3, 1.5, -0.2], [0.0, -0.4, 1.4]]), Some(table));
+        let maker = lightcraft_pipeline::basecurves::camera("Nikon", "D780").unwrap();
+        // a camera JPEG this dark teaches neither colour nor tone
+        let sensor = RgbFrame::from_fn(32, 32, |x, y| [0.002 + 1e-4 * x as f32, 0.003, 0.002 + 1e-4 * y as f32]);
+        let mut reference = sensor.clone();
+        reference.map_in_place(|p| p.map(|v| 0.5 * v));
+        let fitted = fit_pairs_with(&sensor, &reference, Some(colour.clone()));
+        assert!(fitted.is_none());
+        let look = with_profile_colour(fitted, Some(colour.clone()), || Some(maker)).expect("the profile's colour");
+        assert_eq!((look.matrix, look.hue_sat, look.tone), (colour.0, colour.1.clone(), maker));
+        // a photo's own look wins; without a profile there is nothing to keep
+        let own = CameraLook { matrix: Mat3::IDENTITY, tone: maker, hue_sat: None };
+        let kept = with_profile_colour(Some(own), Some(colour), || unreachable!()).unwrap();
+        assert_eq!((kept.matrix, kept.hue_sat), (Mat3::IDENTITY, None));
+        assert!(with_profile_colour(None, None, || unreachable!()).is_none());
     }
 
     #[test]

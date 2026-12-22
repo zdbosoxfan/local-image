@@ -12,12 +12,14 @@ mod guide_layout_limit;
 mod hdr_gamma_direction;
 mod keyboard_shortcut_bulk;
 mod layer_props_several;
+mod move_bounds_after_erase;
 mod panic_hunt;
 mod path_blur_speed_clamp;
 #[cfg(feature = "corpus")]
 mod photoshop_oracles;
 mod prefs_usage;
 mod rendering_preferences;
+mod shape_pattern_paint;
 mod smart_psd;
 mod text_gamma;
 mod unicode_colors;

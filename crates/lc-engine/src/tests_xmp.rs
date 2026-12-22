@@ -8,6 +8,11 @@ use serde_json::json;
 
 use crate::Session;
 
+mod capture_time;
+mod creators;
+mod external_edit;
+mod gps;
+
 pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lc-xmp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -167,6 +172,103 @@ fn auto_write_and_naming_preference() {
     assert_eq!(v["autoWrite"], false);
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(&lib);
+}
+
+/// The sidecar carries the capture time, so correcting it is an edit auto-write saves.
+#[test]
+fn auto_write_saves_an_edited_capture_time() {
+    let src = temp_dir("auto-time");
+    let lib = temp_dir("auto-time-lib");
+    write_png(&src.join("a.png"), 3);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true, "naming": "full"})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setCaptureTime", &json!({"time": "2020-01-02T03:04:05", "each": true})).unwrap();
+    let sidecar = std::fs::read_to_string(src.join("a.png.xmp")).unwrap();
+    assert_eq!(crate::sidecar::parse_sidecar(&sidecar, false).unwrap().captured.as_deref(), Some("2020-01-02T03:04:05"));
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn auto_write_during_a_drag_defers_only_the_photo_being_previewed() {
+    let src = temp_dir("drag-other-photo");
+    let lib = temp_dir("drag-other-library");
+    write_png(&src.join("drag.png"), 3);
+    write_png(&src.join("other.png"), 4);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let id = |name: &str| s.catalog.photos().find(|p| p.file_name == name).unwrap().id.0;
+    let (drag, other) = (id("drag.png"), id("other.png"));
+    s.execute("library.select", &json!({"ids": [drag]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+
+    // Both ratings commit together. Only the dragged photo has an uncommitted exposure.
+    s.execute("photo.rate", &json!({"ids": [drag, other], "rating": 4})).unwrap();
+    let rated = |file: &str| std::fs::read_to_string(src.join(file)).is_ok_and(|text| text.contains("<xmp:Rating>4</xmp:Rating>"));
+    assert!(rated("other.xmp"), "the other photo's rating must reach its sidecar during the drag");
+    assert!(!src.join("drag.xmp").exists(), "the preview must not reach disk");
+    s.execute("develop.endInteraction", &json!({})).unwrap();
+    assert!(rated("drag.xmp"));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn auto_write_keeps_a_committed_rating_when_a_drag_is_cancelled_or_returns_to_its_start() {
+    for cancel in [true, false] {
+        let src = temp_dir("drag-rating");
+        let lib = temp_dir("drag-rating-library");
+        write_png(&src.join("drag.png"), 3);
+        let mut s = Session::new().with_fs();
+        s.open_library(&lib, false).unwrap();
+        s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+        let id = s.active().unwrap();
+        s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+        s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+        s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+        s.execute("photo.rate", &json!({"ids": [id], "rating": 4})).unwrap();
+        let sidecar = src.join("drag.xmp");
+        assert!(!sidecar.exists(), "the live preview must stay out of XMP");
+        if cancel {
+            s.execute("develop.cancelInteraction", &json!({})).unwrap();
+        } else {
+            s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.0})).unwrap();
+            s.execute("develop.endInteraction", &json!({})).unwrap();
+        }
+        assert_eq!(s.catalog.photo(id).unwrap().rating, 4);
+        let text = std::fs::read_to_string(sidecar).expect("the committed rating still needs a sidecar");
+        assert!(text.contains("<xmp:Rating>4</xmp:Rating>"));
+        let written = crate::sidecar::parse_sidecar(&text, false).unwrap();
+        assert!(matches!(written.develop, Some(crate::sidecar::DevelopPatch::Full(d)) if d.light.exposure == 0.0));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+}
+
+/// A drag or brush stroke the frontend ends itself, outside any command, reaches the sidecar too.
+#[test]
+fn auto_write_covers_a_drag_ended_outside_a_command() {
+    let src = temp_dir("drag-ended-directly");
+    write_png(&src.join("a.png"), 3);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    s.begin_interaction("Exposure").unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+    s.end_interaction().unwrap();
+    let text = std::fs::read_to_string(src.join("a.xmp")).expect("the finished drag writes the sidecar");
+    let written = crate::sidecar::parse_sidecar(&text, false).unwrap();
+    assert!(matches!(written.develop, Some(crate::sidecar::DevelopPatch::Full(d)) if d.light.exposure == 1.5));
+    let _ = std::fs::remove_dir_all(&src);
 }
 
 #[test]
@@ -383,7 +485,8 @@ fn regions_drawn_on_the_photo_as_stored_land_on_the_upright_photo() {
 }
 
 /// A photo whose Exif states no orientation, but whose XMP says `tiff:Orientation=6`, is shown as stored (it turns by
-/// the Exif alone), so boxes drawn on its stored frame are right as written when it is imported.
+/// the Exif alone), so boxes drawn on its stored frame are right as written, when it is imported and when its metadata
+/// is read again.
 #[test]
 fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     let src = temp_dir("regions-xmp-orientation");
@@ -410,15 +513,22 @@ fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     std::fs::write(&file, bytes).unwrap();
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
-    let p = s.catalog.photo(only(&s)).unwrap();
-    assert_eq!((p.width, p.height), (32, 24), "shown as stored");
-    assert_eq!(p.meta.regions.len(), 1);
-    let r = p.meta.regions[0].rect;
-    let got = [r.x0, r.y0, r.x1, r.y1];
-    assert!(
-        got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
-        "the box was turned by an orientation the Exif doesn't state: {got:?}"
-    );
+    let id = only(&s);
+    let assert_as_written = |s: &Session, when: &str| {
+        let p = s.catalog.photo(id).unwrap();
+        assert_eq!((p.width, p.height), (32, 24), "{when}: shown as stored");
+        assert_eq!(p.meta.regions.len(), 1, "{when}");
+        let r = p.meta.regions[0].rect;
+        let got = [r.x0, r.y0, r.x1, r.y1];
+        assert!(
+            got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
+            "{when}: the box was turned by an orientation the Exif doesn't state: {got:?}"
+        );
+    };
+    assert_as_written(&s, "imported");
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["failed"], json!([]), "{read}");
+    assert_as_written(&s, "read again");
     let _ = std::fs::remove_dir_all(&src);
 }
 
@@ -750,32 +860,6 @@ fn convert_to_dng_is_verified_and_atomic() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Edit in External Editor (engine half): a 16-bit TIFF `-Edit` copy with the edits, next to
-/// the original, added and stacked on top of it; a second one doesn't overwrite the first.
-#[test]
-fn external_edit_copy_is_stacked() {
-    let dir = temp_dir("extedit");
-    let src = dir.join("beach.png");
-    write_png(&src, 9);
-    let mut s = Session::new().with_fs();
-    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
-    let orig = s.active().unwrap();
-    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.0})).unwrap();
-    let r = s.execute("photo.editExternal", &json!({})).unwrap();
-    let path = r["path"].as_str().unwrap().to_string();
-    assert!(path.ends_with("beach-Edit.tif"), "{path}");
-    let bytes = std::fs::read(&path).unwrap();
-    let d = lightcraft_codecs::decode(&bytes, Default::default()).unwrap();
-    assert_eq!(d.bit_depth, 16);
-    let new = lightcraft_catalog::PhotoId(r["id"].as_u64().unwrap());
-    assert_eq!(s.active(), Some(new));
-    let st = s.catalog.stack_of(new).expect("stacked");
-    assert_eq!((st.top(), st.photos.contains(&orig)), (new, true));
-    let r2 = s.execute("photo.editExternal", &json!({"colorSpace": "proPhoto"})).unwrap();
-    assert!(r2["path"].as_str().unwrap().ends_with("beach-Edit-Edit.tif") || r2["path"].as_str().unwrap().contains("-2"), "{r2}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Reload: a file changed on disk (an external editor saved it) gets its new size / hash, the
 /// cached source is dropped and renders change; unchanged files are left alone.
 #[test]
@@ -897,6 +981,27 @@ fn gps_typed_in_is_saved_to_xmp() {
     assert!(s.execute("photo.setMeta", &json!({"gps": "north pole-ish"})).is_err());
     s.execute("photo.setMeta", &json!({"gps": null})).unwrap();
     assert!(s.catalog.photo(id).unwrap().meta.gps.is_none());
+}
+
+/// A position set in the library is written to the sidecar, and a fresh import of the folder reads it back.
+#[test]
+fn a_position_written_to_the_sidecar_comes_back_on_reimport() {
+    let src = temp_dir("gps-reimport");
+    write_png(&src.join("g.png"), 8);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setMeta", &json!({"gps": [12.3456, -45.6789]})).unwrap();
+    assert!(src.join("g.xmp").is_file());
+    drop(s);
+
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let (lat, lon) = s.catalog.photo(only(&s)).unwrap().meta.gps.expect("the position comes back from the sidecar");
+    assert!((lat - 12.3456).abs() < 1e-4 && (lon + 45.6789).abs() < 1e-4, "{lat} {lon}");
+    let _ = std::fs::remove_dir_all(&src);
 }
 
 /// DNG export compression: lossless, zip and none all decode; none is the biggest.
@@ -1284,120 +1389,6 @@ fn saving_a_sidecar_keeps_owned_fields_past_the_xmp_retention_budget() {
     assert_eq!((saved.copyright, saved.artist, saved.city), (metadata.copyright, metadata.artist, metadata.city));
     drop(session);
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-fn creator_packet(items: &str) -> (String, String) {
-    let sequence = format!("<d:creator>\n <r:Seq>{items}</r:Seq>\n</d:creator>");
-    let packet = format!(
-        "<r:RDF xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><r:Description xmlns:d='http://purl.org/dc/elements/1.1/' xmlns:f='urn:foreign' f:Keep='original'>{sequence}<f:History>unchanged</f:History></r:Description></r:RDF>"
-    );
-    (packet, sequence)
-}
-
-#[test]
-fn creator_list_survives_rating_save_catalog_reopen_and_new_sidecar_export() {
-    for embedded in [false, true] {
-        for (index, (items, expected)) in [
-            ("<r:li>Ann</r:li><r:li>Bob</r:li>", vec!["Ann", "Bob"]),
-            ("<r:li>Studio; Team</r:li>", vec!["Studio; Team"]),
-            ("<r:li>Studio; Team</r:li><r:li>Ann &amp; Bob</r:li>", vec!["Studio; Team", "Ann & Bob"]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let dir = temp_dir(&format!("creator-list-{embedded}-{index}"));
-            let library = dir.join("library");
-            let image = dir.join("photo.png");
-            let sidecar = dir.join("photo.xmp");
-            let (packet, sequence) = creator_packet(items);
-            if embedded {
-                let raster = li_raster::Rgba8 { width: 2, height: 2, data: vec![[100, 100, 100, 255]; 4] };
-                let bytes = lightcraft_codecs::encode_png(
-                    &lightcraft_codecs::EncodeImage::rgba8(&raster),
-                    &lightcraft_codecs::EncodeMeta { xmp: Some(&packet), ..Default::default() },
-                )
-                .unwrap();
-                std::fs::write(&image, bytes).unwrap();
-            } else {
-                write_png(&image, 1);
-                std::fs::write(&sidecar, &packet).unwrap();
-            }
-            let mut session = Session::new().with_fs();
-            session.open_library(&library, false).unwrap();
-            session.execute("library.import", &json!({"paths":[image.to_string_lossy()]})).unwrap();
-            let id = only(&session);
-            session.execute("library.select", &json!({"ids":[id.0]})).unwrap();
-            assert_eq!(session.catalog.photo(id).unwrap().meta.creator, expected.join("; "));
-            for rating in [4, 2] {
-                session.execute("photo.rate", &json!({"rating":rating})).unwrap();
-                session.execute("photo.saveMetadataToFile", &json!({})).unwrap();
-                let saved = std::fs::read_to_string(&sidecar).unwrap();
-                let parsed = lightcraft_meta::parse_xmp(&saved).unwrap();
-                assert_eq!(parsed.properties["dc:creator"], expected);
-                assert_eq!(parsed.metadata.rating, Some(rating));
-                if !embedded {
-                    assert!(saved.contains(&sequence), "unchanged creator XML is retained exactly");
-                    assert!(saved.contains("<f:History>unchanged</f:History>"));
-                }
-            }
-            drop(session);
-            let mut reopened = Session::new().with_fs();
-            reopened.open_library(&library, false).unwrap();
-            let photo = reopened.catalog.photo(id).unwrap();
-            let expected_snapshot = if expected.len() > 1 { expected.iter().map(|name| name.to_string()).collect::<Vec<_>>() } else { Vec::new() };
-            assert_eq!(photo.meta.creators, expected_snapshot);
-            for policy in [crate::export::MetadataPolicy::All, crate::export::MetadataPolicy::Copyright] {
-                let options = crate::export::ExportOptions { metadata: policy, ..Default::default() };
-                let metadata = crate::export::export_metadata(photo, &options).unwrap();
-                assert_eq!(lightcraft_meta::parse_xmp(&lightcraft_meta::write_xmp(&metadata, None)).unwrap().properties["dc:creator"], expected);
-            }
-            drop(reopened);
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
-#[test]
-fn explicit_creator_edits_are_literal_undoable_and_never_revive_an_old_list() {
-    let dir = temp_dir("creator-edits");
-    let image = dir.join("photo.png");
-    let sidecar = dir.join("photo.xmp");
-    write_png(&image, 1);
-    std::fs::write(&sidecar, creator_packet("<r:li>Ann</r:li><r:li>Bob</r:li>").0).unwrap();
-    let mut session = Session::new().with_fs();
-    session.open_library(dir.join("library"), false).unwrap();
-    session.execute("library.import", &json!({"paths":[image.to_string_lossy()]})).unwrap();
-    let id = only(&session);
-    session.execute("library.select", &json!({"ids":[id.0]})).unwrap();
-    let multiple = vec!["Ann".to_string(), "Bob".to_string()];
-    assert_eq!(session.catalog.photo(id).unwrap().meta.creators, multiple);
-    session.execute("photo.setMeta", &json!({"creator":"Ann; Bob"})).unwrap();
-    assert!(session.catalog.photo(id).unwrap().meta.creators.is_empty(), "explicit same-display assignment is one literal name");
-    session.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(session.catalog.photo(id).unwrap().meta.creators, multiple);
-    session.execute("edit.redo", &json!({})).unwrap();
-    assert!(session.catalog.photo(id).unwrap().meta.creators.is_empty());
-    for creator in ["Ann; Bob", "Another author", "Ann; Bob", ""] {
-        session.execute("photo.setMeta", &json!({"creator":creator})).unwrap();
-        session.execute("photo.saveMetadataToFile", &json!({})).unwrap();
-        let packet = lightcraft_meta::parse_xmp(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
-        if creator.is_empty() {
-            assert!(!packet.properties.contains_key("dc:creator"));
-        } else {
-            assert_eq!(packet.properties["dc:creator"], vec![creator]);
-        }
-        assert!(session.catalog.photo(id).unwrap().meta.creators.is_empty());
-    }
-    // A metadata preset is also an explicit scalar edit, even for identical display text.
-    std::fs::write(&sidecar, creator_packet("<r:li>Ann</r:li><r:li>Bob</r:li>").0).unwrap();
-    session.execute("photo.readMetadataFromFile", &json!({})).unwrap();
-    assert_eq!(session.catalog.photo(id).unwrap().meta.creators, multiple);
-    session.execute("metadata.savePreset", &json!({"name":"Literal", "fields":{"creator":"Ann; Bob"}})).unwrap();
-    session.execute("metadata.applyPreset", &json!({"name":"Literal", "ids":[id.0]})).unwrap();
-    assert!(session.catalog.photo(id).unwrap().meta.creators.is_empty());
-    session.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(session.catalog.photo(id).unwrap().meta.creators, multiple);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

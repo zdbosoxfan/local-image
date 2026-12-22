@@ -219,8 +219,16 @@ fn link_cli(_dir: &Path) -> Result<()> {
 
 fn sha256_hex(path: &Path) -> Result<String> {
     use sha2::Digest as _;
+    let mut file = std::fs::File::open(path)?;
     let mut h = sha2::Sha256::new();
-    std::io::copy(&mut std::fs::File::open(path)?, &mut h)?;
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buffer[..n]);
+    }
     Ok(hex::encode(h.finalize()))
 }
 

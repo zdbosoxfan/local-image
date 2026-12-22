@@ -1,5 +1,7 @@
 use super::*;
 
+mod replace_fit;
+
 const DEPTHS: [u64; 3] = [8, 16, 32];
 const W: i32 = 64;
 const H: i32 = 48;
@@ -231,6 +233,81 @@ fn filter_stack_order_blend_disable_and_clear() {
     assert!(!s.is_enabled("layer.smartFilter.clearSmartFilters"));
 }
 
+/// A filter this build can't apply shows only in the pixels the file came with. Hiding it,
+/// toggling the stack or moving it would re-render without it and lose that effect for good, also
+/// once shown again, so those edits are refused. Deleting it still re-renders from the contents.
+#[test]
+fn smart_filter_edits_keep_the_effect_of_a_filter_they_cannot_re_render() {
+    let mut s = session(8);
+    paint(&mut s);
+    let unfiltered = flat(&s);
+    convert(&mut s);
+    s.execute("filter.blur.gaussianBlur", json!({"radius": 2})).unwrap();
+    // As an imported PSD leaves it: the kept filter on top, its effect only in the cached pixels.
+    s.edit("imported", |doc, active| {
+        let LayerContent::Smart(sm) = &mut doc.layer_mut(active.unwrap()).unwrap().content else { panic!("a smart object") };
+        sm.smart_filters.push(photocraft_doc::SmartFilter {
+            command: UNSUPPORTED_FILTER.into(),
+            params: json!({"name": "Oil Paint"}),
+            blend: BlendMode::Normal,
+            opacity: 1.0,
+            visible: true,
+        });
+        sm.cache.as_mut().unwrap().fill_rect(Rect::new(0, 0, W, H), &[1.0, 0.0, 0.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    let baked = flat(&s);
+    let stack = active_smart(&s).smart_filters;
+    let states = s.active().unwrap().history.entries().len();
+    for (cmd, p) in [
+        ("layer.smartFilter.setVisible", json!({"index": 1})),
+        ("layer.smartFilter.disableSmartFilters", json!({})),
+        ("layer.smartFilter.move", json!({"index": 1, "to": 0})),
+        ("layer.smartFilter.setVisible", json!({"index": 0})),
+        ("layer.smartFilter.delete", json!({"index": 0})),
+    ] {
+        let err = s.execute(cmd, p).unwrap_err().to_string();
+        assert!(err.contains("Oil Paint"), "{cmd}: the error names the filter: {err}");
+        assert_eq!(flat(&s), baked, "{cmd}: the imported effect stays");
+        assert_eq!(active_smart(&s).smart_filters, stack, "{cmd}: the stack is left alone");
+        assert_eq!(s.active().unwrap().history.entries().len(), states, "{cmd}: no history state");
+    }
+    s.execute("layer.smartFilter.delete", json!({"index": 1})).unwrap();
+    assert_eq!(active_smart(&s).smart_filters.len(), 1, "deleting the kept filter goes through");
+    assert!(max_diff(&flat(&s), &baked) > 0.1, "and re-renders from the contents");
+    s.execute("layer.smartFilter.setVisible", json!({"index": 0})).unwrap();
+    assert_eq!(flat(&s), unfiltered, "then the stack edits as usual");
+}
+
+#[test]
+fn a_smart_filter_edit_excludes_only_the_removed_kept_entry() {
+    let mut s = session(8);
+    paint(&mut s);
+    convert(&mut s);
+    s.edit("imported", |doc, active| {
+        let LayerContent::Smart(sm) = &mut doc.layer_mut(active.unwrap()).unwrap().content else { panic!("a smart object") };
+        let visible = photocraft_doc::SmartFilter {
+            command: "filter.unregistered".into(),
+            params: json!({"name": "Imported Filter"}),
+            blend: BlendMode::Normal,
+            opacity: 1.0,
+            visible: true,
+        };
+        sm.smart_filters = vec![photocraft_doc::SmartFilter { visible: false, ..visible.clone() }, visible];
+        Ok(())
+    })
+    .unwrap();
+
+    assert!(s.execute("layer.smartFilter.setParams", json!({"index": 1, "params": {"radius": 3}})).is_err());
+    assert!(s.execute("layer.smartFilter.setVisible", json!({"index": 1, "visible": false})).is_err());
+    assert!(s.execute("layer.smartFilter.delete", json!({"index": 0})).is_err());
+    assert!(s.execute("filter.blur.gaussianBlur", json!({"radius": 2})).is_err());
+    s.execute("layer.smartFilter.delete", json!({"index": 1})).unwrap();
+    assert_eq!(active_smart(&s).smart_filters.len(), 1);
+    assert!(!active_smart(&s).smart_filters[0].visible);
+}
+
 /// Issue #466: an explicit `layer` target is checked instead of the active layer, which stays
 /// active; without one the commands still follow the active layer (menus).
 #[test]
@@ -320,6 +397,28 @@ fn transforms_re_render_from_source_losslessly() {
     // Perspective keeps the full projective placement (and stays a smart object).
     smart.execute("edit.transform", json!({"layer": sid, "quad": [[0, 0], [10, 0], [12, 10], [-2, 10]]})).unwrap();
     assert!(active_smart(&smart).perspective.is_some());
+}
+
+/// An opaque placed image scaled down so its edges land on pixel boundaries keeps its border
+/// pixels as opaque as its interior, at every depth.
+#[test]
+fn a_scaled_down_opaque_source_keeps_its_border_opaque() {
+    let image = photocraft_codecs::Image::from_u8(32, 32, photocraft_codecs::ChannelLayout::Rgb, [200, 90, 40].repeat(32 * 32)).unwrap();
+    let png = photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    for depth in DEPTHS {
+        for scale in [0.25, 0.5, 0.75] {
+            let mut s = session(depth);
+            let placed = crate::file_cmds::place_bytes(&mut s, "tile.png", png.clone(), None, &json!({"scale": 100, "center": [32, 24]})).unwrap();
+            s.execute("edit.transform", json!({"layer": placed["layer"], "matrix": [scale, 0, 0, scale, 0, 0], "interpolation": "bicubic"})).unwrap();
+            let surface = active_smart(&s).cache.unwrap();
+            let alpha = |x: i32, y: i32| surface.rgba(x, y)[3];
+            let b = surface.content_bounds();
+            let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            let inside = alpha(cx, cy);
+            let border = [(b.x0, cy), (b.x1 - 1, cy), (cx, b.y0), (cx, b.y1 - 1), (b.x0, b.y0), (b.x1 - 1, b.y1 - 1)].map(|(x, y)| alpha(x, y));
+            assert!(border.iter().all(|&a| a >= inside - 1e-6), "depth {depth}, scale {scale}: border {border:?} fainter than interior {inside} in {b:?}");
+        }
+    }
 }
 
 /// The contents' box centre in document pixels under `sm`'s placement: what Reset Transform keeps.
@@ -588,10 +687,8 @@ fn psd_placed_layer_renders_from_lnk2_data() {
     assert_eq!(c.rgba(23, 15), [1.0, 0.0, 0.0, 1.0], "left half red, from the source");
     assert_eq!(c.rgba(37, 15), [0.0, 1.0, 0.0, 1.0]);
     assert!(active_smart(&s).psd_raw.is_some(), "filters alone keep the placed-layer block");
-    // Embedding resolves the lnk2 data.
-    assert!(s.is_enabled("layer.smartObjects.convertToEmbedded"));
-    s.execute("layer.smartObjects.convertToEmbedded", json!({})).unwrap();
-    assert!(matches!(active_smart(&s).source, SmartSource::Embedded { ref file_name, .. } if file_name == "in.png"));
+    // The lnk2 file is embedded in the document already: there is nothing to embed.
+    assert!(!s.is_enabled("layer.smartObjects.convertToEmbedded"));
 }
 
 #[test]
@@ -624,9 +721,17 @@ fn export_replace_and_linked_contents() {
     );
     let png = dir.join("yellow.png");
     std::fs::write(&png, photocraft_io::export(&png_doc, "png", &Default::default()).unwrap().bytes).unwrap();
-    s.execute("layer.smartObjects.replaceContents", json!({"path": png.to_str().unwrap()})).unwrap();
+    let r = s.execute("layer.smartObjects.replaceContents", json!({"path": png.to_str().unwrap()})).unwrap();
     let sm = active_smart(&s);
-    assert_eq!(sm.cache.as_ref().unwrap().content_bounds(), Rect::new(-6, 5, -2, 9), "transform kept");
+    assert_eq!(sm.transform.m, [11.5, 0.0, 0.0, 8.25, -6.0, 5.0], "scaled onto the frame on both axes");
+    let b = source_box(&s.active().unwrap().doc, &sm).unwrap().unwrap();
+    let p = placement(&sm);
+    let (a, b) = (p.apply(f64::from(b.x0), f64::from(b.y0)), p.apply(f64::from(b.x1), f64::from(b.y1)));
+    assert_eq!((a.0, a.1, b.0, b.1), (-6.0, 5.0, 40.0, 38.0), "the 46 × 33 px frame is filled corner for corner");
+    assert_eq!(
+        r["warnings"],
+        json!(["layer \"Layer 1\": the new contents are 4 × 4 px and the frame they replace is 46 × 33 px, so they are stretched to fill the frame"])
+    );
     assert!(s.execute("layer.smartObjects.replaceContents", json!({})).is_err());
     // Linked: write out, edit the file, update.
     let linked = dir.join("linked.png");
@@ -637,7 +742,7 @@ fn export_replace_and_linked_contents() {
     red.layers[0].surface_mut().unwrap().fill_rect(rb, &[1.0, 0.0, 0.0, 1.0]);
     std::fs::write(&linked, photocraft_io::export(&red, "png", &Default::default()).unwrap().bytes).unwrap();
     s.execute("layer.smartObjects.updateAllModifiedContent", json!({})).unwrap();
-    assert_eq!(active_smart(&s).cache.unwrap().rgba(-5, 6), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(active_smart(&s).cache.unwrap().rgba(4, 20), [1.0, 0.0, 0.0, 1.0]);
     s.execute("layer.smartObjects.convertToEmbedded", json!({})).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     // Missing linked file: re-rendering fails cleanly and changes nothing.
@@ -810,6 +915,28 @@ fn convert_to_layers_round_trips_a_layer_at_every_depth() {
 }
 
 #[test]
+fn convert_to_layers_brings_the_contents_patterns_into_the_document() {
+    let mut s = session(8);
+    s.execute("layer.newFillLayer.pattern", json!({"pattern": "Bricks"})).unwrap();
+    let before = flat(&s);
+    let patterns = s.active().unwrap().doc.patterns.clone();
+    assert_eq!(patterns.len(), 1);
+    convert(&mut s);
+    // As if the smart object had been placed from another file: only its contents own the pattern.
+    s.edit("drop patterns", |doc, _| {
+        doc.patterns.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert!(max_diff(&flat(&s), &before) < 1e-6, "the smart object renders from its own contents");
+    convert_to_layers(&mut s);
+    assert_eq!(s.active().unwrap().doc.patterns, patterns, "the pattern resource reaches the document");
+    assert!(max_diff(&flat(&s), &before) < 1e-6, "the unpacked fill keeps its pattern");
+    s.undo();
+    assert!(s.active().unwrap().doc.patterns.is_empty(), "undo removes the imported pattern");
+}
+
+#[test]
 fn convert_to_layers_unpacks_several_layers_into_a_group_with_the_smart_layers_properties() {
     let mut s = session(8);
     paint(&mut s);
@@ -875,6 +1002,26 @@ fn convert_to_layers_applies_the_placement() {
     let before = flat(&s);
     convert_to_layers(&mut s);
     assert!(mean_diff(&flat(&s), &before) < 2e-3);
+}
+
+#[test]
+fn copies_of_one_smart_object_unpack_to_layers_with_their_own_ids() {
+    for group_inside in [false, true] {
+        let mut s = session(8);
+        paint(&mut s);
+        if group_inside {
+            s.execute("layer.groupLayers", json!({})).unwrap();
+        }
+        let so = convert(&mut s);
+        let copy = s.execute("layer.duplicate", json!({"layer": so})).unwrap()["layer"].as_u64().unwrap();
+        for id in [so, copy] {
+            let r = s.execute("layer.smartObjects.convertToLayers", json!({"layer": id})).unwrap();
+            assert_eq!(r["group"], group_inside);
+        }
+        let ids: Vec<LayerId> = s.active().unwrap().doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
+        let distinct: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), ids.len(), "group inside {group_inside}: every layer has its own id, {ids:?}");
+    }
 }
 
 #[test]

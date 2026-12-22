@@ -4011,3 +4011,4 @@ fn shared_shell_background_export_completes_while_capture_owns_input() {
 }
 
 mod control_click;
+mod filmstrip_paths;

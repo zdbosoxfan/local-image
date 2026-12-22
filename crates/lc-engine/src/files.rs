@@ -199,6 +199,12 @@ fn embedded_or_exif_xmp(xmp: Option<String>, m: &lightcraft_meta::Metadata) -> O
     }
 }
 
+/// The XMP packet the import takes from a whole file's bytes ([`ProbeInfo::xmp`]).
+pub(crate) fn embedded_packet(bytes: &[u8]) -> Option<String> {
+    let (m, xmp) = lightcraft_meta::extract_with_xmp(bytes);
+    embedded_or_exif_xmp(xmp, &m)
+}
+
 pub(crate) fn ext_upper(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
@@ -425,9 +431,10 @@ impl RawOptions {
     /// capture sharpening; the highlight mode belongs to the Rendering block and stays.
     pub fn of(s: &lightcraft_develop::DevelopSettings) -> RawOptions {
         let r = &s.raw;
-        let white = match s.wb.mode {
+        let wb = s.effective().wb;
+        let white = match wb.mode {
             lightcraft_develop::WbMode::AsShot => None,
-            m => Some(m.preset().unwrap_or((s.wb.temp, s.wb.tint))),
+            m => Some(m.preset().unwrap_or((wb.temp, wb.tint))),
         };
         if !s.section_enabled("raw") {
             return RawOptions {
@@ -629,6 +636,8 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
         let (temp, tint) = if relative { (6500.0, 0.0) } else { (temp.round(), tint.round()) };
         let normalized_color = lightcraft_raw::color::normalized_color(&raw);
         let normalization_ratio = lightcraft_raw::color::normalization_ratios(&raw);
+        // a camera preset's gains are for the mosaic: samples stored without one already hold their analog balance
+        let preset_balance = normalized_color.analog_balance.filter(|_| raw.cfa.is_none()).unwrap_or(normalization_ratio);
         let linear_raw_dng = raw.format == lightcraft_raw::RawFormat::Dng && raw.cfa.is_none() && raw.cpp == 3;
         return Ok((
             img,
@@ -644,7 +653,7 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
                     .map(|p| {
                         let mut neutral = p.multipliers.map(|v| 1.0 / v as f64);
                         for i in 0..3 {
-                            neutral[i] *= normalization_ratio[i];
+                            neutral[i] *= preset_balance[i];
                         }
                         let xy = lightcraft_raw::color::neutral_to_xy(&normalized_color, neutral);
                         let (temp, tint) = xy_to_temp_tint(xy);
@@ -723,12 +732,10 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
     }
     let d = lightcraft_codecs::decode(&bytes, still_image_decode_options(max_edge)).map_err(|e| e.to_string())?;
     drop(bytes);
-    let img = d.to_working();
+    let orientation = Orientation::from_exif(d.orientation);
+    let img = d.into_working();
     let img = if img.width.max(img.height) > max_edge { img.fit_antiring(max_edge, max_edge) } else { img };
-    Ok((
-        img.into_oriented(Orientation::from_exif(d.orientation)),
-        SourceInfo { source_orientation: Orientation::from_exif(d.orientation), ..Default::default() },
-    ))
+    Ok((img.into_oriented(orientation), SourceInfo { source_orientation: orientation, ..Default::default() }))
 }
 
 /// What every raw source decode does to a raw before anything reads its mosaic (previews, the
@@ -798,9 +805,10 @@ fn embedded_preview_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub fn load_embedded_preview(bytes: &[u8], max_edge: usize) -> Option<(RgbFrame, SourceInfo)> {
     let jpeg = lightcraft_raw::embedded_preview(bytes)?;
     let d = lightcraft_codecs::decode_raw_preview(bytes, &jpeg, still_image_decode_options(max_edge)).ok()?;
-    let img = d.to_working();
+    let orientation = preview_orientation(bytes, d.orientation);
+    let img = d.into_working();
     let img = if img.width.max(img.height) > max_edge { img.fit_antiring(max_edge, max_edge) } else { img };
-    Some((img.oriented(preview_orientation(bytes, d.orientation)), SourceInfo::default()))
+    Some((img.oriented(orientation), SourceInfo::default()))
 }
 
 /// The embedded preview of a raw file for display (sRGB, oriented, no larger than `max_edge`): the
@@ -821,7 +829,8 @@ pub fn fs_preview_loader() -> PreviewLoader {
     Arc::new(|path: &str, max_edge: usize| embedded_preview_srgb(&read_photo(path).ok()?, max_edge))
 }
 
-fn read_photo(path: &str) -> Result<Vec<u8>, String> {
+/// The whole photo file at `path`: a FIFO, device or oversized file is refused, not read.
+pub(crate) fn read_photo(path: &str) -> Result<Vec<u8>, String> {
     li_fs::read::file(std::path::Path::new(path), li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
         .map_err(|e| format!("{path}: {e}"))
 }

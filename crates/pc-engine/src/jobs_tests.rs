@@ -6,6 +6,18 @@ use serde_json::json;
 use super::*;
 use crate::Session;
 
+thread_local! {
+    static PANIC_AFTER_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Panics in [`Session::after_command`] while a test asks for it, as a bug in the bookkeeping
+/// after a command would.
+pub(super) fn panic_after_command(id: &str) {
+    if PANIC_AFTER_COMMAND.get() {
+        panic!("bookkeeping after `{id}` panics");
+    }
+}
+
 /// A document `w`×`h` with a textured pixel layer (so blurs change every pixel).
 fn session(w: u32, h: u32) -> Session {
     let mut s = Session::new();
@@ -168,6 +180,48 @@ fn a_panic_in_the_worker_becomes_an_error_and_the_document_is_unchanged() {
 }
 
 #[test]
+fn a_panic_before_a_command_runs_becomes_an_error_and_the_document_is_unchanged() {
+    // The checks `dispatch` makes before `run` (the authorization gate, param checks,
+    // preconditions) are inside the last-resort guard too.
+    let mut s = session(64, 64);
+    let doc_before = s.active().unwrap().doc.clone();
+    let (rev, steps) = (s.active().unwrap().revision, s.active().unwrap().history.past_len());
+    // A live stroke handed over for this dispatch doesn't outlive it.
+    let live = crate::brush_cmds::LiveStroke::begin(&s, &json!({"points": [[16, 16]], "size": 4})).unwrap();
+    s.prepare_live_commit(live);
+    s.authorize = Some(|_, _| panic!("a check that panics"));
+    let msg = s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap_err().to_string();
+    assert!(msg.contains("internal error"), "{msg}");
+    assert!(msg.contains("filter.blur.gaussianBlur"), "{msg}");
+    assert!(s.live_commit.is_none());
+    let st = s.active().unwrap();
+    assert!(Arc::ptr_eq(&st.doc, &doc_before), "the document snapshot was not replaced");
+    assert_eq!((st.revision, st.history.past_len()), (rev, steps));
+    // The session still works.
+    s.authorize = None;
+    s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap();
+}
+
+#[test]
+fn a_panic_after_a_command_ran_still_reports_its_committed_edit() {
+    // Once `run` has committed its edit, a panic in the bookkeeping after it doesn't turn the
+    // command into an error, which would invite a caller to apply the edit again, and the step is
+    // still journaled.
+    let mut s = session(64, 64);
+    let (rev, journaled) = (s.active().unwrap().revision, s.journal.len());
+    PANIC_AFTER_COMMAND.set(true);
+    let r = s.execute("filter.blur.gaussianBlur", json!({"radius": 1}));
+    PANIC_AFTER_COMMAND.set(false);
+    assert!(r.is_ok(), "{r:?}");
+    assert_ne!(s.active().unwrap().revision, rev, "the blur was applied");
+    // The step is journaled, so an action recorded from the journal replays it.
+    assert_eq!(s.journal.len(), journaled + 1);
+    assert_eq!(s.journal.last().map(|(id, _)| id.as_str()), Some("filter.blur.gaussianBlur"));
+    // The session still works.
+    s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap();
+}
+
+#[test]
 fn progress_is_monotonic_and_reaches_one() {
     let ctx = JobCtl::new();
     ctx.report(0.5, "half");
@@ -311,6 +365,25 @@ fn content_aware_fill_and_scale_run_as_jobs() {
 }
 
 #[test]
+fn fill_with_content_aware_runs_as_a_job() {
+    let mut inline = session(160, 120);
+    let mut s = session(160, 120);
+    for t in [&mut inline, &mut s] {
+        t.execute("select.rect", json!({"x": 60, "y": 40, "width": 30, "height": 30})).unwrap();
+    }
+    inline.execute("edit.fill", json!({"contents": "contentAware"})).unwrap();
+    let steps = s.active().unwrap().history.past_len();
+    let id = job(s.start("edit.fill", json!({"contents": "contentAware"})).unwrap());
+    let e = wait_event(&mut s, id);
+    let JobOutcome::Done(v) = &e.outcome else { panic!("{e:?}") };
+    assert_eq!(v["contents"], "contentAware");
+    assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "one undo step");
+    assert_eq!(pixels(&s), pixels(&inline), "same fill as the synchronous command");
+    // Other contents still finish at once.
+    assert!(matches!(s.start("edit.fill", json!({"contents": "black"})).unwrap(), Started::Done(_)));
+}
+
+#[test]
 fn content_aware_move_runs_as_a_job() {
     let mut inline = session(160, 120);
     let mut s = session(160, 120);
@@ -334,6 +407,86 @@ fn content_aware_move_runs_as_a_job() {
     s.join_cancelled_jobs();
     assert_eq!(wait_event(&mut s, id).outcome, JobOutcome::Cancelled);
     assert_eq!(pixels(&s), before.layer(s.active().unwrap().active_layer.unwrap()).unwrap().surface().unwrap().read_region(before.bounds()));
+}
+
+/// The document as rendered, channel by channel.
+fn rendered(s: &Session) -> Vec<f32> {
+    photocraft_compose::flatten(&s.active().unwrap().doc).px.into_iter().flatten().collect()
+}
+
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn camera_raw_and_lens_filters_run_as_jobs_with_the_inline_result() {
+    // Develops use the GPU when they can, and other tests in this process take it away for a
+    // while; the two backends differ by up to 3 LSB (`lightcraft_engine::media::develop`).
+    const BACKEND_TOLERANCE: f32 = 3.5 / 255.0;
+    let untimed = |v: &Value| {
+        let mut v = v.clone();
+        let fields = v.as_object_mut().unwrap();
+        fields.remove("ms");
+        // Layer ids are unique across sessions.
+        fields.remove("layer");
+        v
+    };
+    let bright = json!({"light": {"exposure": 1.0}});
+    let converted = json!({"light": {"exposure": 1.0}, "convert": true});
+    let wide = json!({"model": "fisheye", "focalLength": 10, "constraints": [{"a": [10, 24], "b": [150, 24], "orientation": "horizontal"}]});
+    let cases = [
+        (None, "filter.develop", "Camera Raw Filter", bright.clone()),
+        (None, "filter.develop", "Camera Raw Filter", converted.clone()),
+        // Edits the smart filter that the conversion added.
+        (Some(converted), "filter.develop", "Camera Raw Filter", json!({"light": {"exposure": -1.0}, "index": 0})),
+        (None, "develop.composite", "Develop Composite", bright),
+        (None, "filter.lensCorrection", "Lens Correction", json!({"distortion": -40, "vignetteAmount": -50})),
+        (None, "filter.adaptiveWideAngle", "Adaptive Wide Angle", wide),
+        (None, "filter.cameraRaw", "Camera Raw Filter", json!({"exposure": 1.0})),
+    ];
+    for (first, cmd, label, p) in cases {
+        let (mut inline, mut s) = (session(160, 120), session(160, 120));
+        if let Some(first) = first {
+            for t in [&mut inline, &mut s] {
+                t.execute("filter.develop", first.clone()).unwrap();
+            }
+        }
+        let expected = inline.execute(cmd, p.clone()).unwrap();
+        let before = rendered(&s);
+        let steps = s.active().unwrap().history.past_len();
+        let id = job(s.start(cmd, p.clone()).unwrap());
+        assert_eq!(rendered(&s), before, "{cmd} {p}: unchanged until the job is applied");
+        let e = wait_event(&mut s, id);
+        let JobOutcome::Done(v) = &e.outcome else { panic!("{cmd} {p}: {e:?}") };
+        assert_eq!(untimed(v), untimed(&expected), "{cmd} {p}");
+        assert_eq!(v["layer"], json!(s.active().unwrap().active_layer.unwrap().0), "{cmd} {p}: {v}");
+        assert_eq!(e.label, label);
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{cmd} {p}: one undo step");
+        assert_eq!(s.active().unwrap().history.undo_label(), Some(label));
+        let after = rendered(&s);
+        assert!(max_diff(&after, &before) > 0.05, "{cmd} {p}: the filter changes the picture");
+        assert!(max_diff(&after, &rendered(&inline)) <= BACKEND_TOLERANCE, "{cmd} {p}: same pixels as the synchronous command");
+        assert!(s.undo());
+        assert_eq!(rendered(&s), before, "{cmd} {p}: undo");
+    }
+}
+
+#[test]
+fn camera_raw_and_lens_filters_refuse_a_locked_layer_before_a_job_starts() {
+    let mut s = session(64, 64);
+    s.edit("lock", |doc, active| {
+        doc.layer_mut(active.unwrap()).unwrap().locks.pixels = true;
+        Ok(())
+    })
+    .unwrap();
+    let steps = s.active().unwrap().history.past_len();
+    for cmd in ["filter.develop", "filter.lensCorrection", "filter.adaptiveWideAngle", "filter.cameraRaw"] {
+        let e = s.start(cmd, json!({})).unwrap_err().to_string();
+        assert!(e.contains("is locked"), "{cmd}: {e}");
+        assert!(!s.has_jobs(), "{cmd}");
+    }
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
 }
 
 #[test]
@@ -548,4 +701,57 @@ fn completed_open_results_keep_admission_ids_when_tabs_change_before_poll() {
         assert_eq!(result["documentId"], document.0);
         assert!(s.documents().iter().any(|st| st.doc.id.0 == result["documentId"].as_u64().unwrap()));
     }
+}
+
+#[test]
+fn distortions_run_as_jobs_with_the_inline_result() {
+    let cage = [[60, 40], [240, 40], [240, 160], [60, 160]];
+    for (cmd, label, p) in [
+        ("filter.liquify", "Liquify", json!({"strokes": [{"tool": "forwardWarp", "size": 80, "points": [[120, 100], [160, 100]]}]})),
+        ("edit.puppetWarp", "Puppet Warp", json!({"pins": [{"src": [60, 100], "dst": [60, 100]}, {"src": [240, 100], "dst": [240, 70]}]})),
+        (
+            "edit.perspectiveWarp",
+            "Perspective Warp",
+            json!({"planes": [{
+                "src": [[30, 20], [270, 20], [270, 180], [30, 180]],
+                "dst": [[50, 20], [250, 20], [270, 180], [30, 180]],
+            }]}),
+        ),
+        ("edit.transform.cage", "Cage", json!({"cage": cage, "target": [[80, 40], [260, 50], [240, 160], [60, 160]]})),
+    ] {
+        let mut inline = session(300, 200);
+        let expected = inline.execute(cmd, p.clone()).unwrap();
+        assert_eq!(expected["changed"], true, "{cmd}: {expected}");
+
+        let mut s = session(300, 200);
+        let before = pixels(&s);
+        let steps = s.active().unwrap().history.past_len();
+        let id = job(s.start(cmd, p).unwrap());
+        // The canvas shows the pre-job state until the job is applied.
+        assert_eq!(pixels(&s), before, "{cmd}");
+        let e = wait_event(&mut s, id);
+        let JobOutcome::Done(v) = &e.outcome else { panic!("{cmd}: {e:?}") };
+        assert_eq!(v["changed"], true, "{cmd}: {v}");
+        assert_eq!(e.label, label);
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{cmd}: one undo step");
+        assert_eq!(pixels(&s), pixels(&inline), "{cmd}: same pixels as the synchronous command");
+        assert!(s.undo());
+        assert_eq!(pixels(&s), before, "{cmd}: undo");
+    }
+}
+
+#[test]
+fn a_cancelled_liquify_leaves_the_document_unchanged() {
+    let mut s = session(1600, 1200);
+    let doc_before = s.active().unwrap().doc.clone();
+    let steps = s.active().unwrap().history.past_len();
+    let stroke = json!({"strokes": [{"tool": "bloat", "size": 600, "points": [[800, 600], [820, 600], [840, 600]]}]});
+    let id = job(s.start("filter.liquify", stroke).unwrap());
+    assert!(s.cancel_job(id));
+    assert_eq!(wait_event(&mut s, id).outcome, JobOutcome::Cancelled);
+    s.join_cancelled_jobs();
+    assert!(s.poll_jobs().is_empty(), "nothing arrives later");
+    let st = s.active().unwrap();
+    assert!(Arc::ptr_eq(&st.doc, &doc_before), "the document snapshot was not replaced");
+    assert_eq!(st.history.past_len(), steps);
 }

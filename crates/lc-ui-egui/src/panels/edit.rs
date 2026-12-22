@@ -119,6 +119,10 @@ pub(crate) fn control_t(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
 /// `used_only` hides the tools it doesn't set.
 pub fn tool_sections(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &DevelopSettings, raw: bool, target: Target, used_only: bool) {
     let t = Tokens::get(ui.ctx());
+    // a B&W photo has no Point Color or Skin Tone row: their pickers would edit what nothing shows
+    if crate::is_bw(d) && matches!(app.ui.tool.as_str(), "pointColor" | "skinTone") {
+        app.ui.tool.clear();
+    }
     let tools = match target {
         Target::Global => None,
         Target::Layer(mid) => app.session.develop_of(id).and_then(|dd| dd.masks.iter().find(|m| m.id == mid).map(|m| m.tools.clone())),
@@ -1104,6 +1108,23 @@ fn curve_line(p: &egui::Painter, line: Vec<Pos2>, color: Color32, t: Tokens) {
     p.add(egui::Shape::line(line, Stroke::new(2.75, color)));
 }
 
+/// The closest two points of a point curve may be in x (a fraction of the graph's width). A drag
+/// stops there, and no point is added closer than that to one already on the graph: the curve would
+/// fall off a cliff between the two.
+const POINT_GAP: f64 = 0.01;
+
+/// `pts` with a point added at (`x`, `y`), and where it went; `None` when a point is already within
+/// [`POINT_GAP`] of `x` (a click level with a point, above or below it).
+fn with_point(pts: &[Point], x: f64, y: f64) -> Option<(usize, Vec<Point>)> {
+    if pts.iter().any(|p| (p.x - x).abs() < POINT_GAP) {
+        return None;
+    }
+    let i = pts.iter().position(|p| p.x > x).unwrap_or(pts.len());
+    let mut v = pts.to_vec();
+    v.insert(i, Point::new(x, y));
+    Some((i, v))
+}
+
 fn curve_editor(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &DevelopSettings, target: Target) {
     let t = Tokens::get(ui.ctx());
     ui.scope(|ui| {
@@ -1352,17 +1373,16 @@ fn curve_editor(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &Dev
             && let Some(q) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
             // pick the point under the press, not where the pointer is once the drag threshold passed
-            let _ = app.run("develop.beginInteraction", json!({"label": "Tone Curve","mask":target.mask_id()}));
-            match nearest(q) {
-                Some((i, dist)) if dist < 10.0 => dragging = Some(i),
-                _ => {
-                    let (x, y) = from_screen(q);
-                    let mut v = pts.clone();
-                    let i = v.iter().position(|p| p.x > x).unwrap_or(v.len());
-                    v.insert(i, Point::new(x, y));
-                    dragging = Some(i);
-                    new_pts = Some(v);
-                }
+            let (x, y) = from_screen(q);
+            let grabbed = match nearest(q) {
+                Some((i, dist)) if dist < 10.0 => Some((i, None)),
+                _ => with_point(&pts, x, y).map(|(i, v)| (i, Some(v))),
+            };
+            dragging = grabbed.as_ref().map(|(i, _)| *i);
+            // a press that grabs nothing and may add nothing starts no interaction
+            if let Some((_, added)) = grabbed {
+                let _ = app.run("develop.beginInteraction", json!({"label": "Tone Curve","mask":target.mask_id()}));
+                new_pts = added;
             }
         } else if resp.dragged()
             && let (Some(i), Some(q)) = (dragging, resp.interact_pointer_pos())
@@ -1370,8 +1390,8 @@ fn curve_editor(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &Dev
             let (mut x, y) = from_screen(q);
             let mut v = pts.clone();
             if i < v.len() {
-                let lo = if i == 0 { 0.0 } else { v[i - 1].x + 0.01 };
-                let hi = if i + 1 >= v.len() { 1.0 } else { v[i + 1].x - 0.01 };
+                let lo = if i == 0 { 0.0 } else { v[i - 1].x + POINT_GAP };
+                let hi = if i + 1 >= v.len() { 1.0 } else { v[i + 1].x - POINT_GAP };
                 if i == 0 {
                     x = x.min(hi);
                 } else if i + 1 == v.len() {
@@ -1379,7 +1399,7 @@ fn curve_editor(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &Dev
                 } else if lo <= hi {
                     x = x.clamp(lo, hi);
                 } else {
-                    // neighbours closer than the 0.02 spacing leave no room: the point stays
+                    // neighbours closer than twice the gap leave no room: the point stays
                     // midway (`clamp` would panic: min above max)
                     x = (v[i - 1].x + v[i + 1].x) / 2.0;
                 }
@@ -1391,10 +1411,7 @@ fn curve_editor(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &Dev
             && nearest(q).is_none_or(|(_, dist)| dist >= 10.0)
         {
             let (x, y) = from_screen(q);
-            let mut v = pts.clone();
-            let i = v.iter().position(|p| p.x > x).unwrap_or(v.len());
-            v.insert(i, Point::new(x, y));
-            new_pts = Some(v);
+            new_pts = with_point(&pts, x, y).map(|(_, v)| v);
         }
         if let Some(v) = new_pts {
             match target {

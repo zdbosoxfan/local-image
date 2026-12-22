@@ -218,7 +218,7 @@ pub struct ImportTask {
     /// Cancel was pressed: no further files are started; batches already readied are added.
     pub cancelled: bool,
     /// Auto Import (the watched folder): the selection stays as it is, a short toast when done.
-    auto: bool,
+    pub(crate) auto: bool,
     run: Option<ImportRun>,
 }
 
@@ -833,6 +833,9 @@ pub fn tick(app: &mut LightcraftApp, ctx: &egui::Context) {
             Err(e) => {
                 log::warn!("import: {e}");
                 app.toast(ctx, format!("Import failed: {e}"));
+                if task.auto {
+                    pause_auto_import(app, ctx);
+                }
                 return;
             }
         }
@@ -885,7 +888,13 @@ fn commit_batch(app: &mut LightcraftApp, task: &mut ImportTask, prepared: lightc
             task.restored += len("restored");
             task.duplicates += len("duplicates");
             task.existing.extend(v["duplicates"].as_array().into_iter().flatten().filter_map(|d| d["existing"].as_u64()));
-            task.failed += len("failed");
+            // Auto Import passes over a file that is no photo without a word; a photo it can't read is
+            // counted, and so is any file it will try again
+            let passed_over = |f: &Value| {
+                let done_with = |p: &str| app.session.auto_import_seen.get(p) == Some(&u64::MAX);
+                task.auto && f[0].as_str().is_some_and(|p| done_with(p) && !lightcraft_engine::import::is_supported(std::path::Path::new(p)))
+            };
+            task.failed += v["failed"].as_array().into_iter().flatten().filter(|f| !passed_over(f)).count();
             for failure in v["failed"].as_array().into_iter().flatten() {
                 let reason = failure[1].as_str().unwrap_or("");
                 if reason.starts_with("second copy:") {
@@ -928,6 +937,11 @@ fn tick_previews(app: &mut LightcraftApp, ctx: &egui::Context) {
     }
 }
 
+/// Files Auto Import didn't get into the library (a full or unplugged drive) are tried again in a while.
+fn pause_auto_import(app: &mut LightcraftApp, ctx: &egui::Context) {
+    app.ui.auto_import_at = ctx.input(|i| i.time) + 30.0;
+}
+
 /// The import is done (or cancelled): select the first photo if appropriate and say what happened.
 fn finish(app: &mut LightcraftApp, ctx: &egui::Context, task: ImportTask) {
     if task.library_generation != app.session.library_generation {
@@ -941,7 +955,12 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, task: ImportTask) {
         ));
     }
     if task.auto {
-        if task.imported > 0 {
+        if task.failed > 0 || task.cancelled {
+            pause_auto_import(app, ctx);
+        }
+        if task.failed > 0 {
+            app.toast_for(ctx, li_i18n::tr_format!("Auto Import: {} added, {} failed", task.imported, task.failed), 8.0);
+        } else if task.imported > 0 {
             app.toast(ctx, format!("Auto Import: added {} photo{}", task.imported, if task.imported == 1 { "" } else { "s" }));
         }
         return;
@@ -1852,130 +1871,13 @@ mod bugfix_develop_tests {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod library_origin_tests {
-    use super::*;
-    use lightcraft_catalog::MemStore;
-    use lightcraft_engine::{
-        Session,
-        import::{ImportJob, ImportMode, ImportOptions, Organize},
-        library::LibraryStores,
-    };
-    use std::sync::{Arc, atomic::AtomicBool};
-
-    fn switch_library(app: &mut LightcraftApp) -> lightcraft_engine::Result<()> {
-        app.session
-            .open_library_in(
-                LibraryStores { dir: "other-library".into(), catalog: Box::new(MemStore::new()), files: Box::new(MemStore::new()), on_disk: false },
-                false,
-            )
-            .map(|_| ())
-    }
-
-    #[test]
-    fn library_origin_rejects_readied_moves_and_cleans_abandoned_channels() {
-        for disposition in ["commit", "queued-drop", "late-send"] {
-            let root = std::env::temp_dir().join(format!("li-import-origin-{}-{disposition}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
-            let source = root.join("source.png");
-            let pixels = li_raster::Rgba8::from_fn(8, 6, |_, _| [31, 93, 151, 255]);
-            let bytes = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&pixels), &Default::default()).unwrap();
-            std::fs::write(&source, &bytes).unwrap();
-            let destination = root.join("copies");
-            let mut app = LightcraftApp::new(Session::new().with_fs(), Default::default());
-            app.session.open_library(root.join("library-a"), false).unwrap();
-            let generation = app.session.library_generation;
-            let options = ImportOptions {
-                mode: ImportMode::Move,
-                destination: Some(destination.to_string_lossy().into_owned()),
-                organize: Organize::Flat,
-                ..Default::default()
-            };
-            let mut job = ImportJob::new(&mut app.session, options).unwrap();
-            let prepared = job.prepare_files(vec![source.to_string_lossy().into_owned()], &AtomicBool::new(false));
-            assert_eq!(prepared.len(), 1);
-            assert!(destination.join("source.png").is_file());
-            let (tx, rx) = std::sync::mpsc::channel();
-            let mut task = ImportTask::new(Vec::new(), json!({}), generation, false);
-            task.run = Some(ImportRun {
-                runner: Runner::Thread(rx),
-                cancel: Arc::new(AtomicBool::new(false)),
-                total: job.total.clone(),
-                done: job.done.clone(),
-                opts: job.opts.clone(),
-                now: job.now().into(),
-                album: None,
-                album_name: None,
-            });
-            switch_library(&mut app).unwrap();
-            let before = serde_json::to_value(&app.session.catalog).unwrap();
-            match disposition {
-                "commit" => commit_batch(&mut app, &mut task, prepared),
-                "queued-drop" => {
-                    assert!(tx.send(PendingImport(Some(prepared))).is_ok());
-                    task.run = None;
-                }
-                _ => {
-                    task.run = None;
-                    assert!(tx.send(PendingImport(Some(prepared))).is_err());
-                }
-            }
-            assert_eq!(serde_json::to_value(&app.session.catalog).unwrap(), before);
-            assert!(app.session.undo.is_empty());
-            assert_eq!(std::fs::read(&source).unwrap(), bytes, "discarded Move removed its original");
-            assert!(!destination.join("source.png").exists(), "discarded Move left its placed copy");
-            drop(task);
-            drop(app);
-            std::fs::remove_dir_all(root).unwrap();
-        }
-    }
-
-    #[test]
-    fn library_origin_rejects_queued_import_before_start_and_finished_scan() {
-        let mut app = LightcraftApp::new(Session::new(), Default::default());
-        start_paths(&mut app, vec!["not-read.png".into()]).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let progress = Arc::new(ScanProgress::default());
-        app.scan = Some(ScanTask {
-            library_generation: app.session.library_generation,
-            progress: progress.clone(),
-            rx,
-            copy: false,
-            browse: false,
-            sources: vec!["old".into()],
-            scoped: false,
-            scoped_ready: None,
-        });
-        tx.send(Ok(ScanOutput { candidates: vec![ImportCandidate { path: "old.png".into(), ..Default::default() }], probes: Default::default() }))
-            .unwrap();
-        switch_library(&mut app).unwrap();
-        let before = serde_json::to_value(&app.session.catalog).unwrap();
-        let ctx = egui::Context::default();
-        poll_scan(&mut app, &ctx);
-        tick(&mut app, &ctx);
-        assert!(app.import.is_none() && app.scan.is_none());
-        assert!(app.ui.dialog.is_none());
-        assert!(progress.cancel.load(Ordering::Relaxed));
-        assert_eq!(serde_json::to_value(&app.session.catalog).unwrap(), before);
-        assert!(app.session.undo.is_empty());
-    }
-
-    #[test]
-    fn library_origin_switch_is_refused_before_mutating_active_import() {
-        let mut app = LightcraftApp::new(Session::with_demo(), Default::default());
-        start_paths(&mut app, vec!["not-read.png".into()]).unwrap();
-        let generation = app.session.library_generation;
-        let before = serde_json::to_value(&app.session.catalog).unwrap();
-        let error = crate::panels::settings::open_library(&mut app, &json!({"path":"unused-library"})).unwrap_err();
-        assert!(error.contains("Finish or cancel"));
-        assert_eq!(app.session.library_generation, generation);
-        assert_eq!(serde_json::to_value(&app.session.catalog).unwrap(), before);
-        assert!(app.import.is_some());
-    }
-}
+mod library_origin_tests;
 
 #[cfg(test)]
 mod trashed_review_tests;
 
 #[cfg(test)]
 mod admission_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod auto_import_tests;

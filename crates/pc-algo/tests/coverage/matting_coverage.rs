@@ -13,6 +13,15 @@ fn refine_params_halo_and_spread_reflect_parameters() {
     assert_eq!(p.spread(), 26);
 }
 
+/// Parameters far outside the UI range saturate the sums instead of overflowing them.
+#[test]
+fn halo_and_spread_survive_extreme_params() {
+    for v in [1e30_f32, f32::MAX, f32::INFINITY] {
+        let p = RefineParams { radius: v, feather: v, smooth: v, smart_radius: true, ..Default::default() };
+        assert_eq!((p.halo(), p.spread()), (i32::MAX, i32::MAX), "{v}");
+    }
+}
+
 #[test]
 fn box_mean_constant_and_empty() {
     assert!(box_mean(&[], 0, 0, 3).is_empty());

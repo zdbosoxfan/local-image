@@ -65,6 +65,17 @@ fn native_blends_preserve_vectors_text_and_rendering() {
     }
 }
 #[test]
+fn reduced_fill_leaves_the_vector_stroke_at_full_strength() {
+    let mut doc = fixture(BlendMode::Multiply);
+    let (format, bounds) = (doc.pixel_format(), doc.bounds());
+    let top = doc.layers.last_mut().unwrap();
+    top.fill_opacity = 0.3;
+    let LayerContent::Shape(shape) = &mut top.content else { panic!() };
+    shape.stroke = Some(photocraft_doc::ShapeStroke { width: 12., paint: Fill::Solid(Color::rgb(0.1, 0.3, 0.9)), ..Default::default() });
+    shape.cache = Some(photocraft_vector::render_shape(shape, format, bounds));
+    assert_native(&doc, false, "native-reduced-fill-stroke");
+}
+#[test]
 fn native_blends_preserve_group_isolation_and_pass_through() {
     let mut base = fixture(BlendMode::Multiply);
     let first = base.layers.pop().unwrap();

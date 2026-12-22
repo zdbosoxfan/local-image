@@ -11,7 +11,8 @@
 //! computed per layer state and uploaded once, and only where the layer changed:
 //!
 //! - damage is the union of the layer's tiles whose copy-on-write `Arc` changed, so a brush dab
-//!   recomputes one 256² tile of shape;
+//!   recomputes one 256² tile of shape; the steps below then take as damage only the part of it
+//!   where the shape's values changed (none for paint on already opaque pixels);
 //! - a distance field is exact up to the distance its effects can use (beyond it every consumer
 //!   saturates), so it is recomputed over the damage grown by that reach, from a window grown by
 //!   the reach again; large windows split into bands computed in parallel;
@@ -215,13 +216,13 @@ impl B {
         self.fields.push((kind, reach_for(width)));
         In::Field(kind)
     }
-    /// `Map::shifted` by whole pixels (`invert`: of `1 - a`); identity shifts of the plain map
-    /// are skipped.
+    /// `Map::shifted` (`invert`: of `1 - a`); identity shifts of the plain map are skipped. A
+    /// sub-pixel shift also reads the next pixel out, so the radius rounds up.
     fn shift(&mut self, src: In, dx: f32, dy: f32, outside: f32, invert: bool) -> In {
         if dx == 0.0 && dy == 0.0 && !invert {
             return src;
         }
-        let r = dx.abs().max(dy.abs()) as i32;
+        let r = dx.abs().max(dy.abs()).ceil() as i32;
         self.push(stage(Kernel::MShift, Some(src), None, [dx, dy, outside, f32::from(u8::from(invert))], r))
     }
     /// `dilate(src, r)` given `dist_outside(src)`.
@@ -298,10 +299,12 @@ fn contour_lut(c: &Contour) -> Option<Vec<f32>> {
     }
 }
 
-/// `compose::effects::offset`: shadow offset away from the light, whole pixels.
+/// `compose::effects::offset`: shadow offset away from the light, whole pixels. Limited like
+/// `Map::shifted`: a non-finite offset, which would make `fs_mshift`'s weights NaN, is no shift.
 fn offset(angle: f32, distance: f32) -> (f32, f32) {
     let a = angle.to_radians();
-    ((-a.cos() * distance).round(), (a.sin() * distance).round())
+    let reach = |d: f32| if d.is_finite() { d.clamp(-1.0e9, 1.0e9) } else { 0.0 };
+    (reach((-a.cos() * distance).round()), reach((a.sin() * distance).round()))
 }
 
 /// The map program of one enabled effect (`build_maps_prepared`), without pattern sources.
@@ -349,14 +352,14 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
             match g.technique {
                 GlowTechnique::Precise => {
                     let d = b.field(if edge { FieldKind::Inside } else { FieldKind::Outside }, g.size);
-                    let solid = g.size * g.spread;
-                    let soft = (g.size - solid).max(1e-3);
+                    let (solid, soft) = photocraft_compose::effects::precise_ramp(g.size, g.spread);
                     let m = b.push(stage(Kernel::MGlow, Some(d), None, [solid, soft, f32::from(u8::from(center)), 0.0], 0));
                     b.finish_lut(m, None, Invert::No, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
                 GlowTechnique::Softer => {
+                    let aa = photocraft_compose::effects::aa_shift(!inner && g.anti_alias, &g.contour, g.size, g.spread);
                     // Inner glows (edge, and centre as 1 - the edge result) spread 1 - alpha.
-                    let src = if inner { b.shift(In::Shape, 0.0, 0.0, 0.0, true) } else { In::Shape };
+                    let src = b.shift(In::Shape, aa, aa, 0.0, inner);
                     let (r, bw) = photocraft_compose::effects::spread_split(g.size, g.spread);
                     let mut m = src;
                     if r > 0.0 {
@@ -500,7 +503,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
 // CPU inputs: shape and distance fields
 
 /// Row-major crop of the region-sized `shape` to `r` (inside `region`).
-fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
+pub(crate) fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
     let sw = region.width() as usize;
     let mut out = Vec::with_capacity(r.width() as usize * r.height() as usize);
     for y in r.y0..r.y1 {
@@ -523,13 +526,13 @@ fn bands(r: Rect, rows: i32) -> Vec<Rect> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
     use rayon::prelude::*;
     items.into_par_iter().map(f).collect()
 }
 
 #[cfg(target_arch = "wasm32")]
-fn par_map<T, R>(items: Vec<T>, f: impl Fn(T) -> R) -> Vec<R> {
+pub(crate) fn par_map<T, R>(items: Vec<T>, f: impl Fn(T) -> R) -> Vec<R> {
     items.into_iter().map(f).collect()
 }
 
@@ -584,6 +587,25 @@ pub(crate) fn paste(shape: &mut [f32], region: Rect, r: Rect, v: &[f32]) {
     }
 }
 
+/// The smallest rectangle inside the non-empty `r` holding every pixel where `v` (row-major over
+/// `r`) differs from the region-sized `shape`. Bits are compared, so a NaN never passes for
+/// unchanged.
+pub(crate) fn changed(shape: &[f32], region: Rect, r: Rect, v: &[f32]) -> Rect {
+    let sw = region.width() as usize;
+    let w = r.width() as usize;
+    let differs = |(new, old): (&f32, &f32)| new.to_bits() != old.to_bits();
+    let mut d = Rect::EMPTY;
+    for (row, new) in v.chunks_exact(w).enumerate() {
+        let o = (r.y0 - region.y0) as usize * sw + row * sw + (r.x0 - region.x0) as usize;
+        let old = &shape[o..o + w];
+        let Some(first) = new.iter().zip(old).position(differs) else { continue };
+        let last = new.iter().zip(old).rposition(differs).unwrap_or(first);
+        let y = r.y0 + row as i32;
+        d = d.union(&Rect::new(r.x0 + first as i32, y, r.x0 + last as i32 + 1, y + 1));
+    }
+    d
+}
+
 // Shape identity and damage
 
 /// A shape source's tiles by address: a [`std::sync::Weak`] reserves the address (so a new tile
@@ -619,6 +641,27 @@ pub(crate) fn shape_sources(layer: &Layer) -> (Option<&Surface>, Option<&Surface
     };
     let mask = layer.mask.as_ref().filter(|m| m.enabled).map(|m| &m.surface);
     (content, mask)
+}
+
+/// Where a layer's shape sources (content, mask) were moved from:
+/// [`Surface::translation_identity`] of each.
+pub(crate) type Lineage = [Option<(u64, i64, i64)>; 2];
+
+/// The [`Lineage`] of `layer`, when its shape is read from those surfaces alone wherever the layer
+/// sits: not for a fill layer (its shape ends at the canvas), a shape layer (its outline), a
+/// group, or a layer with a vector or feathered mask (read from the canvas-wide combined mask).
+pub(crate) fn lineage(layer: &Layer) -> Option<Lineage> {
+    let plain = matches!(layer.content, LayerContent::Raster(_) | LayerContent::Smart(_) | LayerContent::Text(_))
+        && layer.vector_mask.is_none()
+        && !photocraft_compose::masks::has_feather(layer);
+    let (content, mask) = shape_sources(layer);
+    plain.then(|| [content, mask].map(|s| s.map(Surface::translation_identity)))
+}
+
+/// Whether the sources `new` hold the pixels of `old` moved by (`dx`, `dy`): the shape then moved
+/// unchanged with them.
+pub(crate) fn moved_by(old: Lineage, new: Lineage, dx: i64, dy: i64) -> bool {
+    new == old.map(|s| s.map(|(source, x, y)| (source, x + dx, y + dy)))
 }
 
 /// Everything a non-group layer's shape depends on except tile contents and position.
@@ -709,12 +752,19 @@ pub(crate) fn group_key(layer: &Layer, light: &GlobalLight, pin: &mut dyn FnMut(
     h.finish()
 }
 
+/// The tiles [`group_key`] hashes, for a cache entry to reserve their addresses.
+pub(crate) fn group_pins(layer: &Layer, light: &GlobalLight) -> Vec<std::sync::Weak<Tile>> {
+    let mut pin = Vec::new();
+    group_key(layer, light, &mut |t| pin.push(Arc::downgrade(t)));
+    pin
+}
+
 #[cfg(test)]
 #[allow(clippy::unreachable)] // clippy.toml exempts unwrap/expect/panic in tests, not unreachable!
 mod tests {
     use super::*;
     use photocraft_color::BlendMode;
-    use photocraft_doc::FxCommon;
+    use photocraft_doc::{FxCommon, Glow};
 
     /// The effect-map LUT upload is a single row: no blur kernel or contour can outgrow it, at
     /// any size (box widths are clamped to MAX_REACH since PhotoCraft f82a55f0).
@@ -901,6 +951,56 @@ mod tests {
         s.spread = 0.5;
         let shadow = program(&Effect::DropShadow(s), &light, false);
         assert!(shadow.fields.iter().any(|(k, _)| *k == FieldKind::StrokeOutside), "the shadow spread keeps the chamfer: {:?}", shadow.fields);
+    }
+
+    fn gaussian_glow(anti_alias: bool) -> Glow {
+        use photocraft_doc::adjust::CurvePoint;
+        Glow {
+            common: FxCommon::new(BlendMode::Normal, 1.0),
+            paint: photocraft_doc::FxPaint::Color(photocraft_color::Color::BLACK),
+            technique: GlowTechnique::Softer,
+            spread: 0.0,
+            size: 10.0,
+            contour: Contour::Custom {
+                name: "Gaussian".into(),
+                points: vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 0.4, output: 0.5 }, CurvePoint { input: 1.0, output: 1.0 }],
+            },
+            anti_alias,
+            range: 0.5,
+            jitter: 0.0,
+            noise: 0.0,
+            source: GlowSource::Edge,
+        }
+    }
+
+    /// The parameters and radii of an effect's shift stages, and its program's key.
+    fn shifts(e: &Effect) -> (Vec<([f32; 4], i32)>, u64) {
+        let p = program(e, &GlobalLight::default(), false);
+        (p.stages.iter().filter(|s| s.kernel == Kernel::MShift).map(|s| (s.p0, s.radius)).collect(), p.key)
+    }
+
+    /// Anti-aliased moves the shape a third of a pixel to the top-left, reading one pixel around
+    /// it, only where the CPU does.
+    #[test]
+    fn anti_aliased_outer_glow_shifts_the_shape() {
+        let (on, on_key) = shifts(&Effect::OuterGlow(gaussian_glow(true)));
+        let (off, off_key) = shifts(&Effect::OuterGlow(gaussian_glow(false)));
+        assert_eq!(on, [([-1.0 / 3.0, -1.0 / 3.0, 0.0, 0.0], 1)]);
+        assert!(off.is_empty(), "{off:?}");
+        assert_ne!(on_key, off_key, "the option rebuilds the map");
+        let linear = |anti_alias| Effect::OuterGlow(Glow { contour: Contour::Linear, ..gaussian_glow(anti_alias) });
+        let precise = |anti_alias| Effect::OuterGlow(Glow { technique: GlowTechnique::Precise, ..gaussian_glow(anti_alias) });
+        let inner = |anti_alias| Effect::InnerGlow(gaussian_glow(anti_alias));
+        let sized = |size, spread, anti_alias| Effect::OuterGlow(Glow { size, spread, ..gaussian_glow(anti_alias) });
+        for (case, on, off) in [
+            ("Linear contour", linear(true), linear(false)),
+            ("Precise technique", precise(true), precise(false)),
+            ("Inner Glow", inner(true), inner(false)),
+            ("Size 1", sized(1.0, 0.0, true), sized(1.0, 0.0, false)),
+            ("Spread 50 %", sized(10.0, 0.5, true), sized(10.0, 0.5, false)),
+        ] {
+            assert_eq!(shifts(&on), shifts(&off), "{case}");
+        }
     }
 
     /// Upstream #14933: the Size 1 Inner Shadow program convolves the ¼ ½ ¼ taps the CPU's

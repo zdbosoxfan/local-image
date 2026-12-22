@@ -1,4 +1,5 @@
 use super::*;
+use photocraft_cms::{Builtin, Transform};
 use photocraft_color::ColorMode;
 
 const DEPTHS: [u64; 3] = [8, 16, 32];
@@ -341,6 +342,23 @@ fn blur_spreads_farther_with_a_larger_brush() {
     }
 }
 
+/// Red at full alpha for x < 30, transparent (stored green) from x 30: the colour stays red on
+/// both sides, also for a partial step, while alpha spreads.
+#[test]
+fn blur_next_to_transparent_pixels_never_shows_their_stored_colour() {
+    for (strength, size, hardness) in [(100, 40, 100), (50, 40, 100), (50, 13, 0)] {
+        let mut s = session(60, 40, 8, "rgb");
+        s.execute("layer.new.layer", json!({})).unwrap();
+        paint_layer(&mut s, |x, _| if x < 30 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 0.0] });
+        s.execute("paint.blur", json!({"points": [[30, 20]], "size": size, "hardness": hardness, "strength": strength})).unwrap();
+        let at = format!("{strength} %, {size} px, hardness {hardness}");
+        let [a, b] = [29, 30].map(|x| rgba(&s, x, 20).map(|v| (v * 255.0).round() as i32));
+        assert_eq!([a[0], a[1], a[2]], [255, 0, 0], "{at}: {a:?}");
+        assert_eq!([b[0], b[1], b[2]], [255, 0, 0], "{at}: {b:?}");
+        assert!(a[3] < 255 && b[3] > 0, "{at}: alpha {} / {}", a[3], b[3]);
+    }
+}
+
 #[test]
 fn smudge_moves_colour_along_the_stroke() {
     for depth in DEPTHS {
@@ -387,6 +405,32 @@ fn history_brush_restores_earlier_pixels() {
         assert!(rgba(&s, 20, 10)[1] > 0.99, "between the dabs still green");
         assert!(s.execute("paint.historyBrush", json!({"points": [[5, 10]], "state": 99})).is_err());
     }
+}
+
+#[test]
+fn a_default_history_brush_stroke_paints_the_opened_image_after_the_history_fills_up() {
+    let mut s = session(40, 20, 8, "rgb");
+    s.active_mut().unwrap().history.max_states = 2;
+    for color in ["#ff0000", "#00ff00", "#0000ff", "#ff00ff"] {
+        s.execute("paint.stroke", json!({"points": [[0, 10], [40, 10]], "size": 12, "hardness": 1.0, "color": color})).unwrap();
+    }
+    assert_eq!(s.active().unwrap().history.past_len(), 2, "the opening state fell off");
+    s.execute("paint.historyBrush", json!({"points": [[0, 10], [40, 10]], "size": 6, "hardness": 100})).unwrap();
+    assert!(rgba(&s, 20, 10).iter().all(|v| *v > 0.99), "white, as opened: {:?}", rgba(&s, 20, 10));
+}
+
+/// Edit › Purge › Histories clears the states but keeps the document as opened, which the brush
+/// and Fill › History still restore.
+#[test]
+fn purging_histories_keeps_the_default_history_source() {
+    let mut s = session(40, 20, 8, "rgb");
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute("edit.purge.histories", json!({})).unwrap();
+    s.execute("paint.historyBrush", json!({"points": [[0, 10], [40, 10]], "size": 6, "hardness": 100})).unwrap();
+    assert!(rgba(&s, 20, 10).iter().all(|v| *v > 0.99), "{:?}", rgba(&s, 20, 10));
+    assert!(rgba(&s, 20, 2)[1] < 0.01, "outside the brush still red");
+    s.execute("edit.fill", json!({"contents": "history"})).unwrap();
+    assert!(rgba(&s, 20, 2).iter().all(|v| *v > 0.99), "{:?}", rgba(&s, 20, 2));
 }
 
 /// The History Brush's coverage and its source region are both dense over the stroke's
@@ -834,6 +878,68 @@ fn patch_fails_gracefully() {
     assert!(s.execute("paint.patch", json!({"offset": [10, 0]})).is_ok());
 }
 
+/// A textured layer (its id is returned) below an empty layer, which is active, and a selection.
+fn refusal_session() -> (Session, u64) {
+    let mut s = session(128, 64, 8, "rgb");
+    let paint = s.execute("layer.new.layer", json!({"name": "Paint"})).unwrap()["layer"].as_u64().unwrap();
+    paint_layer(&mut s, texture);
+    s.execute("layer.new.layer", json!({"name": "Empty"})).unwrap();
+    s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
+    (s, paint)
+}
+
+fn assert_refused(s: &mut Session, cmd: &str, text: &str) {
+    let (doc, steps) = s.active().map(|d| (d.doc.clone(), d.history.past_len())).unwrap();
+    assert_eq!(s.execute(cmd, json!({"offset": [50, 0]})).unwrap_err().to_string(), text);
+    let after = s.active().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&doc, &after.doc), "{text} Nothing changed.");
+    assert_eq!(after.history.past_len(), steps, "{text} No History state.");
+}
+
+#[test]
+fn patch_refuses_an_empty_area() {
+    let (mut s, _) = refusal_session();
+    assert_refused(&mut s, "paint.patch", "Could not use the patch tool because the selected area is empty.");
+}
+
+#[test]
+fn patch_refuses_a_locked_layer() {
+    let (mut s, paint) = refusal_session();
+    s.execute("layer.select", json!({"layer": paint})).unwrap();
+    s.execute("layer.setProps", json!({"layer": paint, "locks": {"pixels": true}})).unwrap();
+    assert_refused(&mut s, "paint.patch", "Could not complete your request because the layer \"Paint\" is locked");
+}
+
+#[test]
+fn patch_refuses_a_hidden_layer() {
+    let (mut s, paint) = refusal_session();
+    s.execute("layer.select", json!({"layer": paint})).unwrap();
+    s.execute("layer.setProps", json!({"layer": paint, "visible": false})).unwrap();
+    assert_refused(&mut s, "paint.patch", "Could not use the patch tool because the target layer is hidden.");
+}
+
+#[test]
+fn patch_refuses_an_indexed_color_image() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 128, "height": 64, "background": "#808080"})).unwrap();
+    s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none", "dither": "none"})).unwrap();
+    s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
+    assert_refused(
+        &mut s,
+        "paint.patch",
+        "Could not use the patch tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).",
+    );
+}
+
+#[test]
+fn patch_runs_on_a_layer_with_pixels() {
+    let (mut s, paint) = refusal_session();
+    s.execute("layer.select", json!({"layer": paint})).unwrap();
+    let steps = s.active().unwrap().history.past_len();
+    s.execute("paint.patch", json!({"offset": [50, 0]})).unwrap();
+    assert_eq!(s.active().unwrap().history.past_len(), steps + 1);
+}
+
 #[test]
 fn patch_preview_matches_the_command_and_its_coarse_solve_is_close() {
     let mut s = session(160, 96, 16, "rgb");
@@ -998,15 +1104,59 @@ fn content_aware_move_samples_all_layers_onto_an_empty_layer() {
     paint_layer(&mut s, with_object(20, 26));
     s.execute("layer.new.layer", json!({})).unwrap();
     s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
-    // Without Sample All Layers the empty layer has nothing to move.
-    s.execute("paint.contentAwareMove", json!({"offset": [70, 0]})).unwrap();
+    // Without Sample All Layers the empty layer is refused: nothing is written and no History step.
+    let steps = s.active().unwrap().history.past_len();
+    let err = s.execute("paint.contentAwareMove", json!({"offset": [70, 0]})).unwrap_err().to_string();
+    assert_eq!(err, "Could not use the Content-Aware Move tool because the selected area is empty.");
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
     assert!(rgba(&s, 95, 31)[3] < 0.01);
-    s.execute("edit.undo", json!({})).unwrap();
     s.execute("paint.contentAwareMove", json!({"offset": [70, 0], "sampleAllLayers": true})).unwrap();
     assert!(is_object(rgba(&s, 95, 31)), "the object is painted onto the empty layer: {:?}", rgba(&s, 95, 31));
     let fill = rgba(&s, 25, 31);
     assert!(fill[3] > 0.99 && !is_object(fill), "its old place is covered with fill: {fill:?}");
     assert!(rgba(&s, 2, 2)[3] < 0.01, "elsewhere the layer stays empty");
+}
+
+#[test]
+fn content_aware_move_refuses_a_locked_layer() {
+    let (mut s, paint) = refusal_session();
+    s.execute("layer.select", json!({"layer": paint})).unwrap();
+    s.execute("layer.setProps", json!({"layer": paint, "locks": {"pixels": true}})).unwrap();
+    assert_refused(&mut s, "paint.contentAwareMove", "Could not complete your request because the layer \"Paint\" is locked");
+}
+
+#[test]
+fn content_aware_move_refuses_a_hidden_layer_or_background() {
+    let (mut s, paint) = refusal_session();
+    let background = s.active().unwrap().doc.layers[0].id.0;
+    for layer in [paint, background] {
+        s.execute("layer.select", json!({"layer": layer})).unwrap();
+        s.execute("layer.setProps", json!({"layer": layer, "visible": false})).unwrap();
+        assert_refused(&mut s, "paint.contentAwareMove", "Could not use the Content-Aware Move tool because the target layer is hidden.");
+    }
+}
+
+#[test]
+fn content_aware_move_refuses_an_indexed_color_image() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 128, "height": 64, "background": "#808080"})).unwrap();
+    s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none", "dither": "none"})).unwrap();
+    s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
+    assert_refused(
+        &mut s,
+        "paint.contentAwareMove",
+        "Could not use the Content-Aware Move tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).",
+    );
+}
+
+#[test]
+fn content_aware_move_errors_about_the_drag_keep_their_text() {
+    let mut s = session(80, 48, 8, "rgb");
+    s.execute("select.rect", json!({"x": 8, "y": 8, "width": 16, "height": 16})).unwrap();
+    for (p, text) in [(json!({"offset": [0, 0]}), "drag the selection"), (json!({"offset": [400, 0]}), "inside the canvas"), (json!({}), "missing `offset`")] {
+        let err = s.execute("paint.contentAwareMove", p).unwrap_err().to_string();
+        assert!(err.contains(text), "{err}");
+    }
 }
 
 #[test]
@@ -1201,6 +1351,28 @@ fn clone_stamp_samples_the_layer_and_document_its_source_was_picked_on() {
     assert!(s.close(0).unwrap().is_some());
     let err = s.execute("paint.cloneStamp", stamp).unwrap_err();
     assert!(matches!(err, EngineError::BadParams { .. }), "{err:?}");
+}
+
+#[test]
+fn a_cloned_block_lands_in_the_working_space_of_the_untagged_destination() {
+    let mut s = session(64, 64, 8, "rgb");
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    let v = [0.9, 0.2, 0.2];
+    paint_layer(&mut s, |_, _| [v[0], v[1], v[2], 1.0]);
+    s.execute("cloneSource.set", json!({"source": [16, 16]})).unwrap();
+    // Made under the default settings, so the document stays untagged.
+    s.execute("file.new", json!({"width": 64, "height": 64, "depth": 8, "mode": "rgb"})).unwrap();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    assert!(s.active().unwrap().doc.icc_profile.is_none(), "the destination document is untagged");
+    s.execute("paint.cloneStamp", json!({"points": [[48, 48]], "size": 8, "hardness": 100})).unwrap();
+    let got = rgba(&s, 48, 48);
+    // The stamp keeps its look, so it is re-encoded into the space the destination is shown in.
+    let mut want = [0.0f32; 3];
+    let (working, settings) = (s.color.working(ColorMode::Rgb), &s.color.settings);
+    Transform::new(Builtin::Srgb.profile(), &working, settings.intent(), settings.bpc).unwrap().eval(&v, &mut want).unwrap();
+    assert!((0..3).any(|c| (got[c] - v[c]).abs() > 8.0 / 255.0), "the stamp kept the source samples: {got:?}");
+    assert!((0..3).all(|c| (got[c] - want[c]).abs() < 0.01), "the stamp landed at {got:?}, not in the destination's space {want:?}");
 }
 
 #[test]

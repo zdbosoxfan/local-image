@@ -28,9 +28,7 @@ fn text<'a>(v: &'a XmpValue, k: &str) -> Option<&'a str> {
 }
 
 fn num(v: &XmpValue, k: &str) -> Option<f64> {
-    let s = text(v, k)?;
-    let s = s.strip_prefix('+').unwrap_or(s);
-    s.parse::<f64>().ok().filter(|x| x.is_finite())
+    crate::crs::parse_num(text(v, k)?)
 }
 
 fn flag(v: &XmpValue, k: &str) -> Option<bool> {
@@ -98,8 +96,50 @@ fn pt(x: f64, y: f64) -> Value {
     json!({"x": x, "y": y})
 }
 
-/// One mask component → our component JSON; `Err(kind)` names an unsupported one.
-fn component(m: &XmpValue, aspect: f64) -> Result<Value, String> {
+/// Whether a `Mask/CircularGradient` component puts its effect inside the ellipse, given the
+/// container it came from (`crs:Flipped` means different things in different formats).
+///
+/// What Lightroom Classic does, observed in its exports of synthetic DNGs:
+/// - **`MaskGroupBasedCorrections`, `crs:Version` ≥ 2** (what Lightroom writes today): an ordinary
+///   radial — effect inside — is written `Flipped="true"`, so `Flipped` is the "inside" flag.
+///   Inverting the mask is a separate field, `crs:MaskInverted` (see [`component`]). Lightroom
+///   Classic 15.6 (Camera Raw 18.7) writes an inverted radial as `MaskInverted="true"` *with*
+///   `Flipped="false"`: so when `MaskInverted` is true, `Flipped` isn't read, or the two would
+///   cancel out. Otherwise `Flipped="false"` is read as outside, the same sense as the legacy
+///   filter's; Lightroom was not seen to write that combination.
+/// - **`MaskGroupBasedCorrections` without `crs:Version`**: Lightroom renders the effect inside
+///   whatever `Flipped` says, and rewrites both `Flipped="false"` and `"true"` as `Flipped="true"`
+///   with `Version="2"`. So `Flipped` is ignored here.
+/// - **`CircularGradientBasedCorrections`** (the process-2012 Radial Filter): its default effect was
+///   outside, and "Invert Mask" — effect inside — was recorded as `Flipped="true"`. The same "inside"
+///   flag as version 2, with outside as the default when it is missing.
+fn radial_inside(m: &XmpValue, container: &str) -> bool {
+    let flipped = flag(m, "crs:Flipped");
+    if container == "crs:MaskGroupBasedCorrections" {
+        let inverted = flag(m, "crs:MaskInverted").unwrap_or(false);
+        if num(m, "crs:Version").is_some_and(|v| v >= 2.0) && !inverted { flipped.unwrap_or(true) } else { true }
+    } else {
+        flipped.unwrap_or(false)
+    }
+}
+
+/// A `Mask/CircularGradient` component's feather on our 0..100 scale.
+///
+/// Lightroom halves `crs:Feather` when it upgrades a `MaskGroupBasedCorrections` radial without
+/// `crs:Version` to version 2 (50 → 25, 100 → 50) and renders both the same, so the version-less
+/// value is on twice the scale. Version 2's value is used as it is: its 25 and 50 put the middle of
+/// Lightroom's fall-off at about 0.87 and 0.76 of the radius, ours at about 0.86 and 0.73. (The
+/// shape differs: Lightroom's fall-off straddles the ellipse edge, ours ends at it.) The legacy
+/// Radial Filter's value is used as it is: no observation says otherwise.
+fn radial_feather(m: &XmpValue, container: &str) -> f64 {
+    let f = num(m, "crs:Feather").unwrap_or(50.0);
+    let versionless_group = container == "crs:MaskGroupBasedCorrections" && num(m, "crs:Version").is_none_or(|v| v < 2.0);
+    (if versionless_group { f / 2.0 } else { f }).clamp(0.0, 100.0)
+}
+
+/// One mask component of a correction in `container` → our component JSON; `Err(kind)` names an
+/// unsupported one.
+fn component(m: &XmpValue, container: &str, aspect: f64) -> Result<Value, String> {
     let what = text(m, "crs:What").unwrap_or("");
     let op = match num(m, "crs:MaskBlendMode").unwrap_or(0.0) as i64 {
         1 => "subtract",
@@ -123,8 +163,9 @@ fn component(m: &XmpValue, aspect: f64) -> Result<Value, String> {
                 "rx": ((r - l).abs() / 2.0 * sx).max(1e-3),
                 "ry": ((b - t).abs() / 2.0 * sy).max(1e-3),
                 "angle": g("Angle", 0.0),
-                "feather": g("Feather", 50.0).clamp(0.0, 100.0),
-                "invert": flag(m, "crs:Flipped").unwrap_or(false),
+                "feather": radial_feather(m, container),
+                // our radial's `invert` = effect outside; `crs:MaskInverted` stays the component's
+                "invert": !radial_inside(m, container),
             })
         }
         "Mask/Paint" => {
@@ -135,8 +176,8 @@ fn component(m: &XmpValue, aspect: f64) -> Result<Value, String> {
                 .iter()
                 .filter_map(XmpValue::text)
                 .filter_map(|d| {
-                    let mut it = d.split_whitespace().skip(1).filter_map(|v| v.parse::<f64>().ok());
-                    Some(pt(it.next()?, it.next()?))
+                    let mut it = d.split_whitespace().skip(1);
+                    Some(pt(crate::crs::parse_num(it.next()?)?, crate::crs::parse_num(it.next()?)?))
                 })
                 .collect();
             if pts.is_empty() {
@@ -161,13 +202,23 @@ fn component(m: &XmpValue, aspect: f64) -> Result<Value, String> {
             let r = m.field("crs:CorrectionRangeMask").unwrap_or(m);
             match text(r, "crs:Type") {
                 Some("2") => {
-                    let q: Vec<f64> = text(r, "crs:LumRange").unwrap_or("0 0 1 1").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                    let q: Vec<f64> = text(r, "crs:LumRange")
+                        .unwrap_or("0 0 1 1")
+                        .split_whitespace()
+                        .map(crate::crs::parse_num)
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| "luminance range".to_string())?;
                     let [a, b, c, d] = q[..] else { return Err("luminance range".into()) };
                     let (a, b, c, d) = (lightness_to_range(a), lightness_to_range(b), lightness_to_range(c), lightness_to_range(d));
                     json!({"kind": "luminanceRange", "lo": b, "hi": c, "lo_feather": (b - a).max(0.0), "hi_feather": (d - c).max(0.0)})
                 }
                 Some("3") => {
-                    let q: Vec<f64> = text(r, "crs:DepthRange").unwrap_or("0 0 1 1").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                    let q: Vec<f64> = text(r, "crs:DepthRange")
+                        .unwrap_or("0 0 1 1")
+                        .split_whitespace()
+                        .map(crate::crs::parse_num)
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| "depth range".to_string())?;
                     let [a, b, c, _] = q[..] else { return Err("depth range".into()) };
                     json!({"kind": "depthRange", "lo": b, "hi": c, "feather": (b - a).max(0.0)})
                 }
@@ -193,7 +244,7 @@ pub fn masks(values: &Values, aspect: f64) -> (Vec<Value>, Vec<String>) {
             let comps = c.field("crs:CorrectionMasks").map(XmpValue::items).unwrap_or_default();
             let mut parts = Vec::new();
             for m in comps {
-                match component(m, aspect) {
+                match component(m, container, aspect) {
                     Ok(v) => parts.push(v),
                     Err(kind) => skipped.push(kind),
                 }
@@ -278,7 +329,7 @@ mod tests {
   </rdf:Description></rdf:li>
   <rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="0.5" crs:LocalContrast2012="0.2">
    <crs:CorrectionMasks><rdf:Seq>
-    <rdf:li crs:What="Mask/CircularGradient" crs:Top="0.3" crs:Left="0.2" crs:Bottom="0.7" crs:Right="0.8" crs:Angle="10" crs:Feather="40" crs:Flipped="true"/>
+    <rdf:li crs:What="Mask/CircularGradient" crs:Top="0.3" crs:Left="0.2" crs:Bottom="0.7" crs:Right="0.8" crs:Angle="10" crs:Feather="40" crs:Flipped="true" crs:Version="2"/>
     <rdf:li crs:What="Mask/RangeMask" crs:MaskBlendMode="2"><crs:CorrectionRangeMask crs:Type="2" crs:LumRange="0.4 0.5 0.8 0.9"/></rdf:li>
     <rdf:li crs:What="Mask/Image" crs:MaskSubType="9"/>
    </rdf:Seq></crs:CorrectionMasks>
@@ -303,6 +354,25 @@ mod tests {
     }
 
     #[test]
+    fn deferred_local_numbers_are_dropped_before_scaling() {
+        let packet = PACKET.replace(r#"crs:LocalExposure2012="-0.25""#, r#"crs:LocalExposure2012="-999999""#);
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        let (partial, _) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
+        assert!(partial["masks"][0]["adjust"].get("exposure").is_none(), "{partial}");
+        assert_eq!(partial["masks"][0]["adjust"]["saturation"], 30.0);
+    }
+
+    #[test]
+    fn deferred_compound_numbers_do_not_become_coordinates() {
+        let packet = PACKET.replace("0.4 0.5 0.8 0.9", "-999999 0.5 0.8 0.9").replace("d 0.1 0.2", "d -999999 0.2");
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        let (partial, skipped) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
+        assert!(skipped.iter().any(|s| s == "Mask: luminance range"), "{skipped:?}");
+        assert_eq!(partial["masks"][1]["components"].as_array().unwrap().len(), 1);
+        assert_eq!(partial["masks"][2]["components"][0]["shape"]["strokes"][0]["points"], json!([{"x": 0.15, "y": 0.22}]));
+    }
+
+    #[test]
     fn corrections_become_masks() {
         let (s, unmapped) = settings();
         assert_eq!(s.light.exposure, 0.2, "global settings still map");
@@ -319,7 +389,8 @@ mod tests {
         let MaskShape::Radial { center, rx, ry, angle, feather, invert } = &rad.components[0].shape else { panic!() };
         assert!((center.x - 0.5).abs() < 1e-9 && (center.y - 0.5).abs() < 1e-9);
         assert!((rx - 0.3).abs() < 1e-9 && (ry - 0.2 / 1.5).abs() < 1e-9, "radii in long-edge units: {rx} {ry}");
-        assert_eq!((*angle, *feather, *invert), (10.0, 40.0, true));
+        assert_eq!((*angle, *feather, *invert), (10.0, 40.0, false), "Flipped=\"true\" is Lightroom's ordinary radial: effect inside");
+        assert!(!rad.components[0].invert);
         let MaskShape::LuminanceRange { lo, hi, lo_feather, .. } = &rad.components[1].shape else { panic!() };
         assert!(lo < hi && *lo_feather > 0.0);
         let brush = &s.masks[2];
@@ -375,5 +446,123 @@ mod tests {
         let s = &v["masks"][0]["components"][0]["shape"];
         assert!((s["rx"].as_f64().unwrap() - 0.3).abs() < 1e-9);
         assert!((s["ry"].as_f64().unwrap() - 0.3).abs() < 1e-9, "square photo: y radius = its box half-height");
+    }
+
+    /// One radial correction in `container`, with `attrs` on its mask component (values written
+    /// for this test; the component attributes follow what Lightroom Classic writes).
+    fn radial_packet(container: &str, attrs: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="0">
+ <crs:{container}><rdf:Seq>
+  <rdf:li><rdf:Description crs:What="Correction" crs:CorrectionAmount="1" crs:LocalExposure2012="0.25">
+   <crs:CorrectionMasks><rdf:Seq>
+    <rdf:li crs:What="Mask/CircularGradient" crs:MaskValue="1" crs:Top="0.25" crs:Left="0.25" crs:Bottom="0.75" crs:Right="0.75" crs:Angle="0" crs:Midpoint="50" crs:Roundness="0" {attrs}/>
+   </rdf:Seq></crs:CorrectionMasks>
+  </rdf:Description></rdf:li>
+ </rdf:Seq></crs:{container}>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    fn radial_settings(container: &str, attrs: &str) -> DevelopSettings {
+        let d = lightcraft_meta::parse_xmp(&radial_packet(container, attrs)).unwrap();
+        let (partial, unmapped) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
+        assert!(unmapped.is_empty(), "{unmapped:?}");
+        let s = DevelopSettings::default().merged(&partial).unwrap();
+        assert_eq!(s.masks.len(), 1, "{:?}", s.masks);
+        s
+    }
+
+    /// (the radial's `invert`, its feather, the component's `invert`).
+    fn radial_of(s: &DevelopSettings) -> (bool, f64, bool) {
+        let c = &s.masks[0].components[0];
+        let MaskShape::Radial { invert, feather, .. } = &c.shape else { panic!("{:?}", c.shape) };
+        (*invert, *feather, c.invert)
+    }
+
+    /// How much brighter the mask makes the centre and a corner of a flat grey frame (8-bit green).
+    fn lift_inside_outside(s: &DevelopSettings) -> (i32, i32) {
+        let img = li_raster::RgbFrame::filled(90, 60, [0.18; 3]);
+        let render =
+            |d: &DevelopSettings| lightcraft_pipeline::render(&img, &Default::default(), d, &lightcraft_pipeline::RenderRequest::fit(90, 60)).image;
+        let (with, without) = (render(s), render(&DevelopSettings { light: s.light, ..Default::default() }));
+        let g = |im: &li_raster::Rgba8, x: usize, y: usize| i32::from(im.data[y * im.width + x][1]);
+        (g(&with, 45, 30) - g(&without, 45, 30), g(&with, 3, 3) - g(&without, 3, 3))
+    }
+
+    #[test]
+    fn lightroom_radial_flipped_is_inside() {
+        // as Lightroom Classic writes an ordinary radial mask today
+        let s = radial_settings("MaskGroupBasedCorrections", r#"crs:MaskInverted="false" crs:Feather="25" crs:Flipped="true" crs:Version="2""#);
+        assert_eq!(radial_of(&s), (false, 25.0, false));
+        let (inside, outside) = lift_inside_outside(&s);
+        assert!(inside > 20 && outside == 0, "the effect is inside the circle: {inside} {outside}");
+        // no MaskInverted at all reads the same
+        let s = radial_settings("MaskGroupBasedCorrections", r#"crs:Feather="25" crs:Flipped="true" crs:Version="2""#);
+        assert_eq!(radial_of(&s), (false, 25.0, false));
+    }
+
+    #[test]
+    fn lightroom_radial_mask_inverted_is_outside() {
+        let s = radial_settings("MaskGroupBasedCorrections", r#"crs:MaskInverted="true" crs:Feather="25" crs:Flipped="true" crs:Version="2""#);
+        assert_eq!(radial_of(&s), (false, 25.0, true), "the inversion is the component's");
+        let (inside, outside) = lift_inside_outside(&s);
+        assert!(inside == 0 && outside > 20, "the effect is outside the circle: {inside} {outside}");
+        // version 2 with Flipped="false": outside, the legacy sense of the flag
+        let s = radial_settings("MaskGroupBasedCorrections", r#"crs:MaskInverted="false" crs:Feather="25" crs:Flipped="false" crs:Version="2""#);
+        assert_eq!(radial_of(&s), (true, 25.0, false));
+    }
+
+    /// Lightroom Classic 15.6 (Camera Raw 18.7) writes an inverted radial with
+    /// `MaskInverted="true"` and `Flipped="false"`: the inversion is the component's, and the
+    /// radial stays "inside" (both read as "outside" would cancel out).
+    #[test]
+    fn lightroom_15_inverted_radial_with_flipped_false_is_outside() {
+        let s = radial_settings("MaskGroupBasedCorrections", r#"crs:MaskInverted="true" crs:Feather="38" crs:Flipped="false" crs:Version="2""#);
+        assert_eq!(radial_of(&s), (false, 38.0, true), "the inversion is the component's alone");
+        let (inside, outside) = lift_inside_outside(&s);
+        assert!(inside == 0 && outside > 20, "the effect is outside the circle: {inside} {outside}");
+    }
+
+    #[test]
+    fn versionless_group_radial_is_inside_with_half_the_feather() {
+        // Lightroom renders both inside and rewrites them Flipped="true", Feather halved, Version="2"
+        for flipped in ["true", "false"] {
+            let s = radial_settings("MaskGroupBasedCorrections", &format!(r#"crs:MaskInverted="false" crs:Feather="50" crs:Flipped="{flipped}""#));
+            assert_eq!(radial_of(&s), (false, 25.0, false), "Flipped={flipped}");
+            let (inside, outside) = lift_inside_outside(&s);
+            assert!(inside > 20 && outside == 0, "Flipped={flipped}: {inside} {outside}");
+        }
+    }
+
+    #[test]
+    fn legacy_radial_filter_is_outside_unless_flipped() {
+        // the process-2012 Radial Filter: effect outside by default, "Invert Mask" = Flipped="true"
+        let s = radial_settings("CircularGradientBasedCorrections", r#"crs:Feather="50" crs:Flipped="false""#);
+        assert_eq!(radial_of(&s), (true, 50.0, false));
+        let (inside, outside) = lift_inside_outside(&s);
+        assert!(inside == 0 && outside > 20, "default: outside: {inside} {outside}");
+        assert_eq!(radial_of(&radial_settings("CircularGradientBasedCorrections", r#"crs:Feather="50""#)), (true, 50.0, false));
+        let s = radial_settings("CircularGradientBasedCorrections", r#"crs:Feather="50" crs:Flipped="true""#);
+        assert_eq!(radial_of(&s), (false, 50.0, false));
+        let (inside, outside) = lift_inside_outside(&s);
+        assert!(inside > 20 && outside == 0, "inverted: inside: {inside} {outside}");
+    }
+
+    #[test]
+    fn lrtemplate_radial_filter_reads_flipped() {
+        let t = |flipped: &str| {
+            format!(
+                r#"s = {{ title = "Rad", value = {{ settings = {{ CircularGradientBasedCorrections = {{
+            {{ What = "Correction", CorrectionAmount = 1, LocalExposure2012 = 0.25, CorrectionMasks = {{
+                {{ What = "Mask/CircularGradient", Top = 0.25, Left = 0.25, Bottom = 0.75, Right = 0.75, Angle = 0, Feather = 50, Flipped = {flipped}, MaskValue = 1 }} }} }} }} }} }} }}"#
+            )
+        };
+        for (flipped, outside) in [("true", false), ("false", true)] {
+            let v = crate::preset_import::read_presets("Rad.lrtemplate", t(flipped).as_bytes(), None).unwrap();
+            let s = DevelopSettings::default().merged(&v[0].preset.settings).unwrap();
+            assert_eq!(radial_of(&s).0, outside, "Flipped = {flipped}");
+        }
     }
 }

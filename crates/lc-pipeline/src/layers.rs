@@ -6,7 +6,8 @@
 //! proofing and quantization run once, after the stack. Imported `Mask::adjust` stays in the
 //! Background's established stages; it is not converted into a stacked tool set.
 //!
-//! Spatial tools build their fields from this layer's input, not from the source. Exposure is
+//! Spatial tools and masks read this layer's input, not the source; only a Color Range mask
+//! compares the photo's own colours, which are the ones the picker samples. Exposure is
 //! a linear gain; contrast is log slope about 0.18 without a second camera tone map. WB is a
 //! chromatic adaptation relative to the Background white. RAW reconstruction is Background-only.
 //! Filled coverage uses a scalar, including the exposure-only fast path. Cached prefixes are
@@ -221,16 +222,19 @@ pub fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
+/// Whether `m` holds imported local adjustments that change something.
+pub(crate) fn adjusts(m: &Mask) -> bool {
+    let mut a = m.adjust;
+    a.amount = 100.0;
+    a.color_hue = 0.0;
+    a != lightcraft_develop::LocalAdjustments::default()
+}
+
 /// Background keeps imported local adjustments in their historical stages. Neutral adjustment
 /// masks do not invalidate its caches when an adjustment layer's mask changes.
 pub fn background(s: &DevelopSettings) -> DevelopSettings {
     let mut b = s.clone();
-    b.masks.retain(|m| {
-        let mut a = m.adjust;
-        a.amount = 100.0;
-        a.color_hue = 0.0;
-        a != lightcraft_develop::LocalAdjustments::default()
-    });
+    b.masks.retain(adjusts);
     for m in &mut b.masks {
         m.tools = LayerTools::default();
     }
@@ -332,6 +336,10 @@ pub(crate) fn stack(
     } else {
         None
     };
+    let coverage = |m: &Mask, input: &RgbFrame| match crate::masks::scalar_alpha(m) {
+        Some(a) => crate::masks::Alpha::Scalar(a),
+        None => crate::masks::Alpha::Spatial(crate::masks::evaluate_layer(m, input, prep, plan, original, info)),
+    };
     for m in evaluated(original).filter(|m| !m.tools.is_empty()) {
         let k = key(ik, m);
         if req.overlay == crate::Overlay::SkinToneRange(Some(m.id)) {
@@ -339,37 +347,12 @@ pub(crate) fn stack(
         }
         if let Some((_, Some(out))) = cache.outputs.get(keep.len()).filter(|p| p.0 == k) {
             if req.overlay.mask(original).is_some_and(|mask| mask.id == m.id) {
-                let log = input.map(crate::local::log_lum);
-                let alpha = crate::masks::scalar_alpha(m).map(crate::masks::Alpha::Scalar).unwrap_or_else(|| {
-                    crate::masks::Alpha::Spatial(crate::masks::evaluate_one_tone(
-                        m,
-                        &plan.frame,
-                        plan.w,
-                        plan.h,
-                        &input,
-                        &log,
-                        0.0,
-                        Some(&crate::ToneMap::working_identity()),
-                    ))
-                });
-                masks.push(crate::masks::Evaluated { id: m.id, alpha, adjust: m.adjust });
+                masks.push(crate::masks::Evaluated { id: m.id, alpha: coverage(m, &input), adjust: m.adjust });
             }
             input = out.clone();
         } else {
             layer_renders += 1;
-            let log = if crate::masks::scalar_alpha(m).is_none() { input.map(crate::local::log_lum) } else { li_raster::GrayFrame::new(0, 0) };
-            let alpha = crate::masks::scalar_alpha(m).map(crate::masks::Alpha::Scalar).unwrap_or_else(|| {
-                crate::masks::Alpha::Spatial(crate::masks::evaluate_one_tone(
-                    m,
-                    &plan.frame,
-                    plan.w,
-                    plan.h,
-                    &input,
-                    &log,
-                    0.0,
-                    Some(&crate::ToneMap::working_identity()),
-                ))
-            });
+            let alpha = coverage(m, &input);
             let mut out = (*input).clone();
             if matches!(alpha, crate::masks::Alpha::Scalar(0.0)) {
                 // No covered pixels: no tool field or pixel evaluation is needed.
@@ -404,6 +387,7 @@ pub(crate) fn stack(
                     px_per_long: plan.px_per_long,
                     src_long: plan.src_long,
                     geo: plan.geo,
+                    nr_key: None,
                     lin_key: ik,
                     eyes: Vec::new(),
                 };

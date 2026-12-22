@@ -287,7 +287,7 @@ mod tests {
         crate::download::allow_test_host(&authority);
         let payload = vec![17u8; 128];
         let url: &'static str = Box::leak(format!("http://{authority}/model").into_boxed_str());
-        let sha: &'static str = Box::leak(format!("{:x}", Sha256::digest(&payload)).into_boxed_str());
+        let sha: &'static str = Box::leak(hex::encode(Sha256::digest(&payload)).into_boxed_str());
         let spec = li_seg::ModelSpec { file: "fixture.onnx", bytes: payload.len() as u64, sha256: sha, url, ..*Method::Faithful.model(2).unwrap() };
         let root = std::env::temp_dir().join(format!("li-enhance-download-{}-{}", std::process::id(), authority.replace(':', "-")));
         std::fs::create_dir_all(&root).unwrap();

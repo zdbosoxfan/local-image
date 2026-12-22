@@ -26,6 +26,22 @@ impl Catalog {
     pub fn stack_index(&self) -> HashMap<PhotoId, (StackId, usize)> {
         self.stacks.values().flat_map(|s| s.photos.iter().enumerate().map(move |(i, p)| (*p, (s.id, i)))).collect()
     }
+    /// `ids` with each collapsed stack they touch brought in whole, in stack order, where its first photo in `ids`
+    /// was: a collapsed stack shows as one photo (its top, or the first member a filter lets through), so
+    /// selecting it selects that photo alone, though the stack is what was picked. Each photo once.
+    pub fn with_collapsed_stacks(&self, ids: &[PhotoId]) -> Vec<PhotoId> {
+        let index = self.stack_index();
+        let mut seen = HashSet::new();
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            match index.get(id).map(|(sid, _)| &self.stacks[sid]).filter(|s| s.collapsed) {
+                Some(s) => out.extend(s.photos.iter().copied().filter(|p| seen.insert(*p))),
+                None if seen.insert(*id) => out.push(*id),
+                None => {}
+            }
+        }
+        out
+    }
 
     pub(crate) fn validate_stack(&self, id: StackId, photos: &[PhotoId]) -> Result<()> {
         if photos.len() < 2 {

@@ -190,7 +190,7 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
             return Ok(Later::Clicks(std::mem::take(hint), std::mem::take(exclude), std::mem::take(boxes)));
         }
         MaskShape::Object { hint, exclude, boxes, seg, .. } if !hint.is_empty() || !boxes.is_empty() => {
-            *seg = Some(s.segment_clicks(id, &clicks_of(hint, exclude), boxes).map_err(ai_err)?);
+            *seg = Some(s.segment_clicks(id, None, &clicks_of(hint, exclude), boxes).map_err(ai_err)?);
         }
         MaskShape::Object { .. } => {
             // the clicks come later: refuse an Object mask that could never be computed (no
@@ -296,7 +296,7 @@ fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::Pendi
         return Err(bad(c, "not an Object component"));
     };
     let mut o = crate::segment::PendingClicks { photo: id, mask: mid, comp: k, hint: hint.clone(), exclude: exclude.clone(), boxes: boxes.clone() };
-    if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
+    if let Some(pending) = s.picks_to_build_on((id, mid, k)) {
         o = pending.clone();
     }
     Ok(o)
@@ -321,7 +321,7 @@ fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mu
         out["pending"] = json!(true);
         return Ok(out);
     }
-    let seg = if picked { Some(s.segment_clicks(id, &clicks_of(&o.hint, &o.exclude), &o.boxes).map_err(ai_err)?) } else { None };
+    let seg = if picked { Some(s.segment_clicks(id, None, &clicks_of(&o.hint, &o.exclude), &o.boxes).map_err(ai_err)?) } else { None };
     masks_edit(s, c, crate::segment::OBJECT_LABEL, |masks, _| {
         let i = find(masks, at.0, c)?;
         if let Some(MaskShape::Object { edge, .. }) = masks[i].components.get(at.1).map(|x| x.shape.clone()) {
@@ -1075,21 +1075,23 @@ pub fn specs() -> Vec<CommandSpec> {
                     return Err(bad("spot.add", "missing points"));
                 }
                 let d = Spot::default();
+                let size = f64_or(p, "size", d.size).clamp(SPOT_SIZE.0, SPOT_SIZE.1);
+                let id = s.active().ok_or_else(|| bad("spot.add", "no active photo"))?;
                 let mut spot = Spot {
                     mode,
-                    points: pts,
-                    size: f64_or(p, "size", d.size).clamp(SPOT_SIZE.0, SPOT_SIZE.1),
+                    points: thin_spot_points(&pts, size, super::develop::crop_dims(s, id)),
+                    size,
                     feather: f64_or(p, "feather", d.feather).clamp(0.0, 100.0),
                     opacity: f64_or(p, "opacity", d.opacity).clamp(0.0, 100.0),
                     source_offset: point(p, "source"),
                     ..Default::default()
                 };
-                let id = s.active().ok_or_else(|| bad("spot.add", "no active photo"))?;
                 if matches!(mode, SpotMode::Remove | SpotMode::Heal) && spot.source_offset.is_none() && !s.is_ephemeral(id) {
                     // Persist the repaired pixels once through the same worker as AI Remove's
                     // local engine. Camera Raw keeps serializable inline spots in its descriptor.
                     let mut local = p.clone();
                     local["engine"] = json!(crate::enhance::remove::LOCAL);
+                    local["points"] = spot.points.iter().map(|q| json!([q.x, q.y])).collect();
                     return crate::enhance::cmds::add_ai(s, &local);
                 }
                 let mut dd = (*s.develop_of(id).unwrap_or_default()).clone();
@@ -1287,6 +1289,36 @@ fn spots_edit(s: &mut Session, c: &str, label: &str, f: impl FnOnce(&mut Vec<Spo
     s.set_develop(id, d, label)
 }
 
+/// A brushed spot's points as stored: the stroke thinned to one point every `size / 4`, the first and the last
+/// point kept. `dims` is the oriented photo's width and height: points are normalized per axis, so a distance
+/// counts in long-edge units. A caller that records a point per frame then stores a handful of points instead of
+/// dozens that all draw and render the same disc.
+fn thin_spot_points(pts: &[Point], size: f64, (w, h): (f64, f64)) -> Vec<Point> {
+    let long = w.max(h).max(1e-9);
+    let (kx, ky) = (w / long, h / long);
+    let dist = |a: Point, b: Point| ((b.x - a.x) * kx).hypot((b.y - a.y) * ky);
+    let spacing = size / 4.0;
+    let mut out: Vec<Point> = Vec::new();
+    for &q in pts {
+        if out.last().is_none_or(|&last| dist(last, q) >= spacing) {
+            out.push(q);
+        }
+    }
+    // the stroke reaches where it ended: a last point closer than the spacing takes the place of the one
+    // before it (so a hold at the end doesn't leave a bump), unless it is at that one already
+    if let Some(&end) = pts.last()
+        && let Some(&last) = out.last()
+        && dist(last, end) > 0.0
+    {
+        match out.len() {
+            1 if dist(last, end) < spacing / 2.0 => {}
+            1 => out.push(end),
+            n => out[n - 1] = end,
+        }
+    }
+    out
+}
+
 /// An automatic source for `spot` on photo `id` (a small proxy of the photo, framed by `d`). The
 /// proxy shows the photo's AI removals and heals (`d`'s patches made from this photo), so a source
 /// is never picked from what one of them removed.
@@ -1389,4 +1421,35 @@ fn filled_empty_names_history_reset_and_undo() {
     assert!(s.develop_of(id).unwrap().masks[0].tools.is_empty());
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(s.develop_of(id).unwrap().masks[0].tools.light.unwrap().exposure, 1.0);
+}
+
+#[cfg(test)]
+mod spot_thinning_tests {
+    use super::*;
+
+    /// The thinning measures in long-edge units: on a portrait photo the y axis is the long one.
+    #[test]
+    fn spot_thinning_respects_the_aspect_ratio() {
+        let pts: Vec<Point> = (0..100).map(|i| Point::new(0.1, 0.1 + 0.002 * f64::from(i))).collect();
+        // size 0.04: one point per 0.01 long-edge units, which is 0.01 of y on a portrait photo but 0.015 on a landscape one
+        let tall = thin_spot_points(&pts, 0.04, (2.0, 3.0));
+        let wide = thin_spot_points(&pts, 0.04, (3.0, 2.0));
+        assert!(tall.len() > wide.len(), "{} vs {}", tall.len(), wide.len());
+        // 0.198 of y: 19.8 spacings of 0.01 (portrait), 13.2 of 0.015 (landscape), plus the first point
+        assert!((tall.len() as f64 - 21.0).abs() <= 2.0, "{}", tall.len());
+        assert!((wide.len() as f64 - 14.0).abs() <= 2.0, "{}", wide.len());
+        assert_eq!(tall.first(), pts.first());
+        assert_eq!(tall.last(), pts.last());
+        assert_eq!(wide.last(), pts.last());
+    }
+
+    #[test]
+    fn thinning_keeps_clicks_and_degenerate_input() {
+        let one = vec![Point::new(0.5, 0.5)];
+        assert_eq!(thin_spot_points(&one, 0.05, (3.0, 2.0)), one);
+        assert_eq!(thin_spot_points(&[one[0], one[0], one[0]], 0.05, (3.0, 2.0)), one);
+        assert!(thin_spot_points(&[], 0.05, (3.0, 2.0)).is_empty());
+        // a zero-sized photo doesn't divide by zero
+        assert_eq!(thin_spot_points(&[one[0], Point::new(0.6, 0.6)], 0.05, (0.0, 0.0)).len(), 1);
+    }
 }

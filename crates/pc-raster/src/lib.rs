@@ -8,7 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -270,16 +270,42 @@ impl Surface {
 
     /// Exact bounds of pixels that differ from the default pixel.
     pub fn content_bounds(&self) -> Rect {
-        *self.content_bounds.get_or_init(|| self.scan_content_bounds())
+        self.content_bounds_with(|| self.scan_bounds(|px| px != &*self.default_pixel))
+    }
+
+    /// [`Surface::content_bounds`] through the caller's own scan, such as one that caches per
+    /// tile. `scan` runs only while the bounds are unknown and must return the exact bounds: the
+    /// surface keeps them until its next mutation.
+    pub fn content_bounds_with(&self, scan: impl FnOnce() -> Rect) -> Rect {
+        *self.content_bounds.get_or_init(scan)
     }
 
     /// Previously computed exact bounds, if available. Translation carries them with the pixels;
-    /// any mutation clears them. External per-tile bounds caches can use this without a scan.
+    /// any mutation clears them.
     pub fn known_content_bounds(&self) -> Option<Rect> {
         self.content_bounds.get().copied()
     }
 
-    fn scan_content_bounds(&self) -> Rect {
+    /// Bounds of the pixels that are not clear. A clear pixel over a clear default is empty whatever
+    /// colour it stores, so this can be tighter than [`Surface::content_bounds`]; with any other
+    /// default the two are the same.
+    pub fn covered_bounds(&self) -> Rect {
+        if self.default_is_clear() { self.scan_bounds(|px| !self.is_clear(px)) } else { self.content_bounds() }
+    }
+
+    /// Whether the default pixel has alpha 0. Otherwise the default is content everywhere, also
+    /// where no tile is stored.
+    pub fn default_is_clear(&self) -> bool {
+        self.is_clear(&self.default_pixel)
+    }
+
+    /// Whether the encoded pixel `px` has alpha 0.
+    fn is_clear(&self, px: &[u8]) -> bool {
+        self.format.alpha && px.iter().rev().take(self.format.sample.bytes()).all(|&b| b == 0)
+    }
+
+    /// Exact bounds of the encoded pixels `counts` picks. It must not pick the default pixel.
+    fn scan_bounds(&self, counts: impl Fn(&[u8]) -> bool) -> Rect {
         let bpp = self.format.bytes_per_pixel();
         if self.tiles.is_empty() {
             return Rect::EMPTY;
@@ -293,7 +319,6 @@ impl Surface {
         }
         let mut order: Vec<(&TileCoord, &Arc<Tile>)> = self.tiles.iter().collect();
         order.sort_by_key(|(c, _)| (c.tx - gx0).min(gx1 - c.tx).min(c.ty - gy0).min(gy1 - c.ty));
-        let dp = &*self.default_pixel;
         let ts = TILE_SIZE as usize;
         let mut out = Rect::EMPTY;
         for (c, t) in order {
@@ -303,8 +328,8 @@ impl Surface {
             }
             let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
             for (y, row) in t.data.chunks_exact(ts * bpp).enumerate() {
-                let Some(first) = row.chunks_exact(bpp).position(|px| px != dp) else { continue };
-                let last = ts - 1 - row.chunks_exact(bpp).rev().position(|px| px != dp).unwrap_or(0);
+                let Some(first) = row.chunks_exact(bpp).position(&counts) else { continue };
+                let last = ts - 1 - row.chunks_exact(bpp).rev().position(&counts).unwrap_or(0);
                 x0 = x0.min(first);
                 x1 = x1.max(last + 1);
                 y0 = y0.min(y);
@@ -440,8 +465,8 @@ impl Surface {
 
     /// Reads `r` as straight RGBA floats (converting from the surface's
     /// model) into `out` (`w*h` entries), without per-pixel allocation.
-    /// Fast paths for RGB(A) and gray(A) at 8/16/32 bits read tile bytes
-    /// directly; missing tiles are filled with the default pixel.
+    /// Fast paths for RGBA at 8/16/32 bits and gray with alpha at 8/16 bits
+    /// read tile bytes directly; missing tiles are filled with the default pixel.
     pub fn read_rgba_into(&self, r: Rect, out: &mut [[f32; 4]]) {
         let w = r.width() as usize;
         debug_assert_eq!(out.len(), w * r.height() as usize);
@@ -471,6 +496,35 @@ impl Surface {
                         for (d, s) in dst.iter_mut().zip(src.as_chunks::<2>().0) {
                             let g = s[0] as f32 / 255.0;
                             *d = [g, g, g, s[1] as f32 / 255.0];
+                        }
+                    }
+                    (ColorMode::Rgb, SampleType::U16, true) => {
+                        let src = &t.data[base * 2..(base + dst.len() * 4) * 2];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<8>().0) {
+                            *d = [
+                                u16::from_ne_bytes([s[0], s[1]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[2], s[3]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[4], s[5]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[6], s[7]]) as f32 / 65535.0,
+                            ];
+                        }
+                    }
+                    (ColorMode::Grayscale, SampleType::U16, true) => {
+                        let src = &t.data[base * 2..(base + dst.len() * 2) * 2];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+                            let g = u16::from_ne_bytes([s[0], s[1]]) as f32 / 65535.0;
+                            *d = [g, g, g, u16::from_ne_bytes([s[2], s[3]]) as f32 / 65535.0];
+                        }
+                    }
+                    (ColorMode::Rgb, SampleType::F32, true) => {
+                        let src = &t.data[base * 4..(base + dst.len() * 4) * 4];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<16>().0) {
+                            *d = [
+                                f32::from_ne_bytes([s[0], s[1], s[2], s[3]]),
+                                f32::from_ne_bytes([s[4], s[5], s[6], s[7]]),
+                                f32::from_ne_bytes([s[8], s[9], s[10], s[11]]),
+                                f32::from_ne_bytes([s[12], s[13], s[14], s[15]]),
+                            ];
                         }
                     }
                     _ => {
@@ -778,20 +832,30 @@ impl Surface {
 
     /// Convert to another pixel format (depth and/or model; colour models via [`convert_pixel`]).
     pub fn convert(&self, to: PixelFormat) -> Surface {
-        let mut out = Surface::with_default(to, &convert_pixel(&self.format, &to, &self.default_pixel()));
+        let mut px = convert_pixel(&self.format, &to, &self.default_pixel());
+        let mut out = Surface::with_default(to, &px);
         let from_n = self.channels();
         let mut src = vec![0.0f32; from_n];
+        // Coordinates that share a tile (a solid fill) share its converted tile too.
+        let mut converted: HashMap<*const Tile, Arc<Tile>> = HashMap::new();
         for (c, t) in &self.tiles {
+            if let Some(tile) = converted.get(&Arc::as_ptr(t)) {
+                out.tiles.insert(*c, tile.clone());
+                continue;
+            }
             let dst = out.tile_mut(*c);
             let px_count = (TILE_SIZE * TILE_SIZE) as usize;
             for i in 0..px_count {
                 for (k, v) in src.iter_mut().enumerate() {
                     *v = read_sample(&t.data, self.format.sample, i * from_n + k);
                 }
-                let px = convert_pixel(&self.format, &to, &src);
+                convert_pixel_into(&self.format, &to, &src, &mut px);
                 for (k, v) in px.iter().enumerate() {
                     write_sample(&mut dst.data, to.sample, i * to.channels() + k, *v);
                 }
+            }
+            if let Some(tile) = out.tiles.get(c) {
+                converted.insert(Arc::as_ptr(t), tile.clone());
             }
         }
         out
@@ -818,16 +882,22 @@ pub fn decode_pixel(format: &PixelFormat, bytes: &[u8]) -> Vec<f32> {
 /// Convert one pixel between formats via sRGB RGBA (CMYK through the built-in CMYK profile;
 /// the engine's mode conversions use the document's profiles instead).
 pub fn convert_pixel(from: &PixelFormat, to: &PixelFormat, px: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0; to.channels()];
+    convert_pixel_into(from, to, px, &mut out);
+    out
+}
+
+/// [`convert_pixel`] without allocating: fills the `to.channels()` values of `out`.
+fn convert_pixel_into(from: &PixelFormat, to: &PixelFormat, px: &[f32], out: &mut [f32]) {
     if from.mode == to.mode {
         let n = from.mode.color_channels();
-        let mut out: Vec<f32> = px[..n].to_vec();
+        out[..n].copy_from_slice(&px[..n]);
         if to.alpha {
-            out.push(if from.alpha { px[n] } else { 1.0 });
+            out[n] = if from.alpha { px[n] } else { 1.0 };
         }
-        return out;
+    } else {
+        from_rgba_into(to, to_rgba(from, px), out);
     }
-    let rgba = to_rgba(from, px);
-    from_rgba(to, rgba)
 }
 
 pub fn to_rgba(format: &PixelFormat, px: &[f32]) -> [f32; 4] {
@@ -1003,6 +1073,32 @@ mod tests {
     }
 
     #[test]
+    fn rgba_read_matches_the_per_sample_read_for_every_16_bit_value() {
+        let r = TileCoord::new(0, 0).rect();
+        for fmt in [PixelFormat::RGBA16, PixelFormat::new(ColorMode::Grayscale, SampleType::U16, true), PixelFormat::RGBA32F] {
+            let n = fmt.channels();
+            let mut bytes = Vec::new();
+            for i in 0..=u16::MAX {
+                for shift in (0..16).step_by(4).take(n) {
+                    // Another order in every channel, so swapped channels show.
+                    let v = i.rotate_left(shift);
+                    match fmt.sample {
+                        // The high half covers negative, above-white, infinite and NaN floats.
+                        SampleType::F32 => bytes.extend((u32::from(v) * 0x1_0001).to_ne_bytes()),
+                        _ => bytes.extend(v.to_ne_bytes()),
+                    }
+                }
+            }
+            let s = Surface::from_interleaved(fmt, r, &bytes);
+            let mut rgba = vec![[0.0; 4]; (r.width() * r.height()) as usize];
+            s.read_rgba_into(r, &mut rgba);
+            for (i, (got, px)) in rgba.iter().zip(s.read_region(r).chunks_exact(n)).enumerate() {
+                assert_eq!(got.map(f32::to_bits), to_rgba(&fmt, px).map(f32::to_bits), "{fmt:?} px {i}");
+            }
+        }
+    }
+
+    #[test]
     fn fill_rect_shares_covered_tiles_and_edits_stay_local() {
         // Upstream 87486746 (#705): a 300000² background used to materialize ~360 GB of tiles.
         let mut s = Surface::new(PixelFormat::RGBA8);
@@ -1111,6 +1207,21 @@ mod tests {
     }
 
     #[test]
+    fn convert_keeps_shared_tiles_shared() {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        s.fill_rect(Rect::new(0, 0, 3 * TILE_SIZE, TILE_SIZE), &[1.0, 0.2, 0.0, 1.0]);
+        s.write_pixel(5, 5, &[0.0, 0.0, 1.0, 1.0]);
+        let deep = s.convert(PixelFormat::RGBA16);
+        let t = |x| deep.tile(TileCoord::new(x, 0)).unwrap();
+        assert!(Arc::ptr_eq(t(1), t(2)));
+        assert!(!Arc::ptr_eq(t(0), t(1)), "the edited tile is its own");
+        assert_eq!(deep.pixel(5, 5), vec![0.0, 0.0, 1.0, 1.0]);
+        for x in [6, TILE_SIZE, 2 * TILE_SIZE] {
+            assert_eq!(deep.pixel(x, 5), vec![1.0, 0.2, 0.0, 1.0], "x={x}");
+        }
+    }
+
+    #[test]
     fn rgba_from_gray_repeats_the_gray_value() {
         let mut g = Surface::new(PixelFormat::GRAYA8);
         g.write_pixel(0, 0, &[0.5, 1.0]);
@@ -1175,6 +1286,30 @@ mod tests {
         s.fill_rect(Rect::new(0, 0, 2000, 1500), &[1.0]);
         s.fill_rect(Rect::new(-700, 4000, -699, 4001), &[0.5]);
         assert_eq!(s.content_bounds(), Rect::new(-700, 0, 2000, 4001));
+    }
+
+    #[test]
+    fn covered_bounds_ignores_the_colour_of_clear_pixels() {
+        for fmt in [PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F] {
+            // Clear white over 3x3 tiles, with an opaque square in the middle tile.
+            let mut s = Surface::new(fmt);
+            let filled = Rect::new(0, 0, 3 * TILE_SIZE, 3 * TILE_SIZE);
+            s.fill_rect(filled, &[1.0, 1.0, 1.0, 0.0]);
+            let square = Rect::new(TILE_SIZE + 10, TILE_SIZE + 20, TILE_SIZE + 14, TILE_SIZE + 24);
+            s.fill_rect(square, &[0.0, 0.0, 0.0, 1.0]);
+            assert_eq!(s.covered_bounds(), square, "{fmt:?}");
+            assert_eq!(s.content_bounds(), filled, "{fmt:?}");
+        }
+    }
+
+    #[test]
+    fn covered_bounds_equals_content_bounds_without_a_clear_default() {
+        let mut rgb = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, false));
+        rgb.fill_rect(Rect::new(5, 6, 300, 400), &[1.0, 0.5, 0.0]);
+        assert_eq!(rgb.covered_bounds(), Rect::new(5, 6, 300, 400));
+        let mut opaque = Surface::with_default(PixelFormat::RGBA8, &[0.0, 0.0, 0.0, 1.0]);
+        opaque.fill_rect(Rect::new(-40, 3, 70, 90), &[1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(opaque.covered_bounds(), Rect::new(-40, 3, 70, 90));
     }
 }
 

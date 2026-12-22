@@ -133,6 +133,22 @@ fn extract_groups_is_subset_and_strips_photo_bound_ai_spots() {
 }
 
 #[test]
+fn extract_groups_takes_switched_off_sections_at_their_defaults() {
+    let mut s = DevelopSettings::default();
+    s.light.exposure = 0.8;
+    s.tone_eq.ev4 = 1.0;
+    s.raw.dual_threshold = 60.0;
+    s.raw.highlights = HighlightMode::Reconstruct;
+    s.set_section_enabled("toneEq", false);
+    s.set_section_enabled("raw", false);
+    let copied = extract_groups(&s, &[SettingsGroup::Light, SettingsGroup::Detail]);
+    assert_eq!(copied["light"]["exposure"], json!(0.8));
+    assert_eq!(copied["tone_eq"]["ev4"], json!(0.0));
+    assert_eq!(copied["raw"]["dual_threshold"], json!(20.0));
+    assert_eq!(copied["raw"]["highlights"], json!("reconstruct"), "the highlight mode is not part of the Raw switch");
+}
+
+#[test]
 fn apply_partial_interpolates_and_clamps() {
     let base = DevelopSettings::default();
     let partial = json!({"light": {"exposure": 1.0, "contrast": 40}});

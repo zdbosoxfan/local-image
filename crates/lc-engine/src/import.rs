@@ -1,13 +1,14 @@
 //! Import: files and folders (recursive) → photos.
 //!
 //! 1. Expand folders recursively into supported files (hidden entries and the library's own
-//!    folder are skipped), sorted for a stable order.
+//!    data are skipped, see [`expand`]), sorted for a stable order.
 //! 2. Skip paths already in the catalog.
 //! 3. Probe the rest — dimensions, metadata, and the **content hash** of the bytes — in parallel
 //!    on native targets.
 //! 4. Skip **duplicates by content** (same bytes already in the library, or twice in this batch).
 //!    A duplicate (by path or content) of a photo in Recently Deleted is restored instead, with
-//!    its edits, unless the import says otherwise ([`OnDeleted`]).
+//!    its edits, unless the import says otherwise ([`OnDeleted`]). *Copy* and *move* place its file
+//!    as in step 5 when the photo has no other one, and restore it there.
 //! 5. *Add* in place (the photo points at the original file), *copy* into the library's
 //!    `Originals/YYYY/YYYY-MM-DD/` folder (names made unique) and point at the copy, or *move*
 //!    there: placed like a copy (with its XMP sidecars), and the original removed only once its
@@ -34,6 +35,7 @@ use crate::media::ProbeInfo;
 
 #[cfg(test)]
 mod tests;
+mod watch;
 
 /// File extensions LightCraft imports (lower case).
 pub const EXTENSIONS: &[&str] = lightcraft_codecs::PHOTO_EXTENSIONS;
@@ -79,6 +81,7 @@ pub struct InheritedOrganization {
 pub enum OnDeleted {
     /// Bring the trashed photo back, with its edits ([`ImportReport::restored`]); a photo matched
     /// by content whose file is no longer where the library had it is relinked to the imported file.
+    /// Copy and Move relink it to the file they place, also when the imported file is the photo's own.
     #[default]
     Restore,
     /// Leave it there; the report says so ([`Duplicate::existing_deleted`]). Browsing a folder,
@@ -258,9 +261,10 @@ pub fn import_defaults(p: &Photo) -> lightcraft_develop::DevelopSettings {
 }
 
 /// Does the photo still look as the camera rendered it (its embedded camera preview is then a
-/// fair stand-in)? Not when a default preset changed it on import.
+/// fair stand-in)? Not when a default preset changed it on import. As Shot counts as As Shot
+/// whatever numbers it stores ([`Photo::develop_matches`]), as for [`Photo::is_edited`].
 pub fn has_import_look(p: &Photo) -> bool {
-    *p.develop == p.camera_defaults()
+    p.develop_matches(p.camera_defaults())
 }
 
 /// User defaults applied on import (Settings → Import; saved in the library's `prefs.json`).
@@ -357,16 +361,17 @@ pub fn is_supported(path: &Path) -> bool {
     path.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
 }
 
-/// Expand files and folders (recursively) into supported files. `skip` (e.g. the library folder)
-/// is never descended into. Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32
-/// folder levels, 1,000,000 entries, links to folders followed once so a link loop ends); a walk
-/// that stops at a bound is logged.
-pub fn expand(paths: &[String], skip: Option<&Path>) -> Vec<String> {
-    expand_within(paths, skip, crate::walk::Limits::default()).0
+/// Expand files and folders (recursively) into supported files. The open `library` is never
+/// descended into from outside, nor its data folders from inside ([`crate::walk::files_in`]).
+/// Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32 folder levels, 1,000,000
+/// entries, links to folders followed once so a link loop ends); a walk that stops at a bound is
+/// logged.
+pub fn expand(paths: &[String], library: Option<&Path>) -> Vec<String> {
+    expand_within(paths, library, crate::walk::Limits::default()).0
 }
 
 /// [`expand`] with the walk bounded by `limits` → (files, whether a walk stopped at a bound).
-pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
+pub fn expand_within(paths: &[String], library: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
     for p in paths {
@@ -374,11 +379,8 @@ pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk:
         if p.components().any(|part| part.as_os_str().to_string_lossy().starts_with("Local Image Move Recovery - ")) {
             continue;
         }
-        if skip.is_some_and(|s| p == s) {
-            continue;
-        }
         if p.is_dir() {
-            let w = crate::walk::files_in(p, skip, limits, is_supported);
+            let w = crate::walk::files_in(p, library, limits, is_supported);
             if w.truncated {
                 log::warn!(
                     "import: stopped looking in {} after {} entries (limits: {} entries, {} folder levels)",
@@ -479,7 +481,8 @@ fn copy_into(root: &Path, src: &str, folders: &[String], name: Option<&str>, pro
 /// share can take minutes to read).
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
-    skip: Option<PathBuf>,
+    /// The library's folder, when it is on disk.
+    lib_dir: Option<PathBuf>,
     /// path → (photo, its summary, its content hash) for files the catalog has (browsed ones too).
     by_path: HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
     /// content hash → photo of the library (a copy that was only browsed in Local isn't in it)
@@ -504,7 +507,7 @@ pub struct ScanOutput {
 
 impl ScanInput {
     pub fn new(s: &mut Session, paths: &[String]) -> (Self, Vec<String>) {
-        let skip = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
+        let lib_dir = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
         let mut by_path = HashMap::new();
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
@@ -529,13 +532,15 @@ impl ScanInput {
                     by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
                 }
             }
+            // (a virtual copy shares its original's content like its file)
             if !p.local
                 && let Some(h) = &p.content_hash
+                && (p.copy_of.is_none() || !by_hash.contains_key(h))
             {
                 by_hash.insert(h.clone(), p.id);
             }
         }
-        let input = ScanInput { probe: s.media.file_probe.clone(), skip, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
+        let input = ScanInput { probe: s.media.file_probe.clone(), lib_dir, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
         (input, paths.to_vec())
     }
 }
@@ -560,7 +565,7 @@ pub fn scan(s: &mut Session, paths: &[String]) -> Vec<ImportCandidate> {
 /// [`scan`] without the session, so it can run on a worker thread. Stops early (returning what it
 /// has) when `progress.cancel` is set.
 pub fn scan_with(input: ScanInput, paths: &[String], progress: &ScanProgress) -> ScanOutput {
-    let files = expand(paths, input.skip.as_deref());
+    let files = expand(paths, input.lib_dir.as_deref());
     scan_listed(input, files, progress, false)
 }
 
@@ -721,6 +726,8 @@ pub struct ImportJob {
     local_sizes: HashMap<String, u64>,
     /// content hash → the photo that has it (`None`: a file earlier in this import)
     by_hash: HashMap<String, Option<PhotoId>>,
+    /// Copy and Move that restore: the photos in Recently Deleted → their file and its content hash.
+    trashed: HashMap<PhotoId, (String, Option<String>)>,
     probe: Option<crate::media::FileProbe>,
     file_bytes: Option<crate::merge::ByteReader>,
     /// Probes from a preceding scan (not read again).
@@ -758,6 +765,8 @@ enum PreparedItem {
         hash: Option<String>,
     },
     Failed(String, String),
+    /// The file could be read, but its destination couldn't take the copy.
+    TransferFailed(String, String),
     Kept(Kept),
     Ready(Box<ReadyFile>),
 }
@@ -769,6 +778,8 @@ struct ReadyFile {
     info: ProbeInfo,
     sidecar: Option<crate::sidecar::SidecarData>,
     placed: Option<crate::import_move::Placed>,
+    /// The photo in Recently Deleted that comes back on `stored`, instead of a new one.
+    restore: Option<PhotoId>,
 }
 
 impl Prepared {
@@ -861,19 +872,27 @@ impl ImportJob {
         let mut by_path = HashMap::new();
         let mut local_sizes = HashMap::new();
         let mut by_hash = HashMap::new();
+        let mut trashed = HashMap::new();
+        let restores_copies = matches!(mode, ImportMode::Copy | ImportMode::Move) && opts.on_deleted == OnDeleted::Restore && !opts.local;
         for p in s.catalog.photos() {
             if let Source::File { path } = &p.source {
                 // a virtual copy shares its original's file: the path is the original's
                 if p.copy_of.is_none() || !by_path.contains_key(path.as_str()) {
-                    by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                    // (one browsed in Local and deleted since is restored like the library's, not promoted)
+                    by_path.insert(path.clone(), (p.id, p.local && !p.deleted, p.content_hash.clone()));
+                }
+                if restores_copies && p.deleted {
+                    trashed.insert(p.id, (path.clone(), crate::cmd::missing::stored_hash(p)));
                 }
                 if p.local {
                     local_sizes.insert(path.clone(), p.file_size);
                 }
             }
-            // (a copy that was only browsed in Local isn't in the library)
+            // (a copy that was only browsed in Local isn't in the library; a virtual copy shares its original's content
+            // like its file)
             if !p.local
                 && let Some(h) = &p.content_hash
+                && (p.copy_of.is_none() || !by_hash.contains_key(h))
             {
                 by_hash.insert(h.clone(), Some(p.id));
             }
@@ -887,6 +906,7 @@ impl ImportJob {
             by_path,
             local_sizes,
             by_hash,
+            trashed,
             probe: s.media.file_probe.clone(),
             file_bytes: s.media.file_bytes.clone(),
             cache: std::mem::take(&mut s.import_probes),
@@ -907,7 +927,7 @@ impl ImportJob {
         self.prepare_files(files, cancel)
     }
 
-    /// Expand `paths` (folders recursively, the library's own folder skipped) into the files an
+    /// Expand `paths` (folders recursively, the library's own data skipped) into the files an
     /// import would handle; counted in [`ImportJob::total`].
     pub fn expand(&self, paths: &[String]) -> Vec<String> {
         if self.mode == ImportMode::Move {
@@ -924,6 +944,30 @@ impl ImportJob {
     /// When the import started ([`Session::clock`]), for [`commit_prepared`].
     pub fn now(&self) -> &str {
         &self.now
+    }
+
+    /// Whether Copy or Move puts the file at `path` into the destination: one already in there, or in the library,
+    /// is added where it is.
+    fn transfers(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        matches!(self.mode, ImportMode::Copy | ImportMode::Move)
+            && self.copy_root.as_ref().is_some_and(|root| !crate::import_move::inside(path, root))
+            && !self.lib_dir.as_ref().is_some_and(|l| crate::import_move::inside(path, l))
+    }
+
+    /// The photo in Recently Deleted that comes back on the copy made of the file at `path` (content `hash`): the
+    /// file is its own, or has its content while its own is gone. One with a file elsewhere keeps that file, and a
+    /// file a browsed record holds is not copied.
+    fn restored_by_copy(&self, path: &str, hash: Option<&str>) -> Option<PhotoId> {
+        if let Some((id, _, _)) = self.by_path.get(path) {
+            let (_, own_hash) = self.trashed.get(id)?;
+            if own_hash.as_deref() == hash {
+                return Some(*id);
+            }
+        }
+        let id = self.by_hash.get(hash?).copied().flatten()?;
+        let (file, _) = self.trashed.get(&id)?;
+        (self.transfers(path) && gone_or_same_file(file, path)).then_some(id)
     }
 
     /// [`ImportJob::prepare`] for files [`ImportJob::expand`] returned.
@@ -967,6 +1011,8 @@ impl ImportJob {
                     out.items.push(PreparedItem::Promote(id, None));
                     self.done.fetch_add(1, Relaxed);
                 }
+                // read like a new file: another photo can have the deleted one's path by now
+                Some((id, _, _)) if self.trashed.contains_key(&id) && self.transfers(&f) => todo.push(f),
                 Some((id, _, _)) => {
                     out.items.push(PreparedItem::Duplicate { path: f, existing: Some(id), reason: "path", hash: None });
                     self.done.fetch_add(1, Relaxed);
@@ -1056,7 +1102,9 @@ impl ImportJob {
                 {
                     self.by_hash.insert(h.clone(), None);
                 }
-                if !opts.local
+                let restore = self.restored_by_copy(&path, info.content_hash.as_deref());
+                if restore.is_none()
+                    && !opts.local
                     && let Some(h) = info.content_hash.clone()
                     && let Some(existing) = self.by_hash.get(&h).copied()
                 {
@@ -1085,16 +1133,14 @@ impl ImportJob {
                 // the XMP sidecar (or a file's embedded XMP), read before copying: its capture time files
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
-                let has_embedded_xmp = raw || matches!(info.format.to_ascii_uppercase().as_str(), "JPEG" | "JPG" | "TIFF" | "TIF" | "PNG" | "WEBP");
-                let mut embedded_sidecar =
-                    info.xmp.as_deref().filter(|_| has_embedded_xmp).and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
-                        Ok(sc) => Some(sc),
-                        Err(e) => {
-                            log::warn!("import {path}: embedded XMP: {e}");
-                            None
-                        }
-                    });
-                // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP) has develop adjustments
+                let mut embedded_sidecar = info.xmp.as_deref().and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
+                    Ok(sc) => Some(sc),
+                    Err(e) => {
+                        log::warn!("import {path}: embedded XMP: {e}");
+                        None
+                    }
+                });
+                // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP, HEIF, PSD) has develop adjustments
                 // already baked into the pixels; only raws/DNGs keep foreign develop settings from embedded XMP.
                 if !raw && let Some(sc) = &mut embedded_sidecar {
                     sc.develop = None;
@@ -1131,10 +1177,7 @@ impl ImportJob {
                 }
                 let mut placed = None;
                 let stored = match (mode, &self.copy_root) {
-                    (ImportMode::Copy | ImportMode::Move, Some(root))
-                        if !crate::import_move::inside(Path::new(&path), root)
-                            && !self.lib_dir.as_ref().is_some_and(|l| crate::import_move::inside(Path::new(&path), l)) =>
-                    {
+                    (ImportMode::Copy | ImportMode::Move, Some(root)) if self.transfers(&path) => {
                         // the templates see the photo as it will be catalogued (undated: the import time)
                         let own = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let mut q = Photo::new(PhotoId(0), Source::File { path: path.clone() }, &own, &info.format, 0, 0, &self.now);
@@ -1155,7 +1198,7 @@ impl ImportJob {
                             let name = name.unwrap_or(own);
                             // a copy queued before it that could take the same name goes first
                             copies.wait_for_name(&name_key(&dir, &name));
-                            match crate::import_move::place(Path::new(&path), &dir, &name) {
+                            match crate::import_move::place(Path::new(&path), &dir, &name, stems.owns(&path)) {
                                 Ok(pl) => {
                                     let dst = pl.dst.to_string_lossy().to_string();
                                     placed = Some(pl);
@@ -1188,7 +1231,7 @@ impl ImportJob {
                             if let Some(h) = &info.content_hash {
                                 pending_hash.insert(h.clone(), task);
                             }
-                            entries.push(Entry::Copy(Box::new(PendingCopy { task, path, info, sidecar })));
+                            entries.push(Entry::Copy(Box::new(PendingCopy { task, path, info, sidecar, restore })));
                             continue;
                         }
                     }
@@ -1206,7 +1249,7 @@ impl ImportJob {
                 if let Some(h) = &info.content_hash {
                     self.by_hash.insert(h.clone(), None);
                 }
-                entries.push(Entry::Done(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed }))));
+                entries.push(Entry::Done(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed, restore }))));
             }
         });
         // Cancellation can leave holes: an earlier task may still be waiting for memory or
@@ -1236,7 +1279,7 @@ fn append_completed_entries(
         match entry {
             Entry::Done(item) => items.push(item),
             Entry::Copy(pending) => {
-                let PendingCopy { task, path, mut info, sidecar } = *pending;
+                let PendingCopy { task, path, mut info, sidecar, restore } = *pending;
                 match outcomes.get(task).cloned().unwrap_or(CopyOutcome::Skipped) {
                     CopyOutcome::Copied { stored, dng } => {
                         if let Some(hash) = &info.content_hash {
@@ -1244,10 +1287,15 @@ fn append_completed_entries(
                         }
                         if dng {
                             info.format = "DNG".into();
+                            // Find Missing Photos looks for a file of the recorded size. The hash stays the raw's:
+                            // importing the card again is compared with it.
+                            if let Ok(meta) = std::fs::metadata(&stored) {
+                                info.file_size = meta.len();
+                            }
                         }
-                        items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None })));
+                        items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None, restore })));
                     }
-                    CopyOutcome::Failed(error) => items.push(PreparedItem::Failed(path, error)),
+                    CopyOutcome::Failed(error) => items.push(PreparedItem::TransferFailed(path, error)),
                     CopyOutcome::Skipped => {}
                 }
             }
@@ -1261,6 +1309,8 @@ struct PendingCopy {
     path: String,
     info: ProbeInfo,
     sidecar: Option<crate::sidecar::SidecarData>,
+    /// See [`ReadyFile::restore`].
+    restore: Option<PhotoId>,
 }
 
 /// One file to copy into the library (and, with Copy as DNG, convert).
@@ -1504,6 +1554,22 @@ fn trashed_file_is_gone(cat: &lightcraft_catalog::Catalog, id: PhotoId) -> bool 
         }
 }
 
+/// The ops that bring a photo back from Recently Deleted into the library, which one only browsed in Local joins.
+fn restore_ops(cat: &lightcraft_catalog::Catalog, id: PhotoId, ops: &mut Vec<Op>) {
+    ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+    if cat.photo(id).is_some_and(|p| p.local) {
+        ops.push(Op::SetLocal { id, local: false });
+    }
+}
+
+/// Whether a deleted photo's `file` is gone, or is `source` spelled another way.
+fn gone_or_same_file(file: &str, source: &str) -> bool {
+    match std::fs::canonicalize(file) {
+        Ok(file) => std::fs::canonicalize(source).is_ok_and(|source| source == file),
+        Err(_) => true,
+    }
+}
+
 /// The catalog half of an import: add the photos [`ImportJob::prepare`] readied (one undoable op;
 /// a Move's sources are removed once it is saved). On a failed commit a Move's placed files are
 /// taken back.
@@ -1515,8 +1581,10 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut placed: Vec<crate::import_move::Placed> = Vec::new();
     // photos added by this batch, by content (a duplicate of a file earlier in the import names it)
     let mut new_hash: HashMap<String, PhotoId> = HashMap::new();
-    // browsed records brought up to date with their replaced files: their cached previews are stale
+    // records whose file is another one now (browsed and replaced since, or restored on its copy): their cached
+    // previews are stale
     let mut stale: Vec<PhotoId> = Vec::new();
+    let settled = watch::settled(s, opts, &prepared.items);
     for it in prepared.items {
         match it {
             PreparedItem::Promote(id, fresh) => {
@@ -1542,7 +1610,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     // (browsing a folder in Local only looks: it never restores)
                     Some(id) if opts.on_deleted == OnDeleted::Restore && !opts.local => {
                         if !report.restored.contains(&id.0) {
-                            ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+                            restore_ops(&s.catalog, id, &mut ops);
                             // matched by content from another path, and the file the record points
                             // at is gone (moved, renamed): the photo follows the file (not onto a
                             // path another record holds, a file only browsed in Local)
@@ -1558,11 +1626,32 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     _ => report.duplicates.push(Duplicate { path, existing: existing.map(|i| i.0), reason, existing_deleted: trashed.is_some() }),
                 }
             }
-            PreparedItem::Failed(path, e) => report.failed.push((path, e)),
+            PreparedItem::Failed(path, e) | PreparedItem::TransferFailed(path, e) => report.failed.push((path, e)),
             PreparedItem::Kept(k) => report.kept.push(k),
             PreparedItem::Ready(r) => {
-                let ReadyFile { path, stored, info, sidecar, placed: pl } = *r;
+                let ReadyFile { path, stored, info, sidecar, placed: pl, restore } = *r;
                 placed.extend(pl);
+                // a copy is catalogued under its new name
+                let name = Path::new(&stored).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+                // (one deleted permanently meanwhile is imported as a new photo)
+                if let Some(id) = restore.filter(|id| s.catalog.photo(*id).is_some()) {
+                    if let Some(h) = &info.content_hash {
+                        new_hash.insert(h.clone(), id);
+                    }
+                    restore_ops(&s.catalog, id, &mut ops);
+                    for member in crate::cmd::missing::family_ids(s, id) {
+                        let source = Source::File { path: stored.clone() };
+                        ops.push(Op::Relink { id: member, file_name: name.clone(), source, format: Some(info.format.clone()) });
+                        if let Some(p) = s.catalog.photo(member) {
+                            ops.extend(crate::cmd::convert::content_op(member, p, info.clone()));
+                        }
+                        stale.push(member);
+                    }
+                    if !report.restored.contains(&id.0) {
+                        report.restored.push(id.0);
+                    }
+                    continue;
+                }
                 let id = s.catalog.alloc_photo_id();
                 if let Some(h) = &info.content_hash {
                     new_hash.insert(h.clone(), id);
@@ -1570,8 +1659,6 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                 let sidecar = sidecar.map(|sc| sc.resolve_label(&s.catalog)).filter(|sc| *sc != crate::sidecar::SidecarData::default());
                 // the photo is upright as the file's own orientation turns it, when the file states one
                 let sidecar = sidecar.map(|sc| crate::sidecar::SidecarData { orientation: info.orientation.or(sc.orientation), ..sc });
-                // a copy is catalogued under its new name
-                let name = Path::new(&stored).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
                 let mut p = Photo::new(id, Source::File { path: stored }, &name, &info.format, info.width, info.height, &now);
                 p.kind = info.kind;
                 p.file_size = info.file_size;
@@ -1654,6 +1741,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
     }
+    s.auto_import_seen.extend(settled.into_iter().map(|path| (path, u64::MAX)));
     for id in stale {
         s.media.forget(id);
     }
@@ -1684,9 +1772,14 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
         }
         return;
     }
-    for p in placed {
+    // A shared stem sidecar leaves the source once no photo is left beside it: its owner is finished
+    // after the others, and the report keeps the order of the import.
+    let (owners, others): (Vec<_>, Vec<_>) = placed.iter().enumerate().partition(|(_, p)| p.sidecars.iter().any(|sc| sc.stem));
+    let mut finished: Vec<_> = others.into_iter().chain(owners).map(|(i, p)| (i, p, crate::import_move::finish(p))).collect();
+    finished.sort_by_key(|(i, ..)| *i);
+    for (_, p, result) in finished {
         let from = p.src.to_string_lossy().to_string();
-        match crate::import_move::finish(&p) {
+        match result {
             Ok(kept) => {
                 let sidecars = p.sidecars.iter().map(|sc| sc.dst.to_string_lossy().to_string()).collect();
                 report.moved.push(Moved { from, to: p.dst.to_string_lossy().to_string(), sidecars });
@@ -1698,7 +1791,7 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
             }
         }
     }
-    if s.pending_log.len() < before && s.interaction.is_none() && !auto.is_empty() {
+    if s.pending_log.len() < before && !auto.is_empty() {
         s.auto_write_sidecars(&auto);
     }
 }
@@ -1779,7 +1872,8 @@ impl Session {
 
 fn probe_file(probe: &crate::media::FileProbe, path: &str) -> Result<ProbeInfo, String> {
     let before = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut info = probe(path)?;
+    // last-resort guard: a panic is this file's failure, not the whole batch's
+    let mut info = crate::guard::catch("reading the file", || probe(path)).and_then(|r| r)?;
     let after = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     info.modified = before.filter(|t| Some(*t) == after);
     Ok(info)
@@ -1819,96 +1913,4 @@ mod shared_decode_registry_tests {
 
 /// One content identity (BLAKE3) for duplicates, Reload and Find Missing.
 #[cfg(test)]
-mod identity_tests {
-    use lightcraft_catalog::PhotoId;
-    use lightcraft_preview::ContentId;
-    use serde_json::json;
-
-    use crate::Session;
-    use crate::media::{ProbeInfo, content_key, refreshed_hash};
-
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("lc-import-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    fn png(seed: u8) -> Vec<u8> {
-        let (w, h) = (40usize, 24usize);
-        let data: Vec<[u8; 4]> = (0..w * h).map(|i| [(i % w * 6) as u8, (i / w * 9) as u8, seed, 255]).collect();
-        let img = li_raster::Rgba8 { width: w, height: h, data };
-        lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &lightcraft_codecs::EncodeMeta::default()).unwrap()
-    }
-
-    fn probe(b3: &str) -> ProbeInfo {
-        ProbeInfo { content_hash: Some(b3.into()), ..Default::default() }
-    }
-
-    #[test]
-    fn refresh_rules_keep_suffixes() {
-        let b3 = ContentId::of(b"bytes").to_string();
-        let other = ContentId::of(b"other bytes").to_string();
-        // unchanged: the probe's own string, or the same identity with a suffix
-        assert_eq!(refreshed_hash(Some(&b3), &probe(&b3)), Some(b3.clone()));
-        assert_eq!(refreshed_hash(Some(&format!("{b3}:dup7")), &probe(&b3)), Some(format!("{b3}:dup7")));
-        // changed files: the fresh identity
-        assert_eq!(refreshed_hash(Some(&b3), &probe(&other)), Some(other.clone()));
-        assert_eq!(refreshed_hash(Some(&format!("{b3}:dup7")), &probe(&other)), Some(other.clone()));
-        assert_eq!(refreshed_hash(None, &probe(&b3)), Some(b3.clone()));
-        // hosts' own strings: exact comparison
-        assert_eq!(refreshed_hash(Some("abc"), &probe("changed")), Some("changed".into()));
-        assert_eq!(refreshed_hash(Some("abc"), &ProbeInfo::default()), None);
-    }
-
-    /// Duplicates are caught by BLAKE3 (scan and import), Reload of an unchanged file keeps its
-    /// identity and link key, Find Missing finds a renamed file by content, and a real change on
-    /// disk gets a new identity.
-    #[test]
-    fn blake3_identity_finds_duplicates_reload_and_missing() {
-        let dir = temp_dir("blake3");
-        let (a, bytes) = (dir.join("a.png"), png(1));
-        std::fs::write(&a, &bytes).unwrap();
-        let mut s = Session::new().with_fs();
-        s.execute("library.import", &json!({"paths": [a.to_string_lossy()]})).unwrap();
-        let id = s.active().unwrap();
-        let b3 = ContentId::of(&bytes).to_string();
-        assert_eq!(s.catalog.photo(id).unwrap().content_hash.as_deref(), Some(b3.as_str()), "new imports: BLAKE3");
-        let links = content_key(s.catalog.photo(id).unwrap());
-        assert_eq!(links, b3);
-
-        // duplicates: Review Import and the import itself
-        let b = dir.join("b.png");
-        std::fs::write(&b, &bytes).unwrap();
-        let c = crate::import::scan(&mut s, &[b.to_string_lossy().to_string()]);
-        assert_eq!((c[0].duplicate.as_deref(), c[0].existing), (Some("content"), Some(id.0)), "{c:?}");
-        let r = s.execute("library.import", &json!({"paths": [b.to_string_lossy()]})).unwrap();
-        assert_eq!(r["imported"], json!([]), "{r}");
-        assert_eq!((r["duplicates"][0]["reason"].as_str(), r["duplicates"][0]["existing"].as_u64()), (Some("content"), Some(id.0)), "{r}");
-
-        // Reload of the unchanged file: nothing changes, links keep their key
-        assert_eq!(s.execute("photo.reload", &json!({"ids": [id.0]})).unwrap()["reloaded"], json!([]), "stable");
-        assert_eq!(content_key(s.catalog.photo(id).unwrap()), links, "no link lost");
-        assert_eq!(s.catalog.len(), 1);
-
-        // Find Missing: a renamed file is found by content
-        let moved = dir.join("moved");
-        std::fs::create_dir_all(&moved).unwrap();
-        std::fs::write(moved.join("renamed.png"), &bytes).unwrap();
-        let lost = crate::cmd::missing::FindCandidate {
-            id: PhotoId(id.0),
-            path: dir.join("gone.png").to_string_lossy().into(),
-            size: bytes.len() as u64,
-            hash: Some(b3.clone()),
-        };
-        let plan = crate::cmd::missing::plan_find_missing(&[lost], &moved.to_string_lossy()).unwrap();
-        assert_eq!(plan.found.first().map(|f| f.by), Some(crate::cmd::missing::MatchBy::Content), "{plan:?}");
-
-        // a real change: a plain new identity
-        let changed = png(2);
-        std::fs::write(&a, &changed).unwrap();
-        s.execute("photo.reload", &json!({"ids": [id.0]})).unwrap();
-        assert_eq!(s.catalog.photo(id).unwrap().content_hash, Some(ContentId::of(&changed).to_string()));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod identity_tests;

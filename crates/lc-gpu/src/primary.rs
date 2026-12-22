@@ -33,13 +33,16 @@ impl Cache {
     fn gamut(&mut self, cx: &mut Cx<'_>) -> Arc<Buf> {
         self.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)))
     }
-    fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
+    pub(crate) fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
         self.slots.get(slot).filter(|v| v.0 == key).map(|v| v.1.clone())
     }
-    fn put(&mut self, slot: String, key: u64, buf: Buf) -> Arc<Buf> {
+    pub(crate) fn put(&mut self, slot: String, key: u64, buf: Buf) -> Arc<Buf> {
         let buf = Arc::new(buf);
         self.slots.insert(slot, (key, buf.clone()));
         buf
+    }
+    pub(crate) fn remove(&mut self, slot: &str) {
+        self.slots.remove(slot);
     }
     pub(crate) fn buffers(&self) -> impl Iterator<Item = &Arc<Buf>> {
         self.slots.values().map(|v| &v.1)
@@ -126,13 +129,12 @@ fn deriche_rounding(cx: &mut Cx<'_>, a: &Buf, w: usize, h: usize, nc: usize, sig
 }
 fn transpose(cx: &mut Cx<'_>, src: &Buf, w: usize, h: usize, nc: usize) -> Buf {
     let out = cx.gpu.buffer(w * h * nc);
-    cx.run(
-        "p_transpose",
-        &[(w * h) as u32, w as u32, h as u32, nc as u32],
-        &[Some(src), None, None, None, None, Some(&out)],
-        groups2(w, h, [16, 16]),
-    );
+    transpose_into(cx, src, &out, w, h, nc);
     out
+}
+/// The transpose of a `w × h` image of up to four interleaved channels, `src → dst`.
+pub(crate) fn transpose_into(cx: &mut Cx<'_>, src: &Buf, dst: &Buf, w: usize, h: usize, nc: usize) {
+    cx.run("p_transpose", &[(w * h) as u32, w as u32, h as u32, nc as u32], &[Some(src), None, None, None, None, Some(dst)], groups2(w, h, [16, 16]));
 }
 fn interpolate(cx: &mut Cx<'_>, a: &Buf, dim: (usize, usize), out: (usize, usize), nc: usize) -> Buf {
     interpolate_rounding(cx, a, dim, out, nc, false)

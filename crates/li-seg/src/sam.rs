@@ -264,9 +264,18 @@ pub(crate) fn forget() {
 
 /// The object `prompts` pick on an RGBA8 image (`w` × `h`), as a 0–1 map at its size. `key`
 /// names the image and its pixel-changing edits: the embedding is made once a key, and each
-/// further prompt runs only the decoder. `Ok(None)`: SAM 2.1 is not installed. `cancel` stops
-/// the run (an error for which [`crate::is_cancelled`] is true).
-pub fn select(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, prompts: &[Prompt], cancel: &AtomicBool) -> Result<Option<Vec<f32>>> {
+/// further prompt runs only the decoder. `rgba` gives the pixels and is called only to make the
+/// embedding. `Ok(None)`: SAM 2.1 is not installed. `cancel` stops the run (an error for which
+/// [`crate::is_cancelled`] is true).
+pub fn select<P: AsRef<[u8]>>(
+    models_dir: &Path,
+    key: u64,
+    rgba: impl FnOnce() -> P,
+    w: usize,
+    h: usize,
+    prompts: &[Prompt],
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<f32>>> {
     let Some(sam) = shared(models_dir)? else { return Ok(None) };
     let stop = || cancel.load(Ordering::Relaxed);
     let embedding = embedded(&sam, key, rgba, w, h, &stop)?;
@@ -277,14 +286,16 @@ pub fn select(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, prom
 /// that one runs only the decoder. `Ok(false)`: SAM 2.1 is not installed.
 pub fn prepare(models_dir: &Path, key: u64, rgba: &[u8], w: usize, h: usize, cancel: &AtomicBool) -> Result<bool> {
     let Some(sam) = shared(models_dir)? else { return Ok(false) };
-    embedded(&sam, key, rgba, w, h, &|| cancel.load(Ordering::Relaxed))?;
+    embedded(&sam, key, || rgba, w, h, &|| cancel.load(Ordering::Relaxed))?;
     Ok(true)
 }
 
 /// The embedding of the RGBA8 image under `key`: the kept one, or made now.
-fn embedded(sam: &Sam, key: u64, rgba: &[u8], w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Arc<Embedding>> {
-    ensure!(rgba.len() == w * h * 4, "image buffer size mismatch");
+fn embedded<P: AsRef<[u8]>>(sam: &Sam, key: u64, rgba: impl FnOnce() -> P, w: usize, h: usize, stop: &dyn Fn() -> bool) -> Result<Arc<Embedding>> {
     EMBEDDED.get(key, || {
+        let rgba = rgba();
+        let rgba = rgba.as_ref();
+        ensure!(rgba.len() == w * h * 4, "image buffer size mismatch");
         let rgb: Vec<[f32; 3]> = rgba.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
         sam.embed(&rgb, w, h, stop)
     })

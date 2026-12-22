@@ -137,16 +137,6 @@ impl FsStore {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
-    #[cfg(not(windows))]
-    fn sync_dir(dir: &Path) -> io::Result<()> {
-        std::fs::File::open(dir)?.sync_all()
-    }
-
-    #[cfg(windows)]
-    fn sync_dir(_: &Path) -> io::Result<()> {
-        // File::open cannot open Windows directories; NTFS journals directory-entry changes.
-        Ok(())
-    }
 
     fn append_with_sync_dir(&mut self, name: &str, data: &[u8], sync_dir: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         use std::io::{Seek, Write};
@@ -168,7 +158,7 @@ impl FsStore {
             }
         }
         f.seek(io::SeekFrom::Start(len))?;
-        let written = f.write_all(data).and_then(|()| f.sync_data());
+        let written = f.write_all(data).and_then(|()| li_fs::sync_file_data(&f));
         if name == LOG {
             match written {
                 Ok(()) => self.log.good = Some(len.saturating_add(data.len() as u64)),
@@ -191,7 +181,7 @@ impl FsStore {
                 return Err(io::Error::other("the failed log was shortened: a snapshot must replace it"));
             }
             f.set_len(good)?;
-            f.sync_data()?;
+            li_fs::sync_file_data(f)?;
         }
         self.log.torn = None;
         Ok(())
@@ -213,6 +203,9 @@ impl FsStore {
     }
 }
 
+/// Most bytes of one catalog file read into memory.
+const MAX_READ_BYTES: u64 = 8 << 30;
+
 impl Store for FsStore {
     fn link_target(&self, name: &str) -> io::Result<Option<PathBuf>> {
         let path = self.path(name);
@@ -228,7 +221,7 @@ impl Store for FsStore {
     }
 
     fn read(&mut self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let bytes = match std::fs::read(self.path(name)) {
+        let bytes = match li_fs::read::file_with_chunk(&self.path(name), MAX_READ_BYTES, 1 << 20) {
             Ok(b) => Some(b),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
@@ -249,7 +242,7 @@ impl Store for FsStore {
     }
 
     fn append(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
-        self.append_with_sync_dir(name, data, Self::sync_dir)
+        self.append_with_sync_dir(name, data, li_fs::sync_dir_checked)
     }
 
     fn truncate(&mut self, name: &str, len: u64) -> io::Result<()> {
@@ -272,7 +265,7 @@ impl Store for FsStore {
             check_log_len(f.metadata()?.len(), good)?;
         }
         f.set_len(len)?;
-        f.sync_all()?;
+        li_fs::sync_file(&f)?;
         if name == LOG {
             self.log.good = Some(len);
         }
@@ -349,7 +342,7 @@ mod tests {
         let fail = Cell::new(true);
         let sync_dir = |dir: &Path| {
             calls.set(calls.get() + 1);
-            if fail.get() { Err(io::Error::from_raw_os_error(5)) } else { FsStore::sync_dir(dir) }
+            if fail.get() { Err(io::Error::from_raw_os_error(5)) } else { li_fs::sync_dir_checked(dir) }
         };
 
         for _ in 0..2 {
@@ -362,7 +355,7 @@ mod tests {
 
         #[cfg(not(windows))]
         {
-            let result = store.append_with_sync_dir("catalog.log", b"committed\n", |dir| FsStore::sync_dir(&dir.join("missing")));
+            let result = store.append_with_sync_dir("catalog.log", b"committed\n", |dir| li_fs::sync_dir_checked(&dir.join("missing")));
             assert!(matches!(result, Err(ref error) if error.kind() == io::ErrorKind::NotFound), "{result:?}");
             assert_eq!(std::fs::read(dir.join("catalog.log"))?, b"");
         }

@@ -166,37 +166,64 @@ fn tip_shape(radius: f32, hardness: f32) -> (f32, f32) {
     ((r0 * radius).min(radius - edge).max(0.0), (s * radius).max(edge).max(1e-3))
 }
 
+/// A round tip's [`tip_shape`], worked out once for all the pixels of a dab.
+#[derive(Clone, Copy)]
+pub(crate) struct TipProfile {
+    core: f32,
+    shoulder: f32,
+    /// See [`tip_reach`].
+    pub(crate) reach: f32,
+}
+
+impl TipProfile {
+    #[inline]
+    pub(crate) fn new(radius: f32, hardness: f32) -> Self {
+        let (core, shoulder) = tip_shape(radius, hardness);
+        Self { core, shoulder, reach: core + 2.6 * shoulder }
+    }
+
+    /// See [`tip_falloff`].
+    #[inline]
+    fn falloff(self, d: f32) -> f32 {
+        if d <= self.core {
+            return 1.0;
+        }
+        let x = (d - self.core) / self.shoulder;
+        // exp(-x²) as (1 − x²/64)⁶⁴ by six squarings: within 1/255 of exp where it matters, the same on
+        // every platform, and exactly 0 from x² = 64.
+        let mut g = (1.0 - x * x / 64.0).clamp(0.0, 1.0);
+        for _ in 0..6 {
+            g *= g;
+        }
+        g
+    }
+
+    /// See [`dab_coverage`].
+    #[inline]
+    pub(crate) fn coverage(self, d: f32) -> f32 {
+        if d.is_nan() || d >= self.reach + 0.5 {
+            return 0.0;
+        }
+        self.falloff(d)
+    }
+}
+
 /// Round tip coverage including its antialiased shoulder.
 #[inline]
 pub fn tip_falloff(d: f32, radius: f32, hardness: f32) -> f32 {
-    let (r0, s) = tip_shape(radius, hardness);
-    if d <= r0 {
-        return 1.0;
-    }
-    let x = (d - r0) / s;
-    // exp(-x²) as (1 − x²/64)⁶⁴ by six squarings: within 1/255 of exp where it matters, the same on
-    // every platform, and exactly 0 from x² = 64.
-    let mut g = (1.0 - x * x / 64.0).clamp(0.0, 1.0);
-    for _ in 0..6 {
-        g *= g;
-    }
-    g
+    TipProfile::new(radius, hardness).falloff(d)
 }
 
 /// Distance where a round tip's coverage drops below approximately 0.1 percent.
 #[inline]
 pub fn tip_reach(radius: f32, hardness: f32) -> f32 {
-    let (r0, s) = tip_shape(radius, hardness);
-    r0 + 2.6 * s
+    TipProfile::new(radius, hardness).reach
 }
 
 /// Coverage of a round dab at distance `d` from its centre.
 #[inline]
 pub fn dab_coverage(d: f32, radius: f32, hardness: f32) -> f32 {
-    if d.is_nan() || d >= tip_reach(radius, hardness) + 0.5 {
-        return 0.0;
-    }
-    tip_falloff(d, radius, hardness)
+    TipProfile::new(radius, hardness).coverage(d)
 }
 
 /// Rasterize a stroke onto `target`, optionally limited by a selection (grayscale coverage surface).
@@ -254,6 +281,38 @@ mod tests {
         assert!(soft_mid > 0.2 && soft_mid < 0.8);
         assert!(dab_coverage(8.5, 10.0, 1.0) > 0.99 && dab_coverage(9.5, 10.0, 1.0) > 0.5);
         assert!(dab_coverage(11.0, 10.0, 1.0) < 0.05);
+    }
+
+    /// Coverage worked out from the tip shape at every pixel, the reference for [`TipProfile`].
+    fn per_pixel_falloff(d: f32, radius: f32, hardness: f32) -> f32 {
+        let (r0, s) = tip_shape(radius, hardness);
+        if d <= r0 {
+            return 1.0;
+        }
+        let x = (d - r0) / s;
+        let mut g = (1.0 - x * x / 64.0).clamp(0.0, 1.0);
+        for _ in 0..6 {
+            g *= g;
+        }
+        g
+    }
+
+    #[test]
+    fn tip_coverage_is_bit_equal_to_the_per_pixel_equations() {
+        for radius in [-1.0, 0.0, 0.5, 3.0, 100.0, f32::NAN, f32::INFINITY] {
+            for hardness in [-1.0, 0.0, 0.035, 0.37, 1.0, 2.0, f32::NAN, f32::INFINITY] {
+                let (r0, s) = tip_shape(radius, hardness);
+                let reach = r0 + 2.6 * s;
+                assert_eq!(tip_reach(radius, hardness).to_bits(), reach.to_bits(), "radius {radius} hardness {hardness}");
+                for d in [-1.0, -0.0, r0, r0 + 0.5 * s, r0 + s, reach, reach + 0.5, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+                    let at = format!("d {d} radius {radius} hardness {hardness}");
+                    let (got, want) = (tip_falloff(d, radius, hardness), per_pixel_falloff(d, radius, hardness));
+                    assert!(got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()), "{at}: {got} {want}");
+                    let want = if d.is_nan() || d >= reach + 0.5 { 0.0 } else { want };
+                    assert_eq!(dab_coverage(d, radius, hardness).to_bits(), want.to_bits(), "{at}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -354,7 +413,11 @@ mod brush_spacing_fade_size_tests;
 #[cfg(test)]
 mod brush_tests;
 #[cfg(test)]
+mod eraser_light_pressure_tests;
+#[cfg(test)]
 mod mixer_load_supply_tests;
+#[cfg(test)]
+mod smoothing_lag_tests;
 
 #[cfg(debug_assertions)]
 pub mod profiling;

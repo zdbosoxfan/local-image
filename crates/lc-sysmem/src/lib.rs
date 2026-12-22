@@ -1,5 +1,5 @@
 //! The platform helper crate: the compute profile (cores, RAM, the one compute budget and rayon's
-//! global pool, [`profile`]), heavy-job permits by memory ([`permits`]), thread priority classes ([`priority`]), the one
+//! global pool, [`profile`]), the memory limit of the process's cgroup ([`limits`]), heavy-job permits by memory ([`permits`]), thread priority classes ([`priority`]), the one
 //! cancel + progress primitive for long jobs ([`jobs`]: [`JobCtl`], [`Interrupt`], [`Cancelled`]), the per-user data
 //! directory ([`app_dirs`]), shared GPU memory pressure ([`gpu`]), battery policy ([`power`]) and giving memory the system
 //! allocator keeps after frees back to the operating system ([`release_free_memory`]).
@@ -18,6 +18,7 @@
 pub mod app_dirs;
 pub mod gpu;
 pub mod jobs;
+pub mod limits;
 pub mod permits;
 pub mod power;
 pub mod priority;
@@ -27,7 +28,7 @@ mod sys;
 pub use jobs::{Cancelled, Interrupt, JobCtl, JobStatus};
 pub use permits::{HeavyJobs, MemoryNow, Permit, heavy_job_cap, heavy_jobs};
 pub use priority::{ThreadClass, background_pool, in_background_pool, set_current_thread_class};
-pub use profile::{BackgroundPriority, ComputeProfile, Hardware, Overrides, ThreadSource, init, profile, ram_available};
+pub use profile::{BackgroundPriority, ComputeProfile, Hardware, Overrides, ThreadSource, effective_total, init, profile, ram_available};
 
 /// Return free allocator pages to the system. Returns the number of bytes released (always 0 on
 /// platforms where freed large blocks are already unmapped). Safe to call at any time, from any

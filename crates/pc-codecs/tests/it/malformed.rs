@@ -268,3 +268,19 @@ fn tiff_empty_sample_format_is_an_error() {
     assert!(decode_as_with(Format::Tiff, &bytes, &tight()).is_err());
     assert!(decode_with(&bytes, &tight()).is_err());
 }
+
+/// Some writers leave the BMP plane count 0. Other readers take it as the one plane a BMP always
+/// has; any other count is still refused.
+#[test]
+fn a_bmp_with_zero_planes_decodes_as_one_plane() {
+    let pixels = vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+    let image = Image::from_u8(2, 2, ChannelLayout::Rgb, pixels.clone()).unwrap();
+    let mut bytes = encode(&image, Format::Bmp, &EncodeOptions::default()).unwrap();
+    assert_eq!((bytes[14], &bytes[26..30]), (40, &[1, 0, 24, 0][..]), "a 40-byte header with one plane of 24 bits");
+    bytes[26] = 0;
+    assert_eq!(dimensions(Format::Bmp, &bytes).unwrap(), (2, 2));
+    let decoded = decode_with(&bytes, &tight()).unwrap();
+    assert_eq!((decoded.layout(), decoded.data()), (ChannelLayout::Rgb, &pixels[..]));
+    bytes[26] = 2;
+    assert!(decode_with(&bytes, &tight()).is_err());
+}

@@ -317,6 +317,11 @@ fn clipping_and_merge_and_flatten() {
     s.execute("layer.flattenImage", json!({})).unwrap();
     assert_eq!(s.active().unwrap().doc.layer_count(), 1);
     assert_eq!(px(&mut s, 5, 5), vec![0.0, 0.0, 1.0, 1.0]);
+    // The result is a Background: Clear fills with the background colour instead of cutting a hole.
+    s.execute("tools.setColors", json!({"background": "#00ff00"})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+    s.execute("edit.clear", json!({})).unwrap();
+    assert_eq!(px(&mut s, 5, 5), vec![0.0, 1.0, 0.0, 1.0]);
 }
 
 #[test]
@@ -565,6 +570,28 @@ fn selecting_a_layer_does_not_dirty_the_document() {
     assert!(!s.active().unwrap().is_dirty());
     s.execute("layer.new.layer", json!({})).unwrap();
     assert!(s.active().unwrap().is_dirty());
+}
+
+#[test]
+fn documents_made_from_channels_start_unsaved() {
+    for (id, params, made) in [
+        ("channel.duplicate", json!({"channel": "red", "document": "new"}), 1),
+        ("channel.split", json!({}), 3),
+        ("channel.merge", json!({"mode": "rgb", "documents": [1, 2, 3]}), 1),
+        ("image.calculations", json!({"source1": {"channel": "red"}, "source2": {"channel": "green"}, "result": "newDocument"}), 1),
+    ] {
+        let mut s = session_with_doc();
+        for _ in 0..3 {
+            s.execute("file.new", json!({"width": 64, "height": 48, "mode": "gray"})).unwrap();
+        }
+        s.set_active(0);
+        let blank: Vec<_> = s.documents().iter().map(|d| d.doc.id).collect();
+        s.execute(id, params).unwrap();
+        let (kept, new): (Vec<_>, Vec<_>) = s.documents().iter().partition(|d| blank.contains(&d.doc.id));
+        assert_eq!(new.len(), made, "{id}");
+        assert!(new.iter().all(|d| d.is_dirty()), "{id}: closing the result must ask to save it");
+        assert!(kept.iter().all(|d| !d.is_dirty()), "{id}: untouched blank documents stay clean");
+    }
 }
 
 #[test]

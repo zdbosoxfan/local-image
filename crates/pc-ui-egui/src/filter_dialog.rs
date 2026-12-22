@@ -270,6 +270,7 @@ pub(crate) fn confirm(app: &mut PhotocraftApp, fields: &Map<String, Value>, comm
 
 pub(crate) fn submit(app: &mut PhotocraftApp, command: String, params: Value, remembered: Option<Remembered>) -> Result<Value, String> {
     let result = app.run(&command, params)?;
+    crate::jobs_ui::photomerge_landed(app, &command, &result);
     if let Some(remembered) = remembered {
         if result.get("pending").and_then(Value::as_bool) == Some(true) {
             if let Some(job) = result.get("job").and_then(Value::as_u64).map(photocraft_engine::jobs::JobId)
@@ -322,13 +323,14 @@ pub fn open(app: &mut PhotocraftApp, command: &str) -> Option<u64> {
     restore(app, &mut fields);
     if command == "image.rotation.arbitrary" {
         straighten_defaults(app, &mut fields);
+        fields.insert("interpolation".into(), json!(photocraft_engine::mode_cmds::preferred_rotation_interpolation(&app.session)));
     }
     if command == "edit.assignProfile" {
         assign_profile_defaults(app, &mut fields);
     }
     if parse_spec(spec.params).iter().any(|p| p.kind == Kind::Document) {
         // The document picker lists every open document (params refer to them by index).
-        let names: Vec<String> = app.session.documents().iter().map(|d| d.doc.name.clone()).collect();
+        let names: Vec<String> = app.session.documents().iter().map(crate::file_open::document_name).collect();
         fields.insert("__docs".into(), json!(names));
     }
     if command == "image.adjustments.matchColor" {

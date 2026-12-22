@@ -794,6 +794,23 @@ impl Session {
 
     /// Run the command `id`: inline, or (with `background`) as a job when it is one.
     pub(crate) fn dispatch(&mut self, id: &str, params: Value, background: bool) -> Result<Started> {
+        // Last-resort guard (AGENTS.md, Never crash) around the whole dispatch: the checks before
+        // `run` and the bookkeeping after it see the same untrusted params as `run`. A panic there
+        // leaves no per-command flag set for the next command.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.dispatch_unguarded(id, params, background))).unwrap_or_else(|_| {
+            self.jobs.spawn = false;
+            self.coalesce_request = None;
+            self.color_restrict = None;
+            self.live_commit = None;
+            if let Some(job) = self.jobs.pending.take() {
+                job.ctx.cancel();
+            }
+            Err(EngineError::Other(format!("`{id}` failed with an internal error (logged)")))
+        })
+    }
+
+    /// [`Self::dispatch`] without its outer guard.
+    fn dispatch_unguarded(&mut self, id: &str, params: Value, background: bool) -> Result<Started> {
         let spec = crate::commands::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         // Params are named fields: anything but an object (or null, meaning none) is a caller
         // mistake, not "use every default".
@@ -848,7 +865,10 @@ impl Session {
             }
             (Ok(v), None) => {
                 let kept = before.zip(self.active()).is_some_and(|(w, st)| still_is(&w, st));
-                self.after_command(id, params, spec.journal, kept);
+                // The command's edit is committed. A panic in the bookkeeping after it is logged, but
+                // the command still succeeds: reporting it as failed would invite a caller to apply
+                // the edit again. The journal entry is made even then.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.after_command(id, params, spec.journal, kept)));
                 Ok(Started::Done(v))
             }
         }
@@ -857,17 +877,23 @@ impl Session {
     /// Bookkeeping after a command (or a job's apply) succeeded. `kept`: the command left its
     /// document as it was.
     pub(crate) fn after_command(&mut self, id: &str, params: Value, journal: bool, kept: bool) {
-        // A layer-mask view ends when another layer becomes active (#196).
-        if let Some(st) = self.active_mut() {
-            crate::mask_view_cmds::fix(st);
-        }
-        // A command that left the document as it was (Content-Aware Fill with the whole canvas
-        // selected, #14253) made no step for Edit › Fade to fade.
-        if !kept {
-            crate::edit_menu_cmds::after_command(self, id);
-        }
-        crate::automate_cmds::after_command(self, id);
-        self.sync_preset_store();
+        // The bookkeeping before the journal entry: a panic in it is logged, and the step is still
+        // journaled so an action recorded from it can replay the committed edit.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            tests::panic_after_command(id);
+            // A layer-mask view ends when another layer becomes active (#196).
+            if let Some(st) = self.active_mut() {
+                crate::mask_view_cmds::fix(st);
+            }
+            // A command that left the document as it was (Content-Aware Fill with the whole canvas
+            // selected, #14253) made no step for Edit › Fade to fade.
+            if !kept {
+                crate::edit_menu_cmds::after_command(self, id);
+            }
+            crate::automate_cmds::after_command(self, id);
+            self.sync_preset_store();
+        }));
         if journal && !crate::brush_cmds::coalesce_journal(self, id, &params) && !crate::type_cmds::coalesce_journal(self, id, &params) {
             let params = crate::actions_cmds::recorded_params(self, id, params);
             self.journal.push((id.to_string(), params));

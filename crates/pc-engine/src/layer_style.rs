@@ -492,6 +492,16 @@ fn same_kind(a: &Effect, b: &Effect) -> bool {
 /// automation mistake can't ask for an unbounded document change.
 const MAX_EFFECTS: usize = 256;
 
+/// A user style edit supersedes preserved Photoshop style payloads. Keep unrelated layer blocks, and
+/// a group's modern payloads.
+fn discard_preserved_style_blocks(layer: &mut photocraft_doc::Layer) {
+    let is_group = layer.is_group();
+    if !is_group {
+        layer.effects.psd_raw = None;
+    }
+    layer.psd_blocks.retain(|(key, _)| key != b"lrFX" && (is_group || key != b"lmfx"));
+}
+
 /// Replaces a layer's whole effect list in one history step: the Layer Style dialog's
 /// apply. Each entry builds an effect from `params`, or edits the snapshot it carried
 /// (`fx`: the effect JSON as the dialog loaded it, kept verbatim for everything the
@@ -542,6 +552,9 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
             crate::pattern_cmds::ensure_in_doc(doc, pat);
         }
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+        if !l.is_group() && !l.effects.items.is_empty() && list.is_empty() {
+            discard_preserved_style_blocks(l);
+        }
         l.effects.items = list;
         Ok(())
     })?;
@@ -609,6 +622,23 @@ fn has_layer(s: &Session) -> std::result::Result<(), String> {
     d.active_layer.filter(|id| d.doc.layer(*id).is_some()).map(|_| ()).ok_or_else(|| "no active layer".into())
 }
 
+/// The effect entries of Layer › Layer Style and `layer.layerStyle.replace`: an active layer without
+/// Lock All of its own. The partial locks (transparency, pixels, position) still take an effect, and
+/// so does a layer whose group has Lock All.
+fn has_unlocked_layer(s: &Session) -> std::result::Result<(), String> {
+    has_layer(s)?;
+    let d = s.active().ok_or("no document open")?;
+    match d.active_layer.and_then(|id| d.doc.layer(id)) {
+        Some(l) if l.locks.all => Err(format!("Could not complete your request because the layer \"{}\" is locked", l.name)),
+        _ => Ok(()),
+    }
+}
+
+/// Whether command `id` sets a layer's effects: `layer.layerStyle.<effect>` or `layer.layerStyle.replace`.
+pub(crate) fn sets_effects(id: &str) -> bool {
+    id.strip_prefix("layer.layerStyle.").is_some_and(|k| k == "replace" || fresh_effect(k).is_some())
+}
+
 macro_rules! style_cmd {
     ($kind:literal, $label:literal, $params:literal) => {
         CommandSpec {
@@ -617,7 +647,7 @@ macro_rules! style_cmd {
             menu: &["Layer", "Layer Style"],
             shortcut: None,
             params: $params,
-            enabled: has_layer,
+            enabled: has_unlocked_layer,
             run: |s, p| set_effect(s, p, $kind),
             journal: true,
         }
@@ -675,7 +705,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &[],
             shortcut: None,
             params: r##"{"layer":id,"effects":[{"kind":"dropShadow|innerShadow|outerGlow|innerGlow|stroke|colorOverlay|gradientOverlay|patternOverlay|satin|bevelEmboss","params":{…layer.layerStyle.<kind> params…},"fx":<effect snapshot carried through the Layer Style dialog, optional>}]} (replaces the layer's whole effect list; an entry with `fx` edits that effect with the params present, one without builds from params)"##,
-            enabled: has_layer,
+            enabled: has_unlocked_layer,
             run: replace_effects,
             journal: true,
         },
@@ -714,6 +744,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.edit("Clear Layer Style", |doc, _| {
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     l.effects = photocraft_doc::Effects { enabled: true, ..Default::default() };
+                    // A legacy block kept beside the modern style would bring a cleared bevel back on export.
+                    discard_preserved_style_blocks(l);
                     Ok(())
                 })?;
                 Ok(Value::Null)
@@ -823,6 +855,76 @@ mod tests {
         assert!(effects(&s).is_empty());
         s.execute("edit.undo", json!({})).unwrap();
         assert_eq!(effects(&s).len(), 1);
+    }
+
+    #[test]
+    fn style_mutations_discard_only_preserved_effect_blocks_and_undo_restores_them() {
+        for action in ["clear", "replace"] {
+            let mut s = session();
+            s.execute("layer.layerStyle.stroke", json!({"size": 3})).unwrap();
+            let id = s.active().unwrap().active_layer.unwrap();
+            s.edit("seed opaque PSD style", |doc, _| {
+                let l = doc.layer_mut(id).unwrap();
+                l.effects.psd_raw = Some(std::sync::Arc::new(vec![0, 0, 0, 1]));
+                l.psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![1, 2, 3])));
+                l.psd_blocks.push((*b"lmfx", std::sync::Arc::new(vec![4, 5, 6])));
+                l.psd_blocks.push((*b"lyvr", std::sync::Arc::new(vec![7, 8, 9])));
+                Ok(())
+            })
+            .unwrap();
+            match action {
+                "clear" => s.execute("layer.layerStyle.clear", json!({})).unwrap(),
+                _ => s.execute("layer.layerStyle.replace", json!({"layer": id.0, "effects": []})).unwrap(),
+            };
+            let l = s.active().unwrap().doc.layer(id).unwrap();
+            assert!(l.effects.psd_raw.is_none(), "{action}");
+            assert!(!l.psd_blocks.iter().any(|(k, _)| matches!(k, b"lrFX" | b"lmfx")), "{action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"), "unrelated metadata survives {action}");
+            s.execute("edit.undo", json!({})).unwrap();
+            let l = s.active().unwrap().doc.layer(id).unwrap();
+            assert!(l.effects.psd_raw.is_some(), "undo restores opaque modern style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lrFX"), "undo restores legacy style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lmfx"), "undo restores modern style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"), "undo retains unrelated metadata for {action}");
+        }
+    }
+
+    #[test]
+    fn unchanged_empty_replace_preserves_opaque_style_blocks() {
+        let mut s = session();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.edit("seed opaque PSD style", |doc, _| {
+            let l = doc.layer_mut(id).unwrap();
+            l.effects.psd_raw = Some(std::sync::Arc::new(vec![0, 0, 0, 1]));
+            l.psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![1, 2, 3])));
+            l.psd_blocks.push((*b"lmfx", std::sync::Arc::new(vec![4, 5, 6])));
+            l.psd_blocks.push((*b"lyvr", std::sync::Arc::new(vec![7, 8, 9])));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.replace", json!({"layer": id.0, "effects": []})).unwrap();
+        let l = s.active().unwrap().doc.layer(id).unwrap();
+        assert!(l.effects.psd_raw.is_some());
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lrFX"));
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lmfx"));
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"));
+    }
+
+    /// A legacy `lrFX` block kept beside a modern style goes with the style it described: the export
+    /// writes it as it came, so it would bring the cleared style back.
+    #[test]
+    fn clearing_the_style_drops_the_kept_legacy_block() {
+        let mut s = session();
+        s.execute("layer.layerStyle.colorOverlay", json!({"color": "#ff0000"})).unwrap();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.edit("Keep lrFX", |doc, _| {
+            doc.layer_mut(id).unwrap().psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![0, 0, 0, 0])));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.clear", json!({})).unwrap();
+        let d = s.active().unwrap();
+        assert!(!d.doc.layer(id).unwrap().psd_blocks.iter().any(|(k, _)| k == b"lrFX"));
     }
 
     #[test]
@@ -1051,6 +1153,87 @@ mod tests {
             assert_eq!(s.execute("document.pixel", json!({"x": 3, "y": 3})).unwrap(), before);
             s.execute("layer.layerStyle.showAllEffects", json!({})).unwrap();
             assert_ne!(s.execute("document.pixel", json!({"x": 3, "y": 3})).unwrap(), before);
+        }
+    }
+
+    fn assert_refused(s: &mut Session, cmd: &str, params: Value, id: photocraft_doc::LayerId) {
+        let state = |s: &Session| {
+            let d = s.active().unwrap();
+            (d.doc.layer(id).unwrap().effects.items.clone(), d.history.past_len())
+        };
+        let before = state(s);
+        let err = s.execute(cmd, params).expect_err(&format!("{cmd} must be refused on a Lock All layer"));
+        assert!(err.to_string().contains("locked"), "{cmd}: {err}");
+        assert_eq!(state(s), before, "{cmd} leaves the effects and the history as they were");
+    }
+
+    #[test]
+    fn lock_all_greys_and_refuses_every_effect_command() {
+        let mut s = session();
+        s.execute("layer.layerStyle.stroke", json!({"size": 3})).unwrap();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.lockLayers", json!({"all": true})).unwrap();
+        for kind in
+            ["bevelEmboss", "stroke", "innerShadow", "innerGlow", "satin", "colorOverlay", "gradientOverlay", "patternOverlay", "outerGlow", "dropShadow"]
+        {
+            let cmd = format!("layer.layerStyle.{kind}");
+            assert!(!s.is_enabled(&cmd), "{cmd} is greyed under Lock All");
+            assert_refused(&mut s, &cmd, json!({}), id);
+        }
+        // The layer keeps its stroke, so the menu's check mark (which reads the effects) stays.
+        assert_eq!(effects(&s).len(), 1);
+    }
+
+    #[test]
+    fn lock_all_refuses_replace() {
+        let mut s = session();
+        s.execute("layer.layerStyle.dropShadow", json!({})).unwrap();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.lockLayers", json!({"all": true})).unwrap();
+        assert!(!s.is_enabled("layer.layerStyle.replace"));
+        let params = json!({"layer": id.0, "effects": [{"kind": "stroke", "params": {"size": 4}}]});
+        assert_refused(&mut s, "layer.layerStyle.replace", params, id);
+    }
+
+    #[test]
+    fn lock_all_is_judged_on_the_layer_named_by_id_not_the_active_one() {
+        let mut s = session();
+        let locked = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.lockLayers", json!({"all": true})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let unlocked = s.active().unwrap().active_layer.unwrap();
+        assert_ne!(unlocked, locked);
+        assert!(s.is_enabled("layer.layerStyle.stroke"), "the unlocked active layer keeps the entry live");
+        assert_refused(&mut s, "layer.layerStyle.stroke", json!({"layer": locked.0}), locked);
+        let params = json!({"layer": locked.0, "effects": [{"kind": "stroke", "params": {}}]});
+        assert_refused(&mut s, "layer.layerStyle.replace", params, locked);
+        s.select_layer(locked).unwrap();
+        s.execute("layer.layerStyle.stroke", json!({"layer": unlocked.0})).unwrap();
+        assert_eq!(s.active().unwrap().doc.layer(unlocked).unwrap().effects.items.len(), 1);
+        assert_eq!(s.active().unwrap().active_layer, Some(locked), "the active layer stays active");
+    }
+
+    #[test]
+    fn copy_layer_style_and_hide_all_effects_stay_enabled_under_lock_all() {
+        let mut s = session();
+        s.execute("layer.layerStyle.stroke", json!({})).unwrap();
+        s.execute("layer.lockLayers", json!({"all": true})).unwrap();
+        for cmd in ["layer.layerStyle.copyLayerStyle", "layer.layerStyle.hideAllEffects"] {
+            assert!(s.is_enabled(cmd), "{cmd} stays enabled under Lock All");
+        }
+    }
+
+    #[test]
+    fn partial_locks_still_allow_a_stroke() {
+        for lock in ["transparency", "pixels", "position"] {
+            let mut s = session();
+            let id = s.active().unwrap().active_layer.unwrap();
+            s.execute("layer.lockLayers", json!({lock: true})).unwrap();
+            assert!(s.is_enabled("layer.layerStyle.stroke"), "{lock}");
+            s.execute("layer.layerStyle.stroke", json!({"size": 2})).unwrap_or_else(|e| panic!("{lock}: {e}"));
+            let params = json!({"layer": id.0, "effects": [{"kind": "dropShadow", "params": {}}]});
+            s.execute("layer.layerStyle.replace", params).unwrap_or_else(|e| panic!("{lock}: {e}"));
+            assert_eq!(effects(&s).len(), 1, "{lock}: replace set one drop shadow");
         }
     }
 }

@@ -98,6 +98,41 @@ fn copy_paste_sync_presets() {
     assert!(s.execute("preset.delete", &json!({"id": "lc.moody"})).is_err());
 }
 
+/// What is copied is what the photo shows: a section switched off is copied at its defaults, and one
+/// pasted whole is switched back on.
+#[test]
+fn copy_and_paste_follow_the_section_switches() {
+    let mut s = demo();
+    let vis = s.visible_cloned();
+    let select = |s: &mut Session, i: usize| s.execute("library.select", &json!({"ids": [vis[i].0]})).unwrap();
+    let switch = |s: &mut Session, on: bool| s.execute("develop.sectionEnabled", &json!({"section": "effects", "enabled": on})).unwrap();
+    select(&mut s, 0);
+    s.execute("develop.set", &json!({"control": "effects.clarity", "value": 60})).unwrap();
+    switch(&mut s, false);
+    s.execute("develop.copy", &json!({})).unwrap();
+    select(&mut s, 1);
+    s.execute("develop.paste", &json!({})).unwrap();
+    assert_eq!(s.develop_of(vis[1]).unwrap().effects.clarity, 0.0, "the copied photo shows no clarity");
+
+    select(&mut s, 0);
+    switch(&mut s, true);
+    s.execute("develop.copy", &json!({})).unwrap();
+    select(&mut s, 1);
+    switch(&mut s, false);
+    s.execute("develop.paste", &json!({"groups": ["effects"]})).unwrap();
+    assert!(!s.develop_of(vis[1]).unwrap().section_enabled("effects"), "its own vignette and grain stay switched off");
+    s.execute("develop.paste", &json!({})).unwrap();
+    let pasted = s.develop_of(vis[1]).unwrap();
+    assert!(pasted.section_enabled("effects") && pasted.effects.clarity == 60.0, "the pasted section shows");
+
+    let pid = s.execute("preset.create", &json!({"name": "Punch", "groups": ["effects"]})).unwrap()["id"].as_str().unwrap().to_string();
+    let clarity = |s: &Session| s.presets.iter().find(|p| p.id == pid).unwrap().settings["effects"]["clarity"].clone();
+    assert_eq!(clarity(&s), 60.0);
+    switch(&mut s, false);
+    s.execute("preset.update", &json!({"id": pid})).unwrap();
+    assert_eq!(clarity(&s), 0.0, "the updated preset holds no hidden clarity");
+}
+
 #[test]
 fn bugfix_develop_redo_ends_slider_interaction() {
     let mut s = demo();
@@ -616,6 +651,32 @@ fn presets_versions_history_and_select_by() {
     assert!(s.execute("library.selectBy", &json!({"label": "mauve"})).is_err());
 }
 
+/// A rotate drag straightens once per pointer move. Measured against the crop it started from,
+/// each step gives the crop of its angle alone, and turning back restores the drawn crop.
+#[test]
+fn a_rotate_drag_keeps_the_crop_it_started_from() {
+    let mut s = demo();
+    let p = s.catalog.photo(s.active().unwrap()).unwrap();
+    let (w, h) = (p.width as f64, p.height as f64);
+    for drawn in [[0.1, 0.1, 0.9, 0.9], [0.0, 0.0, 1.0, 1.0]] {
+        s.execute("crop.set", &json!({"rect": drawn})).unwrap();
+        let steps = [10.0, 20.0, 30.0, 20.0, 10.0, 0.0].map(|angle| {
+            s.execute("crop.straighten", &json!({"angle": angle, "from": {"rect": drawn, "angle": 0.0}})).unwrap();
+            let g = active_dev(&s).crop.geometry;
+            assert!(g.is_within_image(w, h), "{drawn:?} at {angle}°: {g:?}");
+            let r = g.rect;
+            [r.x0, r.y0, r.x1, r.y1]
+        });
+        assert_eq!(steps[0], steps[4], "{drawn:?}: 10° on the way out and back");
+        assert_eq!(steps[5], drawn);
+    }
+    let before = active_dev(&s).crop.geometry;
+    assert!(s.execute("crop.straighten", &json!({"angle": 5.0, "from": [0.1, 0.1]})).is_err());
+    assert!(s.execute("crop.straighten", &json!({"angle": 5.0, "from": {"rect": [0.5, 0.5, 0.5, 0.5], "angle": 0.0}})).is_err(), "zero size");
+    assert_eq!(active_dev(&s).crop.geometry.angle, 0.0, "a malformed `from` changes nothing");
+    assert_eq!(active_dev(&s).crop.geometry, before);
+}
+
 #[test]
 fn crop_aspect_lock_current_and_toggle() {
     let mut s = demo();
@@ -748,6 +809,25 @@ fn auto_sync_carries_only_the_changed_settings() {
     s.execute("develop.autoSync", &json!({"on": false})).unwrap();
     s.execute("develop.set", &json!({"control": "light.exposure", "value": -1})).unwrap();
     assert_eq!(s.develop_of(PhotoId(ids[1])).unwrap().light.exposure, 0.7);
+}
+
+/// An edit of only the active photo's crop rectangle gives the others that rectangle and its
+/// straighten angle, not the rectangle in their own rotated frame.
+#[test]
+fn auto_sync_carries_the_crop_rectangle_with_its_angle() {
+    let mut s = demo();
+    let ids: Vec<_> = s.catalog.photos().take(2).map(|p| p.id).collect();
+    let (a, b) = (ids[0], ids[1]);
+    s.selection = crate::Selection::single(b);
+    s.execute("crop.straighten", &json!({"angle": 7.0})).unwrap();
+    let b_angle = s.develop_of(b).unwrap().crop.geometry.angle;
+    s.selection = crate::Selection { ids: vec![a, b], active: Some(a) };
+    s.execute("develop.autoSync", &json!({"on": true})).unwrap();
+    assert_ne!(s.develop_of(a).unwrap().crop.geometry.angle, b_angle, "the angles differ");
+    s.execute("crop.set", &json!({"rect": [0.2, 0.2, 0.7, 0.8]})).unwrap();
+    let (ga, gb) = (s.develop_of(a).unwrap().crop.geometry, s.develop_of(b).unwrap().crop.geometry);
+    assert_eq!(gb.rect, ga.rect, "the rectangle reached the other photo");
+    assert_eq!(gb.angle, ga.angle, "and its angle came with it");
 }
 
 #[test]
@@ -896,6 +976,51 @@ fn find_similar_filters_to_look_alikes() {
     assert!(!vis.is_empty() && vis.iter().all(|v| hits.contains(&v.0)), "the view shows only them");
     s.execute("library.clearFilter", &json!({})).unwrap();
     assert!(s.visible_cloned().len() > vis.len());
+}
+
+/// "Exactly" or "at most" no stars in the filter bar shows the unrated photos, as in Lightroom;
+/// "at least" no stars shows all.
+#[test]
+fn rating_exactly_or_at_most_zero_shows_the_unrated_photos() {
+    let mut s = demo();
+    let ids: Vec<u64> = s.catalog.photos().map(|p| p.id.0).collect();
+    assert!(ids.len() >= 3);
+    s.execute("photo.rate", &json!({"rating": 0, "ids": ids})).unwrap();
+    s.execute("photo.rate", &json!({"rating": 2, "ids": [ids[0]]})).unwrap();
+    s.execute("photo.rate", &json!({"rating": 5, "ids": [ids[1]]})).unwrap();
+    let unrated = ids.len() - 2;
+    for op in ["exactly", "atMost"] {
+        s.execute("library.filter", &json!({"rating": 0, "ratingOp": op})).unwrap();
+        let shown = s.visible_cloned();
+        assert_eq!(shown.len(), unrated, "{op} 0");
+        assert!(shown.iter().all(|id| s.catalog.photo(*id).unwrap().rating == 0), "{op} 0 shows only unrated photos");
+        let chips = crate::filter_chips(&s.filter, &s.catalog);
+        assert_eq!(chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Unrated"], "{op}");
+        s.execute("library.filter", &chips[0].clear).unwrap();
+        assert_eq!(s.filter, Default::default(), "the chip clears the rule and its operator");
+        assert_eq!(s.visible_cloned().len(), ids.len());
+    }
+    s.execute("library.filter", &json!({"rating": 0, "ratingOp": "atLeast"})).unwrap();
+    assert_eq!(s.visible_cloned().len(), ids.len(), "at least no stars is every photo");
+    assert!(crate::filter_chips(&s.filter, &s.catalog).is_empty());
+
+    // a saved zero-star view must not widen an album that already leaves out the unrated photos
+    for (name, rating, album_op, bar_op, expected) in [
+        ("Rated", 1, "atLeast", "exactly", 0),
+        ("Existing high scalar", 7, "exactly", "atMost", 0),
+        ("Includes unrated", 3, "atMost", "exactly", unrated),
+    ] {
+        let r = s.execute("album.createSmart", &json!({"name": name, "rules": {"rating": rating, "ratingOp": album_op}})).unwrap();
+        s.execute("library.source", &json!({"kind": "album", "id": r["id"]})).unwrap();
+        s.execute("library.filter", &json!({"rating": 0, "ratingOp": bar_op})).unwrap();
+        let expected_ids = s.visible_cloned();
+        assert_eq!(expected_ids.len(), expected, "{name}: active view");
+        let saved = s.execute("album.createSmart", &json!({"name": format!("Saved {name}")})).unwrap();
+        assert_eq!(saved["count"], json!(expected), "{name}: save from filter");
+        s.execute("library.clearFilter", &json!({})).unwrap();
+        s.execute("library.source", &json!({"kind": "album", "id": saved["id"]})).unwrap();
+        assert_eq!(s.visible_cloned(), expected_ids, "{name}: reopen saved view");
+    }
 }
 
 #[test]

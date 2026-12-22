@@ -40,6 +40,8 @@ pub struct CustomShape {
 /// the search it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindCursor {
+    /// The document the match was found in: open documents can share layer ids.
+    pub doc: DocId,
     pub layer: LayerId,
     pub start: usize,
     pub end: usize,
@@ -238,13 +240,9 @@ fn fade(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn history_bytes(s: &Session, all: bool) -> usize {
     let docs: Vec<&crate::DocState> = if all { s.documents().iter().collect() } else { s.active().into_iter().collect() };
-    // Purge keeps the snapshots, so the allocations they share with the states aren't freed.
-    docs.iter()
-        .map(|d| {
-            let snaps: Vec<&photocraft_doc::Document> = d.snapshots.iter().map(|s| &*s.doc).collect();
-            d.history.unique_bytes_besides(&d.doc, &snaps)
-        })
-        .sum()
+    // Purge keeps the document as opened and the snapshots, so the allocations they share with the
+    // states aren't freed.
+    docs.iter().map(|d| d.history.unique_bytes_besides(&d.doc, &crate::kept_documents(&d.opened, &d.snapshots))).sum()
 }
 
 fn clip_bytes(s: &Session) -> usize {
@@ -389,16 +387,24 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
         other => return Err(bad(cmd, format!("unknown sampling `{other}` (auto|rectangular|custom)"))),
     }
     .intersect(&doc.bounds());
-    let opts = FillOptions {
+    let mut opts = FillOptions {
         color_adaptation: color_level(str_or(p, "colorAdaptation", "default")),
         rotations: rotation_level(str_or(p, "rotationAdaptation", "none")),
         scale: bool_or(p, "scale", false),
         mirror: bool_or(p, "mirror", false),
+        alpha_channel: None,
         seed: p.get("seed").and_then(Value::as_u64).unwrap_or(1),
     };
     let output = if target.is_some() { str_or(p, "output", "current") } else { "new" }.to_string();
     if !matches!(output.as_str(), "current" | "new" | "duplicate") {
         return Err(bad(cmd, "`output` must be current|new|duplicate"));
+    }
+    // The new layer goes into the anchor's group, which a lock there keeps closed.
+    if output == "new" {
+        let group = anchor.map(|id| crate::transform_cmds::group_locks(&doc, id)).unwrap_or_default();
+        if group.all || group.pixels {
+            return Err(EngineError::Other("the layer's group is locked, so Content-Aware Fill cannot add a layer to it".into()));
+        }
     }
     let fmt = match target {
         Some(id) => doc.layer(id).and_then(|l| l.surface()).ok_or(EngineError::NoLayer(id))?.format(),
@@ -409,6 +415,7 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_bool)
         .unwrap_or_else(|| target.and_then(|id| doc.layer(id)).and_then(Layer::surface).is_none_or(|surf| surf.content_bounds().intersect(&window).is_empty()));
     let n = fmt.channels();
+    opts.alpha_channel = fmt.alpha.then(|| n - 1);
     // Refuse a window too large to read before allocating for it, whatever the sampling (#963).
     let (w, h) = crate::fill_cmds::window_size(window)?;
     let label = "Content-Aware Fill";
@@ -460,8 +467,8 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             ctx.check()?;
-            // With no pixel outside the fill area to sample from, the fill would be black (#6532).
-            if !hole.iter().zip(&source).any(|(h, s)| !*h && *s) {
+            // With no visible pixel outside the fill area to sample from, the fill would be black (#6532).
+            if !hole.iter().zip(&source).zip(img.chunks_exact(n)).any(|((h, s), px)| !*h && *s && opts.samples(px)) {
                 // With the whole canvas to fill, Auto sampling has nothing left to sample, and the
                 // fill does nothing, without an error or a history state (#14253).
                 let canvas = doc.bounds();
@@ -469,7 +476,7 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
                 if sampling == "auto" && whole_canvas {
                     return Ok(None);
                 }
-                return Err(bad(cmd, "nothing to sample from: the sampling area has no pixels outside the fill area"));
+                return Err(bad(cmd, "nothing to sample from: the sampling area has no visible pixels outside the fill area"));
             }
             let filled = ctx.stage(0.05, 1.0, label, |ctl| fill_with(w, h, n, &img, &hole, &source, &opts, ctl)).map_err(|_| EngineError::Cancelled)?;
             Ok(Some((own.unwrap_or(img), cover, hole, filled)))
@@ -808,11 +815,21 @@ fn find_replace(s: &mut Session, p: &Value) -> Result<Value> {
         }
         "find" | "change" | "changeFind" => {
             let doc = st.doc.clone();
-            let remember =
-                |layer, start, end| FindCursor { layer, start, end, find: find.clone(), case_sensitive: case, whole_word: whole, forward, all_layers };
-            // A remembered match belongs to its search: another text or option starts over.
-            let same_search =
-                |c: &FindCursor| c.find == find && c.case_sensitive == case && c.whole_word == whole && c.forward == forward && c.all_layers == all_layers;
+            let remember = |layer, start, end| FindCursor {
+                doc: doc.id,
+                layer,
+                start,
+                end,
+                find: find.clone(),
+                case_sensitive: case,
+                whole_word: whole,
+                forward,
+                all_layers,
+            };
+            // A remembered match belongs to its document and search: another one starts over.
+            let same_search = |c: &FindCursor| {
+                c.doc == doc.id && c.find == find && c.case_sensitive == case && c.whole_word == whole && c.forward == forward && c.all_layers == all_layers
+            };
             if !s.edit_state.find_cursor.as_ref().is_some_and(same_search) {
                 s.edit_state.find_cursor = None;
             }
@@ -1013,10 +1030,14 @@ fn export_import(s: &mut Session, p: &Value) -> Result<Value> {
                 s.brush_presets_changed();
             }
             if want("customShapes") {
+                // Shapes may share a name, so an import replaces each shape already in the library at
+                // most once: the nth "Star" of the file replaces the nth "Star" there, the rest are added.
+                let library = &mut s.edit_state.custom_shapes;
+                let mut replaceable: Vec<usize> = (0..library.len()).collect();
                 for c in file.custom_shapes {
-                    match s.edit_state.custom_shapes.iter_mut().find(|x| x.name == c.name) {
-                        Some(x) => *x = c,
-                        None => s.edit_state.custom_shapes.push(c),
+                    match replaceable.iter().position(|i| library[*i].name == c.name) {
+                        Some(n) => library[replaceable.remove(n)] = c,
+                        None => library.push(c),
                     }
                     ns += 1;
                 }

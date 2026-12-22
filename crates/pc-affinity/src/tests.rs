@@ -423,6 +423,26 @@ mod bounds {
     }
 
     #[test]
+    fn shared_table_cell_formats_exhaust_the_document_work_budget() {
+        // A 1 x 1 table without text: each grid axis is an f64 array holding its two bounds.
+        let axis = || {
+            let mut bounds = vec![0x8a];
+            bounds.extend(tag(b"Posn").0.to_le_bytes());
+            bounds.extend(2u32.to_le_bytes());
+            bounds.extend([0f64, 20.].iter().flat_map(|v| v.to_le_bytes()));
+            F::Obj(tag(b"TPos"), vec![(tag(b"Posn"), F::Raw(bounds))])
+        };
+        let format = F::Obj(tag(b"TFmt"), vec![(tag(b"Clls"), F::Shared(vec![F::Null; 1_000_000]))]);
+        let grid = F::Obj(tag(b"Tabl"), vec![(tag(b"CPos"), axis()), (tag(b"RPos"), axis()), (tag(b"TFmt"), format)]);
+        let story = F::Obj(tag(b"StSt"), vec![(tag(b"Blok"), F::Objs(tag(b"Blok"), vec![]))]);
+        let fields = vec![(tag(b"TxtH"), F::Obj(tag(b"TxtH"), vec![(tag(b"Tabl"), grid)])), (tag(b"StSt"), story)];
+        let mut children = vec![F::Def(7, vec![tag(b"TxtT")], fields)];
+        children.extend(std::iter::repeat_n(F::Ref(7), 8));
+        let result = crate::read(&document(children), Limits::default());
+        assert!(matches!(result, Err(Error::Limit("array traversal slots"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
     fn shared_raster_states_exhaust_the_document_work_budget() {
         for columns in [1, 1_000_000] {
             let bitmap = F::Obj(
@@ -477,8 +497,9 @@ mod bounds {
         assert!(matches!(result, Err(Error::Limit("array traversal slots"))), "{:?}", result.as_ref().err());
     }
 
-    /// Positional CnrD contains a byte, an i32 array and an f64 array.
-    fn live_corners(count: u32) -> F {
+    /// Positional CnrD contains a byte, an i32 array and an f64 array, here followed by `padding`
+    /// unused byte fields.
+    fn live_corners(count: u32, padding: usize) -> F {
         let mut corners = vec![0x30];
         corners.extend(tag(b"CnrD").0.to_le_bytes());
         corners.extend([0x01, 0, 0x87]);
@@ -491,6 +512,9 @@ mod bounds {
         for _ in 0..count {
             corners.extend(1f64.to_le_bytes());
         }
+        for _ in 0..padding {
+            corners.extend([0x01, 0]);
+        }
         corners.push(0);
         F::Raw(corners)
     }
@@ -498,10 +522,57 @@ mod bounds {
     #[test]
     fn shared_live_corner_arrays_spend_the_geometry_work_limit() {
         let data = F::Pos(vec![F::U8(0), F::U32(1), F::Bool(false), F::Records(18, vec![vec![0; 18]; 2])]);
-        let curve = F::Def(7, vec![tag(b"PCrv")], vec![(tag(b"Crvs"), F::Obj(tag(b"PCvD"), vec![(tag(b"Data"), data), (tag(b"CnrD"), live_corners(1000))]))]);
+        let curve =
+            F::Def(7, vec![tag(b"PCrv")], vec![(tag(b"Crvs"), F::Obj(tag(b"PCvD"), vec![(tag(b"Data"), data), (tag(b"CnrD"), live_corners(1000, 0))]))]);
         let bytes = document(vec![curve, F::Ref(7)]);
         let result = crate::read(&bytes, Limits { max_segments: 1500, ..Limits::default() });
         assert!(matches!(result, Err(Error::Limit("compound outlines exceeding the geometry work limit"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
+    fn corner_data_of_a_shared_curve_is_not_copied_for_every_occurrence() {
+        // A closed square. Only the index and radius lists of its corner data are read, never the
+        // fields after them (here a million).
+        let curve = |corners: u32, padding: usize| {
+            let record = |x: f64, y: f64| [x.to_le_bytes(), y.to_le_bytes()].concat().into_iter().chain([0, 0]).collect::<Vec<u8>>();
+            let records = vec![record(0., 0.), record(10., 0.), record(10., 10.), record(0., 10.), record(0., 0.)];
+            let data = F::Pos(vec![F::U8(0), F::U32(1), F::Bool(true), F::Records(18, records)]);
+            let fields = vec![(tag(b"Data"), data), (tag(b"CnrD"), live_corners(corners, padding))];
+            F::Def(7, vec![tag(b"PCrv")], vec![(tag(b"Crvs"), F::Obj(tag(b"PCvD"), fields))])
+        };
+        let paths = |children: Vec<F>| -> Vec<crate::model::Path> {
+            let doc = crate::read(&document(children), Limits::default()).unwrap();
+            let path = |node: &crate::model::Node| match &node.kind {
+                crate::model::Kind::Shape { path, .. } => path.clone(),
+                kind => panic!("expected a curve, got {kind:?}"),
+            };
+            doc.spreads[0].nodes.iter().map(path).collect()
+        };
+        let rounded = paths(vec![curve(5, 0)]).remove(0);
+        assert_ne!(rounded, paths(vec![curve(0, 0)]).remove(0), "the corners are rounded");
+        let mut children = vec![curve(5, 1 << 20)];
+        children.extend(std::iter::repeat_n(F::Ref(7), 49_999));
+        let start = std::time::Instant::now();
+        let copies = paths(children);
+        assert_eq!(copies.len(), 50_000);
+        assert!(copies.iter().all(|path| *path == rounded));
+        assert!(start.elapsed().as_secs() < 10, "shared corner data took {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_shared_text_frame_with_a_long_column_list_is_not_rescanned_for_every_occurrence() {
+        // A frame text with no story blocks whose column list is a million null slots: counting
+        // the slots is enough.
+        let frame = F::Obj(tag(b"FrTx"), vec![(tag(b"FrmB"), F::F64s(vec![0., 0., 100., 50.])), (tag(b"ColW"), F::Shared(vec![F::Null; 1_000_000]))]);
+        let story = F::Obj(tag(b"StSt"), vec![(tag(b"Blok"), F::Objs(tag(b"Blok"), vec![]))]);
+        let mut children = vec![F::Def(7, vec![tag(b"TxtF")], vec![(tag(b"TxtH"), frame), (tag(b"StSt"), story)])];
+        children.extend(std::iter::repeat_n(F::Ref(7), 49_999));
+        let bytes = document(children);
+        let start = std::time::Instant::now();
+        let doc = crate::read(&bytes, Limits::default()).unwrap();
+        assert_eq!(doc.spreads[0].nodes.iter().filter(|n| matches!(n.kind, crate::model::Kind::Text(_))).count(), 50_000);
+        assert!(doc.warnings.iter().any(|w| w.contains("several columns")), "{:?}", doc.warnings);
+        assert!(start.elapsed().as_secs() < 10, "shared column list took {:?}", start.elapsed());
     }
 
     #[test]
@@ -554,7 +625,7 @@ mod bounds {
                 tag(b"Crvs"),
                 F::Obj(
                     tag(b"PCvD"),
-                    vec![(tag(b"Data"), F::Pos(vec![F::U8(0), F::U32(1), F::Bool(false), F::Records(18, records)])), (tag(b"CnrD"), live_corners(count))],
+                    vec![(tag(b"Data"), F::Pos(vec![F::U8(0), F::U32(1), F::Bool(false), F::Records(18, records)])), (tag(b"CnrD"), live_corners(count, 0))],
                 ),
             )],
         )]);

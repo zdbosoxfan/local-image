@@ -11,6 +11,8 @@
 //! the stated white level. Nothing else changes: unclipped samples keep their values, and a file whose
 //! data really reaches its white level, or has no pile-up, is left alone.
 
+use rayon::prelude::*;
+
 use crate::{RawData, RawImage};
 
 /// A saturation plateau must hold at least this share of its colour's samples (and 100 of them)...
@@ -26,6 +28,8 @@ const MAX_ABOVE: f64 = 0.02;
 const ABOVE_MARGIN: f32 = 0.01;
 /// How far below the plateau the "average value just below it" reaches.
 const NEIGHBOURHOOD: usize = 64;
+/// Fewest rows counted per histogram, so a sensor needs only a few of these 768 KiB tables at once.
+const MIN_BAND_ROWS: usize = 256;
 
 impl RawImage {
     /// The value each colour's samples saturate at, when that is clearly below the stated white level
@@ -45,16 +49,30 @@ impl RawImage {
         if !fits(a.x, a.width, self.width) || !fits(a.y, a.height, self.height) {
             return none;
         }
-        let mut hist = vec![[0u32; 3]; 65536];
-        let mut total = [0u64; 3];
-        for y in 0..a.height {
-            let row = &d[(a.y + y) * self.width + a.x..][..a.width];
-            for (x, &v) in row.iter().enumerate() {
-                let c = cfa.color_at(a.x + x, a.y + y).min(2) as usize;
-                total[c] += 1;
-                hist[v as usize][c] += 1;
-            }
-        }
+        let cfa = cfa.shifted(a.x, a.y);
+        let empty = || (vec![[0u32; 3]; 65536], [0u64; 3]);
+        let (hist, total) = (0..a.height)
+            .into_par_iter()
+            .with_min_len(MIN_BAND_ROWS)
+            .fold(empty, |(mut hist, mut total), y| {
+                let row = &d[(a.y + y) * self.width + a.x..][..a.width];
+                let colors = &cfa.pattern[(y % cfa.height) * cfa.width..][..cfa.width];
+                for (&v, &c) in row.iter().zip(colors.iter().cycle()) {
+                    let c = c.min(2) as usize;
+                    total[c] += 1;
+                    hist[v as usize][c] += 1;
+                }
+                (hist, total)
+            })
+            .reduce(empty, |(mut hist, mut total), (band_hist, band_total)| {
+                for (sum, n) in hist.as_flattened_mut().iter_mut().zip(band_hist.as_flattened()) {
+                    *sum += n;
+                }
+                for (sum, n) in total.iter_mut().zip(band_total) {
+                    *sum += n;
+                }
+                (hist, total)
+            });
         let mut out = none;
         for c in 0..3 {
             let white = if self.format != crate::RawFormat::Dng && self.white.len() == 4 {

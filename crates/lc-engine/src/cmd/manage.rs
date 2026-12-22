@@ -145,7 +145,10 @@ fn auto_tag_tracklog(s: &mut crate::Session, p: &Value) -> Result<Value> {
     }
     let tagged = photos.len();
     if !bool_or(p, "dryRun", false) && !ops.is_empty() {
+        let ids: Vec<_> = ops.iter().filter_map(|op| if let Op::SetMeta { id, .. } = op { Some(*id) } else { None }).collect();
         s.commit("Auto-Tag from Tracklog", Op::Batch { ops })?;
+        // the positions are LightCraft's: the sidecars, and an undo, follow them
+        s.gps_edited.extend(ids);
     }
     let iso = |t: f64| format!("{}Z", lightcraft_catalog::dates::civil(t.floor() as i64));
     Ok(json!({
@@ -215,17 +218,19 @@ pub fn specs() -> Vec<CommandSpec> {
                     } else {
                         let anchor = s.active().filter(|a| targets.contains(a)).unwrap_or(targets[0]);
                         let anchor_date = base(s, anchor);
-                        // an impossible calendar date (2026-02-30) cannot anchor changes to the other photos
-                        let from = normalize_iso(anchor_date.trim().get(..10).unwrap_or(""))
-                            .and_then(|_| iso_seconds(&anchor_date))
-                            .ok_or_else(|| bad(c, "the photo's date doesn't parse"))?;
-                        // the others move by the anchor's change, so it must read in full, not just
-                        // its leading digits (a Lightroom catalog's capture time is copied verbatim);
-                        // alone, it simply gets the time, which repairs it
-                        if shift_iso(&anchor_date, 0).is_some() {
+                        // The others move by the anchor's change, so its date must be possible (not
+                        // 2026-02-30) and read in full, not just its leading digits (a Lightroom
+                        // catalog's capture time is copied verbatim). Alone, it simply gets the time,
+                        // which repairs it; a readable date shifts, so its fraction and zone survive.
+                        let from = normalize_iso(anchor_date.trim().get(..10).unwrap_or("")).and_then(|_| iso_seconds(&anchor_date));
+                        if let Some(from) = from
+                            && shift_iso(&anchor_date, 0).is_some()
+                        {
                             delta += iso_seconds(&t).unwrap_or(from) - from;
                         } else if targets.len() == 1 {
                             each = Some(t);
+                        } else if from.is_none() {
+                            return Err(bad(c, "the photo's date doesn't parse"));
                         } else {
                             return Err(bad(
                                 c,
@@ -263,7 +268,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let n = ops.len();
                 if n > 0 {
+                    let ids: Vec<_> = ops.iter().filter_map(|op| if let Op::SetCaptured { id, .. } = op { Some(*id) } else { None }).collect();
                     s.commit("Edit Capture Time", Op::Batch { ops })?;
+                    // the capture times are LightCraft's: the sidecars, and an undo, follow them
+                    s.captured_edited.extend(ids);
                 }
                 Ok(json!({"changed": n, "captured": out, "unreadable": unreadable}))
             }

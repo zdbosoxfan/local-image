@@ -10,6 +10,10 @@ pub enum Preflight {
     Svg,
     Pdf,
 }
+/// Most pixels one exported page or scope may cover, and the writers' default.
+pub const MAX_PIXELS: u64 = 100_000_000;
+/// Most bytes one exported file may hold, and the writers' default.
+pub const MAX_BYTES: usize = 512 << 20;
 /// Largest magnitude of any numeric input or outline coordinate an export accepts.
 pub(crate) const MAX_MAGNITUDE: f64 = 1_000_000.0;
 /// Most path or text outline segments an export walks.
@@ -105,7 +109,7 @@ fn stroke(s: &ShapeStroke) -> Result<()> {
     Ok(())
 }
 pub fn document(doc: &Document, max_pixels: u64, max_bytes: usize, preflight: Preflight) -> Result<()> {
-    if max_pixels == 0 || max_pixels > 100_000_000 || max_bytes == 0 || max_bytes > 512 << 20 {
+    if max_pixels == 0 || max_pixels > MAX_PIXELS || max_bytes == 0 || max_bytes > MAX_BYTES {
         return Err(invalid("invalid export options"));
     }
     if doc.size.is_empty()

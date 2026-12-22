@@ -166,7 +166,8 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
     let (layer, surface, _) = crate::distort_ui::active_pixels(app)?;
     let st = app.session.active().ok_or("no document")?;
     let l = st.doc.layer(layer).ok_or("no layer")?;
-    let bounds = surface.content_bounds();
+    // Sized by what is covered, as the command sizes it.
+    let bounds = surface.covered_bounds();
     if bounds.is_empty() {
         return Err("Could not use Puppet Warp: the layer is empty".into());
     }
@@ -204,13 +205,17 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
 /// Runs the warp and ends the mode. A refused warp leaves the mode open with its pins.
 pub fn commit(app: &mut PhotocraftApp) -> Result<(), String> {
     let Some(s) = app.distort.puppet.as_ref() else { return Ok(()) };
-    if !s.warp.is_identity() {
-        let mut p = serde_json::to_value(&s.warp).unwrap_or_default();
-        p["layer"] = json!(s.layer.0);
-        let command = s.command.clone();
-        app.run(&command, p)?;
+    if s.warp.is_identity() {
+        app.distort.puppet = None;
+        return Ok(());
     }
-    app.distort.puppet = None;
+    let mut p = serde_json::to_value(&s.warp).unwrap_or_default();
+    p["layer"] = json!(s.layer.0);
+    let command = s.command.clone();
+    let started = app.run(&command, p)?;
+    if let Some(s) = app.distort.puppet.take() {
+        crate::distort_ui::keep_committed(app, &started, s.layer, |distort| distort.puppet = Some(s));
+    }
     Ok(())
 }
 

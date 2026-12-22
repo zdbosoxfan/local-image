@@ -1,9 +1,11 @@
 //! Flat raster formats via `photocraft-codecs`.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use photocraft_codecs::{self as codecs, ChannelLayout, CodecError, Format, Image, SampleType as CSample};
 use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
+use photocraft_compose::RenderBandsError;
 use photocraft_doc::{Document, Layer, LayerContent};
 use photocraft_geom::{Rect, Size, TILE_SIZE};
 use photocraft_raster::{AllocationError, Surface};
@@ -52,11 +54,12 @@ pub fn import_tiff_page(name: &str, bytes: &[u8], page: Option<usize>) -> Result
     tiff_to_document(name, bands.upright())
 }
 
-/// A layered TIFF, decoded whole: its layers are built from the composite.
+/// A layered TIFF, decoded whole: its layers are built from the composite. It opens up to the same
+/// sides as a flat one while the decoded image fits `Limits::max_alloc`.
 fn import_layered_tiff(name: &str, bytes: &[u8], page: Option<usize>) -> Result<ImportResult, IoError> {
     // The orientation is ignored: rotating the composite but not the layers would misalign
     // them, so a layered TIFF keeps its stored orientation.
-    let keep = codecs::DecodeOptions { keep_orientation: true, limits: codecs::Limits::desktop_photo() };
+    let keep = codecs::DecodeOptions { keep_orientation: true, limits: codecs::Limits::banded() };
     let (img, orientation) = match page {
         None => (codecs::decode_with(bytes, &keep)?, codecs::tiff_orientation(bytes)),
         Some(p) => (codecs::decode_tiff_page(bytes, p, &keep)?, codecs::tiff_page_orientation(bytes, p)),
@@ -64,6 +67,13 @@ fn import_layered_tiff(name: &str, bytes: &[u8], page: Option<usize>) -> Result<
     let mut r = crate::tiff_layers::import_layered(name, &img, img.meta.photoshop_layers.as_deref().unwrap_or_default())?;
     if orientation != 1 {
         r.warnings.push("the TIFF's orientation tag was ignored so the layers stay aligned with the image".to_string());
+    }
+    // Saved selections are extra samples of the composite, which the layer data doesn't repeat.
+    let extra = img.warnings.iter().find(|w| matches!(w, codecs::DecodeWarning::ExtraChannels { .. })).map(ToString::to_string);
+    if let Some(w) = extra
+        && !r.warnings.contains(&w)
+    {
+        r.warnings.push(w);
     }
     Ok(r)
 }
@@ -303,6 +313,38 @@ mod desktop_photo_tests {
         assert!(matches!(error, IoError::Codec(codecs::CodecError::LimitExceeded(_))), "{error}");
         assert!(error.to_string().contains("pixels exceed max"), "the declared pixel ceiling must fire before decoding: {error}");
     }
+
+    /// Large prints with layers are bounded by the decoded bytes, not by the desktop pixel ceiling.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn layered_tiff_is_bounded_by_bytes_not_by_the_desktop_pixel_ceiling() {
+        // The directory of a 60,000 x 40,000 8-bit gray TIFF in two LZW strips, with layer data.
+        // Every value fits its entry: (tag, type, count, value).
+        let entries: [(u16, u16, u32, [u16; 2]); 10] = [
+            (256, 3, 1, [60_000, 0]),
+            (257, 3, 1, [40_000, 0]),
+            (258, 3, 1, [8, 0]),
+            (259, 3, 1, [5, 0]),
+            (262, 3, 1, [1, 0]),
+            (273, 3, 2, [8, 8]),
+            (277, 3, 1, [1, 0]),
+            (278, 3, 1, [20_000, 0]),
+            (279, 3, 2, [1, 1]),
+            (37724, 7, 4, [1, 1]),
+        ];
+        let mut bytes = b"II*\0\x08\0\0\0".to_vec();
+        bytes.extend((entries.len() as u16).to_le_bytes());
+        for (tag, ty, count, value) in entries {
+            bytes.extend([tag, ty].iter().flat_map(|v| v.to_le_bytes()));
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        // Large enough for LZW to hold the declared pixels, so only the limits can refuse it.
+        bytes.resize(600_000, 0);
+        let error = crate::import("large-print.tif", &bytes).unwrap_err();
+        assert!(matches!(error, IoError::Codec(codecs::CodecError::LimitExceeded(_))), "{error}");
+        assert!(error.to_string().contains("2400000000 bytes exceed max_alloc"), "{error}");
+    }
 }
 
 #[cfg(test)]
@@ -475,7 +517,7 @@ fn document_to_image_for(doc: &Document, warnings: &mut Vec<String>, cmyk_target
         // is dropped afterwards, in place, when every pixel turned out opaque.
         let mut data = try_buffer(n, (colors + 1) * cs.bytes())?;
         let mut opaque = true;
-        let _ = photocraft_compose::render_bands(doc, canvas, 0, |band| -> Result<(), ()> {
+        photocraft_compose::try_render_bands(doc, canvas, 0, |band| -> Result<(), Infallible> {
             opaque &= band.px.iter().all(|p| p[3] >= 1.0);
             let parts = crate::pixels::par_map(crate::pixels::bands(band.px.len()), |range| {
                 photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
@@ -512,7 +554,8 @@ fn document_to_image_for(doc: &Document, warnings: &mut Vec<String>, cmyk_target
                 data.extend_from_slice(&part);
             }
             Ok(())
-        });
+        })
+        .map_err(composite_error)?;
         if opaque {
             drop_alpha(&mut data, colors * cs.bytes(), cs.bytes());
         }
@@ -586,6 +629,13 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
     let mut warnings = Vec::new();
     let cmyk_target = format.caps().layouts.iter().any(|layout| layout.is_cmyk());
     let mut img = document_to_image_for(doc, &mut warnings, cmyk_target, format.caps().layouts.iter().any(|l| l.is_lab()))?;
+    if format == Format::Tiff && doc.mode != ColorMode::Multichannel {
+        // A Multichannel document's channels are the image itself.
+        warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len() + usize::from(doc.quick_mask.is_some())));
+    }
+    if format == Format::Tiff && crate::tiff_layers::has_paths(doc) {
+        warnings.push("the document's paths are not written to a flat TIFF".into());
+    }
     if opts.xmp == XmpEmbed::None {
         // Export As's Metadata: None: the packet lists the text of every type layer and one id
         // per placed document (#647).
@@ -754,19 +804,26 @@ fn cmyk_image_to_srgb(img: &Image) -> Result<Image, IoError> {
     Ok(Image::from_normalized(w, h, layout, sample, &out)?.with_icc(Some(dst.to_bytes().to_vec())).with_meta(img.meta.clone()))
 }
 
+/// The error for a document whose composite does not fit in memory.
+fn composite_error(error: RenderBandsError<Infallible>) -> IoError {
+    let RenderBandsError::Allocation(error) = error;
+    IoError::Unsupported(format!("not enough memory to export this image: {error}"))
+}
+
 /// Indexed Color → PNG-8 with its colour table; Duotone → the inks rendered as RGB.
 fn export_mode_specific(doc: &Document, format: Format, opts: &ExportOptions) -> Result<Option<ExportResult>, IoError> {
     match doc.mode {
         ColorMode::Indexed if format == Format::Png => {
             let Some(table) = doc.color_table.as_ref().filter(|t| !t.colors.is_empty() && t.colors.len() <= 256) else { return Ok(None) };
             let mut idx = try_buffer(doc.size.area() as usize, 1)?;
-            let _ = photocraft_compose::render_bands(doc, doc.bounds(), 0, |band| -> Result<(), ()> {
+            photocraft_compose::try_render_bands(doc, doc.bounds(), 0, |band| -> Result<(), Infallible> {
                 idx.extend(band.px.iter().map(|p| match table.transparent {
                     Some(t) if p[3] < 0.5 => t,
                     _ => table.nearest([p[0], p[1], p[2]]) as u8,
                 }));
                 Ok(())
-            });
+            })
+            .map_err(composite_error)?;
             let bytes = codecs::encode_png_indexed(doc.size.width, doc.size.height, &idx, &table.colors, table.transparent)?;
             Ok(Some(ExportResult { bytes, warnings: vec![format!("written as an 8-bit palette PNG ({} colours)", table.colors.len())] }))
         }

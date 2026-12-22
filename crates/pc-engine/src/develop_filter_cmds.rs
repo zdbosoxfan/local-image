@@ -16,17 +16,20 @@
 //! [`photocraft_io::develop_filter::sanitize`]); private `__` keys (a Photoshop descriptor
 //! template) are kept across edits.
 
-use photocraft_doc::{Document, Layer, LayerContent, LayerId, SmartFilter};
+use photocraft_doc::{Document, Layer, LayerContent, SmartFilter};
 use photocraft_geom::Rect;
 use photocraft_io::develop_filter as dev;
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::photo_cmds::Stopwatch;
 use crate::{EngineError, Result, Session};
 
 pub const DEVELOP: &str = dev::COMMAND;
 pub const COMPOSITE: &str = "develop.composite";
+/// The history step and the background job of [`DEVELOP`].
+const LABEL: &str = "Camera Raw Filter";
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
@@ -83,59 +86,78 @@ fn composite_enabled(s: &Session) -> std::result::Result<(), String> {
     if d.doc.layers.iter().any(|l| l.visible) { Ok(()) } else { Err("the document has no visible layers".into()) }
 }
 
+/// A background job when started with [`Session::start`]; a target it can't take is refused before
+/// the job starts.
 fn develop_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let settings = dev::filter_settings(p).map_err(|e| bad(DEVELOP, e))?;
     let id = crate::lens_cmds::target(s, p)?;
-    let st = s.active().ok_or(EngineError::NoDocument)?;
-    let profile = crate::color_cmds::composite_profile(&st.doc);
-    let t0 = crate::photo_cmds::Stopwatch::start();
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
     // Re-edit an existing smart filter.
     if let Some(index) = p.get("index").and_then(Value::as_u64).map(|i| i as usize) {
-        s.edit("Camera Raw Filter", |doc, _| {
-            let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-            let LayerContent::Smart(sm) = &mut l.content else { return Err(bad(DEVELOP, "`index` needs a smart object")) };
-            let f = sm.smart_filters.get_mut(index).ok_or_else(|| bad(DEVELOP, format!("no smart filter {index}")))?;
-            if f.command != DEVELOP {
-                return Err(bad(DEVELOP, format!("smart filter {index} is not a Camera Raw Filter")));
-            }
-            f.params = stored(&settings, p, Some(&f.params))?;
-            if crate::smart_cmds::refresh(doc, id)? { Ok(()) } else { Err(EngineError::Other("the smart object's contents are unavailable".into())) }
-        })?;
-        return Ok(json!({"layer": id.0, "index": index, "ms": t0.ms()}));
+        let mut layer = doc.layer(id).cloned().ok_or(EngineError::NoLayer(id))?;
+        let LayerContent::Smart(sm) = &mut layer.content else { return Err(bad(DEVELOP, "`index` needs a smart object")) };
+        crate::smart_cmds::refuse_kept_filter(sm, None)?;
+        let f = sm.smart_filters.get_mut(index).ok_or_else(|| bad(DEVELOP, format!("no smart filter {index}")))?;
+        if f.command != DEVELOP {
+            return Err(bad(DEVELOP, format!("smart filter {index} is not a Camera Raw Filter")));
+        }
+        f.params = stored(&settings, p, Some(&f.params))?;
+        return crate::jobs::edit_job(
+            s,
+            LABEL,
+            move |doc, _, ctx| {
+                ctx.check()?;
+                ctx.report(0.0, LABEL);
+                let t0 = Stopwatch::start();
+                *doc.layer_mut(id).ok_or(EngineError::NoLayer(id))? = layer;
+                if crate::smart_cmds::refresh(doc, id)? { Ok(t0.ms()) } else { Err(EngineError::Other("the smart object's contents are unavailable".into())) }
+            },
+            move |ms| json!({"layer": id.0, "index": index, "ms": ms}),
+        );
     }
     let params = stored(&settings, p, None)?;
-    let convert = p.get("convert").and_then(Value::as_bool).unwrap_or(false);
-    let mut out_id = id;
-    s.edit("Camera Raw Filter", |doc: &mut Document, active| {
-        let canvas = doc.bounds();
-        let selection = doc.selection.clone();
-        let locks = doc.effective_locks(id);
-        let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
-        if convert && matches!(l.content, LayerContent::Raster(_)) {
-            let so = crate::smart_cmds::layer_to_smart(doc, l)?;
-            out_id = so.id;
-            let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
-            *doc.layer_at_mut(&path).ok_or(EngineError::NoLayer(id))? = so;
-            *active = Some(out_id);
-        }
-        let l = doc.layer_mut(out_id).ok_or(EngineError::NoLayer(out_id))?;
-        if let LayerContent::Smart(_) = l.content {
-            return crate::smart_cmds::add_smart_filter(doc, out_id, smart_filter(params.clone()), selection.as_ref());
-        }
-        if locks.all || locks.pixels {
-            return Err(EngineError::Other(format!("layer \"{}\" is locked", l.name)));
-        }
-        let LayerContent::Raster(surf) = &mut l.content else {
-            return Err(EngineError::Other("Camera Raw Filter needs a pixel layer".into()));
-        };
-        let out = dev::develop_surface(surf, develop_area(surf, canvas), &settings, &profile).map_err(EngineError::Other)?;
-        *surf = match &selection {
-            Some(sel) => crate::lens_cmds::mix_by_selection(surf, &out, sel),
-            None => out,
-        };
-        Ok(())
-    })?;
-    Ok(json!({"layer": out_id.0, "converted": out_id != id, "identity": settings == *dev::identity(), "ms": t0.ms()}))
+    let profile = crate::color_cmds::composite_profile(doc);
+    let convert = p.get("convert").and_then(Value::as_bool).unwrap_or(false) && doc.layer(id).is_some_and(|l| matches!(l.content, LayerContent::Raster(_)));
+    if !convert {
+        crate::lens_cmds::check_target(doc, id, LABEL)?;
+    }
+    let identity = settings == *dev::identity();
+    crate::jobs::edit_job(
+        s,
+        LABEL,
+        move |doc, active, ctx| {
+            ctx.check()?;
+            ctx.report(0.0, LABEL);
+            let t0 = Stopwatch::start();
+            let canvas = doc.bounds();
+            let selection = doc.selection.clone();
+            let mut out_id = id;
+            if convert {
+                let so = crate::smart_cmds::layer_to_smart(doc, doc.layer(id).ok_or(EngineError::NoLayer(id))?)?;
+                out_id = so.id;
+                *doc.layer_mut(id).ok_or(EngineError::NoLayer(id))? = so;
+                *active = Some(out_id);
+                ctx.check()?;
+            }
+            let l = doc.layer_mut(out_id).ok_or(EngineError::NoLayer(out_id))?;
+            if let LayerContent::Smart(_) = l.content {
+                crate::smart_cmds::add_smart_filter(doc, out_id, smart_filter(params), selection.as_ref())?;
+                return Ok((out_id, t0.ms()));
+            }
+            let LayerContent::Raster(surf) = &mut l.content else {
+                return Err(EngineError::Other(format!("{LABEL} needs a pixel layer")));
+            };
+            let out = dev::develop_surface(surf, develop_area(surf, canvas), &settings, &profile).map_err(EngineError::Other)?;
+            // The develop itself takes no cancel.
+            ctx.check()?;
+            *surf = match &selection {
+                Some(sel) => crate::lens_cmds::mix_by_selection(surf, &out, sel),
+                None => out,
+            };
+            Ok((out_id, t0.ms()))
+        },
+        move |(out_id, ms)| json!({"layer": out_id.0, "converted": out_id != id, "identity": identity, "ms": ms}),
+    )
 }
 
 /// Stamps the visible layers of `doc` into one pixel layer (as Merge Visible composites them).
@@ -162,42 +184,49 @@ fn composite_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let params = stored(&settings, p, None)?;
     let label = if live { "Develop Composite" } else { "Develop Merged Copy" };
-    let mut new_id = LayerId(0);
-    s.edit(label, |doc, active| {
-        let top = doc.layers.iter().rposition(|l| l.visible).ok_or_else(|| EngineError::Other("the document has no visible layers".into()))?;
-        let smart = if live {
-            // the visible layers, in order, into a group at the top visible layer's place
-            let mut kept = Vec::new();
-            let mut inside = Vec::new();
-            let mut at = 0;
-            for (i, l) in std::mem::take(&mut doc.layers).into_iter().enumerate() {
-                if l.visible {
-                    inside.push(l);
-                    if i == top {
-                        at = kept.len();
+    crate::jobs::edit_job(
+        s,
+        label,
+        move |doc, active, ctx| {
+            ctx.check()?;
+            ctx.report(0.0, label);
+            let top = doc.layers.iter().rposition(|l| l.visible).ok_or_else(|| EngineError::Other("the document has no visible layers".into()))?;
+            let smart = if live {
+                // the visible layers, in order, into a group at the top visible layer's place
+                let mut kept = Vec::new();
+                let mut inside = Vec::new();
+                let mut at = 0;
+                for (i, l) in std::mem::take(&mut doc.layers).into_iter().enumerate() {
+                    if l.visible {
+                        inside.push(l);
+                        if i == top {
+                            at = kept.len();
+                        }
+                    } else {
+                        kept.push(l);
                     }
-                } else {
-                    kept.push(l);
                 }
-            }
-            let mut group = Layer::group("Composite", inside);
-            group.blend = photocraft_color::BlendMode::PassThrough;
-            // (on failure the edit is dropped: the document is untouched)
-            let so = crate::smart_cmds::layer_to_smart(doc, &group)?;
-            doc.layers = kept;
-            doc.layers.insert(at.min(doc.layers.len()), so.clone());
-            so
-        } else {
-            let stamp = stamp_visible(doc)?;
-            let so = crate::smart_cmds::layer_to_smart(doc, &stamp)?;
-            doc.layers.push(so.clone());
-            so
-        };
-        new_id = smart.id;
-        *active = Some(new_id);
-        crate::smart_cmds::add_smart_filter(doc, new_id, smart_filter(params.clone()), None)
-    })?;
-    Ok(json!({"layer": new_id.0, "mode": if live { "live" } else { "stamp" }}))
+                let mut group = Layer::group("Composite", inside);
+                group.blend = photocraft_color::BlendMode::PassThrough;
+                // (on failure the edit is dropped: the document is untouched)
+                let so = crate::smart_cmds::layer_to_smart(doc, &group)?;
+                doc.layers = kept;
+                doc.layers.insert(at.min(doc.layers.len()), so.clone());
+                so
+            } else {
+                let stamp = stamp_visible(doc)?;
+                let so = crate::smart_cmds::layer_to_smart(doc, &stamp)?;
+                doc.layers.push(so.clone());
+                so
+            };
+            let new_id = smart.id;
+            *active = Some(new_id);
+            ctx.check()?;
+            crate::smart_cmds::add_smart_filter(doc, new_id, smart_filter(params), None)?;
+            Ok(new_id)
+        },
+        move |new_id| json!({"layer": new_id.0, "mode": if live { "live" } else { "stamp" }}),
+    )
 }
 
 const PARAMS: &str = r##"{…DevelopSettings JSON (missing fields = defaults; crop, geometry, lens profile, calibration and Enhance are off for filters),"layer":id?,"convert":bool=false (pixel layer → smart object first),"index":n? (replace that filter.develop smart filter's settings)}"##;
@@ -230,6 +259,7 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use photocraft_doc::LayerId;
 
     fn session(depth: u32) -> Session {
         let mut s = Session::new();

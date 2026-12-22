@@ -191,9 +191,9 @@ fn adjustments() -> Vec<Adjustment> {
             space: Default::default(),
             black: Vec::new(),
         },
-        Adjustment::HueSaturation { hue: 40.0, saturation: 30.0, lightness: -10.0, colorize: false, ranges: HueRange::defaults() },
-        Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 20.0, colorize: true, ranges: HueRange::defaults() },
-        Adjustment::HueSaturation { hue: -10.0, saturation: 10.0, lightness: 5.0, colorize: false, ranges: hue_ranges() },
+        Adjustment::HueSaturation { hue: 40.0, saturation: 30.0, lightness: -10.0, colorize: false, ranges: HueRange::defaults(), inactive: None },
+        Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 20.0, colorize: true, ranges: HueRange::defaults(), inactive: None },
+        Adjustment::HueSaturation { hue: -10.0, saturation: 10.0, lightness: 5.0, colorize: false, ranges: hue_ranges(), inactive: None },
         Adjustment::Vibrance { vibrance: 50.0, saturation: -20.0 },
         Adjustment::ChannelMixer { matrix: [[0.5, 0.3, 0.2, 0.0], [0.1, 0.8, 0.1, 0.05], [0.0, 0.2, 0.9, -0.05]], monochrome: false },
         Adjustment::ChannelMixer { matrix: [[0.4, 0.4, 0.2, 0.0], [0.0; 4], [0.0; 4]], monochrome: true },
@@ -362,7 +362,14 @@ fn groups_masks_and_clipping() {
         c1.opacity = 0.6;
         let mut c2 = Layer::new(
             "hs",
-            LayerContent::Adjustment(Adjustment::HueSaturation { hue: 90.0, saturation: 20.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults() }),
+            LayerContent::Adjustment(Adjustment::HueSaturation {
+                hue: 90.0,
+                saturation: 20.0,
+                lightness: 0.0,
+                colorize: false,
+                ranges: HueRange::defaults(),
+                inactive: None,
+            }),
         );
         c2.clipped = true;
         d.layers.extend([base, c1, c2]);
@@ -1054,6 +1061,31 @@ fn blend_mode_extremes() {
 }
 
 #[test]
+fn clipped_vector_stroke_and_effects_match_cpu_at_zero_fill() {
+    let mut g = gpu();
+    use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
+    use photocraft_doc::{Effect, FxCommon};
+    // A small shape on a wider canvas composites over its bounds only.
+    let mut d = Document::with_background("t", Size::new(320, 64), ColorMode::Rgb, SampleType::U8, Color::WHITE);
+    let path = Path::new(vec![Subpath::polygon(&[(10.0, 10.0), (30.0, 10.0), (30.0, 30.0), (10.0, 30.0)])]);
+    let stroke = ShapeStroke { width: 4.0, align: StrokeAlign::Inside, paint: Fill::Solid(Color::BLACK), ..ShapeStroke::default() };
+    let mut shape = ShapeLayer { path, fill: Some(Fill::Solid(Color::rgb(1.0, 0.0, 0.0))), stroke: Some(stroke), ..ShapeLayer::default() };
+    shape.cache = Some(photocraft_vector::render_shape(&shape, d.pixel_format(), d.bounds()));
+    let mut layer = Layer::new("shape", LayerContent::Shape(shape));
+    layer.fill_opacity = 0.0;
+    d.layers.push(layer);
+
+    check(&mut g, &d, "small vector stroke on a wider canvas");
+    d.layers[1].fill_opacity = 0.5;
+    check(&mut g, &d, "small vector stroke at partial Fill");
+    d.layers[1].fill_opacity = 0.0;
+    d.layers[1].clipped = true;
+    check(&mut g, &d, "clipped vector stroke");
+    d.layers[1].effects.items = vec![Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(0.0, 0.0, 1.0) }];
+    check(&mut g, &d, "clipped vector stroke with layer effect");
+}
+
+#[test]
 fn stroked_shapes_with_clipped_layers() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, Subpath};
@@ -1075,7 +1107,10 @@ fn stroked_shapes_with_clipped_layers() {
             c.clipped = true;
             c.blend = BlendMode::Screen;
             d.layers.extend([l, c]);
-            check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked}"));
+            for fill in [1.0, 0.5, 0.0] {
+                d.layers[1].fill_opacity = fill;
+                check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked} Fill {fill}"));
+            }
         }
     }
 }
@@ -1369,6 +1404,30 @@ fn pass_through_clipping_base_with_an_adjustment() {
 }
 
 #[test]
+fn clips_on_a_pass_through_group_keep_float_highlights_and_negatives() {
+    let mut g = gpu();
+    for group_opacity in [1.0, 0.5] {
+        for (clip_opacity, [r, green, b]) in [(0.0, [2.0, -0.25, 0.5]), (0.5, [1.125, -0.125, 0.625])] {
+            let mut d = Document::new("t", Size::new(2, 2), ColorMode::Rgb, SampleType::F32);
+            let mut child = Layer::raster("child", PixelFormat::RGBA32F);
+            child.surface_mut().unwrap().fill_rect(d.bounds(), &[2.0, -0.25, 0.5, 1.0]);
+            let mut group = Layer::group("group", vec![child]);
+            group.opacity = group_opacity;
+            let mut clip = Layer::raster("clip", PixelFormat::RGBA32F);
+            clip.clipped = true;
+            clip.opacity = clip_opacity;
+            clip.surface_mut().unwrap().fill_rect(d.bounds(), &[0.25, 0.0, 0.75, 1.0]);
+            d.layers = vec![group, clip];
+            let what = format!("group at {group_opacity}, clip at {clip_opacity}");
+            let want = [r, green, b, group_opacity];
+            let cpu = photocraft_compose::render(&d, d.bounds());
+            assert!(cpu.px.iter().all(|p| p.iter().zip(want).all(|(v, w)| (v - w).abs() < 1e-6)), "{what}: {:?} vs {want:?}", cpu.px);
+            check(&mut g, &d, &what);
+        }
+    }
+}
+
+#[test]
 fn threshold_posterize_and_tone_curves_match_cpu_at_every_depth() {
     let mut g = gpu();
     let mut ranges = HueRange::defaults();
@@ -1380,7 +1439,7 @@ fn threshold_posterize_and_tone_curves_match_cpu_at_every_depth() {
         Adjustment::BrightnessContrast { brightness: -95.0, contrast: 30.0, legacy: false },
         Adjustment::ColorBalance { shadows: [-6.0, 22.0, 5.0], midtones: [30.0, 0.0, 30.0], highlights: [-1.0, -4.0, -6.0], preserve_luminosity: true },
         Adjustment::GradientMap { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])], reverse: false, dither: false },
-        Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges },
+        Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges, inactive: None },
     ];
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         for adj in &adjustments {
@@ -1402,7 +1461,7 @@ fn hdr_hue_saturation_bright_colours() {
     bg.surface_mut().unwrap().write_region(Rect::from_xywh(0, 0, 4, 1), &px);
     d.layers.push(bg);
     for (hue, saturation) in [(40.0, 0.0), (0.0, 25.0), (0.0, -25.0), (40.0, 75.0)] {
-        let hs = Adjustment::HueSaturation { hue, saturation, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+        let hs = Adjustment::HueSaturation { hue, saturation, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
         d.layers.push(Layer::new("hs", LayerContent::Adjustment(hs)));
         check(&mut g, &d, &format!("hue {hue} saturation {saturation} on bright colours"));
         d.layers.pop();

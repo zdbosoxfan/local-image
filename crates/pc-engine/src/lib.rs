@@ -160,6 +160,15 @@ impl From<photocraft_raster::AllocationError> for EngineError {
     }
 }
 
+impl From<photocraft_compose::RenderBandsError<EngineError>> for EngineError {
+    fn from(error: photocraft_compose::RenderBandsError<EngineError>) -> Self {
+        match error {
+            photocraft_compose::RenderBandsError::Allocation(error) => error.into(),
+            photocraft_compose::RenderBandsError::Sink(error) => error,
+        }
+    }
+}
+
 /// The pixels of a raster layer (typically one a command just created), as an error instead
 /// of a panic if the layer has none.
 pub(crate) fn pixels_mut(l: &mut photocraft_doc::Layer) -> Result<&mut photocraft_raster::Surface> {
@@ -207,6 +216,9 @@ pub struct DocState {
     pub symmetry_path: Option<symmetry_cmds::SymmetryAxis>,
     /// local-image: History panel snapshots (view state; not saved with the file).
     pub snapshots: Vec<history_cmds::Snapshot>,
+    /// The document as opened: the History Brush's default source, kept when the history drops
+    /// its opening state.
+    pub(crate) opened: Arc<Document>,
     /// Layers panel: layers whose effects list is collapsed under their row (the fx triangle;
     /// view state, not history). Effects lists start open.
     pub fx_collapsed: Vec<LayerId>,
@@ -218,22 +230,28 @@ pub struct DocState {
     pub floating: Option<float_cmds::Floating>,
 }
 
+/// The documents that outlive the history's states: the one as opened and the History panel
+/// snapshots.
+pub(crate) fn kept_documents<'a>(opened: &'a Document, snapshots: &'a [history_cmds::Snapshot]) -> Vec<&'a Document> {
+    std::iter::once(opened).chain(snapshots.iter().map(|s| &*s.doc)).collect()
+}
+
 impl DocState {
-    /// Trim the history to its budget, counting the allocations only History panel snapshots
-    /// hold against it too. Returns how many states were dropped.
+    /// Trim the history to its budget, counting the allocations only the document as opened and
+    /// the History panel snapshots hold against it too. Returns how many states were dropped.
     pub fn trim_history(&mut self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).collect();
-        self.history.trim_with(&self.doc, &snaps)
+        self.history.trim_with(&self.doc, &kept_documents(&self.opened, &self.snapshots))
     }
 
-    /// Backing bytes of the document, those only its history holds and those only its History
-    /// panel snapshots hold.
+    /// Backing bytes of the document, those only its history holds and those only the document as
+    /// opened and its History panel snapshots hold.
     pub fn memory_bytes(&self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).collect();
-        self.history.pixel_bytes(&self.doc).saturating_add(self.history.extra_bytes(&self.doc, &snaps))
+        let kept = kept_documents(&self.opened, &self.snapshots);
+        self.history.pixel_bytes(&self.doc).saturating_add(self.history.extra_bytes(&self.doc, &kept))
     }
 
     pub fn new(doc: Document, path: Option<String>) -> Self {
+        let doc = Arc::new(doc);
         let active_layer = doc.top_layer();
         let mut history = History::default();
         history.set_current_layers(LayerTarget { active: active_layer, selected: active_layer.into_iter().collect() });
@@ -242,7 +260,8 @@ impl DocState {
             vector_selection_scope: Default::default(),
             vector_isolation: Default::default(),
             vector_view: Default::default(),
-            doc: Arc::new(doc),
+            opened: doc.clone(),
+            doc,
             history,
             active_layer,
             selected_layers: active_layer.into_iter().collect(),
@@ -339,6 +358,8 @@ pub struct CopiedStyle {
     pub blend_if: photocraft_doc::BlendIf,
     pub excluded_channels: u32,
     pub mode: photocraft_color::ColorMode,
+    /// The patterns the effects use; pasting adds the ones the target document lacks.
+    pub patterns: Vec<photocraft_doc::Pattern>,
 }
 
 #[derive(Default)]
@@ -481,10 +502,18 @@ impl Session {
         }
         let mut st = DocState::new(doc, path);
         st.history.max_states = self.prefs.get().performance.history_states.max(1) as usize;
-        st.history.max_bytes = self.prefs.get().performance.history_budget_bytes();
+        st.history.max_bytes = self.prefs.get().performance.history_limit_bytes(lightcraft_sysmem::profile());
         self.docs.push(st);
         let i = self.docs.len() - 1;
         self.active = Some(i);
+        i
+    }
+
+    /// [`Self::add_document`] for a result that exists nowhere on disk (a merge, a copy, an
+    /// enhanced image): it starts unsaved, so closing it asks first and autosave keeps it.
+    pub(crate) fn add_unsaved_document(&mut self, doc: Document) -> usize {
+        let i = self.add_document(doc, None);
+        self.docs[i].saved_revision = 0;
         i
     }
 
@@ -554,6 +583,12 @@ impl Session {
         if matches!(spec.id, "layer.vectorize" | "layer.vectorize.preview") {
             return vectorize_cmds::enabled_with(self, params);
         }
+        if spec.id == "channel.split" {
+            return channel_cmds::split_enabled(self, params);
+        }
+        if spec.id == adjust_cmds::HUE_SATURATION_ID {
+            return adjust_cmds::hue_saturation_enabled_with(self, params);
+        }
         channel_cmds::mask_target_enabled(self, spec.id, params).unwrap_or_else(|| (spec.enabled)(self))
     }
 
@@ -572,6 +607,7 @@ impl Session {
             channel_cmds::restrict_to_color(&before, &mut doc, id, k);
         }
         vector_integration::maintain_metadata(&mut doc)?;
+        let damage = layer_multi_cmds::step_damage(&before, &doc);
         // Preserve the current non-editing selection as the undo target.
         st.history.set_current_layers(st.layer_target());
         st.doc = Arc::new(doc);
@@ -589,7 +625,7 @@ impl Session {
         }
         st.coalesce = key;
         st.revision += 1;
-        st.last_damage = None;
+        st.last_damage = damage;
         Ok(r)
     }
 
@@ -654,8 +690,8 @@ impl Session {
 fn restore_target(st: &mut DocState, layers: LayerTarget) {
     if layers.active.is_none() && layers.selected.is_empty() {
         st.active_layer = None;
-        st.selected_layers.clear();
         st.layer_anchor = None;
+        fix_selection(st);
         channel_cmds::fix_view(st);
         return;
     }
@@ -675,8 +711,10 @@ fn fix_active(st: &mut DocState) {
 }
 
 /// Keep the layer selection valid after the document or the active layer changed: drop deleted
-/// layers, and collapse to the active layer when a command made a non-member active.
+/// layers, and collapse to the active layer when a command made a non-member active. The Layers
+/// panel's isolation drops deleted layers too, so it ends when its last isolated layer went.
 pub(crate) fn fix_selection(st: &mut DocState) {
+    st.isolated_layers.retain(|id| st.doc.layer(*id).is_some());
     let Some(active) = st.active_layer else {
         st.selected_layers.clear();
         return;

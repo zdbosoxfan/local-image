@@ -91,15 +91,24 @@ fn apply_dropping(s: &mut Session, label: &str, region: Option<Region>, m: Selec
 /// `sel` without the pixels that are fully transparent on `layer`, for a pixel or type layer
 /// (Quick Selection with Sample All Layers off, #12919). Other layers (smart objects, shapes,
 /// fills, groups; not measured) leave it as it is.
+///
+/// Works through the selection's own tiles, so two small pieces far apart don't read the whole
+/// box around them.
 fn drop_transparent(layer: &Layer, sel: photocraft_raster::Surface) -> Option<photocraft_raster::Surface> {
     let surf = match layer.content {
         LayerContent::Raster(_) | LayerContent::Text(_) => layer.surface(),
         _ => None,
     };
     let Some(surf) = surf else { return Some(sel) };
-    let area = sel.content_bounds();
-    let mask = SurfaceSampler(surf).rgba(area).iter().map(|p| if p[3] > 0.0 { 255 } else { 0 }).collect();
-    combine_region(Some(&sel), Some(&Region { bbox: area, mask }), SelectionMode::Intersect)
+    let mut out = photocraft_raster::Surface::new(photocraft_color::PixelFormat::GRAY8);
+    for (tc, _) in sel.tiles() {
+        let rect = tc.rect();
+        let mask = SurfaceSampler(surf).rgba(rect).iter().map(|p| if p[3] > 0.0 { 255 } else { 0 }).collect();
+        if let Some(mut kept) = combine_region(Some(&sel), Some(&Region { bbox: rect, mask }), SelectionMode::Intersect) {
+            out.put_tiles(kept.take_tiles(rect));
+        }
+    }
+    (out.tile_count() > 0).then_some(out)
 }
 
 fn points(p: &Value) -> Vec<(f32, f32)> {

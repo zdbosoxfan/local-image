@@ -135,6 +135,20 @@ fn outer_and_inner_glow_regions() {
     assert!(close4(px(&d, 5, 20), [1.0; 4]));
 }
 
+#[test]
+fn outer_glow_does_not_paint_through_a_zero_fill_layer() {
+    for technique in [GlowTechnique::Softer, GlowTechnique::Precise] {
+        let mut d = fx_doc(vec![Effect::OuterGlow(Glow { spread: 0.5, ..glow(technique, GlowSource::Edge) })]);
+        d.layers[1].fill_opacity = 0.0;
+        assert!(close4(px(&d, 20, 20), [1.0; 4]), "{technique:?}: the glow leaks into the see-through fill: {:?}", px(&d, 20, 20));
+        assert!(close4(px(&d, 1, 1), [1.0; 4]), "{technique:?}: the distant background changed: {:?}", px(&d, 1, 1));
+        let halo = px(&d, 9, 20);
+        assert!(halo[0] < 0.9 && halo[1] > 0.99, "{technique:?}: the exterior halo disappeared: {halo:?}");
+        d.layers[1].fill_opacity = 1.0;
+        assert!(close4(px(&d, 20, 20), [1.0, 0.0, 0.0, 1.0]), "{technique:?}: the opaque fill covers the glow: {:?}", px(&d, 20, 20));
+    }
+}
+
 // A glow gradient runs along the glow, not across the canvas: the first stop hugs the shape on
 // every side and later stops lie further out, opaque until the glow fades (#443).
 #[test]

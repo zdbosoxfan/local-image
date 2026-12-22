@@ -15,7 +15,6 @@
 use photocraft_color::BlendMode;
 use photocraft_compose::adjust::Transfer;
 use photocraft_compose::effects::has_effects;
-use photocraft_doc::adjust::ToneSpace;
 use photocraft_doc::{Adjustment, Document, Effect, Fill, FxPaint, GlobalLight, Glow, Gradient, Layer, LayerContent, LayerId, Pattern, StrokePosition};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
@@ -25,7 +24,8 @@ use crate::bounds;
 mod adjustment;
 #[cfg(test)]
 mod hdr_tests;
-pub use adjustment::adjustment_program;
+use adjustment::cached_adjustment_program;
+pub use adjustment::{adjustment_on_gpu, adjustment_program};
 
 /// Index of a chunk-sized accumulator texture.
 pub type Slot = u32;
@@ -149,7 +149,9 @@ impl Kernel {
 pub enum Role {
     Content,
     Mask,
-    /// A stroked shape's stroke alone (its fill uses `Content`).
+    /// A stroked shape's interior, separate from the combined content used by Blend If.
+    ShapeFill,
+    /// A stroked shape's stroke alone.
     Stroke,
 }
 
@@ -375,15 +377,15 @@ enum Cov {
 /// Shader flags for effect passes (keep in sync with compose.wgsl). Coverage `m` of a paint, with
 /// `a` the layer's alpha and `inside` = `a > 0.5/255`:
 /// knockout `m × (1 − a × k)` (k in `p4.w`); gate `inside ? m : 0`; rel `inside ? min(m / a, 1) : 0`;
-/// stroke-out uses disjoint-area coverage (`effects::outline_share`); fully covered pixels and
-/// unfilled vector interiors have no stroke share.
+/// stroke-out uses disjoint-area coverage (`effects::outline_share`); fully covered pixels have no
+/// stroke share.
 pub const F_KNOCKOUT: u32 = 16;
 /// Effect merge: A already holds the layer; only mix with the backdrop by the layer's opacity.
 pub const F_NO_LAYER: u32 = 32;
 /// Outside strokes along a filled shape's outline (`effects::outline_share`; the coverage slot
 /// carries the layer's alpha in `.g`).
 pub const F_OUTLINE: u32 = 131072;
-/// Shape layer (outside strokes never show inside it).
+/// Shape layer without a filled outline: outside strokes take its coverage from the slot's `.b`.
 pub const F_VECTOR: u32 = 64;
 /// Merge onto an opaque clipping base, keeping its alpha.
 pub const F_ATOP: u32 = 128;
@@ -396,7 +398,7 @@ pub const F_FIRST: u32 = 2048;
 pub const F_CHANNELS: u32 = 4096;
 /// Lab document: Normal blending mixes in CIELAB (`psblend::LAB_MIX`).
 pub const F_LAB: u32 = 65536;
-/// Float document: adjustment kernels retain signed values and highlights.
+/// Float document: adjustment kernels and [`F_ADD_DIFF`] retain signed values and highlights.
 pub const F_HDR: u32 = 262144;
 /// `Lerp`: A rounded to `p0.x` steps per unit (adjustment results on integer documents).
 pub const F_QUANT: u32 = 32768;
@@ -420,7 +422,7 @@ pub const INIT_ALPHA: i32 = 3;
 pub const INIT_VSTROKE: i32 = 4;
 /// A's colour with alpha `opacity` × A's alpha relative to B's.
 pub const INIT_RELATIVE: i32 = 5;
-/// Outside-stroke coverage seed: (0, A's alpha).
+/// Outside-stroke coverage seed: (0, A's alpha, the effect shape's local coverage if mapped).
 pub const INIT_COVER: i32 = 6;
 /// A with its alpha joined with the effect shape (the map).
 pub const INIT_OUTLINE: i32 = 7;
@@ -704,35 +706,6 @@ impl<'a> Planner<'a> {
             return self.effects(layer, &visible_clipped, backdrop, false);
         }
 
-        if !visible_clipped.is_empty()
-            && let Some((fill, stroke)) = photocraft_compose::shape_split::split_layer(layer, self.cx.canvas, self.cx.depth)
-        {
-            // The vector stroke goes above the clipped layers: the fill is the clipping base,
-            // the stroke is laid over the clipped result, then the masks apply to both
-            // (compose::shape_parts).
-            let mut content = self.shape_part(layer, Role::Content, fill);
-            for c in visible_clipped {
-                content = self.atop(c, content)?;
-            }
-            let stroke = self.shape_part(layer, Role::Stroke, stroke);
-            let mut p = Pass::new(Kernel::Blend, 0);
-            p.a = Some(content);
-            p.b = Some(stroke);
-            let mut content = self.emit(p);
-            if let Some(m) = self.mask_use(layer) {
-                let mut p = Pass::new(Kernel::Mask, 0);
-                p.a = Some(content);
-                p.mask = Some(m);
-                content = self.emit(p);
-            }
-            let mut p = Pass::new(Kernel::Blend, 0);
-            p.a = Some(backdrop);
-            p.b = Some(content);
-            p.mode = layer.blend;
-            p.opacity = opacity;
-            return Ok(self.emit(p));
-        }
-
         // A layer that covers little of the canvas composites only over its bounds and is
         // copied back into the backdrop: a layout with hundreds of small text and shape
         // layers otherwise shades every layer over every chunk.
@@ -742,10 +715,16 @@ impl<'a> Planner<'a> {
             return Ok(backdrop);
         }
         let start = self.passes.len();
-        let mut content = self.content(layer)?;
-        for c in visible_clipped {
-            content = self.atop(c, content)?;
-        }
+        let (content, opacity) = match self.stroked_shape(layer, &visible_clipped)? {
+            Some(content) => (content, layer.opacity),
+            None => {
+                let mut content = self.content(layer)?;
+                for c in visible_clipped {
+                    content = self.atop(c, content)?;
+                }
+                (content, opacity)
+            }
+        };
         if let Some(clip) = clip {
             // Everything that built the layer's content only matters inside its bounds.
             for p in &mut self.passes[start..] {
@@ -806,6 +785,40 @@ impl<'a> Planner<'a> {
             p.tex = Some(TexUse { layer: layer.id, role, surface: SurfaceRef::Derived(std::sync::Arc::new(surface)) });
         }
         self.emit(p)
+    }
+
+    /// A stroked shape with clipped layers or reduced Fill: the vector stroke goes above the
+    /// clipped layers and keeps its strength, so the fill alone is the clipping base and takes
+    /// Fill, the stroke is laid over it, then the masks apply to both
+    /// (compose::merge_shape_stroke). `None` for every other layer.
+    fn stroked_shape(&mut self, layer: &'a Layer, clipped: &[&'a Layer]) -> Result<Option<Slot>, Unsupported> {
+        if clipped.is_empty() && !photocraft_compose::split_layer_fill(layer) {
+            return Ok(None);
+        }
+        let Some((fill, stroke)) = photocraft_compose::shape_split::split_layer(layer, self.cx.canvas, self.cx.depth) else { return Ok(None) };
+        let mut content = self.shape_part(layer, Role::ShapeFill, fill);
+        for c in clipped {
+            content = self.atop(c, content)?;
+        }
+        if layer.fill_opacity < 1.0 {
+            let mut p = Pass::new(Kernel::FxInit, 0);
+            p.a = Some(content);
+            p.adjust_kind = INIT_SCALE;
+            p.opacity = layer.fill_opacity;
+            content = self.emit(p);
+        }
+        let stroke = self.shape_part(layer, Role::Stroke, stroke);
+        let mut p = Pass::new(Kernel::Blend, 0);
+        p.a = Some(content);
+        p.b = Some(stroke);
+        content = self.emit(p);
+        if let Some(m) = self.mask_use(layer) {
+            let mut p = Pass::new(Kernel::Mask, 0);
+            p.a = Some(content);
+            p.mask = Some(m);
+            content = self.emit(p);
+        }
+        Ok(Some(content))
     }
 
     /// render_content for non-adjustment layers.
@@ -955,7 +968,10 @@ impl<'a> Planner<'a> {
         if has_effects(layer) {
             return self.effects(layer, &[], base, true);
         }
-        let content = self.content(layer)?;
+        let (content, opacity) = match self.stroked_shape(layer, &[])? {
+            Some(content) => (content, layer.opacity),
+            None => (self.content(layer)?, opacity),
+        };
         let mut p = Pass::new(Kernel::Atop, 0);
         p.a = Some(base);
         p.b = Some(content);
@@ -993,7 +1009,7 @@ impl<'a> Planner<'a> {
         let split = photocraft_compose::shape_split::split_layer(layer, canvas, self.cx.depth);
         let (mut content, vstroke) = match split {
             Some((fill, stroke)) => {
-                let f = self.shape_part(layer, Role::Content, fill);
+                let f = self.shape_part(layer, Role::ShapeFill, fill);
                 let s = self.shape_part(layer, Role::Stroke, stroke);
                 (f, Some(s))
             }
@@ -1090,8 +1106,9 @@ impl<'a> Planner<'a> {
         }
         for &(i, e) in &rev {
             if let Effect::OuterGlow(g) = e {
-                let paint = self.glow_paint(g, anchor);
-                w = self.paint(w, content, Cov::Map(map(i, 0), 0.0), &paint, g.common.blend, g.common.opacity, 0, clip, sb);
+                let paint = self.glow_paint(g, anchor, false);
+                let see_through = 1.0 - layer.fill_opacity.clamp(0.0, 1.0);
+                w = self.paint_k(w, content, Cov::Map(map(i, 0), 0.0), &paint, g.common.blend, g.common.opacity, F_KNOCKOUT, clip, sb, see_through);
             }
         }
 
@@ -1103,6 +1120,20 @@ impl<'a> Planner<'a> {
         } else {
             init(self, lay_src, None, INIT_INSIDE, layer.fill_opacity)
         };
+        let vector_stroke = |s: &mut Self, l: Slot| {
+            let Some(stroke) = vstroke else { return l };
+            let mut p = Pass::new(Kernel::FxInit, 0);
+            p.a = Some(l);
+            p.b = Some(s.retain(content));
+            p.c = Some(stroke);
+            p.adjust_kind = INIT_VSTROKE;
+            p.clip = Some(clip);
+            s.emit(p)
+        };
+        let stroke_first = photocraft_compose::effects::stroke_under_interior(layer);
+        if stroke_first {
+            l = vector_stroke(self, l);
+        }
         for &(_, e) in &rev {
             if let Effect::PatternOverlay { common, name, id, scale, angle, link, phase } = e
                 && let Some(pat) = photocraft_doc::pattern::find(self.cx.patterns, id, name).filter(|p| p.is_paintable())
@@ -1128,7 +1159,7 @@ impl<'a> Planner<'a> {
         }
         for &(i, e) in &rev {
             if let Effect::InnerGlow(g) = e {
-                let paint = self.glow_paint(g, anchor);
+                let paint = self.glow_paint(g, anchor, true);
                 l = self.paint(l, content, Cov::Map(map(i, 0), 0.0), &paint, g.common.blend, g.common.opacity, F_REL, clip, sb);
             }
         }
@@ -1137,15 +1168,8 @@ impl<'a> Planner<'a> {
                 l = self.paint(l, content, Cov::Map(map(i, 0), 0.0), &Paint::Color(s.color.to_rgb()), s.common.blend, s.common.opacity, F_REL, clip, sb);
             }
         }
-        if let Some(s) = vstroke {
-            let mut p = Pass::new(Kernel::FxInit, 0);
-            p.a = Some(l);
-            p.b = Some(self.retain(content));
-            p.c = Some(s);
-            p.adjust_kind = INIT_VSTROKE;
-            p.opacity = layer.fill_opacity;
-            p.clip = Some(clip);
-            l = self.emit(p);
+        if !stroke_first {
+            l = vector_stroke(self, l);
         }
         // Inside stroke parts are painted over the layer (bottom instance first).
         for &(i, e) in &rev {
@@ -1200,12 +1224,15 @@ impl<'a> Planner<'a> {
             .filter(|(_, st)| stroke_widths(st).1 > 0.0)
             .collect();
         if !outs.is_empty() {
-            let (mut acc, mut cover): (Option<Slot>, Option<Slot>) = (None, None);
-            if outline || !vector_shape {
-                // Layer alpha determines the outside stroke's share beneath partially filled pixels.
-                let ll = self.retain(l);
-                cover = Some(init(self, ll, None, INIT_COVER, 1.0));
-            }
+            // The layer's alpha and its outline's coverage determine the outside stroke's share
+            // beneath partially filled pixels.
+            let mut p = Pass::new(Kernel::FxInit, 0);
+            p.a = Some(self.retain(l));
+            p.adjust_kind = INIT_COVER;
+            p.map = vector_shape.then(|| map(SHAPE_MAP, 0));
+            p.clip = Some(clip);
+            let mut cover = self.emit(p);
+            let mut acc: Option<Slot> = None;
             for (n, &(i, st)) in outs.iter().enumerate() {
                 let paint = self.fx_paint(&st.paint, anchor);
                 let flags = F_STROKE_OUT | if vector_shape { F_VECTOR } else { 0 } | if outline { F_OUTLINE } else { 0 } | if n == 0 { F_FIRST } else { 0 };
@@ -1227,20 +1254,20 @@ impl<'a> Planner<'a> {
                 }
                 p.adjust_kind = 0;
                 p.map = Some(map(i, 0));
-                p.c = cover.map(|c| self.retain(c));
+                p.c = Some(self.retain(cover));
                 p.d = acc;
                 let a = self.emit(p);
                 let mut p = self.fx_pass_kernel(Kernel::FxStroke, w, content, &Paint::Color([0.0; 3]), BlendMode::Normal, st.common.opacity, flags, clip, sb);
                 p.adjust_kind = 1;
                 p.map = Some(map(i, 0));
-                p.c = cover;
-                cover = Some(self.emit(p));
+                p.c = Some(cover);
+                cover = self.emit(p);
                 acc = Some(a);
             }
             let mut p = Pass::new(Kernel::FxStrokeEnd, 0);
             p.a = Some(w);
             p.b = acc;
-            p.c = cover;
+            p.c = Some(cover);
             p.clip = Some(clip);
             w = self.emit(p);
         }
@@ -1326,9 +1353,9 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn glow_paint(&self, g: &'a Glow, anchor: (f64, f64)) -> Paint<'a> {
+    fn glow_paint(&self, g: &'a Glow, anchor: (f64, f64), inner: bool) -> Paint<'a> {
         match &g.paint {
-            FxPaint::Gradient(gradient) => Paint::GlowGradient(gradient, photocraft_compose::effects::glow_gradient_gain(g.range)),
+            FxPaint::Gradient(gradient) => Paint::GlowGradient(gradient, photocraft_compose::effects::glow_gradient_gain(g.range), inner),
             p => self.fx_paint(p, anchor),
         }
     }
@@ -1373,9 +1400,11 @@ impl<'a> Planner<'a> {
                 p.params[2][2] = 1.0;
                 p.lut = Some(std::sync::Arc::new(gradient_rows(g)));
             }
-            Paint::GlowGradient(g, gain) => {
-                // effects::paint_glow: the gradient at 1 - strength, opaque from 1 / gain.
+            Paint::GlowGradient(g, gain, whole_shape) => {
+                // effects::paint_glow: the gradient at 1 - strength, opaque from 1 / gain, or
+                // over the whole shape (p0.y = 1) for an inner glow.
                 p.params[0][0] = *gain;
+                p.params[0][1] = if *whole_shape { 1.0 } else { 0.0 };
                 p.params[2][2] = 4.0;
                 p.lut = Some(std::sync::Arc::new(gradient_rows(g)));
             }
@@ -1434,8 +1463,9 @@ enum Paint<'a> {
     None,
     Color([f32; 3]),
     Gradient(&'a Gradient),
-    /// A glow's gradient with its opacity gain (`effects::paint_glow`).
-    GlowGradient(&'a Gradient, f32),
+    /// A glow's gradient with its opacity gain, and whether it colours the whole shape, as an
+    /// inner glow's does (`effects::paint_glow`).
+    GlowGradient(&'a Gradient, f32, bool),
     Pattern(&'a Pattern, Placement),
 }
 
@@ -1508,55 +1538,6 @@ fn lut_rows(f: impl Fn(usize, f32) -> f32, rows: usize) -> Vec<[f32; 4096]> {
         .collect()
 }
 
-type Program = (i32, [[f32; 4]; 4], Option<Vec<[f32; 4096]>>);
-type SharedProgram = (i32, [[f32; 4]; 4], Option<std::sync::Arc<Vec<[f32; 4096]>>>);
-
-/// A Move changes plan clips, not Levels/Curves. Cache these expensive, profile-independent
-/// programs by exact input bits, document depth and mode. CMYK rows embed the active profile grids,
-/// so they continue through the uncached path. At most 64 programs (~4 MiB of rows) are retained.
-fn cached_adjustment_program(adj: &Adjustment, transfer: Transfer, depth: photocraft_color::SampleType, mode: photocraft_color::ColorMode) -> SharedProgram {
-    let mut key = vec![depth as u64, mode as u64];
-    match adj {
-        Adjustment::Levels { master, per_channel, space, black } if *space != ToneSpace::Cmyk => {
-            key.extend([0, *space as u64]);
-            for c in std::iter::once(master).chain(per_channel).chain(std::iter::once(black)) {
-                key.extend([c.in_black, c.in_white, c.gamma, c.out_black, c.out_white].map(|v| u64::from(v.to_bits())));
-            }
-        }
-        Adjustment::Curves { master, per_channel, space, black } if *space != ToneSpace::Cmyk => {
-            key.extend([1, *space as u64]);
-            for points in std::iter::once(master).chain(per_channel).chain(std::iter::once(black)) {
-                key.push(points.len() as u64);
-                for p in points {
-                    key.extend([u64::from(p.input.to_bits()), u64::from(p.output.to_bits())]);
-                }
-            }
-        }
-        _ => {
-            let (kind, params, lut) = adjustment_program(adj, transfer, depth, mode);
-            return (kind, params, lut.map(std::sync::Arc::new));
-        }
-    }
-    static CACHE: std::sync::Mutex<Vec<(Vec<u64>, SharedProgram)>> = std::sync::Mutex::new(Vec::new());
-    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
-        let entry = cache.remove(i);
-        let program = entry.1.clone();
-        cache.push(entry);
-        return program;
-    }
-    // Don't hold the shared cache while computing the table.
-    drop(cache);
-    let (kind, params, lut) = adjustment_program(adj, transfer, depth, mode);
-    let program = (kind, params, lut.map(std::sync::Arc::new));
-    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if cache.len() == 64 {
-        cache.remove(0);
-    }
-    cache.push((key, program.clone()));
-    program
-}
-
 /// A CPU LUT (4096 entries) as one texture row.
 fn to_row(t: &[f32]) -> [f32; 4096] {
     let mut row = [0.0f32; 4096];
@@ -1564,12 +1545,6 @@ fn to_row(t: &[f32]) -> [f32; 4096] {
         *o = *v;
     }
     row
-}
-
-/// Whether the active profile has the tables needed to evaluate an adjustment on the GPU.
-pub fn adjustment_on_gpu(adj: &Adjustment) -> bool {
-    !matches!(adj, Adjustment::Levels { space: ToneSpace::Cmyk, .. } | Adjustment::Curves { space: ToneSpace::Cmyk, .. })
-        || photocraft_color::convert::with_cmyk_grids(|_, _| ()).is_some()
 }
 
 /// A gradient's colour and alpha as four 4096-entry LUT rows (`lut_tex`).

@@ -69,7 +69,17 @@ impl SettingsHashes {
 // `look` out at its default, so a raw with a picked DCP that carries a curve keeps its hash while it
 // now renders differently.
 // The Camera look follows a DNG's own profile curve under Automatic.
-pub const RENDER_CACHE_VERSION: u64 = 27;
+// 28: a raw whose JPEG fits no camera look keeps its camera profile's colour.
+// 29: a fitted camera look matrix whose rows aren't led by their own channel is refused.
+// 30: a camera look matrix that tinted grey is fitted with grey kept neutral.
+// 31: a camera look keeps a small subject's colour in a mostly neutral photo.
+// 32: Sony's downsized (M / S) raws convert from the white their samples were balanced to.
+// 33: Basic and Color switched off are left out of the render. The switches were in the settings
+// before, so such a photo keeps its hash while it now renders differently.
+// Color Range layers select by the photo's own colours, not the finished image's below them.
+// 34: a Paint Overlay vignette settles on its own tone instead of rendering as Color Priority.
+// 35: the Camera look's chroma curve no longer darkens a channel as a colour brightens.
+pub const RENDER_CACHE_VERSION: u64 = 35;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];
@@ -81,8 +91,18 @@ pub fn thumb_bucket(long_edge: usize) -> usize {
 /// Memory budgets.
 const THUMB_SOURCE_BYTES: usize = 384 << 20;
 const RENDERED_MEM_BYTES: usize = 128 << 20;
-/// Disk budget for the thumbnail cache.
+/// Disk budget for the thumbnail cache of a small library (the automatic one grows with the library).
 pub const DISK_CACHE_BYTES: u64 = 2 << 30;
+/// The largest automatic one: the disk also has photos to hold.
+const MAX_AUTO_DISK_CACHE_BYTES: u64 = 8 << 30;
+/// Estimated size of one photo's grid thumbnail and built preview: 1.5 MiB with a 2048 px preview, here at 2560 px.
+const DISK_CACHE_PER_PHOTO: u64 = (3 << 19) * (2560 * 2560) / (2048 * 2048);
+
+/// The automatic disk budget for a library of `photos`: the first of the sizes Settings offers from 2 to 8 GB that has
+/// room for the previews of all of them, else 8 GB.
+pub(crate) fn default_disk_cache_bytes(photos: usize) -> u64 {
+    (photos as u64).saturating_mul(DISK_CACHE_PER_PHOTO).clamp(DISK_CACHE_BYTES, MAX_AUTO_DISK_CACHE_BYTES).next_power_of_two()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -207,7 +227,7 @@ impl SourceRef {
     pub fn load_source(&self) -> Result<DecodedSource, String> {
         let image = match self {
             SourceRef::Loaded(a) => return Ok((**a).clone()),
-            SourceRef::Demo { scene, max_edge } => Arc::new(scene.render_fit(*max_edge)),
+            SourceRef::Demo { scene, max_edge } => crate::demo::scene_pixels(scene, *max_edge),
             SourceRef::File { path, max_edge, loader, fallback } => {
                 let r = match loader {
                     Some(l) => l(path, *max_edge).map(|(image, info)| DecodedSource::new(Arc::new(image), Some(info))),
@@ -736,7 +756,7 @@ impl RenderJob {
                 // Thumbnails (many small jobs side by side) stay on the CPU; views and exports use
                 // the GPU when there is one.
                 let gpu = self.cache.is_none();
-                if let Err(e) = lightcraft_pipeline::check_brush_budget(&src, &info, &settings, &self.request) {
+                if let Err(e) = lightcraft_pipeline::check_mask_budget(&src, &info, &settings, &self.request) {
                     return RenderResult {
                         request_id: self.request_id,
                         source_key: self.source_key,
@@ -1238,11 +1258,11 @@ impl crate::Session {
 
     /// Size-independent cache key of a photo's view render (loupe) for its current settings.
     /// `large`: the larger view Build 1:1 Previews keeps apart, so a loupe render never replaces it.
-    fn view_key(p: &Photo, apply_crop: bool, large: bool) -> Hash128 {
+    fn view_key(p: &Photo, settings_hash: u64, apply_crop: bool, large: bool) -> Hash128 {
         Hasher128::new()
             .str(&content_key(p))
             .str(if large { "view-1:1" } else { "view" })
-            .u64(p.develop.hash64())
+            .u64(settings_hash)
             .u64(apply_crop as u64)
             .u64(RENDER_CACHE_VERSION)
             .u64(crate::camera_profiles::cache_key())
@@ -1254,7 +1274,8 @@ impl crate::Session {
     pub fn loupe_job(&mut self, id: PhotoId, max_w: usize, max_h: usize, apply_crop: bool) -> Option<RenderJob> {
         let mut job = self.render_job(id, max_w, max_h, false, apply_crop)?;
         let p = self.catalog.photo(id)?;
-        job.view_cache = Some((self.media.rendered.clone(), Self::view_key(p, apply_crop, false)));
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
+        job.view_cache = Some((self.media.rendered.clone(), Self::view_key(p, settings_hash, apply_crop, false)));
         Some(job)
     }
 
@@ -1263,7 +1284,9 @@ impl crate::Session {
     /// [`PreviewCache::put_ahead_at`]).
     pub(crate) fn built_view_job(&mut self, id: PhotoId, edge: usize, large: bool) -> Option<(RenderJob, (Arc<PreviewCache>, Hash128))> {
         let job = self.render_job(id, edge, edge, false, true)?;
-        let key = Self::view_key(self.catalog.photo(id)?, true, large);
+        let p = self.catalog.photo(id)?;
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
+        let key = Self::view_key(p, settings_hash, true, large);
         Some((job, (self.media.rendered.clone(), key)))
     }
 
@@ -1280,13 +1303,14 @@ impl crate::Session {
     pub fn quick_view_job(&mut self, id: PhotoId, max_edge: usize, apply_crop: bool) -> Option<QuickJob> {
         let p = self.catalog.photo(id)?.clone();
         let small = self.thumb_job(id, THUMB_SIZES[THUMB_SIZES.len() - 1])?;
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
         // (the thumbnail job itself starts with the cached thumbnail, after the sharper embedded
         // preview); a view built ahead by Build 1:1 Previews when the loupe has none yet
         let cached = vec![
-            (self.media.rendered.clone(), Self::view_key(&p, apply_crop, false)),
-            (self.media.rendered.clone(), Self::view_key(&p, apply_crop, true)),
+            (self.media.rendered.clone(), Self::view_key(&p, settings_hash, apply_crop, false)),
+            (self.media.rendered.clone(), Self::view_key(&p, settings_hash, apply_crop, true)),
         ];
-        let h = Hasher128::new().str(&content_key(&p)).str("quick").u64(p.develop.hash64()).u64(apply_crop as u64).finish();
+        let h = Hasher128::new().str(&content_key(&p)).str("quick").u64(settings_hash).u64(apply_crop as u64).finish();
         let key = h.0 as u64;
         let embedded = self.embedded_of(&p).map(|(path, l)| (path, l, max_edge.clamp(1, SourceLevel::Preview.max_edge())));
         Some(QuickJob { request_id: 0, photo: id, key, cached, embedded, small: apply_crop.then(|| Box::new(small)) })

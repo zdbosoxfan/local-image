@@ -2,9 +2,10 @@
 //! monitor profile, on the GPU canvas (folded into the display 3D LUT) and the CPU canvas
 //! (an 8-bit transform of the composite).
 //!
-//! * The composite is in [`composite_profile`] (the document profile for RGB, its gray curve as
-//!   RGB for gray documents, sRGB for CMYK — read through the document's CMYK profile, see
-//!   `photocraft_color::convert::CmykSpace` — and Lab).
+//! * The composite is in [`ColorState::composite_profile`] (the document profile for RGB, its gray
+//!   curve as RGB for gray documents, sRGB for CMYK — read through the document's CMYK profile, see
+//!   `photocraft_color::convert::CmykSpace` — and Lab). An untagged RGB or gray document is in Color
+//!   Settings' working space.
 //! * Linear composites (EXR/HDR, linear profiles) are stored in the 8-bit canvas texture
 //!   sRGB-encoded ([`CanvasDisplay::encode_srgb`]) so shadows keep their precision; the display
 //!   source profile is then the same primaries with the sRGB curve.
@@ -15,8 +16,9 @@
 //! * When the source and the monitor match (sRGB documents on an sRGB display, the common
 //!   case) the transform is the identity and nothing is applied on either path.
 //!
-//! Results are cached per (document profile, mode, monitor profile); the rendering intent is
-//! relative colorimetric with black point compensation, as for Photoshop's monitor display.
+//! Results are cached per (document profile, mode, monitor profile), and for an untagged document
+//! per working space; the rendering intent is relative colorimetric with black point compensation,
+//! as for Photoshop's monitor display.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,7 +30,7 @@ use photocraft_compose::Buffer;
 use photocraft_doc::Document;
 use photocraft_raster::Rgba8Image;
 
-use crate::color_cmds::{ColorState, composite_profile, mode_space, profile_from_bytes, resolve_profile};
+use crate::color_cmds::{ColorState, embedded_profile, mode_space, profile_from_bytes, resolve_profile};
 use crate::{EngineError, Result};
 
 /// Display intent and black point compensation of the monitor transform.
@@ -114,6 +116,48 @@ impl CanvasDisplay {
             }
         });
         img
+    }
+
+    /// Premultiplied composite samples → premultiplied RGBA8 monitor values, each in the same
+    /// place of `out`: the colours of [`Self::to_rgba8`] without its dither, for previews that
+    /// resample premultiplied pixels.
+    pub fn premultiplied_rgba8(&self, samples: &[[f32; 4]], out: &mut [[u8; 4]]) {
+        const BATCH: usize = 256;
+        // NaN counts as transparent.
+        let alpha = |p: &[f32; 4]| if p[3] > 0.0 { p[3].min(1.0) } else { 0.0 };
+        let quantize = |v: f32, alpha: f32| (v.clamp(0.0, alpha) * 255.0 + 0.5) as u8;
+        if self.is_identity() {
+            for (p, pixel) in samples.iter().zip(out) {
+                *pixel = p.map(|v| quantize(v, alpha(p)));
+            }
+            return;
+        }
+        let mut straight = [[0.0f32; 3]; BATCH];
+        let mut converted = [[0.0f32; 3]; BATCH];
+        for (samples, out) in samples.chunks(BATCH).zip(out.chunks_mut(BATCH)) {
+            if samples.iter().all(|p| alpha(p) == 0.0) {
+                out.fill([0; 4]);
+                continue;
+            }
+            for (color, p) in straight.iter_mut().zip(samples) {
+                let a = alpha(p);
+                *color = if a == 0.0 {
+                    [0.0; 3]
+                } else {
+                    [p[0], p[1], p[2]].map(|v| if self.encode_srgb { li_color::convert::linear_to_srgb(v / a) } else { v / a })
+                };
+            }
+            let n = samples.len();
+            let colors = match &self.transform {
+                // Refused only for a transform that is not RGB → RGB; the samples then stay unconverted.
+                Some(t) if t.convert_f32(straight[..n].as_flattened(), 3, converted[..n].as_flattened_mut(), 3, false).is_ok() => &converted,
+                _ => &straight,
+            };
+            for ((p, [r, g, b]), pixel) in samples.iter().zip(colors).zip(out) {
+                let a = alpha(p);
+                *pixel = [quantize(r * a, a), quantize(g * a, a), quantize(b * a, a), quantize(a, a)];
+            }
+        }
     }
 
     /// Library's 8-bit preview, encoded in `source` (including its existing soft proof) → display.
@@ -370,12 +414,15 @@ struct MonitorEntry {
     status: MonitorStatus,
 }
 
+/// Colour space, document profile, monitor profile and, for an untagged document, the working space.
+type CanvasKey = (ColorSpace, u64, u64, Option<u64>);
+
 /// Caches of [`ColorState`] for the display (monitor profiles per display, per-document displays).
 #[derive(Default)]
 pub struct DisplayCaches {
     monitor: Mutex<HashMap<Option<u32>, MonitorEntry>>,
     preview: Mutex<HashMap<u64, Arc<CanvasDisplay>>>,
-    canvas: Mutex<HashMap<(ColorSpace, u64, u64), Arc<CanvasDisplay>>>,
+    canvas: Mutex<HashMap<CanvasKey, Arc<CanvasDisplay>>>,
 }
 
 impl ColorState {
@@ -559,16 +606,19 @@ impl ColorState {
     }
 
     /// How the canvas shows `doc` on `display` (cached per document profile, mode and monitor
-    /// profile).
+    /// profile, and for an untagged document per working space).
     pub fn canvas_display_for(&self, doc: &Document, display: Option<u32>) -> Result<Arc<CanvasDisplay>> {
         let space = mode_space(doc.mode);
-        let doc_hash = doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|p| p.color_space == space).map_or(0, |p| p.content_hash());
+        let embedded = embedded_profile(doc);
+        // The setting, not the profile it names: this runs every frame, and resolving the profile
+        // clones its tables or reads its `.icc` file.
+        let working = embedded.is_none().then(|| hash_of(self.settings.working_spec(space)));
         let monitor = self.monitor_for(display);
-        let key = (space, doc_hash, monitor.content_hash());
+        let key = (space, embedded.map_or(0, |p| p.content_hash()), monitor.content_hash(), working);
         if let Some(d) = self.display.canvas.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return Ok(d.clone());
         }
-        let composite = composite_profile(doc);
+        let composite = self.composite_profile(doc);
         let encode_srgb = is_linear_rgb(&composite);
         let source = if encode_srgb { Arc::new(srgb_curve_twin(&composite)) } else { composite };
         let transform = if source.content_hash() == monitor.content_hash() {

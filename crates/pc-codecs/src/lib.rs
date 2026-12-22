@@ -15,6 +15,7 @@
 #![expect(clippy::allow_attributes_without_reason, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
 pub mod avif;
+mod cicp;
 mod codecs;
 mod error;
 mod fidelity;
@@ -25,7 +26,8 @@ mod options;
 pub mod orientation;
 pub mod web;
 
-pub use crate::codecs::jpeg::{JpegPreview, JpegPreviewSource, decode_jpeg_scaled, jpeg_embedded_preview};
+pub use crate::cicp::Cicp;
+pub use crate::codecs::jpeg::{JpegPreview, JpegPreviewSource, decode_jpeg_scaled, jpeg_embedded_preview, jpeg_frame};
 /// Bounds the Brotli-compressed metadata boxes of a JPEG XL container before jxl-oxide reads it.
 #[cfg(feature = "jxl")]
 pub use crate::codecs::jxl_brob::sanitize as sanitize_jxl_brob;
@@ -123,12 +125,19 @@ pub fn decode_png_rows<E: From<CodecError>>(
 
 /// Decode stored samples for the Library's colour interpreter. The same bounded decoders
 /// retain associated samples until TRC/ICC conversion; HEIF applies its container transform.
+/// PQ and HLG samples, which no TRC or ICC profile describes, come back as linear light.
 pub fn decode_as_for_color(format: Format, bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     guard(|| match format {
         Format::Tiff => tiff::decode_for_color(bytes, limits),
         #[cfg(feature = "jxl")]
         Format::Jxl => codecs::jxl::decode_for_color(bytes, limits),
-        _ => decode_as_inner(format, bytes, &DecodeOptions { limits: *limits, keep_orientation: format != Format::Heif }),
+        _ => {
+            let img = decode_as_inner(format, bytes, &DecodeOptions { limits: *limits, keep_orientation: format != Format::Heif })?;
+            match img.cicp {
+                Some(c) if c.is_hdr() => cicp::linearize(img, c, limits),
+                _ => Ok(img),
+            }
+        }
     })
 }
 

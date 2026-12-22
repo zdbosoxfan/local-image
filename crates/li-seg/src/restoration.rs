@@ -15,7 +15,6 @@ use anyhow::{Context, Result, ensure};
 use image::{GrayImage, RgbaImage};
 use lightcraft_sysmem::jobs::Cancelled;
 use rayon::prelude::*;
-use sha2::{Digest, Sha256};
 use tract_onnx::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,9 +61,7 @@ impl Pin {
     pub fn verify(self, path: &Path) -> Result<()> {
         let meta = std::fs::symlink_metadata(path).context("Install the exported Restore model first")?;
         ensure!(meta.is_file() && !meta.file_type().is_symlink() && meta.len() == self.bytes, "Restore model is not the pinned regular file (size mismatch)");
-        let mut hash = Sha256::new();
-        std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
-        ensure!(format!("{:x}", hash.finalize()) == self.sha256, "Restore model SHA-256 mismatch");
+        ensure!(crate::installed::file_sha256(path)? == self.sha256, "Restore model SHA-256 mismatch");
         Ok(())
     }
     /// Verified, atomic local import. The selected file stays untouched. Publication happens
@@ -302,6 +299,7 @@ pub fn scratches(dir: &Path, source: &RgbaImage, keep_going: &dyn Fn() -> bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::denoise::sha256_hex;
 
     #[cfg(unix)]
     #[test]
@@ -311,8 +309,7 @@ mod tests {
         let source = dir.join("source.onnx");
         let bytes = b"verified restoration fixture";
         std::fs::write(&source, bytes).unwrap();
-        let pin =
-            Pin { bytes: bytes.len() as u64, sha256: Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
+        let pin = Pin { bytes: bytes.len() as u64, sha256: Box::leak(sha256_hex(bytes).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
         let dest = pin.path(&dir);
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         let referent = dir.join("canary.onnx");
@@ -333,8 +330,7 @@ mod tests {
         let source = dir.join("source.onnx");
         let bytes = b"verified restoration fixture";
         std::fs::write(&source, bytes).unwrap();
-        let pin =
-            Pin { bytes: bytes.len() as u64, sha256: Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
+        let pin = Pin { bytes: bytes.len() as u64, sha256: Box::leak(sha256_hex(bytes).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
         let dest = pin.path(&dir);
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(&dest, b"previous model").unwrap();
@@ -384,8 +380,7 @@ mod tests {
         let source = dir.join("source.onnx");
         let bytes = b"verified restoration fixture";
         std::fs::write(&source, bytes).unwrap();
-        let pin =
-            Pin { bytes: bytes.len() as u64, sha256: Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
+        let pin = Pin { bytes: bytes.len() as u64, sha256: Box::leak(sha256_hex(bytes).into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
         // Stop before verification, during the copy, and before publication.
         for stop_at in [1, 3, 5] {
             let calls = std::cell::Cell::new(0);
@@ -478,7 +473,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("fixture.onnx");
         std::fs::write(&source, b"verified fixture").unwrap();
-        let hash = format!("{:x}", Sha256::digest(b"verified fixture"));
+        let hash = sha256_hex(b"verified fixture");
         let pin = Pin { bytes: 16, sha256: Box::leak(hash.into_boxed_str()), file: "fixture.onnx", ..DD_COLOR };
         assert!(pin.install_checked(&source, &dir, &|| false).is_err());
         assert!(!pin.path(&dir).exists());

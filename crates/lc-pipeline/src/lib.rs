@@ -87,7 +87,7 @@ pub use visualize::{MaskView, Overlay};
 use lightcraft_develop::{DevelopSettings, Treatment};
 use std::any::Any;
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use li_raster::vectorscope::Vectorscope;
 use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8, par_rows};
@@ -306,15 +306,23 @@ pub fn check_output_size(max_w: usize, max_h: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Fails when a visible brush mask holds more dabs than its budget ([`masks::MAX_STROKE_DABS`]) at
-/// this render's output size: the render would otherwise skip its later strokes and show a wrong
-/// mask.
-pub fn check_brush_budget(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest) -> Result<(), String> {
+/// Fails when the visible masks are over a budget at this render's output size: a brush mask with
+/// more dabs than [`masks::MAX_STROKE_DABS`], or more alpha planes than [`masks::max_planes`]. The
+/// render would otherwise skip the later strokes or masks and show a wrong picture.
+pub fn check_mask_budget(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest) -> Result<(), String> {
     let brush = |m: &lightcraft_develop::Mask| m.visible && m.live().any(|(_, c)| matches!(c.shape, lightcraft_develop::MaskShape::Brush { .. }));
-    if !s.masks.iter().any(brush) {
+    let planes = masks::planes_held(s);
+    if planes <= masks::MIN_PLANES && !s.masks.iter().any(brush) {
         return Ok(());
     }
     let p = plan(src, info, s, req);
+    let max = masks::max_planes(p.w, p.h);
+    if planes > max {
+        return Err(format!(
+            "{planes} masks need too much memory at {}×{} (at most {max} fit): hide or delete some, or render a smaller size",
+            p.w, p.h
+        ));
+    }
     for m in s.masks.iter().filter(|m| brush(m)) {
         for (_, c) in m.live() {
             if let lightcraft_develop::MaskShape::Brush { strokes } = &c.shape
@@ -475,7 +483,7 @@ pub struct StageCache {
     pre: Mutex<Option<CapturedSource>>,
 }
 
-type CapturedSource = (Arc<RgbFrame>, u64, Arc<RgbFrame>, Option<Arc<ClipConfidence>>);
+type CapturedSource = (Weak<RgbFrame>, u64, Arc<RgbFrame>, Option<Arc<ClipConfidence>>);
 
 impl Default for StageCache {
     fn default() -> Self {
@@ -516,7 +524,7 @@ impl StageCache {
     }
 
     /// Bytes of the intermediate images held (each buffer counted once; the sources they were
-    /// made from belong to their owner and are not counted).
+    /// made from are not held at all, so they are not counted).
     pub fn bytes(&self) -> usize {
         fn size<T>(i: &li_raster::Frame<T>) -> usize {
             i.data.len() * std::mem::size_of::<T>()
@@ -531,7 +539,7 @@ impl StageCache {
         };
         for e in self.lock().iter() {
             add(Arc::as_ptr(&e.sampled) as usize, size(&e.sampled));
-            if let Some((_, l)) = &e.lin {
+            for (_, l) in e.denoised.iter().chain(&e.lin).chain(&e.proxy) {
                 add(Arc::as_ptr(l) as usize, size(l));
             }
             if let Some((_, p)) = &e.primary {
@@ -575,12 +583,12 @@ impl StageCache {
     }
 
     fn get(&self, src: &Arc<RgbFrame>, geo: u64) -> Option<CacheEntry> {
-        self.lock().iter().find(|e| e.geo == geo && Arc::ptr_eq(&e.src, src)).cloned()
+        self.lock().iter().find(|e| e.geo == geo && std::ptr::eq(e.src.as_ptr(), Arc::as_ptr(src))).cloned()
     }
 
     fn put(&self, e: CacheEntry) {
         let mut v = self.lock();
-        v.retain(|o| !(o.geo == e.geo && Arc::ptr_eq(&o.src, &e.src)));
+        v.retain(|o| o.src.strong_count() > 0 && !(o.geo == e.geo && std::ptr::eq(o.src.as_ptr(), e.src.as_ptr())));
         v.push(e);
         while v.len() > self.capacity {
             v.remove(0);
@@ -590,11 +598,17 @@ impl StageCache {
 
 #[derive(Clone)]
 struct CacheEntry {
-    src: Arc<RgbFrame>,
+    /// Identifies the source without keeping it alive (a source its owner evicted is freed, and its entries go at the
+    /// next put).
+    src: Weak<RgbFrame>,
     geo: u64,
     sampled: Arc<RgbFrame>,
+    /// `sampled` after [`source_stage`], under [`Plan::nr_key`].
+    denoised: Option<(u64, Arc<RgbFrame>)>,
     lin: Option<(u64, Arc<RgbFrame>)>,
     planes: local::Planes,
+    /// [`primary::proxy_for`]'s image, whichever tone sliders are set.
+    proxy: Option<(u64, Arc<RgbFrame>)>,
     primary: primary::Cached,
     stack: layers::Cache,
 }
@@ -604,9 +618,10 @@ fn hash_of(parts: impl std::hash::Hash) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(parts)
 }
 
-/// What a render resolves to before any pixel work: the effective settings (profile and Upright
-/// applied), the geometric frame, the output size and the stage-cache keys. Shared by the CPU
-/// renderer and the GPU renderer (`lightcraft-gpu`), so both key their caches identically.
+/// What a render resolves to before any pixel work: the effective settings (section switches,
+/// profile and Upright applied), the geometric frame, the output size and the stage-cache keys.
+/// Shared by the CPU renderer and the GPU renderer (`lightcraft-gpu`), so both key their caches
+/// identically.
 #[derive(Clone)]
 pub struct Plan<'a> {
     pub settings: Cow<'a, DevelopSettings>,
@@ -619,6 +634,9 @@ pub struct Plan<'a> {
     pub src_long: usize,
     /// Key of the resampled source (together with the source buffer's identity).
     pub geo: u64,
+    /// Key of the resampled source after [`source_stage`], which white balance, profile and
+    /// retouching changes leave alone. `None` when that stage has nothing to do.
+    pub nr_key: Option<u64>,
     /// Key of the white-balanced, retouched, denoised image (and of the planes computed from it).
     pub lin_key: u64,
     /// Red eye / pet eye corrections with their detected pupils, in output pixels.
@@ -641,26 +659,31 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
     let (wb_t, wb_tint) = local::effective_wb(info, s);
     let eyes = redeye::resolve(src, &s.red_eye, s.orientation, &frame, w, h, px_per_long);
     let d = &s.detail;
+    let nr = (
+        [d.nr_luminance, d.nr_detail, d.nr_color, d.nr_color_detail, d.nr_color_smoothness, d.nr_contrast].map(f64::to_bits),
+        (src_long, s.section_enabled("detail")),
+    );
+    let noise = info.camera_noise.map(|n| (n.a.map(f32::to_bits), n.b.map(f32::to_bits), n.camera_to_working.map(|r| r.map(f32::to_bits))));
+    let nr_key = {
+        let patched: Vec<_> = s.spots.iter().filter(|spot| spot.is_ai() && spot.opacity > 0.0 && spot.patch.is_some()).collect();
+        (!patched.is_empty() || detail::nr_params(s, 1.0).is_some())
+            .then(|| hash_of((geo, format!("{patched:?}"), nr, info.sensor_scale.to_bits(), noise)))
+    };
     let lin_key = hash_of((
         geo,
         [wb_t, wb_tint, info.as_shot_temp, info.as_shot_tint].map(f64::to_bits),
         format!("{:?}", s.spots),
         format!("{eyes:?}"),
-        // defringe runs in this stage
-        format!("{:?}", s.optics),
+        // defringe runs in this stage, while the section is on
+        (s.section_enabled("optics"), format!("{:?}", s.optics)),
         // the negative conversion runs in this stage (only while it is on: its sliders change
         // nothing while it is off)
         format!("{:?}", negative::params(s)),
-        [d.nr_luminance, d.nr_detail, d.nr_color, d.nr_color_detail, d.nr_color_smoothness, d.nr_contrast].map(f64::to_bits),
-        (src_long, s.section_enabled("detail")),
+        nr,
         // colour calibration runs with the white balance
         format!("{:?}", colorcal::of(info, s)),
         format!("{:?}", info.camera_color),
-        (
-            info.camera_profile.as_ref().map(|p| p.hash64()),
-            info.source_hue_sat.as_ref().map(|p| Arc::as_ptr(p) as usize),
-            info.camera_noise.map(|n| (n.a.map(f32::to_bits), n.b.map(f32::to_bits), n.camera_to_working.map(|r| r.map(f32::to_bits)))),
-        ),
+        (info.camera_profile.as_ref().map(|p| p.hash64()), info.source_hue_sat.as_ref().map(|p| Arc::as_ptr(p) as usize), noise),
         (
             info.baseline_gain.to_bits(),
             info.sensor_scale.to_bits(),
@@ -668,7 +691,8 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
             info.camera_profile.as_ref().filter(|p| p.look_table.is_some()).map(|_| s.light.exposure.to_bits()),
         ),
     ));
-    Plan { settings, frame, w, h, px_per_long, src_long, geo, lin_key, eyes }
+    masks::limit_planes(&mut settings, w, h);
+    Plan { settings, frame, w, h, px_per_long, src_long, geo, nr_key, lin_key, eyes }
 }
 
 /// Whether scene-linear pixel tools still require the host inside a GPU render.
@@ -694,9 +718,12 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
 ///
 /// Patches are cut from the resampled source without the camera's look or NR
 /// ([`patches::transformed`]), so they go in first and get denoised like the pixels around them.
-pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
-    patches::apply_spots(img, &p.settings.spots, &p.frame);
+///
+/// `false` when a patch couldn't be found: a later render may find it, so don't keep this image.
+pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) -> bool {
+    let found = patches::apply_spots(img, &p.settings.spots, &p.frame);
     denoise_sampled(img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+    found
 }
 
 /// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
@@ -779,7 +806,7 @@ fn presource_with(src: &Arc<RgbFrame>, info: &SourceInfo, p: &capture::CapturePa
     let key = hash_of((format!("{p:?}"), info.clip_confidence.as_ref().map(|c| Arc::as_ptr(c) as usize)));
     if let Some(c) = cache
         && let Some((s0, k, out, _)) = c.pre.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        && Arc::ptr_eq(s0, src)
+        && std::ptr::eq(s0.as_ptr(), Arc::as_ptr(src))
         && *k == key
     {
         return out.clone();
@@ -788,7 +815,7 @@ fn presource_with(src: &Arc<RgbFrame>, info: &SourceInfo, p: &capture::CapturePa
     timed("capture sharpening", || capture::sharpen_with_confidence(&mut img, p, info.clip_confidence.as_deref()));
     let out = Arc::new(img);
     if let Some(c) = cache {
-        *c.pre.lock().unwrap_or_else(|e| e.into_inner()) = Some((src.clone(), key, out.clone(), info.clip_confidence.clone()));
+        *c.pre.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::downgrade(src), key, out.clone(), info.clip_confidence.clone()));
     }
     out
 }
@@ -879,26 +906,48 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         Some(e) => e.sampled.clone(),
         None => Arc::new(frame.sample(src_img, w, h)),
     };
+    let cache_target = shared.map(|(a, c)| (a, c, sampled.clone()));
     lap("sample", &mut t);
 
+    let mut denoised = cached.as_ref().and_then(|e| e.denoised.clone()).filter(|(k, _)| Some(*k) == plan.nr_key);
     let lin = match cached.as_ref().and_then(|e| e.lin.clone()).filter(|(k, _)| *k == lin_key) {
         Some((_, img)) => img,
         None => {
-            // Without a cache the resampled buffer is ours: work on it in place.
-            let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
-            source_stage(&mut img, info, &plan);
+            let mut img = match &denoised {
+                Some((_, img)) => (**img).clone(),
+                None => {
+                    // Without a cache the resampled buffer is ours: work on it in place.
+                    let mut img = Arc::unwrap_or_clone(sampled);
+                    let found = source_stage(&mut img, info, &plan);
+                    denoised = plan.nr_key.filter(|_| found && shared.is_some()).map(|k| (k, Arc::new(img.clone())));
+                    img
+                }
+            };
             lin_cpu(&mut img, info, &plan);
             Arc::new(img)
         }
     };
     lap("wb/spots/nr", &mut t);
     let primary_key = primary::key(&plan, info);
+    // The proxy runs the linear stage at its own size, so the pupils, which `lin_key` holds in
+    // output pixels, count separately.
+    let proxy_key = hash_of((lin_key, format!("{:?}", plan.settings.red_eye)));
+    let mut proxy = cached.as_ref().and_then(|e| e.proxy.clone()).filter(|(k, _)| *k == proxy_key);
     let primary = if primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|(key, _)| *key == primary_key) {
             Some(p) => Some(p),
             None => {
-                let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src_img, info, &plan) } else { RgbFrame::new(0, 0) };
-                Some((primary_key, Arc::new(primary::process(&lin, &proxy, info, &plan))))
+                let tone_proxy = if !primary::needs_proxy(&plan.settings) {
+                    Arc::new(RgbFrame::new(0, 0))
+                } else if let Some((_, img)) = &proxy {
+                    img.clone()
+                } else {
+                    let (img, keep) = primary::proxy_for(src_img, info, &plan);
+                    let img = Arc::new(img);
+                    proxy = (keep && shared.is_some()).then(|| (proxy_key, img.clone()));
+                    img
+                };
+                Some((primary_key, Arc::new(primary::process(&lin, &tone_proxy, info, &plan))))
             }
         }
     } else {
@@ -939,8 +988,8 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         stack_cache.outputs.clear();
         finish_prepared(&prep, &plan, info, req)
     };
-    if let Some((a, c)) = shared {
-        c.put(CacheEntry { src: a.clone(), geo, sampled, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
+    if let Some((a, c, sampled)) = cache_target {
+        c.put(CacheEntry { src: Arc::downgrade(a), geo, sampled, denoised, lin: Some((lin_key, lin)), planes, proxy, primary, stack: stack_cache });
     }
     result
 }
@@ -976,8 +1025,7 @@ fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &Rende
             && !prep.masks.iter().any(|mask| mask.id == m.id)
         {
             // A hidden layer selects on the finished layers below it, approximated by the stack.
-            let log = prep.img.map(local::log_lum);
-            Some(masks::evaluate_one_tone(m, &plan.frame, plan.w, plan.h, &prep.img, &log, 0.0, Some(&ToneMap::working_identity())))
+            Some(masks::evaluate_layer(m, &prep.img, prep, plan, &plan.settings, info))
         } else {
             overlay_alpha(req.overlay, plan, prep, info)
         };
@@ -1021,8 +1069,8 @@ pub fn color_range_sample(
     if cx < 0 || cy < 0 || cx >= plan.w as i64 || cy >= plan.h as i64 {
         return None;
     }
-    let gain = (s.light.exposure as f32).exp2();
-    let tone = masks::selection_tone(s, info);
+    let gain = (plan.settings.light.exposure as f32).exp2();
+    let tone = masks::selection_tone(&plan.settings, info);
     let mut acc = [0f64; 3];
     let mut n = 0.0;
     for y in (cy - 1).max(0)..=(cy + 1).min(plan.h as i64 - 1) {
@@ -1056,7 +1104,7 @@ pub fn skin_reference_sample(
     patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
-        let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };
+        let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan).0 } else { RgbFrame::new(0, 0) };
         img = primary::process(&img, &proxy, info, &plan);
     }
     let q = plan.frame.norm_to_out(plan.w, plan.h).apply(p);
@@ -1075,7 +1123,7 @@ pub fn skin_reference_sample(
             n += 1.;
         }
     }
-    let g = (settings.light.exposure as f32).exp2();
+    let g = (plan.settings.light.exposure as f32).exp2();
     let c = ucs::xyy_to_jch(ucs::xyz_to_xyy(ucs::mul(&ucs::mats().rgb_to_xyz, rgb.map(|v| v * g / n))), ucs::y_to_l_star(1.));
     Some([c[0] as f64, c[1] as f64, c[2].to_degrees().rem_euclid(360.) as f64])
 }

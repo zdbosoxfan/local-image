@@ -164,15 +164,58 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
         written.push(path.to_string());
         Ok(())
     };
-    let to = crate::export::Destination { dir, exact: None };
+    let to = crate::export::Destination { dir: dir.clone(), exact: None };
     crate::export::export_batch(s, &[id], &opts, &to, &mut write, &|path| Path::new(path).exists()).map_err(|e| bad(C, e))?;
     let out = written.into_iter().find(|w| w.ends_with(".tif")).ok_or_else(|| bad(C, "nothing was written"))?;
     let r = s.execute("library.import", &json!({"paths": [out]}))?;
-    let new = r["imported"].get(0).and_then(Value::as_u64).ok_or_else(|| bad(C, "the edit copy could not be added"))?;
-    // stack: the edit on top of the original, expanded so both show
-    let _ = s.execute("stack.group", &json!({"ids": [new, id.0], "top": new, "collapsed": false}));
+    let Some(new) = r["imported"].get(0).and_then(Value::as_u64) else {
+        // the render is the same bytes as a copy the library already has (the last one was never changed): that copy
+        // is the one to open, and the file just written is an orphan nobody would ever see, unless import
+        // restored a trashed copy that uses this very file
+        let existing = r["restored"]
+            .get(0)
+            .and_then(Value::as_u64)
+            .or_else(|| r["duplicates"].get(0).and_then(|d| d["existing"].as_u64()))
+            .and_then(|i| s.catalog.photo(lightcraft_catalog::PhotoId(i)))
+            .filter(|p| !p.deleted)
+            .and_then(|p| match &p.source {
+                // the same bytes alone don't make another photo this one's copy, and the editor needs a file that exists
+                Source::File { path } if is_edit_copy(&opts, &ph, &dir, path) && Path::new(path).is_file() => Some((p.id, path.clone())),
+                _ => None,
+            });
+        if existing.as_ref().is_none_or(|(_, path)| *path != out)
+            && let Err(e) = std::fs::remove_file(&out)
+        {
+            log::warn!("{out}: the unused edit copy could not be removed: {e}");
+        }
+        let (copy, path) = existing.ok_or_else(|| bad(C, "the edit copy could not be added"))?;
+        // like a new copy, it ends on top of the original's stack with the stack open, so both show: it may have been
+        // taken out, or be under the original or collapsed
+        if !s.catalog.stack_of(copy).is_some_and(|st| st.photos.contains(&id) && st.top() == copy && !st.collapsed) {
+            stack_on_top(s, copy.0, id.0, &path)?;
+        }
+        s.selection = crate::Selection::single(copy);
+        return Ok(json!({"path": path, "id": copy.0, "original": id.0}));
+    };
+    stack_on_top(s, new, id.0, &out)?;
     s.selection = crate::Selection::single(lightcraft_catalog::PhotoId(new));
     Ok(json!({"path": out, "id": new, "original": id.0}))
+}
+
+/// Whether the file `copy` is where and as [`edit_external`] writes the copies of `original`: in `dir`, with the name
+/// `opts` gives it (a `-2` for a taken name follows it).
+fn is_edit_copy(opts: &crate::export::ExportOptions, original: &lightcraft_catalog::Photo, dir: &str, copy: &str) -> bool {
+    use lightcraft_catalog::query::folder_key;
+    let stem = |path: &str| Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Path::new(copy).parent().is_some_and(|p| folder_key(&p.to_string_lossy()) == folder_key(dir))
+        && stem(copy).starts_with(&stem(&opts.file_name_for(original, 1)))
+}
+
+/// Stack an edit copy (the file at `path`) on top of its original, expanded so both show.
+fn stack_on_top(s: &mut Session, copy: u64, original: u64, path: &str) -> Result<()> {
+    s.execute("stack.group", &json!({"ids": [copy, original], "top": copy, "collapsed": false}))
+        .map_err(|e| bad("photo.editExternal", format!("{path} was saved and added to the library, but couldn't be stacked on the original: {e}")))?;
+    Ok(())
 }
 
 /// The op that brings a photo up to date with what its file is now (`info`, a fresh probe), or

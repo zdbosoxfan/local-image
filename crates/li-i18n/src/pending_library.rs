@@ -178,6 +178,10 @@ pub const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &[
 ];
 
 pub const PENDING_LIBRARY_UX_TRANSLATIONS: &[&str] = &[
+    "Checking previous export folder",
+    "The previous export folder is no longer available. Choose another folder.",
+    "Another library was opened before the photos could be exported",
+    "Some files already exist in the destination. Close the open dialog and choose Export with Previous again.",
     "Keywords and presets apply to new files only, not to photos already in Local",
     "Check for Updates…",
     "Paused on battery",

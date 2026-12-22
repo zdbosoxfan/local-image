@@ -199,7 +199,7 @@
           "ours": "crates/li-seg/src/lama.rs; crates/li-ai/src/ops.rs"
         },
         {
-          "name": "Greycard Remove (RORem)",
+          "name": "Greycard Remove",
           "author": "RORem, Li et al. (CVPR 2025), a fine-tune of Stability AI's SDXL inpainting; ONNX export and four-step LCM LoRA by Greycard",
           "used_for": "AI Remove's default in Compositing and Develop: RORem makes up what was behind a brushed object, in 25 steps or Greycard's four, on a GPU through ONNX Runtime's WebGPU provider; LaMa fills where WebGPU is missing. Downloaded separately with its licence; no weights bundled.",
           "licence": "CreativeML Open RAIL++-M (use restrictions)",
@@ -208,6 +208,18 @@
             "licenses/rorem-NOTICE.md"
           ],
           "url": "https://huggingface.co/jessolmstead/greycard-rorem",
+          "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs"
+        },
+        {
+          "name": "Greycard Remove \u00b7 Fast",
+          "author": "Four-step LCM LoRA for RORem (Li et al., CVPR 2025) and its ONNX export by Greycard",
+          "used_for": "AI Remove's quicker choice in Compositing and Develop: Greycard Remove in four steps instead of 25. Runs beside Greycard Remove's files, on a GPU through ONNX Runtime's WebGPU provider. Downloaded separately with its licence; no weights bundled.",
+          "licence": "CreativeML Open RAIL++-M (use restrictions)",
+          "licence_files": [
+            "licenses/rorem-LICENSE.txt",
+            "licenses/rorem-NOTICE.md"
+          ],
+          "url": "https://huggingface.co/jessolmstead/greycard-rorem-fast",
           "ours": "crates/li-seg/src/remove.rs; crates/li-ai/src/ops.rs"
         },
         {

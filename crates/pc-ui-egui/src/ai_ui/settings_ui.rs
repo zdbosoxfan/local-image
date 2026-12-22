@@ -159,7 +159,7 @@ fn tools(ui: &mut egui::Ui, t: &Tokens, settings: &AiSettings, st: &EngineStatus
         .into_iter()
         .filter(|group| li_seg::custom(&dir, *group).is_none())
         .map(|group| tool_spec(group, &dir))
-        .filter(|spec| li_seg::installed_bytes(&dir, spec).is_none() && dls.get(&format!("seg:{}", spec.id)).is_none_or(|d| d.finished))
+        .filter(|spec| li_seg::present_bytes(&dir, spec).is_none() && dls.get(&format!("seg:{}", spec.id)).is_none_or(|d| d.finished))
         .collect();
     if !missing.is_empty() {
         let size = li_ai::download::human_bytes(missing.iter().map(|spec| spec.download_bytes()).sum());
@@ -338,7 +338,7 @@ fn tool_row(
 ) {
     let key = format!("seg:{}", spec.id);
     let dl = dls.get(&key);
-    let installed = custom || li_seg::installed_bytes(dir, spec).is_some();
+    let installed = custom || li_seg::present_bytes(dir, spec).is_some();
     ui.horizontal_top(|ui| {
         let label_width = (ui.available_width() - 150.0).max(140.0);
         ui.vertical(|ui| {

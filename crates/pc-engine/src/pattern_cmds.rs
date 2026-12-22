@@ -137,6 +137,22 @@ pub fn ensure_in_doc(doc: &mut Document, pat: &Pattern) {
     }
 }
 
+/// The pattern a layer effect uses, by its id, else its name: the active document's first, then
+/// the library's.
+pub(crate) fn of_effect(s: &Session, fx: &photocraft_doc::Effect) -> Option<Pattern> {
+    use photocraft_doc::{Effect, FxPaint, Glow, StrokeFx};
+    let (name, id) = match fx {
+        Effect::PatternOverlay { name, id, .. } => (name, id),
+        Effect::BevelEmboss(b) => b.texture.as_ref().map(|t| (&t.name, &t.id))?,
+        Effect::Stroke(StrokeFx { paint: FxPaint::Pattern { name, id, .. }, .. })
+        | Effect::OuterGlow(Glow { paint: FxPaint::Pattern { name, id, .. }, .. })
+        | Effect::InnerGlow(Glow { paint: FxPaint::Pattern { name, id, .. }, .. }) => (name, id),
+        _ => return None,
+    };
+    let find = |patterns: &[Pattern]| photocraft_doc::pattern::find(patterns, id, name).cloned();
+    s.active().and_then(|d| find(&d.doc.patterns)).or_else(|| find(&s.patterns.items))
+}
+
 /// Resolves the pattern of a Pattern Overlay / pattern stroke built from params (its `name`
 /// holds the requested key) into a real pattern: returns the effect with name and id filled in,
 /// plus the pattern to copy into the document.

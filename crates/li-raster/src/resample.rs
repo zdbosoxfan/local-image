@@ -62,7 +62,7 @@ pub enum Resample {
     #[default]
     Bicubic,
     Lanczos,
-    /// Lanczos followed by a light sharpening when enlarging.
+    /// Lanczos, then edge sharpening without halos when enlarging.
     PreserveDetails,
     /// local-image: Photoshop's Bicubic Smoother, for enlarging: the Mitchell–Netravali cubic
     /// (B = C = 1/3), which trades some sharpness for smoother transitions.
@@ -722,7 +722,7 @@ impl ResampleChoice {
     pub fn hint(self) -> &'static str {
         match self {
             Self::BicubicAutomatic => "Bicubic Sharper when reducing, Bicubic Smoother when enlarging.",
-            Self::PreserveDetails => "Lanczos with light sharpening when enlarging.",
+            Self::PreserveDetails => "Lanczos, then edge sharpening without halos when enlarging.",
             Self::BicubicSmoother => "Soft, clean enlargements (Mitchell cubic).",
             Self::BicubicSharper => "Keeps edge contrast when reducing (sharper cubic).",
             Self::Bicubic => "Balanced cubic for smooth gradients.",

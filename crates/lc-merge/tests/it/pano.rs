@@ -3,10 +3,14 @@
 //! length. The stitch must recover the geometry and reproduce the environment without seams.
 
 use li_raster::RgbFrame;
+use lightcraft_geom::{Homography, Point};
+use lightcraft_merge::features::{Features, Keypoint};
 use lightcraft_merge::frame::Frame;
 use lightcraft_merge::linalg::{self, M3};
 use lightcraft_merge::no_progress;
-use lightcraft_merge::pano::{PanoOptions, Projection, stitch};
+use lightcraft_merge::pano::camera::{PairStatus, match_pairs};
+use lightcraft_merge::pano::{PanoOptions, Projection, register, stitch, stitch_with};
+use lightcraft_merge::ransac::Rng;
 
 const THETA: f64 = 200.0; // degrees of longitude covered by the environment map
 const PHI: f64 = 70.0;
@@ -409,4 +413,126 @@ fn the_lens_focal_length_sets_the_native_scale() {
     // a spherical canvas is the field of view at the output focal length
     let native = res.fov.0.to_radians() * lens;
     assert!((res.image.width as f64 / native - 1.0).abs() < 0.02, "canvas {} px wide for {native} px at the lens's focal length", res.image.width);
+}
+
+/// A caller that holds a panorama to its memory needs its real size, which overlapping photos make
+/// smaller than the sum of their pixels. `stitch_with` reports it before any photo is projected, and
+/// its refusal ends the stitch.
+#[test]
+fn the_canvas_size_is_reported_before_the_stitch_and_a_refusal_ends_it() {
+    let e = env();
+    let shots = [(-8.0, 0.5, 0.3), (0.0, -0.4, 0.0), (8.0, 0.8, -0.4)];
+    let frames = || -> Vec<Frame> { shots.iter().map(|&(y, p, r)| shoot(&e, &rot(y, p, r), 800.0, 800, 600, 1.0)).collect() };
+    let opts = PanoOptions { projection: Projection::Perspective, ..Default::default() };
+    let sum = 3.0 * 800.0 * 600.0 / 1e6;
+    let seen = std::sync::Mutex::new(Vec::new());
+    let res = stitch_with(frames(), &opts, &no_progress, &|mp| {
+        seen.lock().unwrap().push(mp);
+        Ok(())
+    })
+    .unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0] < sum, "overlapping photos: a canvas of {} MP under their {sum} MP", seen[0]);
+    assert!((seen[0] / res.native_megapixels - 1.0).abs() < 1e-6, "{} MP vs {}", seen[0], res.native_megapixels);
+    let err = stitch_with(frames(), &opts, &no_progress, &|_| Err("too big".into())).unwrap_err();
+    assert_eq!(err, lightcraft_merge::MergeError::Refused("too big".into()));
+}
+
+/// `n` features with random distinct descriptors in two images, the first `inliers` of them moved by `h`
+/// and the rest to random places.
+fn correspondences(n: usize, inliers: usize, seed: u64, h: Homography) -> [Features; 2] {
+    let mut rng = Rng::new(seed);
+    let mut a = Features::default();
+    let mut b = Features::default();
+    for k in 0..n {
+        let p = Point::new(80.0 + rng.unit() * 640.0, 60.0 + rng.unit() * 480.0);
+        let q = if k < inliers { h.apply(p) } else { Point::new(rng.unit() * 800.0, rng.unit() * 600.0) };
+        let desc = std::array::from_fn(|_| rng.unit() as f32);
+        for (f, p) in [(&mut a, p), (&mut b, q)] {
+            f.points.push(Keypoint { x: p.x as f32, y: p.y as f32, level: 0, angle: 0.0, strength: 1.0 });
+            f.desc.push(desc);
+        }
+    }
+    [a, b]
+}
+
+#[test]
+fn rejected_and_unmatched_pairs_are_reported_in_input_order() {
+    let h = Homography([1.0, 0.0, 23.0, 0.0, 1.0, 7.0, 0.0, 0.0, 1.0]);
+    let [a, b] = correspondences(104, 31, 1765, h);
+    let (pairs, diagnostics) = match_pairs(&[a, b, Features::default()], &[1.0; 3]);
+    assert!(pairs.is_empty());
+    assert_eq!(diagnostics.iter().map(|d| (d.i, d.j)).collect::<Vec<_>>(), [(0, 1), (0, 2), (1, 2)]);
+    assert_eq!((diagnostics[0].matches, diagnostics[0].inliers, diagnostics[0].status), (104, Some(31), PairStatus::Rejected));
+    assert_eq!((diagnostics[1].matches, diagnostics[1].inliers, diagnostics[1].status), (0, None, PairStatus::InsufficientMatches));
+    let (_, diagnostics) = match_pairs(&correspondences(120, 0, 1, h), &[1.0; 2]);
+    assert_eq!((diagnostics[0].inliers, diagnostics[0].status), (None, PairStatus::NoModel));
+}
+
+/// A minority of the matches that agrees exactly on one motion, right (the still part of a moving scene)
+/// or wrong (a repeated panel 160 px away), looks the same to the verification and is rejected. A slope
+/// of 0.15 instead of `8 + 0.3 * matches` would accept every one of these pairs.
+#[test]
+fn a_minority_of_agreeing_matches_does_not_verify_a_pair() {
+    let still = Homography([1.0, 0.01, 23.0, -0.01, 1.0, 7.0, 0.00001, -0.00002, 1.0]);
+    let repeated = Homography([1.0, 0.0, 160.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    for (h, n, inliers) in [(still, 104, 31), (still, 136, 36), (still, 100, 30), (still, 140, 30), (repeated, 136, 36)] {
+        let (pairs, diagnostics) = match_pairs(&correspondences(n, inliers, 1765, h), &[1.0; 2]);
+        assert!(pairs.is_empty(), "{inliers} of {n}");
+        assert_eq!((diagnostics[0].matches, diagnostics[0].inliers, diagnostics[0].status), (n, Some(inliers), PairStatus::Rejected));
+    }
+}
+
+#[test]
+fn unrelated_low_overlap_and_ambiguous_pairs_are_not_verified_but_duplicates_are() {
+    let h = Homography([1.0, 0.0, 30.0, 0.0, 1.0, 12.0, 0.0, 0.0, 1.0]);
+    for seed in 1..=8 {
+        for inliers in [0, 8] {
+            let (pairs, _) = match_pairs(&correspondences(120, inliers, seed, h), &[1.0; 2]);
+            assert!(pairs.is_empty(), "seed {seed}, {inliers} inliers");
+        }
+    }
+    let identity = Homography([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let mut duplicates = correspondences(100, 100, 1765, identity);
+    assert_eq!(match_pairs(&duplicates, &[1.0; 2]).0.len(), 1);
+    for side in &mut duplicates {
+        side.desc.fill([1.0; 64]);
+    }
+    assert!(match_pairs(&duplicates, &[1.0; 2]).0.is_empty(), "identical descriptors are ambiguous");
+}
+
+/// Cameras with f = 800 px, 0.2 units apart, and points 1 to 5 units away: the parallax is 32 to 160 px
+/// and no rotation explains it, though a slope of 0.15 would accept the pair.
+#[test]
+fn a_translated_camera_with_multiple_depths_does_not_verify_a_pair() {
+    let identity = Homography([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let mut views = correspondences(136, 136, 1765, identity);
+    let mut rng = Rng::new(987);
+    for p in &mut views[1].points {
+        p.x -= (160.0 / (1.0 + 4.0 * rng.unit())) as f32;
+    }
+    let (pairs, diagnostics) = match_pairs(&views, &[1.0; 2]);
+    assert!(pairs.is_empty());
+    assert!(diagnostics[0].inliers.unwrap() as f64 > 8.0 + 0.15 * 136.0, "{:?}", diagnostics[0]);
+}
+
+/// Three overlapping frames connect until a textured band over most of each changes between exposures.
+#[test]
+fn frames_with_a_large_moving_texture_do_not_connect() {
+    let e = env();
+    let mut frames: Vec<Frame> = [-22.0, 0.0, 21.0].into_iter().map(|yaw| shoot(&e, &rot(yaw, 0.0, 0.0), 800.0, 800, 600, 1.0)).collect();
+    let (cameras, ..) = register(&frames, &no_progress).unwrap();
+    assert_eq!(cameras.iter().flatten().count(), 3);
+    for (i, frame) in frames.iter_mut().enumerate() {
+        let mut rng = Rng::new(1765 + i as u64);
+        let cells: Vec<f32> = (0..80 * 36).map(|_| rng.unit() as f32).collect();
+        for y in 120..480 {
+            for x in 0..800 {
+                let v = cells[(y - 120) / 10 * 80 + x / 10] * 0.7 + 0.1;
+                frame.image.set(x, y, [v; 3]);
+            }
+        }
+    }
+    assert!(matches!(register(&frames, &no_progress), Err(lightcraft_merge::MergeError::NoOverlap(_))));
 }

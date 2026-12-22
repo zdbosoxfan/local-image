@@ -62,8 +62,9 @@ pub fn hides(app: &LightcraftApp, id: &str) -> bool {
 /// Enter = OK, Esc = Cancel (not while typing, or while a tool is in use: Esc ends the tool first).
 /// Runs before the Library's own shortcuts.
 pub fn keys(app: &mut LightcraftApp, ctx: &egui::Context) {
+    let typing = app.text_focus || ctx.egui_wants_keyboard_input();
     let Some(h) = app.host_session.as_mut() else { return };
-    if h.result.is_some() || ctx.egui_wants_keyboard_input() {
+    if h.result.is_some() || typing {
         return;
     }
     let tool = !app.ui.tool.is_empty();
@@ -147,5 +148,18 @@ mod tests {
             out.textures_delta.clear();
             assert_eq!(app.host_session.as_ref().unwrap().result, Some(want));
         }
+    }
+
+    /// egui drops a text field's focus as Esc arrives: that Esc is the field's, not Cancel.
+    #[test]
+    fn escape_in_a_text_field_does_not_cancel_the_session() {
+        let ctx = egui::Context::default();
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), crate::Services::default());
+        app.host_session = Some(HostSession::new("Sky", vec![]));
+        app.text_focus = true;
+        let key = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let mut out = ctx.run_ui(egui::RawInput { events: vec![key], ..Default::default() }, |ui| keys(&mut app, ui.ctx()));
+        out.textures_delta.clear();
+        assert_eq!(app.host_session.as_ref().unwrap().result, None);
     }
 }

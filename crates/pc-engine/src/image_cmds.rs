@@ -74,6 +74,12 @@ pub(crate) fn for_each_layer(layers: &mut [Layer], f: &mut dyn FnMut(&mut Layer)
     }
 }
 
+/// Forgets the PSD layer-record rects of a layer tree: a change that moves or rescales the pixels
+/// other than by a plain shift leaves them in a coordinate system the document no longer uses.
+pub(crate) fn clear_psd_rects(layers: &mut [Layer]) {
+    for_each_layer(layers, &mut |l| l.psd_rect = None);
+}
+
 pub(crate) fn scale_effects(fx: &mut Effects, k: f32) {
     for e in &mut fx.items {
         match e {
@@ -175,6 +181,7 @@ fn image_size(s: &mut Session, p: &Value) -> Result<Value> {
         });
         let k = ((sx + sy) / 2.0) as f32;
         for_each_layer(&mut doc.layers, &mut |l| {
+            l.psd_rect = None;
             scale_effects(&mut l.effects, k);
             // Image Size scales document pixels, independently of the vector edit preference.
             if let LayerContent::Shape(sh) = &mut l.content
@@ -268,7 +275,7 @@ fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
 /// Fails, before moving anything, when some pixels would land outside the i32 coordinate
 /// range: the surface copy saturates its target rectangle there, which no longer matches
 /// the pixel data and panics (upstream 0c2c268c, #959).
-fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> Result<()> {
+pub(crate) fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> Result<()> {
     if dx == 0 && dy == 0 {
         return Ok(());
     }
@@ -290,6 +297,8 @@ fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> Result<()> 
     }
     for_each_surface(&mut doc.layers, true, &mut |surf, _| *surf = translate_surface(surf, dx, dy));
     for_each_layer(&mut doc.layers, &mut |l| {
+        // The stored PSD rect moves with the pixels it was read around.
+        l.psd_rect = l.psd_rect.map(|r| r.translate(dx, dy));
         if let Some(video) = &mut l.video {
             for frame in &mut video.frames {
                 *frame = translate_surface(frame, dx, dy);
@@ -361,6 +370,22 @@ fn anchor_factors(a: &str) -> (f64, f64) {
     (x, y)
 }
 
+/// Fills the Background's `canvas` with `px`, keeping the pixels it holds inside the `old` canvas.
+/// `canvas` starts at the origin.
+pub(crate) fn fill_background_extension(surf: &mut Surface, canvas: Rect, old: Rect, px: &[f32]) {
+    // Filled around the pixels that stay, which can be too many to read back whole. With none to
+    // keep (`Rect::EMPTY`, at the origin) the area below them is all of the canvas.
+    let keep = surf.content_bounds().intersect(&old).intersect(&canvas);
+    for added in [
+        Rect::new(canvas.x0, canvas.y0, canvas.x1, keep.y0),
+        Rect::new(canvas.x0, keep.y1, canvas.x1, canvas.y1),
+        Rect::new(canvas.x0, keep.y0, keep.x0, keep.y1),
+        Rect::new(keep.x1, keep.y0, canvas.x1, keep.y1),
+    ] {
+        surf.fill_rect(added, px);
+    }
+}
+
 /// The Canvas Size extension colour: a keyword or a colour (see [`crate::commands::color_param`]).
 fn extension_color(s: &Session, p: &Value) -> Result<[f32; 4]> {
     Ok(match p.get("extensionColor").map_or(Some("background"), Value::as_str) {
@@ -397,6 +422,17 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
         crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes)?;
         let canvas = doc.bounds();
         let old = Rect::from_xywh(dx, dy, ow as u32, oh as u32);
+        // A shrink cuts the Background to the new canvas, so a later grow fills the whole new area
+        // with the extension colour. Normal layers keep their pixels past the canvas.
+        if (nw < ow as u32 || nh < oh as u32)
+            && doc.mode != ColorMode::Indexed
+            && !doc.has_artboards()
+            && let Some(bg) = doc.layers.first_mut()
+            && crate::extra_cmds::is_background(bg)
+            && let LayerContent::Raster(surf) = &mut bg.content
+        {
+            *surf = crop_surface(surf, canvas);
+        }
         // The locked Background layer is extended with the extension colour.
         if ext[3] > 0.0
             && let Some(bg) = doc.layers.first_mut()
@@ -404,14 +440,8 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
             && bg.locks.transparency
             && let LayerContent::Raster(surf) = &mut bg.content
         {
-            let fmt = surf.format();
-            let px = photocraft_raster::from_rgba(&fmt, ext);
-            let keep = surf.content_bounds().intersect(&old);
-            let saved = surf.to_interleaved(keep);
-            surf.fill_rect(canvas, &px);
-            if !keep.is_empty() {
-                surf.write_interleaved(keep, &saved);
-            }
+            let px = photocraft_raster::from_rgba(&surf.format(), ext);
+            fill_background_extension(surf, canvas, old, &px);
         }
         Ok(())
     })?;
@@ -514,20 +544,21 @@ fn crop_with(s: &mut Session, p: &Value, keep_background: bool) -> Result<Value>
     Ok(json!({ "x": r.x0, "y": r.y0, "width": r.width(), "height": r.height() }))
 }
 
-/// Flatten `doc`, refusing a canvas past the compositor's render limit (which flattens to nothing).
-fn flatten_within_render_limit(doc: &Document, op: &str) -> Result<photocraft_compose::Buffer> {
+/// Refuses a canvas past the compositor's render limit (which flattens to nothing).
+fn check_render_limit(doc: &Document, op: &str) -> Result<()> {
     let bounds = doc.bounds();
     if u64::from(bounds.width()) * u64::from(bounds.height()) > photocraft_compose::MAX_RENDER_PIXELS {
         return Err(EngineError::Other(format!("the document is too large to {op}")));
     }
-    Ok(photocraft_compose::flatten(doc))
+    Ok(())
 }
 
 /// Image → Trim.
 fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let canvas = d.doc.bounds();
-    let buf = flatten_within_render_limit(&d.doc, "trim")?;
+    check_render_limit(&d.doc, "trim")?;
+    let buf = photocraft_compose::flatten(&d.doc);
     let based = p.get("basedOn").and_then(Value::as_str).unwrap_or("transparent");
     let w = canvas.width() as usize;
     let reference = match based {
@@ -605,12 +636,8 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     doc.id = photocraft_doc::DocId::fresh();
     doc.name = p.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{} copy", d.doc.name));
     if p.get("mergedOnly").and_then(Value::as_bool).unwrap_or(false) {
-        let buf = flatten_within_render_limit(&doc, "duplicate merged")?;
-        let fmt = doc.pixel_format();
-        let mut surf = Surface::new(fmt);
-        let vals: Vec<f32> = buf.px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
-        surf.write_region(doc.bounds(), &vals);
-        surf.prune();
+        check_render_limit(&doc, "duplicate merged")?;
+        let surf = photocraft_compose::flatten_to_surface(&doc, doc.pixel_format(), None);
         doc.layers = vec![Layer::new("Background", LayerContent::Raster(surf))];
         // Variables drove template layers that no longer exist: drop the whole binding set.
         doc.variables = photocraft_doc::Variables::default();
@@ -629,7 +656,10 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let name = doc.name.clone();
-    let index = s.add_document(doc, None);
+    let index = s.add_unsaved_document(doc);
+    if let Some(st) = s.active_mut() {
+        st.history.set_current_label("Duplicate Image");
+    }
     Ok(json!({ "document": index, "name": name }))
 }
 
@@ -712,6 +742,12 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!("image.duplicate", "Duplicate…", ["Image"], r##"{"name":str,"mergedOnly":bool=false}"##, has_doc, duplicate),
     ]
 }
+
+#[cfg(test)]
+mod canvas_size_background_crop_tests;
+
+#[cfg(test)]
+mod duplicate_history_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1007,6 +1043,23 @@ mod tests {
         assert_eq!(doc(&s).layers[1].surface().unwrap().content_bounds(), Rect::new(20, 10, 30, 20));
     }
 
+    /// The Background's own pixels stay without being read back whole, here 40 gigapixels.
+    #[test]
+    fn the_largest_canvas_extends_a_large_background() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 200_000, "height": 200_000, "mode": "gray"})).unwrap();
+        s.execute("image.canvasSize", json!({"width": 300_000, "height": 300_000, "anchor": "topLeft", "extensionColor": "black"})).unwrap();
+        let d = doc(&s);
+        assert_eq!(d.size, Size::new(300_000, 300_000));
+        let bg = d.layers[0].surface().unwrap();
+        for (x, y) in [(0, 0), (150_000, 150_000), (199_999, 199_999)] {
+            assert_eq!(bg.rgba(x, y), [1.0; 4], "({x}, {y})");
+        }
+        for (x, y) in [(200_000, 0), (0, 200_000), (200_000, 200_000), (299_999, 299_999)] {
+            assert_eq!(bg.rgba(x, y), [0.0, 0.0, 0.0, 1.0], "({x}, {y})");
+        }
+    }
+
     /// An odd size change on a centred anchor drops the half pixel toward zero, both growing
     /// and shrinking, so the layers stay where they were.
     #[test]
@@ -1148,6 +1201,24 @@ mod tests {
         assert_eq!(doc(&s).layers.len(), 1);
         assert!(doc(&s).name.ends_with("copy"));
     }
+
+    /// A layer's stored PSD rect follows a crop and is dropped by a resample, so a later save never
+    /// reuses a rect in an old coordinate system.
+    #[test]
+    fn stored_psd_rect_follows_a_crop_and_is_dropped_by_a_resize() {
+        let stored = Rect::new(0, 0, 40, 20);
+        let mut s = session();
+        s.edit("psd rect", |doc, active| {
+            doc.layer_mut(active.unwrap()).unwrap().psd_rect = Some(stored);
+            Ok(())
+        })
+        .unwrap();
+        s.execute("image.crop", json!({"x": 5, "y": 2, "width": 20, "height": 10})).unwrap();
+        assert_eq!(doc(&s).layers[1].psd_rect, Some(Rect::new(-5, -2, 35, 18)));
+        s.execute("image.imageSize", json!({"width": 10, "height": 5})).unwrap();
+        assert_eq!(doc(&s).layers[1].psd_rect, None);
+    }
+
     #[test]
     fn delete_cropped_pixels_crops_stored_video_frames() {
         for delete in [false, true] {

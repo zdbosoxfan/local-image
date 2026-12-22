@@ -215,6 +215,22 @@ fn blend_if_channel_names_follow_the_mode() {
     assert_eq!(active(&s).blend_if.get(0), [BlendRange::FULL; 2]);
 }
 
+/// #25484: on a document whose render area is past the dense budget, Create Layer is refused
+/// before anything is rendered, and the document is as it was, instead of failing
+/// `write_region`'s length check on the renderer's empty buffer (or allocating without a bound).
+#[test]
+fn create_layer_on_a_huge_document_is_refused_not_a_panic() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 40000, "height": 30000, "background": "transparent"})).unwrap();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("layer.layerStyle.dropShadow", json!({"distance": 4, "size": 2})).unwrap();
+    let before = doc(&s).layers.len();
+    let error = s.execute("layer.layerStyle.createLayer", json!({})).unwrap_err().to_string();
+    assert!(error.contains("Create Layer"), "{error}");
+    assert_eq!(doc(&s).layers.len(), before, "nothing was added");
+    assert!(!active(&s).effects.items.is_empty(), "the layer keeps its effects");
+}
+
 #[test]
 fn create_layer_splits_effects_and_keeps_the_look() {
     let mut s = session(8, "rgb");
@@ -239,6 +255,53 @@ fn create_layer_splits_effects_and_keeps_the_look() {
     assert!(!s.is_enabled("layer.layerStyle.createLayer"));
     s.execute("edit.undo", json!({})).unwrap();
     assert_eq!(doc(&s).layers.len(), n0);
+}
+
+#[test]
+fn create_layer_stacks_the_generated_layers_in_paint_order() {
+    let mut s = session(8, "rgb");
+    s.execute("layer.new.layer", json!({})).unwrap();
+    paint(&mut s, |x, y| if (10..30).contains(&x) && (8..22).contains(&y) { [0.2, 0.5, 0.9, 1.0] } else { [0.0; 4] });
+    // Added in another order than the compositor's paint stages, which the stack must follow.
+    s.execute("layer.layerStyle.outerGlow", json!({"blend": "normal", "color": "#ffffff", "size": 4, "opacity": 80})).unwrap();
+    s.execute("layer.layerStyle.dropShadow", json!({"blend": "normal", "distance": 4, "size": 2, "opacity": 60})).unwrap();
+    s.execute("layer.layerStyle.colorOverlay", json!({"color": "#ff8000", "opacity": 50, "add": true})).unwrap();
+    s.execute("layer.layerStyle.innerShadow", json!({"blend": "normal", "distance": 2, "size": 2, "opacity": 60})).unwrap();
+    let id = active(&s).id;
+    let before = photocraft_compose::flatten(doc(&s));
+    let n0 = doc(&s).layers.len();
+    let r = s.execute("layer.layerStyle.createLayer", json!({})).unwrap();
+    assert_eq!(r["layers"], json!(4));
+    let d = doc(&s);
+    assert_eq!(d.layers.len(), n0 + 4);
+    let i = d.layers.iter().position(|l| l.id == id).unwrap();
+    // Exterior effects below the source: shadows are painted first and glows over them.
+    assert!(d.layers[i - 2].name.ends_with("Drop Shadow") && !d.layers[i - 2].clipped);
+    assert!(d.layers[i - 1].name.ends_with("Outer Glow") && !d.layers[i - 1].clipped);
+    // Interior effects above it, clipped: overlays are painted first and inner shadows last.
+    assert!(d.layers[i + 1].name.ends_with("Color Overlay") && d.layers[i + 1].clipped);
+    assert!(d.layers[i + 2].name.ends_with("Inner Shadow") && d.layers[i + 2].clipped);
+    let after = photocraft_compose::flatten(d);
+    // Straight alpha: compare premultiplied colour plus alpha, so a pixel's colour under zero
+    // alpha (invisible on any backdrop) does not count as a difference.
+    let worst = before
+        .px
+        .iter()
+        .zip(&after.px)
+        .map(|(a, b)| (0..3).map(|c| (a[c] * a[3] - b[c] * b[3]).abs()).fold(0.0, f32::max).max((a[3] - b[3]).abs()))
+        .fold(0.0, f32::max);
+    assert!(worst < 6.0 / 255.0, "composite changed by {}", worst * 255.0);
+}
+
+#[test]
+fn create_layer_leaves_a_shapes_vector_stroke_out_of_the_effect_layers() {
+    let mut s = session(8, "rgb");
+    s.execute("shape.create", json!({"kind": "rect", "rect": [10, 8, 20, 14], "fill": "#3366cc", "stroke": {"width": 4, "align": "inside"}})).unwrap();
+    s.execute("layer.layerStyle.dropShadow", json!({"distance": 4, "size": 2})).unwrap();
+    s.execute("layer.layerStyle.createLayer", json!({})).unwrap();
+    let shadow = doc(&s).layers.iter().find(|l| l.name.ends_with("Drop Shadow")).unwrap();
+    // The shape knocks its shadow out, so nothing is left where the stroke is.
+    assert_eq!(shadow.surface().unwrap().pixel(12, 15)[3], 0.0);
 }
 
 #[test]

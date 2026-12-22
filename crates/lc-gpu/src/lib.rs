@@ -649,10 +649,8 @@ pub fn render(src: &Arc<RgbFrame>, info: &SourceInfo, s: &DevelopSettings, req: 
                 if r.is_some() {
                     gpu.health.operation_succeeded_since(errors_before);
                 }
-                if let Some(e) = &ext
-                    && e.bytes() as u64 > lightcraft_sysmem::gpu::cache_budget(1 << 30)
-                {
-                    e.clear();
+                if let Some(e) = &ext {
+                    e.trim(lightcraft_sysmem::gpu::cache_budget(1 << 30));
                 }
                 r
             }

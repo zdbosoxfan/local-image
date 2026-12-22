@@ -43,6 +43,12 @@ thread_local! {
 thread_local! {
     static FAIL_ACCESS_GROUP: Cell<bool> = const { Cell::new(false) };
 }
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+thread_local! {
+    static NO_FULL_FLUSH: Cell<bool> = const { Cell::new(false) };
+    /// Plain `fsync` calls on regular files; folders are not counted.
+    static FILE_FSYNCS: Cell<u64> = const { Cell::new(0) };
+}
 
 #[cfg(target_os = "linux")]
 const ACCESS_ACL: &str = "system.posix_acl_access";
@@ -95,9 +101,31 @@ pub fn preserve_access(file: &File, mut mode: u32, group: u32, read_acl: impl Fn
 pub fn syncs_on_this_thread() -> u64 {
     SYNCS.with(Cell::get)
 }
-fn sync_file(file: &File) -> io::Result<()> {
+/// Flush `file` to stable storage. On macOS that is `F_FULLFSYNC`, which an SMB share refuses with
+/// ENOTSUP: such a volume gets a plain `fsync`, the strongest flush it offers.
+pub fn sync_file(file: &File) -> io::Result<()> {
+    flush(file, File::sync_all)
+}
+/// As [`sync_file`], without metadata that reading the content back does not need.
+pub fn sync_file_data(file: &File) -> io::Result<()> {
+    flush(file, File::sync_data)
+}
+fn flush(file: &File, sync: fn(&File) -> io::Result<()>) -> io::Result<()> {
     SYNCS.with(|n| n.set(n.get() + 1));
-    file.sync_all()
+    let flushed = sync(file);
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    let flushed = if NO_FULL_FLUSH.with(Cell::get) { Err(io::Error::from(rustix::io::Errno::NOTSUP)) } else { flushed };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Err(error) = &flushed
+        && [rustix::io::Errno::NOTSUP, rustix::io::Errno::OPNOTSUPP].iter().any(|e| error.raw_os_error() == Some(e.raw_os_error()))
+    {
+        #[cfg(test)]
+        if file.metadata()?.is_file() {
+            FILE_FSYNCS.with(|n| n.set(n.get() + 1));
+        }
+        return rustix::io::retry_on_intr(|| rustix::fs::fsync(file)).map_err(Into::into);
+    }
+    flushed
 }
 /// Thread-local fault injection: file writes by this crate on this thread fail after `bytes` bytes.
 #[doc(hidden)]

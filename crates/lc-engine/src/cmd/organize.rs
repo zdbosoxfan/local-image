@@ -1,6 +1,8 @@
 //! Organizing commands: stacks (group, ungroup, set top, expand/collapse, auto-stack by capture
 //! time) and virtual copies.
 
+use std::collections::HashSet;
+
 use lightcraft_catalog::{HistoryStep, Op, PhotoId, Stack, StackId};
 use serde_json::{Value, json};
 
@@ -22,7 +24,10 @@ fn stacks_of(s: &Session, targets: &[PhotoId]) -> Vec<StackId> {
 
 fn in_stack(s: &Session) -> std::result::Result<(), String> {
     has_selection(s)?;
-    if stacks_of(s, &s.selected()).is_empty() { Err("no stacked photo selected".into()) } else { Ok(()) }
+    // Every menu refresh asks this once per stack command.
+    let selected: HashSet<PhotoId> = s.selected().into_iter().collect();
+    let found = s.catalog.stacks().flat_map(|st| &st.photos).any(|p| selected.contains(p));
+    if found { Ok(()) } else { Err("no stacked photo selected".into()) }
 }
 
 fn has_stacks(s: &Session) -> std::result::Result<(), String> {

@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 
 use crate::Session;
 
+mod deleted;
+
 pub(crate) fn temp_dir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("lc-import-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -124,6 +126,30 @@ fn copy_into_library_and_persist() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// A library made in a folder of photos (`TAKEN/` holds the catalog and `TAKEN/misc/`): importing
+/// `misc/` or the library's whole folder finds the photo added to `misc/`, and takes neither the
+/// thumbnail cache nor the copied originals for new photos.
+#[test]
+fn a_photo_folder_inside_the_library_folder_finds_new_files() {
+    let library = temp_dir("in-library");
+    let mut s = Session::new().with_fs();
+    s.open_library(&library, false).unwrap();
+    write_png(&library.join("misc/a.png"), 1);
+    s.execute("library.import", &json!({"paths": [library.join("misc/a.png")]})).unwrap();
+    write_png(&library.join("misc/b.png"), 2);
+    write_png(&library.join("thumbs/cached.png"), 3);
+    write_png(&library.join("Originals/copied.png"), 4);
+
+    for root in [library.join("misc"), library.clone()] {
+        let candidates = crate::import::scan(&mut s, &[root.to_string_lossy().into_owned()]);
+        let found: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(found, ["a.png", "b.png"], "{}", root.display());
+    }
+    let r = s.execute("library.import", &json!({"paths": [library]})).unwrap();
+    assert_eq!((ids(&r, "imported"), s.catalog.len()), (1, 2), "{r}");
+    let _ = std::fs::remove_dir_all(&library);
+}
+
 #[test]
 fn civil_dates() {
     assert_eq!(crate::import::civil(0), "1970-01-01T00:00:00");
@@ -204,7 +230,7 @@ fn browsing_a_folder_lists_its_photos_without_adding_them() {
 
 /// Photos a.png, b.png, c.png imported from `old`, then: a renamed into `moved`; b renamed, with
 /// an impostor (same name and size, other bytes) under its old name; c gone, with two impostors.
-fn renamed_and_ambiguous_scene(tag: &str) -> (std::path::PathBuf, Session) {
+pub(crate) fn renamed_and_ambiguous_scene(tag: &str) -> (std::path::PathBuf, Session) {
     let dir = temp_dir(tag);
     std::fs::create_dir_all(dir.join("old")).unwrap();
     std::fs::create_dir_all(dir.join("moved/real")).unwrap();
@@ -389,6 +415,11 @@ fn recently_added_covers_recent_imports_newest_first() {
     s.execute("library.source", &serde_json::json!({"kind": "recentlyAdded"})).unwrap();
     let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
     assert_eq!(names, ["new.png", "mid.png"], "the last 30 days, newest import first");
+    // another import at the very same time
+    let again = png("again.png", 4);
+    s.execute("library.import", &serde_json::json!({"paths": [again]})).unwrap();
+    let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
+    assert_eq!(names, ["new.png", "again.png", "mid.png"], "photos imported at the same time stay in the order they came in");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1016,77 +1047,6 @@ fn expand_ends_on_symlink_loops() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A photo imported, rated, then moved to Recently Deleted.
-fn trashed_photo(tag: &str) -> (Session, std::path::PathBuf, u64) {
-    let src = temp_dir(tag);
-    write_png(&src.join("a.png"), 1);
-    let mut s = Session::new().with_fs();
-    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
-    let id = r["imported"][0].as_u64().unwrap();
-    s.execute("photo.rate", &json!({"ids": [id], "rating": 4})).unwrap();
-    s.execute("photo.delete", &json!({"ids": [id]})).unwrap();
-    (s, src, id)
-}
-
-/// Upstream LightCraft 3285e02 (issue #706): import a photo, delete it, import the same file again.
-/// Before, the import skipped it as "already in the library" (a duplicate by path) while the grid
-/// showed it deleted, and the user was stuck. Now the photo is restored, with its edits and into the
-/// album the import names; one undo puts it back in Recently Deleted.
-#[test]
-fn importing_a_deleted_photo_again_brings_it_back() {
-    let (mut s, src, id) = trashed_photo("trash-reimport");
-    assert_eq!(s.visible_cloned().len(), 0, "deleted: not in All Photos");
-    let r = s.execute("library.import", &json!({"paths": [src.join("a.png").to_string_lossy()], "albumName": "Back"})).unwrap();
-    assert_eq!(r["restored"], json!([id]), "{r}");
-    assert_eq!(ids(&r, "duplicates"), 0, "not reported as a duplicate: {r}");
-    let p = s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap();
-    assert!(!p.deleted && p.rating == 4, "back with its edits");
-    assert_eq!(s.catalog.len(), 1, "no second record");
-    assert_eq!(s.visible_cloned(), vec![lightcraft_catalog::PhotoId(id)], "shown again in All Photos");
-    assert_eq!(s.selection.active, Some(lightcraft_catalog::PhotoId(id)), "the restored photo is selected");
-    let album = r["album"].as_u64().expect("album created for the restored photo");
-    assert_eq!(s.catalog.album(lightcraft_catalog::AlbumId(album)).unwrap().photos, vec![lightcraft_catalog::PhotoId(id)]);
-    assert_eq!(s.undo.last().unwrap().label, "Restore 1 Photo");
-    s.execute("edit.undo", &json!({})).unwrap();
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().deleted, "one undo step");
-    let _ = std::fs::remove_dir_all(&src);
-}
-
-/// A deleted photo whose file was moved meanwhile: importing the file from its new place restores
-/// the photo and points it at the file (matched by content).
-#[test]
-fn importing_a_deleted_photo_from_its_new_place_restores_and_relinks_it() {
-    let (mut s, src, id) = trashed_photo("trash-reimport-moved");
-    std::fs::create_dir_all(src.join("moved")).unwrap();
-    std::fs::rename(src.join("a.png"), src.join("moved/b.png")).unwrap();
-    let r = s.execute("library.import", &json!({"paths": [src.join("moved/b.png").to_string_lossy()]})).unwrap();
-    assert_eq!(r["restored"], json!([id]), "{r}");
-    let p = s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap();
-    assert!(!p.deleted && p.rating == 4);
-    assert_eq!(p.source, lightcraft_catalog::Source::File { path: src.join("moved/b.png").to_string_lossy().to_string() });
-    assert_eq!(p.file_name, "b.png");
-    assert_eq!(s.catalog.len(), 1);
-    let _ = std::fs::remove_dir_all(&src);
-}
-
-/// Only an import the user asked for brings a deleted photo back: browsing its folder leaves it in
-/// Recently Deleted, and `onDeleted: skip` (Auto Import) reports the duplicate with `existingDeleted`.
-#[test]
-fn browsing_and_skip_never_restore_a_deleted_photo() {
-    let (mut s, src, id) = trashed_photo("trash-no-silent-restore");
-    let r = s.execute("library.browse", &json!({"path": src.to_string_lossy()})).unwrap();
-    assert_eq!(r["new"], 0, "{r}");
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().deleted, "browsing only looks");
-    assert_eq!(s.catalog.len(), 1);
-    let r = s.execute("library.import", &json!({"paths": [src.join("a.png").to_string_lossy()], "onDeleted": "skip"})).unwrap();
-    assert_eq!(ids(&r, "imported"), 0, "{r}");
-    assert_eq!(r["duplicates"][0]["existing"], id, "{r}");
-    assert_eq!(r["duplicates"][0]["existingDeleted"], true, "{r}");
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().deleted, "skip: left in the trash");
-    assert!(s.execute("library.import", &json!({"paths": [src.to_string_lossy()], "onDeleted": "fresh"})).is_err(), "unknown mode");
-    let _ = std::fs::remove_dir_all(&src);
-}
-
 /// Upstream LightCraft 5a21fc9: the import reused the review's probe for a file deleted since the
 /// review and added a photo of a file that isn't there. A gone (or resized) file is probed again.
 #[test]
@@ -1215,20 +1175,6 @@ fn cancelling_a_parallel_import_keeps_only_what_was_finished() {
     let imported = ids(&report, "imported");
     assert!((1..19).contains(&imported), "{report}");
     assert!(photos.iter().filter(|p| p["deleted"] == false).count() >= imported);
-}
-
-#[test]
-fn dsfix_mixed_import_restore_undo_counts_all_photos() {
-    let (mut s, src, id) = trashed_photo("dsfix-mixed");
-    write_png(&src.join("new.png"), 2);
-    let r = s.execute("library.import", &json!({"paths":[src.to_string_lossy()]})).unwrap();
-    assert_eq!(ids(&r, "imported"), 1);
-    assert_eq!(r["restored"], json!([id]));
-    assert_eq!(s.undo.last().unwrap().label, "Add 2 Photos");
-    s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(s.catalog.len(), 1);
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().deleted);
-    std::fs::remove_dir_all(src).unwrap();
 }
 
 #[test]

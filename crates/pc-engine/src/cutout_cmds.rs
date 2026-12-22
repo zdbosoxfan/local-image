@@ -147,13 +147,14 @@ pub fn apply_output(doc: &mut Document, id: LayerId, mask: Surface, output: &Bac
 /// edges and hair get partial coverage instead of a hard cut.
 const REFINE: RefineParams = RefineParams { radius: 2.0, smart_radius: true, smooth: 10.0, feather: 0.5, contrast: 10.0, shift_edge: 0.0 };
 
-/// Remove Background needs an unlocked pixel layer.
+/// Remove Background needs an unlocked pixel or smart object layer. The pixel lock does not hold a
+/// smart object back: its pixels stay as they are.
 fn check(doc: &Document, l: &Layer) -> std::result::Result<(), String> {
-    if !matches!(l.content, LayerContent::Raster(_)) {
-        return Err(format!("the layer is a {} layer, not a pixel layer", l.content.kind_name()));
+    if !matches!(l.content, LayerContent::Raster(_) | LayerContent::Smart(_)) {
+        return Err(format!("the layer is a {} layer, not a pixel or smart object layer", l.content.kind_name()));
     }
     let locks = doc.effective_locks(l.id);
-    if locks.pixels || locks.all {
+    if locks.all || (matches!(l.content, LayerContent::Raster(_)) && locks.pixels) {
         return Err(format!("Could not complete your request because the layer \"{}\" is locked", l.name));
     }
     Ok(())
@@ -186,13 +187,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     check(doc, layer).map_err(EngineError::Other)?;
     let output = BackgroundOutput::from_params(p, CMD)?;
+    if output == BackgroundOutput::Transparent && !matches!(layer.content, LayerContent::Raster(_)) {
+        return Err(EngineError::Other("transparent output needs a pixel layer: rasterize the smart object first, or use the mask output".into()));
+    }
     let sample_all = p.get("sampleAllLayers").and_then(Value::as_bool).unwrap_or(false);
     let refine = p.get("refine").and_then(Value::as_bool).unwrap_or(true);
-    // A subject model "finds" something even in an empty layer, so refuse before asking it.
-    if !sample_all && pixel_bounds(layer, doc.bounds()).is_some_and(|b| b.is_empty()) {
-        return Err(EngineError::Other("no subject found: the layer is empty; set \"sampleAllLayers\": true to use the composite".into()));
-    }
-    let area = subject_area(layer, doc.bounds(), sample_all);
     let require_learned = p.get("engine").and_then(Value::as_str) == Some("learned");
     // Resolved here, on the thread that started the job (a test's mock model is per thread).
     let model = crate::seg::requested_model(p).map_err(|msg| EngineError::BadParams { cmd: CMD.into(), msg })?;
@@ -201,6 +200,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         "Remove Background",
         move |doc, active, ctx| {
             ctx.report(0.1, "Finding subject");
+            let unrendered = matches!(doc.layer(id).map(|l| &l.content), Some(LayerContent::Smart(sm)) if sm.cache.is_none());
+            if unrendered && !crate::smart_cmds::refresh(doc, id)? {
+                return Err(EngineError::Other("the smart object's pixels are unavailable".into()));
+            }
+            let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+            // A subject model "finds" something even in an empty layer, so refuse before asking it.
+            if !sample_all && pixel_bounds(layer, doc.bounds()).is_some_and(|b| b.is_empty()) {
+                return Err(EngineError::Other("no subject found: the layer is empty; set \"sampleAllLayers\": true to use the composite".into()));
+            }
+            let area = subject_area(layer, doc.bounds(), sample_all);
             // local-image: the learned model first (when installed), the classical heuristic otherwise.
             let learned = model.as_ref().and_then(|m| crate::seg::subject_with(m, doc, Some(id), sample_all, ctx.cancel_flag()));
             // A cancelled model run returns nothing: don't fall back to the classical heuristic.
@@ -531,5 +540,56 @@ mod tests {
                 assert!(a < 0.05, "depth {depth}: stroke along the layer's edge at x = {x} (alpha {a})");
             }
         }
+    }
+
+    #[test]
+    fn remove_background_works_on_a_smart_object() {
+        let (mut s, inside) = disc(8);
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let id = active_id(&s);
+        assert!(matches!(layer(&s, id).content, LayerContent::Smart(_)));
+        assert!(s.is_enabled(CMD));
+        let r = s.execute(CMD, json!({"engine": "classic"})).unwrap();
+        assert_eq!(r["layer"], id.0);
+        assert!(layer(&s, id).mask.is_some());
+        let v = mask_iou(&s, 200, 160, &inside);
+        assert!(v >= 0.75, "smart object: IoU {v}");
+    }
+
+    #[test]
+    fn remove_background_renders_a_smart_object_without_a_cache() {
+        let (mut s, inside) = disc(8);
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let id = active_id(&s);
+        s.edit("clear cache", |doc, _| {
+            let LayerContent::Smart(sm) = &mut doc.layer_mut(id).unwrap().content else { panic!("not smart") };
+            sm.cache = None;
+            Ok(())
+        })
+        .unwrap();
+        assert!(layer(&s, id).surface().is_none());
+        assert!(s.is_enabled(CMD));
+        let r = s.execute(CMD, json!({"engine": "classic"})).unwrap();
+        assert_eq!(r["layer"], id.0);
+        assert!(layer(&s, id).surface().is_some());
+        assert!(layer(&s, id).mask.is_some());
+        let v = mask_iou(&s, 200, 160, &inside);
+        assert!(v >= 0.75, "smart object without a cache: IoU {v}");
+    }
+
+    #[test]
+    fn remove_background_fails_on_a_smart_object_that_cannot_render() {
+        let (mut s, _) = disc(8);
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let id = active_id(&s);
+        s.edit("break source", |doc, _| {
+            let LayerContent::Smart(sm) = &mut doc.layer_mut(id).unwrap().content else { panic!("not smart") };
+            sm.cache = None;
+            sm.source = photocraft_doc::SmartSource::Linked { path: "non_existent_file.png".into() };
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.execute(CMD, json!({"engine": "classic"})).is_err());
+        assert!(layer(&s, id).mask.is_none());
     }
 }

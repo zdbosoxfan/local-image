@@ -269,7 +269,10 @@ pub fn finish(app: &mut PhotocraftApp, settings: Option<Value>) -> Result<Value,
         }
     };
     let r = app.run(id, params)?;
-    status(app, tl!("Camera Raw Filter applied").into(), false);
+    // A background job reports its own end (`jobs_ui::tick`).
+    if r["pending"] != true {
+        status(app, tl!("Camera Raw Filter applied").into(), false);
+    }
     Ok(r)
 }
 

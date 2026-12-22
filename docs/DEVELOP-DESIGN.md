@@ -74,7 +74,9 @@ map. WB adapts relative to Background's effective white. Highlights/Shadows/Whit
 operate on the current developed luminance (Whites targets +0.5..+2.5 EV around grey,
 Blacks targets -6..-3 EV); layer Highlights is a tonal adjustment and cannot
 reconstruct lost RAW sensor channels. Clarity/Texture/Structure, dehaze, NR, sharpening and
-Skin Tone build their spatial fields from this layer's input. HSL/mixer and grading use the
+Skin Tone build their spatial fields from this layer's input. The layer's mask reads that input
+too, except Color Range: it compares the photo's colours before the primary stage, under the
+Background's exposure and tone, which are the colours its picker samples. HSL/mixer and grading use the
 existing UCS22 implementations; Point Color uses OkLCh. Curves act on encoded working colour,
 return to linear, and extend their tails beyond 0–1 so intermediate over-white exposure can be
 recovered by later layers. Output-space conversion, proofing and encoding occur once at the end.

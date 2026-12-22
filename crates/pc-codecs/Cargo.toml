@@ -51,6 +51,8 @@ ravif = { workspace = true, optional = true }
 [dev-dependencies]
 proptest.workspace = true
 jpeg-decoder = { workspace = true }
+# Synthetic HEIF files with known samples (`photocraft_heif::testdata`).
+photocraft-heif = { workspace = true, features = ["test-support"] }
 # Oracle decoders for cross-checking in tests only.
 image = { workspace = true, features = ["png", "jpeg", "tiff"] }
 

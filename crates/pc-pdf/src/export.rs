@@ -7,10 +7,11 @@ use krilla::{
     geom::{PathBuilder, Transform},
     surface::Surface,
 };
+use photocraft_compose::RenderBandsError;
 use photocraft_doc::vector_design::appearance::{AppearanceItem, StrokeGradientMode};
 use photocraft_doc::vector_design::exchange::{ExportScope, ExportedVector, VectorWarning};
 use photocraft_doc::{BlendMode, Document, Fill, FillRule, Layer, LayerContent, LayerId, Path, ShapeLayer, ShapeStroke};
-use photocraft_export_common::validate::Preflight;
+use photocraft_export_common::validate::{MAX_BYTES, MAX_PIXELS, Preflight};
 use photocraft_export_common::{
     Clipping, clipping_base_independent, clipping_end, clipping_source_eligible, closed_isolated_group, effect_margin, in_clipping_chain,
     mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, pass_through_needs_backdrop, path_error, rect_path,
@@ -50,7 +51,7 @@ pub struct ExportOptions {
 }
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { text_as_curves: false, artboards: Vec::new(), compress: true, max_pixels: 16_777_216, max_bytes: 64 << 20 }
+        Self { text_as_curves: false, artboards: Vec::new(), compress: true, max_pixels: MAX_PIXELS, max_bytes: MAX_BYTES }
     }
 }
 /// Same detached ordinary-layer projection used by display. Evaluated metadata must
@@ -637,7 +638,8 @@ impl Writer<'_, '_, '_> {
                     s.push_isolated();
                     pushes += 1;
                 }
-                s.push_opacity(norm(l.fill_opacity));
+                // Fill leaves a shape's vector stroke alone: `shape` applies it to the interior.
+                s.push_opacity(norm(if photocraft_compose::split_layer_fill(l) { 1.0 } else { l.fill_opacity }));
                 pushes += 1;
                 match &l.content {
                     LayerContent::Group(g) => {
@@ -679,7 +681,7 @@ impl Writer<'_, '_, '_> {
             }
         } else {
             if let Some(f) = &shape.fill {
-                self.path_fill(s, l, &shape.path, f, 1.0)?;
+                self.path_fill(s, l, &shape.path, f, if shape.stroke.is_some() { l.fill_opacity } else { 1.0 })?;
             }
             if let Some(st) = &shape.stroke {
                 self.path_stroke(s, l, &shape.path, st)?;
@@ -752,13 +754,17 @@ impl Writer<'_, '_, '_> {
         prepare_caches(&mut doc, self.cx, self.opts, rect)?;
         check_cancel(self.cx)?;
         let mut rgba = Vec::new();
-        photocraft_compose::render_bands(&doc, rect, 256, |band| {
+        photocraft_compose::try_render_bands(&doc, rect, 256, |band| {
             check_cancel(self.cx)?;
             if band.px.iter().flatten().any(|v| !v.is_finite()) {
                 return Err(invalid("nonfinite raster sample"));
             }
             rgba.extend_from_slice(&band.to_rgba8().pixels);
             check_cancel(self.cx)
+        })
+        .map_err(|e| match e {
+            RenderBandsError::Allocation(_) => ExportError::Budget("compositor memory"),
+            RenderBandsError::Sink(e) => e,
         })?;
         check_cancel(self.cx)?;
         draw_image(s, rgba, rect)

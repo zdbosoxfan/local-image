@@ -247,25 +247,20 @@ fn dist2(a: &[f32; DESC_LEN], b: &[f32; DESC_LEN]) -> f32 {
     s
 }
 
-/// Nearest and second-nearest neighbour of each descriptor of `a` in `b`: (index, d1², d2²).
-fn nearest(a: &Features, b: &Features) -> Vec<(usize, f32, f32)> {
-    a.desc
-        .par_iter()
-        .map(|da| {
-            let (mut bi, mut d1, mut d2) = (usize::MAX, f32::INFINITY, f32::INFINITY);
-            for (j, db) in b.desc.iter().enumerate() {
-                let d = dist2(da, db);
-                if d < d1 {
-                    d2 = d1;
-                    d1 = d;
-                    bi = j;
-                } else if d < d2 {
-                    d2 = d;
-                }
-            }
-            (bi, d1, d2)
-        })
-        .collect()
+/// Nearest and second-nearest neighbour of `d` in `b`: (index, d1², d2²). The first index wins ties.
+fn nearest(d: &[f32; DESC_LEN], b: &Features) -> (usize, f32, f32) {
+    let (mut bi, mut d1, mut d2) = (usize::MAX, f32::INFINITY, f32::INFINITY);
+    for (j, db) in b.desc.iter().enumerate() {
+        let dist = dist2(d, db);
+        if dist < d1 {
+            d2 = d1;
+            d1 = dist;
+            bi = j;
+        } else if dist < d2 {
+            d2 = dist;
+        }
+    }
+    (bi, d1, d2)
 }
 
 /// Putative matches `(index in a, index in b)`: ratio test (`ratio` on distances) and mutual
@@ -274,10 +269,16 @@ pub fn match_features(a: &Features, b: &Features, ratio: f32) -> Vec<(usize, usi
     if a.is_empty() || b.is_empty() {
         return vec![];
     }
-    let ab = nearest(a, b);
-    let ba = nearest(b, a);
     let r2 = ratio * ratio;
-    ab.iter().enumerate().filter(|(i, (j, d1, d2))| *j != usize::MAX && *d1 < r2 * *d2 && ba[*j].0 == *i).map(|(i, (j, _, _))| (i, *j)).collect()
+    a.desc
+        .par_iter()
+        .enumerate()
+        .filter_map(|(i, da)| {
+            let (j, d1, d2) = nearest(da, b);
+            // The search back scans all of `a`, so it comes last: few rows pass the ratio test.
+            (j != usize::MAX && d1 < r2 * d2 && nearest(&b.desc[j], a).0 == i).then_some((i, j))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -313,5 +314,26 @@ mod tests {
             })
             .count();
         assert!(good as f32 > m.len() as f32 * 0.8, "{good}/{}", m.len());
+    }
+
+    #[test]
+    fn matches_are_mutual_and_ties_go_to_the_first_index() {
+        // Descriptors on a line, so each distance is the difference of the two values.
+        let on_line = |values: &[f32]| Features {
+            points: vec![Keypoint { x: 0.0, y: 0.0, level: 0, angle: 0.0, strength: 1.0 }; values.len()],
+            desc: values
+                .iter()
+                .map(|v| {
+                    let mut d = [0.0; DESC_LEN];
+                    d[0] = *v;
+                    d
+                })
+                .collect(),
+        };
+        let a = on_line(&[0.0, 10.0, 10.0, 20.0, 24.0, 40.0]);
+        let b = on_line(&[21.0, 11.0, 1.0, 50.0, 50.0]);
+        // a[2] ties with a[1] for b[1], b[0] is nearer to a[3] than to a[4], and a[5] cannot tell
+        // b[3] from b[4].
+        assert_eq!(match_features(&a, &b, 0.8), vec![(0, 2), (1, 1), (3, 0)]);
     }
 }
