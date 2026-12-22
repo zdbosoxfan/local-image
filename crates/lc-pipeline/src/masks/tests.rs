@@ -585,3 +585,45 @@ fn refine_coverage_is_invariant_under_crop_at_the_same_pixel_scale() {
         assert!((a.get(x, 128) - b.get(x - 64, 64)).abs() < 2e-5, "coverage moved at source x={x}");
     }
 }
+
+/// Brush strokes as every build before `by_stroke` stored them (a soft low-Flow one, one held by
+/// its Density, an Auto Mask one across an edge in the photo, a soft erase), rasterized.
+fn stored_strokes() -> GrayFrame {
+    let (w, h) = (240, 160);
+    let img = RgbFrame::from_fn(w, h, |x, y| if x < 130 { [0.05, 0.05, 0.06] } else { [0.6, 0.5, 0.2 + y as f32 / 400.0] });
+    let shape = serde_json::from_str(
+        r#"{"kind":"brush","strokes":[
+            {"points":[{"x":0.08,"y":0.15},{"x":0.6,"y":0.25},{"x":0.92,"y":0.2}],"size":0.06,"feather":100.0,"flow":25.0,"density":100.0,"erase":false,"auto_mask":false},
+            {"points":[{"x":0.1,"y":0.5},{"x":0.9,"y":0.45}],"size":0.05,"feather":50.0,"flow":60.0,"density":70.0,"erase":false,"auto_mask":false},
+            {"points":[{"x":0.2,"y":0.8},{"x":0.5,"y":0.78},{"x":0.8,"y":0.82}],"size":0.08,"feather":40.0,"flow":30.0,"density":100.0,"erase":false,"auto_mask":true},
+            {"points":[{"x":0.75,"y":0.1},{"x":0.7,"y":0.9}],"size":0.05,"feather":100.0,"flow":50.0,"density":100.0,"erase":true,"auto_mask":false}]}"#,
+    )
+    .unwrap();
+    shape_alpha(&shape, &frame(w, h), w, h, &img, &img.map(crate::local::log_lum), 0.0)
+}
+
+/// Strokes without `by_stroke` render as they did before it existed: the coverage the renderer of
+/// that time gave [`stored_strokes`] at every 24th column of every 16th row.
+#[test]
+fn stored_strokes_render_as_they_always_have() {
+    #[rustfmt::skip]
+    let before: [[f32; 10]; 10] = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.1815424, 0.6535269, 0.5389648, 0.32822064, 0.10080403, 0.00094494614, 0.00027689338, 0.0053264857, 0.22743535, 0.0418161],
+        [0.0, 0.00011879119, 0.08629513, 0.3089574, 0.5252559, 0.6481631, 0.66072446, 0.07173493, 0.41655585, 0.027944226],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.23905446, 0.7, 0.0],
+        [6.7711197e-12, 0.63330114, 0.3267981, 0.073100165, 0.00036425833, 0.00013689732, 4.7400965e-5, 2.606997e-6, 7.958571e-8, 1.1583445e-10],
+        [3.3934132e-6, 0.021099847, 0.10840966, 0.14046985, 0.17240089, 0.11200228, 0.09747586, 0.042014945, 0.0070113363, 3.2992466e-7],
+        [0.00015318066, 0.265759, 0.88107115, 0.8900866, 0.89871216, 0.695656, 0.8759064, 0.7886414, 0.16744916, 5.0868162e-5],
+        [0.00013679375, 0.22125624, 0.8526593, 0.8309077, 0.7971771, 0.64120996, 0.8623557, 0.87822044, 0.2634427, 9.528324e-5],
+        [2.2382828e-6, 0.0150883775, 0.06276998, 0.04829176, 0.03518518, 0.03984681, 0.0778317, 0.121575594, 0.02924446, 3.6402848e-6],
+    ];
+    let now = stored_strokes();
+    for (j, row) in before.iter().enumerate() {
+        for (i, want) in row.iter().enumerate() {
+            let (x, y) = (12 + 24 * i, 8 + 16 * j);
+            assert!((now.get(x, y) - want).abs() < 1e-5, "({x}, {y}): {} was {want}", now.get(x, y));
+        }
+    }
+}
