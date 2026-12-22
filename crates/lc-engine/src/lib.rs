@@ -916,10 +916,10 @@ impl Session {
             if self.source == LibrarySource::RecentlyAdded {
                 // newest import first, whatever the sort (the grid groups by import day)
                 let cat = &self.catalog;
-                visible.sort_by(|a, b| {
-                    let key = |id: &PhotoId| cat.photo(*id).map(|p| p.imported.clone()).unwrap_or_default();
-                    key(b).cmp(&key(a)).then(a.cmp(b))
-                });
+                let mut dated: Vec<_> =
+                    visible.iter().map(|id| (std::cmp::Reverse(cat.photo(*id).map_or("", |p| p.imported.as_str())), *id)).collect();
+                dated.sort_unstable();
+                visible = dated.into_iter().map(|(_, id)| id).collect();
             }
             if self.source == LibrarySource::Missing {
                 // only the photos the query kept (library photos, not Local browse records) are checked
@@ -957,7 +957,7 @@ impl Session {
                 f.folder = Some(b.path);
                 f.subfolders = b.subfolders;
             }
-            let n = self.catalog.query(&f, &self.sort).len();
+            let n = self.catalog.count(&f);
             let clocked = filter_depends_on_clock(&f, &self.catalog);
             self.total = Some((key, n, clocked.then(|| clock_minute(&now).to_owned())));
         }
