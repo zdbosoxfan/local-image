@@ -558,8 +558,9 @@ pub fn to_bitmap(gray: &mut [f32], w: usize, method: BitmapMethod) {
                 let (rx, ry) = (x * c + y * s, -x * s + y * c);
                 let u = (rx / cell).rem_euclid(1.0) * 2.0 - 1.0;
                 let vv = (ry / cell).rem_euclid(1.0) * 2.0 - 1.0;
-                // Ink (black) covers where the spot function exceeds the gray level.
-                *v = if cdf(spot(shape, u, vv)) >= *v { 0.0 } else { 1.0 };
+                // Ink (black) covers where the spot function reaches the gray level. Pure white takes no
+                // ink, even where the sampled CDF reaches 1. `&` keeps both comparisons eager.
+                *v = if (cdf(spot(shape, u, vv)) >= *v) & (*v < 1.0) { 0.0 } else { 1.0 };
             }
         }
     }
@@ -674,5 +675,22 @@ mod tests {
                 assert_eq!(mean, 0.0);
             }
         }
+    }
+
+    #[test]
+    fn halftone_preserves_solid_white_and_black() {
+        // Image > Mode > Bitmap on a 72 ppi document, with the default Halftone Screen settings.
+        let method = BitmapMethod::Halftone { cell: (72.0_f32 / 53.0).max(2.0), angle: 45.0, shape: HalftoneShape::Round };
+        let width = 256;
+        for level in [0.0, 1.0] {
+            let mut gray = vec![level; width * width];
+            to_bitmap(&mut gray, width, method);
+            let changed = gray.iter().filter(|&&pixel| pixel != level).count();
+            assert_eq!(changed, 0, "a solid {level} image must stay unchanged");
+        }
+
+        let mut gray = vec![254.0 / 255.0; width * width];
+        to_bitmap(&mut gray, width, method);
+        assert!(gray.contains(&0.0) && gray.contains(&1.0), "near-white still carries a halftone pattern");
     }
 }
