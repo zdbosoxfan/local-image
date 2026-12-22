@@ -1,7 +1,7 @@
 //! An untagged document is displayed in the working space of Edit > Color Settings, not always in
 //! the mode's built-in default, and a change of that space refreshes an open document.
 //!
-//! The checks are relative: what the canvas must show is the transform the engine builds for the
+//! Most checks are relative: what the canvas must show is the transform the engine builds for the
 //! profile Color Settings names ([`ColorState::working`]) to the monitor the session resolves,
 //! evaluated in this file. A tagged document keeps its embedded profile, and CMYK keeps the mode's
 //! built-in default.
@@ -110,6 +110,9 @@ fn an_untagged_rgb_document_is_displayed_in_the_working_space() {
         assert!(close(got, want, TOL), "column {i}: canvas {got:?} vs the working space's transform {want:?}");
         assert!(far(got, raw_codes(v), 8.0), "column {i} is still shown as its raw values: {got:?}");
     }
+    // Independent reference values, from the published ProPhoto and sRGB matrices.
+    assert!(close(shown(&s, &d, 0), [255.0, 0.0, 34.0], 2.0), "200,30,30: {:?}", shown(&s, &d, 0));
+    assert!(close(shown(&s, &d, 1), [0.0, 82.0, 223.0], 2.0), "30,60,200: {:?}", shown(&s, &d, 1));
 }
 
 #[test]
