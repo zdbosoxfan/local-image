@@ -42,7 +42,7 @@ const F_GRADIENT: u32 = 8u;      // gradient fill (stops in `lut_tex`)
 const F_KNOCKOUT: u32 = 16u;     // effect paint: the layer knocks out the coverage (drop shadow)
 const F_NO_LAYER: u32 = 32u;    // effect merge: A already holds the layer (only the opacity mix)
 const F_OUTLINE: u32 = 131072u;      // outside strokes: filled shape outline (effects::outline_share)
-const F_VECTOR: u32 = 64u;       // effect paint: shape layer (outside stroke never inside)
+const F_VECTOR: u32 = 64u;       // effect paint: shape layer (outside strokes along its estimated outline)
 const F_ATOP: u32 = 128u;        // effect merge: clipped layer over an opaque base
 const F_GATE: u32 = 256u;        // effect paint: coverage only inside the layer's shape
 const F_REL: u32 = 512u;         // effect paint: coverage relative to the layer's alpha
@@ -1154,10 +1154,21 @@ fn fs_fxinit(in: VOut) -> @location(0) vec4<f32> {
             if (a <= INSIDE_EPS) { return vec4(c.rgb, 0.0); }
             return vec4(c.rgb, op.opacity * min(c.a / a, 1.0));
         }
-        case 6: { return vec4(0.0, c.a, 0.0, 0.0); }
+        case 6: { return vec4(0.0, c.a, local_coverage(doc_px(p)), 0.0); }
         case 7: { return vec4(c.rgb, max(c.a, map_value(doc_px(p), 0.0))); }
         default: { return vec4(c.rgb, c.a * op.opacity); }
     }
+}
+
+// effects::local_coverage of the effect shape (the map) at document pixel `d`.
+fn local_coverage(d: vec2<i32>) -> f32 {
+    let a = map_value(d, 0.0);
+    if (a <= INSIDE_EPS) { return a; }
+    var mx = a;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) { mx = max(mx, map_value(d + vec2(x, y), 0.0)); }
+    }
+    return min(a / mx, 1.0);
 }
 
 // effects::outline_share: an outside stroke's share of an edge pixel the outline covers `cov` of,
@@ -1207,7 +1218,7 @@ fn fs_fxpaint(in: VOut) -> @location(0) vec4<f32> {
 }
 
 // Outside strokes (A = the exterior result before them, B = the layer, C = coverage so far in
-// `.r` and the layer's alpha in `.g` for pixel layers or a filled shape's outline (F_OUTLINE), D
+// `.r`, the layer's alpha in `.g` and an unfilled shape's outline coverage (F_VECTOR) in `.b`, D
 // (`layer_tex`) = accumulated premultiplied colour). Each stroke takes its band × opacity not yet
 // covered above it; `kind` 0 accumulates that share of the stroke blended over A at full
 // coverage, `kind` 1 the coverage.
@@ -1218,26 +1229,15 @@ fn fs_fxstroke(in: VOut) -> @location(0) vec4<f32> {
     let a = textureLoad(tex_b, p, 0).a;
     let outline = (op.flags & F_OUTLINE) != 0u;
     let first = (op.flags & F_FIRST) != 0u;
-    var cover = 0.0;
-    var lay_a = 0.0;
-    let vector = (op.flags & F_VECTOR) != 0u;
-    if (!first || outline || !vector) {
-        let cv = textureLoad(tex_c, p, 0);
-        cover = cv.r;
-        lay_a = cv.g;
-    }
+    let cv = textureLoad(tex_c, p, 0);
+    let cover = cv.r;
+    let lay_a = cv.g;
     var k = map_value(d, 0.0);
-    if (outline) {
-        k = k * outline_share(a, lay_a);
-    } else if (a > INSIDE_EPS) {
-        if (vector) {
-            k = 0.0;
-        } else {
-            k = k * outline_share(a, lay_a);
-        }
+    if (outline || a > INSIDE_EPS) {
+        k = k * outline_share(select(a, cv.b, (op.flags & F_VECTOR) != 0u), lay_a);
     }
     let share = k * op.opacity * (1.0 - cover);
-    if (op.kind == 1) { return vec4(cover + share, lay_a, 0.0, 0.0); }
+    if (op.kind == 1) { return vec4(cover + share, lay_a, cv.b, 0.0); }
     var acc = vec4(0.0);
     if (!first) { acc = textureLoad(layer_tex, p, 0); }
     if (share > 0.0) {

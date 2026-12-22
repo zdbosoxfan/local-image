@@ -1322,6 +1322,9 @@ pub struct FxMaps {
     vdout: Option<Vec<f32>>,
     /// Shape layers: exact Euclidean distance outside the vector outline (from local coverage).
     vdout_exact: Option<Vec<f32>>,
+    /// Shape layers: the vector outline's local coverage, which leaves an outside stroke the rest
+    /// of each edge pixel.
+    vcov: Option<Vec<f32>>,
     /// `shape` joins the alpha with a filled shape's outline (`crate::effect_outline`).
     outline: bool,
     /// Frames of gradient strokes by outside width (bits): see [`stroke_frame`].
@@ -1345,7 +1348,8 @@ impl FxMaps {
             + usize::from(self.dout.is_some())
             + usize::from(self.vdout.is_some())
             + usize::from(self.dout_exact.is_some())
-            + usize::from(self.vdout_exact.is_some()))
+            + usize::from(self.vdout_exact.is_some())
+            + usize::from(self.vcov.is_some()))
         .saturating_mul(n)
         .saturating_mul(4)
     }
@@ -1439,11 +1443,11 @@ pub(crate) fn build_maps_prepared(
     let dout = chamfer.then(|| dist_outside_by(&shape, Metric::Chamfer));
     let dout_exact = exact.then(|| dist_outside_by(&shape, Metric::Euclidean));
     let outline = crate::effect_outline(layer).is_some();
-    let (vdout, vdout_exact) = if has_stroke && vector_shape && !outline {
+    let (vdout, vdout_exact, vcov) = if has_stroke && vector_shape && !outline {
         let coverage = local_coverage(&shape);
-        (chamfer.then(|| dist_outside_by(&coverage, Metric::Chamfer)), exact.then(|| dist_outside_by(&coverage, Metric::Euclidean)))
+        (chamfer.then(|| dist_outside_by(&coverage, Metric::Chamfer)), exact.then(|| dist_outside_by(&coverage, Metric::Euclidean)), Some(coverage.v))
     } else {
-        (None, None)
+        (None, None, None)
     };
     let mut frames: Vec<(u32, Rect)> = Vec::new();
     for e in &items {
@@ -1456,7 +1460,7 @@ pub(crate) fn build_maps_prepared(
             }
         }
     }
-    FxMaps { rect, shape, per, bevel_paint, din, dout, dout_exact, vdout, vdout_exact, outline, frames }
+    FxMaps { rect, shape, per, bevel_paint, din, dout, dout_exact, vdout, vdout_exact, vcov, outline, frames }
 }
 
 /// Far outside any shape (distance fill for cropped distance fields).
@@ -1662,6 +1666,9 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     // coverage × opacity not yet taken by strokes above; for Normal strokes this equals stacking
     // them top over bottom.
     if strokes.iter().any(|st| widths(st).1 > 0.0) {
+        // How much of each pixel the stroked outline covers.
+        let estimated = maps.vcov.as_ref().map(|values| maps.crop_vec(values, big, 0.0));
+        let outline_cov = estimated.as_deref().unwrap_or(&shape.v);
         let base = alloc.copy(&work)?;
         let mut acc = alloc.transparent(big)?.px; // premultiplied Σ share·blended
         let mut cover = vec![0.0f32; w * h];
@@ -1671,8 +1678,7 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
                 continue;
             }
             // Shape layers: Photoshop strokes the vector outline (estimated from local coverage
-            // for unfilled shapes); the stroke never shows through the shape's pixels. Along a
-            // filled shape's outline it covers the part of each edge pixel outside the path.
+            // for unfilled shapes). The stroke covers the part of each edge pixel outside it.
             let exact = stroke_outside_exact(out_w);
             let field = match (vector_outline, exact) {
                 (true, true) => &vdout_exact,
@@ -1684,8 +1690,7 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
             let mut share = vec![0.0f32; w * h];
             for (i, sh) in share.iter_mut().enumerate() {
                 let band = (out_w + 0.5 - d[i]).clamp(0.0, 1.0);
-                let k =
-                    if inside(shape.v[i]) { if vector_shape && !maps.outline { 0.0 } else { band * outline_share(shape.v[i], lay.px[i][3]) } } else { band };
+                let k = if inside(shape.v[i]) { band * outline_share(outline_cov[i], lay.px[i][3]) } else { band };
                 *sh = k * st.common.opacity * (1.0 - cover[i]);
                 cover[i] += *sh;
             }

@@ -377,15 +377,15 @@ enum Cov {
 /// Shader flags for effect passes (keep in sync with compose.wgsl). Coverage `m` of a paint, with
 /// `a` the layer's alpha and `inside` = `a > 0.5/255`:
 /// knockout `m × (1 − a × k)` (k in `p4.w`); gate `inside ? m : 0`; rel `inside ? min(m / a, 1) : 0`;
-/// stroke-out uses disjoint-area coverage (`effects::outline_share`); fully covered pixels and
-/// unfilled vector interiors have no stroke share.
+/// stroke-out uses disjoint-area coverage (`effects::outline_share`); fully covered pixels have no
+/// stroke share.
 pub const F_KNOCKOUT: u32 = 16;
 /// Effect merge: A already holds the layer; only mix with the backdrop by the layer's opacity.
 pub const F_NO_LAYER: u32 = 32;
 /// Outside strokes along a filled shape's outline (`effects::outline_share`; the coverage slot
 /// carries the layer's alpha in `.g`).
 pub const F_OUTLINE: u32 = 131072;
-/// Shape layer (outside strokes never show inside it).
+/// Shape layer without a filled outline: outside strokes take its coverage from the slot's `.b`.
 pub const F_VECTOR: u32 = 64;
 /// Merge onto an opaque clipping base, keeping its alpha.
 pub const F_ATOP: u32 = 128;
@@ -422,7 +422,7 @@ pub const INIT_ALPHA: i32 = 3;
 pub const INIT_VSTROKE: i32 = 4;
 /// A's colour with alpha `opacity` × A's alpha relative to B's.
 pub const INIT_RELATIVE: i32 = 5;
-/// Outside-stroke coverage seed: (0, A's alpha).
+/// Outside-stroke coverage seed: (0, A's alpha, the effect shape's local coverage if mapped).
 pub const INIT_COVER: i32 = 6;
 /// A with its alpha joined with the effect shape (the map).
 pub const INIT_OUTLINE: i32 = 7;
@@ -1223,12 +1223,15 @@ impl<'a> Planner<'a> {
             .filter(|(_, st)| stroke_widths(st).1 > 0.0)
             .collect();
         if !outs.is_empty() {
-            let (mut acc, mut cover): (Option<Slot>, Option<Slot>) = (None, None);
-            if outline || !vector_shape {
-                // Layer alpha determines the outside stroke's share beneath partially filled pixels.
-                let ll = self.retain(l);
-                cover = Some(init(self, ll, None, INIT_COVER, 1.0));
-            }
+            // The layer's alpha and its outline's coverage determine the outside stroke's share
+            // beneath partially filled pixels.
+            let mut p = Pass::new(Kernel::FxInit, 0);
+            p.a = Some(self.retain(l));
+            p.adjust_kind = INIT_COVER;
+            p.map = vector_shape.then(|| map(SHAPE_MAP, 0));
+            p.clip = Some(clip);
+            let mut cover = self.emit(p);
+            let mut acc: Option<Slot> = None;
             for (n, &(i, st)) in outs.iter().enumerate() {
                 let paint = self.fx_paint(&st.paint, anchor);
                 let flags = F_STROKE_OUT | if vector_shape { F_VECTOR } else { 0 } | if outline { F_OUTLINE } else { 0 } | if n == 0 { F_FIRST } else { 0 };
@@ -1250,20 +1253,20 @@ impl<'a> Planner<'a> {
                 }
                 p.adjust_kind = 0;
                 p.map = Some(map(i, 0));
-                p.c = cover.map(|c| self.retain(c));
+                p.c = Some(self.retain(cover));
                 p.d = acc;
                 let a = self.emit(p);
                 let mut p = self.fx_pass_kernel(Kernel::FxStroke, w, content, &Paint::Color([0.0; 3]), BlendMode::Normal, st.common.opacity, flags, clip, sb);
                 p.adjust_kind = 1;
                 p.map = Some(map(i, 0));
-                p.c = cover;
-                cover = Some(self.emit(p));
+                p.c = Some(cover);
+                cover = self.emit(p);
                 acc = Some(a);
             }
             let mut p = Pass::new(Kernel::FxStrokeEnd, 0);
             p.a = Some(w);
             p.b = acc;
-            p.c = cover;
+            p.c = Some(cover);
             p.clip = Some(clip);
             w = self.emit(p);
         }
