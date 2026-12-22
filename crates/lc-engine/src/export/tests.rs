@@ -232,6 +232,48 @@ fn one_failed_photo_does_not_stop_the_others_and_is_reported_in_place() {
     assert_eq!(written, ["/exports/a.bin", "/exports/a.xmp", "/exports/b.bin", "/exports/b.xmp"]);
 }
 
+/// Two photos of one batch that get the same name (a raw and the JPEG beside it, naming `{name}`)
+/// both reach the folder with their sidecars whatever the conflict policy: Overwrite and Skip are
+/// about files already on disk, not about a name an earlier photo of the batch took.
+#[test]
+fn photos_of_one_batch_with_the_same_name_never_replace_or_skip_each_other() {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
+        let o = ExportOptions { conflict, format: ExportFormat::Original, ..Default::default() };
+        let items = file_items(&session, &["IMG_0001", "IMG_0001"], read.clone());
+        let (files, written, _) = shaped_run(items, &o, &wide_open(), parallel());
+        assert!(files.iter().all(|f| f.get("path").is_some()), "{conflict:?}: {files:?}");
+        let paths: Vec<_> = written.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["/exports/IMG_0001.bin", "/exports/IMG_0001.xmp", "/exports/IMG_0001-2.bin", "/exports/IMG_0001-2.xmp"], "{conflict:?}");
+    }
+}
+
+/// The batch's own names don't change the policy for files that were there before: Overwrite
+/// writes over them, Skip leaves them and Unique numbers the new file.
+#[test]
+fn the_conflict_policy_still_applies_to_files_already_on_disk() {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    for (conflict, want) in [(Conflict::Overwrite, Some("/exports/a.bin")), (Conflict::Skip, None), (Conflict::Unique, Some("/exports/a-2.bin"))] {
+        let mut written = Vec::new();
+        run_batch(
+            file_items(&session, &["a"], read.clone()),
+            &ExportOptions { conflict, format: ExportFormat::Original, ..Default::default() },
+            &Destination { dir: "/exports".into(), exact: None },
+            &mut |p, _| {
+                written.push(p.to_string());
+                Ok(())
+            },
+            &|p| p == "/exports/a.bin",
+            true,
+            &mut |_, _| true,
+        )
+        .unwrap();
+        assert_eq!(written.first().map(String::as_str), want, "{conflict:?}");
+    }
+}
+
 #[test]
 fn cancelling_mid_batch_leaves_only_whole_files() {
     let _gpu = crate::tests_gpu::gpu_state();

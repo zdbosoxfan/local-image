@@ -710,10 +710,12 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 /// Run prepared exports in order: pick each one's path, and hand the bytes (and sidecars) to
 /// `write`. `exists` tells whether a path is taken. The conflict policy applies to a file and its
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
-/// either is taken. A path that is a catalogued original (or its sidecar) is refused whatever the
-/// policy. `progress(done, next file)` is called before each photo; returning false cancels the
-/// rest. Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars,
-/// warnings?}` (warnings: [`PreparedExport::warnings`]),
+/// either is taken. Two photos of the batch with the same name both get written, the later one
+/// numbered, whatever the policy: Overwrite and Skip are for files that were already there. A path
+/// that is a catalogued original (or its sidecar) is refused whatever the policy.
+/// `progress(done, next file)` is called before each photo; returning false cancels the rest.
+/// Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars, warnings?}`
+/// (warnings: [`PreparedExport::warnings`]),
 /// `{skipped: path}` or (unless `stop_on_error`) `{photo, file, error}`.
 pub fn run_batch(
     items: Vec<PreparedExport>,
@@ -914,24 +916,28 @@ fn write_stage(
             Some(p) => Ok(p.to_string()),
             None => {
                 let path = join(dir, &e.file_name);
-                let busy = |main: &str| group(main).iter().any(|p| taken.contains(p) || exists(p));
-                if !busy(&path) {
-                    Ok(path)
+                let in_batch = |main: &str| group(main).iter().any(|p| taken.contains(p));
+                let on_disk = |main: &str| group(main).iter().any(|p| exists(p));
+                // a name an earlier photo of this batch took gets a number whatever the policy
+                // (a raw and the JPEG beside it, both named `{name}`): Overwrite and Skip are
+                // about files that were on disk before, never about the batch's own files
+                let clash = |main: &str| in_batch(main) || (o.conflict == Conflict::Unique && on_disk(main));
+                let free = if clash(&path) {
+                    let (stem, ext) = e.file_name.rsplit_once('.').map_or((e.file_name.as_str(), None), |(a, b)| (a, Some(b)));
+                    let name = |n: usize| join(dir, &ext.map_or(format!("{stem}-{n}"), |x| format!("{stem}-{n}.{x}")));
+                    (2..1_000_000).map(name).find(|p| !clash(p)).ok_or_else(|| format!("{path}: no free file name"))
                 } else {
-                    match o.conflict {
-                        Conflict::Overwrite if !group(&path).iter().any(|p| taken.contains(p)) => Ok(path),
-                        Conflict::Skip => {
-                            out.push(json!({"skipped": path}));
-                            flow.written(i + 1);
-                            continue;
-                        }
-                        Conflict::Unique | Conflict::Overwrite => {
-                            let (stem, ext) = e.file_name.rsplit_once('.').map_or((e.file_name.as_str(), None), |(a, b)| (a, Some(b)));
-                            let name = |n: usize| join(dir, &ext.map_or(format!("{stem}-{n}"), |x| format!("{stem}-{n}.{x}")));
-                            (2..1_000_000).map(name).find(|p| !busy(p)).ok_or_else(|| format!("{path}: no free file name"))
-                        }
-                    }
+                    Ok(path)
+                };
+                if let Ok(p) = &free
+                    && o.conflict == Conflict::Skip
+                    && on_disk(p)
+                {
+                    out.push(json!({"skipped": p}));
+                    flow.written(i + 1);
+                    continue;
                 }
+                free
             }
         };
         if ctl.is_cancelled() {
