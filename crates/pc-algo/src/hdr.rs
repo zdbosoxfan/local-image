@@ -41,7 +41,7 @@ pub fn tone_map(px: &mut [[f32; 4]], w: usize, h: usize, method: &ToneMethod) {
         }
         ToneMethod::ExposureGamma { exposure, gamma } => {
             let k = 2f32.powf(*exposure);
-            let g = gamma.clamp(0.1, 10.0);
+            let g = gamma.clamp(0.01, 10.0);
             for q in px.iter_mut() {
                 for c in 0..3 {
                     q[c] = linear_to_srgb((q[c] * k).clamp(0.0, 1.0)).powf(1.0 / g);
@@ -185,6 +185,16 @@ mod tests {
             .collect();
         let (ox, oy) = mtb_offset(w, h, &shifted, &img, 4);
         assert_eq!((ox, oy), (dx, dy));
+    }
+
+    #[test]
+    fn exposure_gamma_honours_gammas_below_a_tenth() {
+        let map = |gamma: f32| {
+            let mut px = vec![[0.5f32, 0.5, 0.5, 1.0]];
+            tone_map(&mut px, 1, 1, &ToneMethod::ExposureGamma { exposure: 0.0, gamma });
+            px[0][0]
+        };
+        assert!(map(0.05) < map(0.1) && map(0.01) < map(0.05), "{} {} {}", map(0.01), map(0.05), map(0.1));
     }
 
     #[test]
