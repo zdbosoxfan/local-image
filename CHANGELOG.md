@@ -153,6 +153,26 @@ All notable changes to Local Image are recorded here. The format follows
   differently, as does a film negative's, which is now reduced before the conversion. AI Remove
   and Heal patches go in before noise reduction, so they are denoised like the rest of the photo
   and now also take a fitted camera look.
+- Slider drags, painting and browsing do less work. Tone sliders, Defringe, noise reduction and
+  masks reuse more of the last render; loupe frames, menus, the filter bar, smart collections and
+  keyword filters no longer go through the whole library each time.
+- Exports, panorama and HDR merges, Flatten, Merge, Stamp, crops, blurs and layer effects run on
+  more cores and copy less. A repeated identical HDR merge reuses the earlier file.
+- Memory use is lower: retouch strokes, panorama merges, idle views and unused AI models give their
+  memory back, and the limits follow the memory the process may really use, container limits
+  included.
+- The Library's thumbnail and preview cache on disk grows with the library, from 2 GB up to 8 GB,
+  unless a size is set in Settings. Thumbnails are rendered again once after this update.
+- Liquify, Puppet Warp, Perspective Warp, Content-Aware Fill, the Camera Raw Filter, Lens Correction
+  and Adaptive Wide Angle run in the background instead of freezing the window.
+- Moving or copying a photo that is in Recently Deleted during an import restores it.
+- Remove Background works on smart objects and keeps their contents.
+- After Purge, the History Brush paints from the document as it was opened.
+- Esc in an Info, GPS or Import settings field discards the typed text; leaving the field any other
+  way saves it.
+- Saved photos that use the Paint Overlay vignette or a camera look with a strong chroma curve
+  render a little differently: the vignette no longer acts like Color, and the chroma curve no
+  longer folds back.
 
 ### Fixed
 
@@ -194,6 +214,42 @@ All notable changes to Local Image are recorded here. The format follows
 - The status bar, Color Range, Comps, Paste, Channels and Fill dialog labels are translated.
 - Edit > Purge > All also empties the shape stroke cache. Brush preset names longer than 255
   characters are refused on save. The missing-HEIF error names Local Image.
+- Files are safer to save and reopen. Opening a TIFF keeps its alpha and spot channels, and saving a
+  TIFF warns about the channels and paths it can't hold. Save As shows the new name at once, File >
+  Save no longer goes to an automation folder, saves work on network shares that refuse a full
+  flush, and merged, enhanced, split and duplicated documents ask before they close unsaved.
+- Large layered PSD files can be reopened many times in one session, and PDF and SVG export accept
+  documents over 16.7 megapixels.
+- PSD: layer styles, placed smart objects, Curves and Levels in Grayscale, Color Lookup tables and
+  text formatting keep more of the original file when it is saved again.
+- Importing keeps its promises: deleted photos are no longer reported as imported while they stay in
+  Recently Deleted, copying or moving one no longer acts on the memory card, and photos imported
+  with Copy as DNG can be found again by Find Missing Photos.
+- Exports of one batch with the same name, or names that differ only in case, never replace or skip
+  each other, and a missing export folder asks for another one.
+- XMP: sidecars shared by a raw and a JPEG stay with the photo that owns them through renames, undo
+  and redo; positions, rejects, capture times and embedded ratings are read back; Save Metadata and
+  Read Metadata report the photos that failed.
+- Undo after a batch that fails part-way puts back everything it can and keeps the rest undoable.
+- Switching off Basic or Color in Develop removes all of that section's adjustments, and copied
+  settings follow the section switches.
+- Imported LUTs appear in the style menu and browser, also in a library that was moved.
+- Object, Subject and Sky masks land in the right place on rotated, cropped and lens-corrected
+  photos; a pasted Object mask is found again on the new photo.
+- Heal and Remove no longer put noise back into a denoised photo or ignore lens corrections, and
+  ComfyUI Remove covers every marked area up to the photo's border.
+- Crop: rotating pivots on the crop box and follows the pointer, and locked edges slide to the
+  boundary of the rotated photo.
+- Distort and Perspective move a linked vector mask with the layer, Flatten Image leaves a real
+  Background, and Merge Down keeps clipping, effects and the Background's lock.
+- Layer styles, gradients, Displace, Selective Color, Exposure, Perspective Crop, Stack Mode and
+  Load Files into Stack give results closer to Photoshop.
+- Merging in a CMYK document uses the document's own profile.
+- Untagged documents are shown in the working space.
+- BMP files whose header gives 0 colour planes open.
+- A very large photo renders on the CPU when the GPU can't hold it, instead of half blue, and losing
+  the graphics device restarts the app instead of stopping it.
+- On macOS a long export, import or preview build no longer slows down or sleeps with the computer.
 
 ### Removed
 
