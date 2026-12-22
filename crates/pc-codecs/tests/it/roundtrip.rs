@@ -284,3 +284,22 @@ fn larger_image_png_tiff_exact() {
         assert_eq!(back.data(), img.data(), "{f:?}");
     }
 }
+
+/// The `tiff` crate's own writer is the reference for the strips, their tables and every tag.
+#[test]
+fn multi_strip_deflate_tiff_is_the_tiff_crates_file() {
+    use tiff::encoder::{Compression, DeflateLevel, Predictor, Rational, TiffEncoder, colortype::RGB16};
+    // Rows of 2400 bytes in strips of about 1 MB: 417, 417 and 66 rows.
+    let (w, h) = (400, 900);
+    let mut img = synth(w, h, ChannelLayout::Rgb, SampleType::U16, 5, 0.1);
+    img.meta.dpi = Some((300.0, 300.0));
+
+    let mut file = std::io::Cursor::new(Vec::new());
+    let mut enc = TiffEncoder::new(&mut file).unwrap().with_compression(Compression::Deflate(DeflateLevel::Balanced)).with_predictor(Predictor::Horizontal);
+    let mut reference = enc.new_image::<RGB16>(w, h).unwrap();
+    reference.resolution(tiff::tags::ResolutionUnit::Inch, Rational { n: 300, d: 1 });
+    reference.write_data(&img.to_u16_samples().unwrap()).unwrap();
+
+    let bytes = encode(&img, Format::Tiff, &EncodeOptions::default()).unwrap();
+    assert!(bytes == file.into_inner(), "the two files differ");
+}
