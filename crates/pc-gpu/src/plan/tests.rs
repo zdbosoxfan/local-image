@@ -1,5 +1,6 @@
 use super::*;
 use photocraft_color::{Color, ColorMode, SampleType};
+use photocraft_doc::adjust::ToneSpace;
 use photocraft_geom::Size;
 
 #[test]

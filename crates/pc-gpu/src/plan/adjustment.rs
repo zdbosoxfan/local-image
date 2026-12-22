@@ -1,7 +1,10 @@
-use super::{Program, lut_rows, sample_stops4, to_row};
+use super::{lut_rows, sample_stops4, to_row};
 use photocraft_compose::adjust::{self, Transfer};
 use photocraft_doc::Adjustment;
 use photocraft_doc::adjust::ToneSpace;
+
+pub type Program = (i32, [[f32; 4]; 4], Option<Vec<[f32; 4096]>>);
+pub(super) type SharedProgram = (i32, [[f32; 4]; 4], Option<std::sync::Arc<Vec<[f32; 4096]>>>);
 
 /// A tone transfer as the shader's `t_decode`/`t_encode` exponent (0: the sRGB curve).
 fn transfer_exponent(t: Transfer) -> f32 {
@@ -191,4 +194,61 @@ pub fn adjustment_program(adj: &Adjustment, transfer: Transfer, depth: photocraf
         // Identity on the CPU too (not evaluated there).
         Adjustment::ColorLookup { .. } | Adjustment::Unsupported { .. } => (0, p, None),
     }
+}
+
+/// A Move changes plan clips, not Levels/Curves. Cache these expensive, profile-independent
+/// programs by exact input bits, document depth and mode. CMYK rows embed the active profile grids,
+/// so they continue through the uncached path. At most 64 programs (~4 MiB of rows) are retained.
+pub(super) fn cached_adjustment_program(
+    adj: &Adjustment,
+    transfer: Transfer,
+    depth: photocraft_color::SampleType,
+    mode: photocraft_color::ColorMode,
+) -> SharedProgram {
+    let mut key = vec![depth as u64, mode as u64];
+    match adj {
+        Adjustment::Levels { master, per_channel, space, black } if *space != ToneSpace::Cmyk => {
+            key.extend([0, *space as u64]);
+            for c in std::iter::once(master).chain(per_channel).chain(std::iter::once(black)) {
+                key.extend([c.in_black, c.in_white, c.gamma, c.out_black, c.out_white].map(|v| u64::from(v.to_bits())));
+            }
+        }
+        Adjustment::Curves { master, per_channel, space, black } if *space != ToneSpace::Cmyk => {
+            key.extend([1, *space as u64]);
+            for points in std::iter::once(master).chain(per_channel).chain(std::iter::once(black)) {
+                key.push(points.len() as u64);
+                for p in points {
+                    key.extend([u64::from(p.input.to_bits()), u64::from(p.output.to_bits())]);
+                }
+            }
+        }
+        _ => {
+            let (kind, params, lut) = adjustment_program(adj, transfer, depth, mode);
+            return (kind, params, lut.map(std::sync::Arc::new));
+        }
+    }
+    static CACHE: std::sync::Mutex<Vec<(Vec<u64>, SharedProgram)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+        let entry = cache.remove(i);
+        let program = entry.1.clone();
+        cache.push(entry);
+        return program;
+    }
+    // Don't hold the shared cache while computing the table.
+    drop(cache);
+    let (kind, params, lut) = adjustment_program(adj, transfer, depth, mode);
+    let program = (kind, params, lut.map(std::sync::Arc::new));
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.len() == 64 {
+        cache.remove(0);
+    }
+    cache.push((key, program.clone()));
+    program
+}
+
+/// Whether the active profile has the tables needed to evaluate an adjustment on the GPU.
+pub fn adjustment_on_gpu(adj: &Adjustment) -> bool {
+    !matches!(adj, Adjustment::Levels { space: ToneSpace::Cmyk, .. } | Adjustment::Curves { space: ToneSpace::Cmyk, .. })
+        || photocraft_color::convert::with_cmyk_grids(|_, _| ()).is_some()
 }
