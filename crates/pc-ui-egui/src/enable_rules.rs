@@ -69,7 +69,12 @@ pub fn disabled_for(doc: &Document, active: Option<&Layer>, id: &str) -> bool {
 pub fn disabled(app: &crate::PhotocraftApp, id: &str) -> bool {
     let Some(st) = app.session.active() else { return false };
     let active = st.active_layer.and_then(|a| st.doc.layer(a));
-    disabled_for(&st.doc, active, id)
+    disabled_for(&st.doc, active, id) || needs_rasterized_type(app, id)
+}
+
+/// Editable type, alone or in a group, can be scaled, rotated and skewed but not distorted.
+pub fn needs_rasterized_type(app: &crate::PhotocraftApp, id: &str) -> bool {
+    matches!(id, "edit.transform.distort" | "edit.transform.perspective") && crate::transform_tool::moves_type(app)
 }
 
 #[cfg(test)]

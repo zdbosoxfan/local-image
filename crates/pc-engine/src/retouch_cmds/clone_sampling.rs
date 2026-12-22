@@ -175,10 +175,11 @@ pub(super) fn resolve(s: &Session, p: &Value, cmd: &str) -> Result<CloneFrom> {
 
 /// The conversion from the sampled pixels' profile (the layer's document profile, or the
 /// compositor's RGB for several layers) to the painted document's; `None` when they are the same.
+/// An untagged document is read in the working space it is shown in.
 fn color_transform(s: &Session, doc: &Document, target: &Document, which: SampleLayers, cmd: &str) -> Result<Option<Arc<Transform>>> {
     let current = which == SampleLayers::Current;
-    let source = if current { crate::color_cmds::document_profile(doc) } else { crate::color_cmds::composite_profile(doc) };
-    let destination = crate::color_cmds::document_profile(target);
+    let source = if current { s.color.document_profile(doc) } else { s.color.composite_profile(doc) };
+    let destination = s.color.document_profile(target);
     let inputs = if current { doc.mode.color_channels() } else { 3 };
     if source.channels() != inputs || destination.channels() != target.mode.color_channels() {
         return Err(bad(cmd, "cross-document cloning does not support this color model"));

@@ -675,6 +675,10 @@ fn budget_inputs(app: &PhotocraftApp, idx: usize) -> (u64, u64, Option<photocraf
 
 /// Compute a filter preview independently of the renderer that will present it.
 fn filter_preview_document(app: &mut PhotocraftApp, idx: usize) -> Option<(std::sync::Arc<Document>, u64, u32)> {
+    // Command dialogs edit the active document: no other tab or tile shows their preview.
+    if app.session.active_index() != Some(idx) {
+        return None;
+    }
     if crate::adjust_preview::on_layer(app, idx) {
         return None;
     }
@@ -686,15 +690,26 @@ fn filter_preview_document(app: &mut PhotocraftApp, idx: usize) -> Option<(std::
     }
     let command = dialog.fields.get("__command")?.as_str()?.to_string();
     let params = app.with_mask_target(&command, crate::filter_dialog::params_of(&dialog.fields));
+    // The preview reads the files its params name (a Displace map, a Color Lookup file), and an
+    // automation client can screenshot it.
+    let refused = crate::automation_preview::refusal(app, dialog, &command, &params);
     let state = app.session.documents().get(idx)?;
     let (doc_id, revision, doc, active) = (state.doc.id, state.revision, state.doc.clone(), state.active_layer);
     let factor = crate::proxy::factor(&doc);
-    let hash =
-        format!("{command}{params}").bytes().fold(factor as u64 ^ revision.wrapping_mul(0x9e37), |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as u64));
+    let hash = format!("{command}{params}{refused:?}")
+        .bytes()
+        .fold(factor as u64 ^ revision.wrapping_mul(0x9e37), |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as u64));
     if !matches!(&app.filter_preview, Some(preview) if preview.doc == doc_id && preview.hash == hash) {
         let started = crate::gpu_canvas::now_ms();
         let documents: Vec<_> = app.session.documents().iter().map(|state| state.doc.clone()).collect();
-        let result = crate::filter_dialog::preview_document_with_sources(&doc, active, &command, &params, factor, &documents).map(std::sync::Arc::new);
+        let result = match refused {
+            // Cached like a result, so each set of values reports its refusal once.
+            Some(error) => {
+                crate::notices::error(app, error);
+                None
+            }
+            None => crate::filter_dialog::preview_document_with_sources(&doc, active, &command, &params, factor, &documents).map(std::sync::Arc::new),
+        };
         if let Some(preview) = &result {
             app.perf.record("filter-preview", preview.size.area(), crate::gpu_canvas::now_ms() - started, 0.0);
         }
@@ -952,6 +967,19 @@ mod tests {
             assert_eq!(pixels(&ctx, tex).1, plain, "Preview off restores the document");
         }
     }
+
+    #[test]
+    fn a_filter_dialogs_preview_shows_only_in_the_active_document() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        for _ in 0..2 {
+            app.run("file.new", json!({"width": 96, "height": 48})).unwrap();
+        }
+        crate::filter_dialog::open(&mut app, "filter.stylize.solarize").unwrap();
+        assert_eq!(app.session.active_index(), Some(1));
+        assert!(filter_preview_document(&mut app, 1).is_some());
+        assert!(filter_preview_document(&mut app, 0).is_none(), "the other tab keeps its own pixels");
+    }
+
     #[test]
     fn filter_previews_fit_the_document_shape() {
         let size = photocraft_geom::Size::new;

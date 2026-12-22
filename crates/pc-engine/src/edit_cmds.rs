@@ -6,6 +6,7 @@ use photocraft_doc::adjust::LevelsChannel;
 use photocraft_doc::{Adjustment, Document, Layer, LayerContent, LayerId};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -53,7 +54,8 @@ fn active_id(s: &Session) -> Result<LayerId> {
     s.active().and_then(|d| d.active_layer).ok_or(EngineError::Other("no active layer".into()))
 }
 
-/// The pixels of `src` inside the selection (or all of them), as a straight-alpha surface.
+/// The pixels of `src` inside the selection (or all of them), as a straight-alpha surface. Tiles
+/// the copy takes whole and unchanged are shared with `src`; only the others are read and written.
 fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
     let fmt = src.format();
     let with_alpha = PixelFormat::new(fmt.mode, fmt.sample, true);
@@ -67,7 +69,37 @@ fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
     }
     // Only the selected area is read: converting the whole layer (a 24 MP Background gaining
     // alpha) cost about a second per Layer via Copy (#668).
-    let n = with_alpha.channels();
+    let mut shared = Vec::new();
+    let mut convert = crate::allocation::capacity(area.tiles().count(), "copying pixels")?;
+    let blank_default = fmt.alpha && src.default_bytes() == out.default_bytes();
+    for tc in area.tiles() {
+        let tr = tc.rect().intersect(&area);
+        match src.tile(tc) {
+            Some(tile) if fmt.alpha && tr == tc.rect() && sel.is_none_or(|m| crate::fill_cmds::Mask::of(m, tc).full(tr)) => {
+                shared.push((tc, tile.clone()));
+            }
+            // Transparent in the layer, as it already is in the clip.
+            None if blank_default => {}
+            _ => convert.push(tr),
+        }
+    }
+    // A bounded batch at a time, so at most a few tiles per thread are held as `f32`.
+    for batch in convert.chunks(rayon::current_num_threads().max(1) * 4) {
+        let lifted = batch.par_iter().map(|r| lift_region(src, sel, *r, with_alpha.channels())).collect::<Result<Vec<_>>>()?;
+        for (r, px) in batch.iter().zip(&lifted) {
+            out.try_write_region(*r, px).map_err(|e| crate::allocation::error("copying pixels", &e.to_string()))?;
+        }
+    }
+    out.put_tiles(shared);
+    out.prune();
+    let bounds = out.content_bounds();
+    Ok(Clip::new(out, bounds))
+}
+
+/// [`lift`] over one rectangle: `src`'s pixels with alpha (`n` channels), the selection
+/// multiplied into it.
+fn lift_region(src: &Surface, sel: Option<&Surface>, area: Rect, n: usize) -> Result<Vec<f32>> {
+    let fmt = src.format();
     let mut px = if fmt.alpha {
         crate::allocation::read_region(src, area, "copying pixels")?
     } else {
@@ -88,10 +120,7 @@ fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
             p[n - 1] *= a[0];
         }
     }
-    out.try_write_region(area, &px).map_err(|e| crate::allocation::error("copying pixels", &e.to_string()))?;
-    out.prune();
-    let bounds = out.content_bounds();
-    Ok(Clip::new(out, bounds))
+    Ok(px)
 }
 
 fn copy(s: &mut Session, merged: bool) -> Result<Value> {
@@ -116,6 +145,7 @@ fn copy(s: &mut Session, merged: bool) -> Result<Value> {
         });
         clip.profile = crate::color_cmds::composite_profile(&d.doc);
     }
+    clip.source = Some(d.doc.id);
     if clip.bounds.is_empty() {
         return Err(EngineError::Other("Could not copy: the selected area is empty".into()));
     }
@@ -146,7 +176,8 @@ pub(crate) fn clear_area(doc: &mut Document, id: LayerId, area: Rect, sel: Optio
     Ok(())
 }
 
-/// Paste as a new layer, moved by [`paste_offset`].
+/// Paste as a new layer, moved by [`paste_offset`]. Pixels from elsewhere go to the selection by
+/// default; explicit placement and Paste in Place take priority.
 fn paste(s: &mut Session, p: &Value, in_place: bool) -> Result<Value> {
     let clip = s.clipboard.clone().ok_or(EngineError::Other("the clipboard is empty".into()))?;
     let Some(d) = s.active() else {
@@ -155,7 +186,12 @@ fn paste(s: &mut Session, p: &Value, in_place: bool) -> Result<Value> {
     };
     let canvas = d.doc.bounds();
     let fmt = d.doc.pixel_format();
-    let (dx, dy) = paste_offset(&clip, canvas, p, in_place);
+    let selection = if clip.source == Some(d.doc.id) {
+        None
+    } else {
+        d.doc.selection.as_ref().map(|mask| mask.content_bounds().intersect(&canvas)).filter(|bounds| !bounds.is_empty())
+    };
+    let (dx, dy) = paste_offset(&clip, canvas, p, in_place, selection);
     let target = PixelFormat::new(fmt.mode, fmt.sample, true);
     let policy = match p.get("colorPolicy") {
         None => "convert",
@@ -176,16 +212,19 @@ fn paste(s: &mut Session, p: &Value, in_place: bool) -> Result<Value> {
 }
 
 /// How far a paste moves the clipboard pixels: not at all in place (or when they lie on the
-/// canvas and no `center` is given), else onto `center` (the view centre from the UI) or the
-/// canvas centre, then kept on the canvas as Photoshop keeps it: pixels that fit stay wholly
-/// inside, larger ones start at the canvas's top-left corner (#6759). `"clampToCanvas": false`
-/// skips that, for Paste Into / Outside, which centre on the selection.
-fn paste_offset(clip: &Clip, canvas: Rect, p: &Value, in_place: bool) -> (i32, i32) {
-    if in_place || (clip.bounds.intersect(&canvas) == clip.bounds && p.get("center").is_none()) {
+/// canvas and nothing places them), else onto `center`, the `selection`, `viewportCenter` (the
+/// view centre from the UI) or the canvas centre, in that order, then kept on the canvas as
+/// Photoshop keeps it: pixels that fit stay wholly inside, larger ones start at the canvas's
+/// top-left corner (#6759). `"clampToCanvas": false` skips that, for Paste Into / Outside, which
+/// centre on the selection.
+fn paste_offset(clip: &Clip, canvas: Rect, p: &Value, in_place: bool, selection: Option<Rect>) -> (i32, i32) {
+    let placed = selection.is_some() || p.get("center").is_some() || p.get("viewportCenter").is_some();
+    if in_place || (clip.bounds.intersect(&canvas) == clip.bounds && !placed) {
         return (0, 0);
     }
-    let c = p.get("center").and_then(Value::as_array).filter(|a| a.len() >= 2).map(|a| (a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
-    let (cx, cy) = c.unwrap_or((mid(canvas.x0, canvas.x1), mid(canvas.y0, canvas.y1)));
+    let point = |key| p.get(key).and_then(Value::as_array).filter(|a| a.len() >= 2).map(|a| (a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
+    let center = |bounds: Rect| (mid(bounds.x0, bounds.x1), mid(bounds.y0, bounds.y1));
+    let (cx, cy) = point("center").or_else(|| selection.map(center)).or_else(|| point("viewportCenter")).unwrap_or_else(|| center(canvas));
     let b = clip.bounds;
     let (dx, dy) = ((cx - mid(b.x0, b.x1)).round(), (cy - mid(b.y0, b.y1)).round());
     if p.get("clampToCanvas").and_then(Value::as_bool) == Some(false) || b.is_empty() {
@@ -281,9 +320,10 @@ fn merge_visible(s: &mut Session) -> Result<Value> {
         // Composite of visible layers only (hidden ones stay where they are).
         let mut solo = doc.clone();
         solo.layers.retain(|l| l.visible);
-        let projected = crate::vector_integration::project_for_output(&solo)?;
         let fmt = doc.pixel_format();
         let fmt = if is_background { fmt } else { PixelFormat::new(fmt.mode, fmt.sample, true) };
+        crate::allocation::check_layer(doc.bounds(), fmt.bytes_per_pixel() as u64, "Merge Visible")?;
+        let projected = crate::vector_integration::project_for_output(&solo)?;
         let surf = photocraft_compose::flatten_to_surface(&projected, fmt, is_background.then_some([1.0; 3]));
         let mut merged = Layer::new(base.name.clone(), LayerContent::Raster(surf));
         merged.locks = base.locks;
@@ -549,7 +589,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste",
             &["Edit"],
             Some("Cmd+V"),
-            r##"{"colorPolicy":"convert|numbers"? (default convert; numbers requires the same mode),"center":[x,y]? (view centre; default keeps the position when it overlaps the canvas),"clampToCanvas":bool=true (keep the paste on the canvas, or at its top-left when larger)} (with no document open: a new document from the clipboard)"##,
+            r##"{"colorPolicy":"convert|numbers"? (default convert; numbers requires the same mode),"center":[x,y]? (default: the selection's centre for pixels copied elsewhere, else keeps the position when it lies on the canvas),"viewportCenter":[x,y]? (fallback view centre if there is no selection placement),"clampToCanvas":bool=true (keep the paste on the canvas, or at its top-left when larger)} (with no document open: a new document from the clipboard)"##,
             has_clip_only,
             |s, p| paste(s, p, false)
         ),
@@ -748,7 +788,7 @@ mod tests {
         assert_eq!(clamp_shift(f64::NEG_INFINITY, i32::MIN, i32::MAX, 0, 1), i32::MAX);
         assert_eq!(clamp_shift(1e30, i32::MIN, i32::MIN + 1, i32::MAX - 1, i32::MAX), i32::MAX);
         let clip = Clip::new(Surface::new(PixelFormat::RGBA8), Rect::new(i32::MAX - 2, i32::MAX - 2, i32::MAX, i32::MAX));
-        let (dx, dy) = paste_offset(&clip, Rect::new(i32::MIN, i32::MIN, i32::MIN + 4, i32::MIN + 4), &json!({}), false);
+        let (dx, dy) = paste_offset(&clip, Rect::new(i32::MIN, i32::MIN, i32::MIN + 4, i32::MIN + 4), &json!({}), false, None);
         assert_eq!((dx, dy), (i32::MIN, i32::MIN), "an unrepresentable shift saturates instead of wrapping");
     }
 
@@ -784,6 +824,30 @@ mod tests {
         let mut px = [[0.0f32; 4]; 1];
         pasted.read_rgba_into(Rect::new(cx, cy, cx + 1, cy + 1), &mut px);
         assert!(px[0][0] > 0.9 && px[0][1] < 0.1 && px[0][2] < 0.1, "pasted content is red: {:?}", px[0]);
+    }
+
+    #[test]
+    fn ordinary_raster_paste_centers_cross_document_pixels_on_selection_without_a_mask() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 12, "height": 8, "background": "white"})).unwrap();
+        s.execute("select.all", json!({})).unwrap();
+        s.execute("edit.copy", json!({})).unwrap();
+        s.execute("file.new", json!({"width": 100, "height": 80})).unwrap();
+        for (source_is_external, id, params, offset, masked) in [
+            (false, "edit.paste", json!({}), [32, 21], false),
+            (true, "edit.paste", json!({"center": [70, 60]}), [64, 56], false),
+            (true, "edit.pasteSpecial.pasteInto", json!({}), [32, 21], true),
+        ] {
+            if source_is_external {
+                s.clipboard = s.clipboard.take().map(|clip| Clip { source: None, ..clip });
+            }
+            s.execute("select.rect", json!({"x": 32, "y": 21, "width": 12, "height": 8})).unwrap();
+            let result = s.execute(id, params).unwrap();
+            let st = s.active().unwrap();
+            let layer = st.doc.layer(st.active_layer.unwrap()).unwrap();
+            assert_eq!(layer.mask.is_some(), masked, "{id}");
+            assert_eq!(layer.surface().unwrap().content_bounds(), Rect::from_xywh(offset[0], offset[1], 12, 8), "{id}: {result}");
+        }
     }
 
     #[test]
@@ -869,6 +933,77 @@ mod tests {
             }
             assert!((half[3] - 0.5).abs() < 0.01 && (half[0] - 0.2).abs() < 0.01, "@{depth}: {half:?}");
             assert_eq!(surf.content_bounds(), Rect::new(5, 5, 20, 15), "@{depth}");
+        }
+    }
+
+    /// The whole area lifted through one buffer: the oracle for the tiled [`lift`].
+    fn lift_reference(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Clip {
+        let fmt = src.format();
+        let with_alpha = PixelFormat::new(fmt.mode, fmt.sample, true);
+        let area = match sel {
+            Some(m) => m.content_bounds().intersect(&canvas),
+            None => src.content_bounds().intersect(&canvas),
+        };
+        let mut out = Surface::new(with_alpha);
+        let px = lift_region(src, sel, area, with_alpha.channels()).unwrap();
+        out.try_write_region(area, &px).unwrap();
+        out.prune();
+        let bounds = out.content_bounds();
+        Clip::new(out, bounds)
+    }
+
+    fn noise(fmt: PixelFormat, r: Rect, seed: u32) -> Surface {
+        let mut s = Surface::new(fmt);
+        let n = r.width() as usize * r.height() as usize * fmt.channels();
+        let data: Vec<f32> = (0..n as u32)
+            .map(|i| {
+                let mut h = seed.wrapping_mul(0x9e37_79b9) ^ i.wrapping_mul(0x85eb_ca6b);
+                h ^= h >> 13;
+                h = h.wrapping_mul(0xc2b2_ae35);
+                (h >> 16) as f32 / 65535.0
+            })
+            .collect();
+        s.write_region(r, &data);
+        s
+    }
+
+    /// The tiled `lift` gives exactly the whole-area result: with and without alpha, at every
+    /// depth, with no selection, Select All, a partial feathered selection and a selection off
+    /// the tile grid, and for content reaching past the canvas.
+    #[test]
+    fn tiled_lift_matches_the_whole_area_lift() {
+        use photocraft_color::{ColorMode, SampleType};
+        let canvas = Rect::new(0, 0, 700, 600);
+        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+            for alpha in [true, false] {
+                let src = noise(PixelFormat::new(ColorMode::Rgb, sample, alpha), Rect::new(-40, -30, 760, 640), 7);
+                let mut all = Surface::new(PixelFormat::GRAY8);
+                all.fill_rect(canvas, &[1.0]);
+                let mut partial = Surface::new(PixelFormat::GRAY8);
+                partial.fill_rect(Rect::new(100, 50, 600, 550), &[1.0]);
+                partial.write_region(Rect::new(90, 40, 610, 50), &vec![0.5; 520 * 10]);
+                let off_grid = noise(PixelFormat::GRAY8, Rect::new(13, 270, 333, 290), 9);
+                for (name, sel) in [("no selection", None), ("select all", Some(&all)), ("partial", Some(&partial)), ("off grid", Some(&off_grid))] {
+                    let what = format!("{sample:?} alpha {alpha} {name}");
+                    let (new, old) = (lift(&src, sel, canvas).unwrap(), lift_reference(&src, sel, canvas));
+                    assert_eq!(new.bounds, old.bounds, "{what}: bounds");
+                    assert!(new.surface == old.surface, "{what}: pixels differ");
+                }
+            }
+        }
+    }
+
+    /// Copy shares the layer's whole tiles instead of copying them.
+    #[test]
+    fn copy_shares_whole_tiles_with_the_layer() {
+        let canvas = Rect::new(0, 0, 1024, 768);
+        let src = noise(PixelFormat::RGBA8, canvas, 3);
+        let mut all = Surface::new(PixelFormat::GRAY8);
+        all.fill_rect(canvas, &[1.0]);
+        for sel in [None, Some(&all)] {
+            let clip = lift(&src, sel, canvas).unwrap();
+            let shared = src.tiles().filter(|(c, t)| clip.surface.tile(**c).is_some_and(|o| std::sync::Arc::ptr_eq(o, t))).count();
+            assert_eq!(shared, src.tile_count(), "every tile is shared");
         }
     }
 

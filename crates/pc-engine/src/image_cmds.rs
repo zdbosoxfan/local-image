@@ -371,12 +371,18 @@ fn anchor_factors(a: &str) -> (f64, f64) {
 }
 
 /// Fills the Background's `canvas` with `px`, keeping the pixels it holds inside the `old` canvas.
+/// `canvas` starts at the origin.
 pub(crate) fn fill_background_extension(surf: &mut Surface, canvas: Rect, old: Rect, px: &[f32]) {
-    let keep = surf.content_bounds().intersect(&old);
-    let saved = surf.to_interleaved(keep);
-    surf.fill_rect(canvas, px);
-    if !keep.is_empty() {
-        surf.write_interleaved(keep, &saved);
+    // Filled around the pixels that stay, which can be too many to read back whole. With none to
+    // keep (`Rect::EMPTY`, at the origin) the area below them is all of the canvas.
+    let keep = surf.content_bounds().intersect(&old).intersect(&canvas);
+    for added in [
+        Rect::new(canvas.x0, canvas.y0, canvas.x1, keep.y0),
+        Rect::new(canvas.x0, keep.y1, canvas.x1, canvas.y1),
+        Rect::new(canvas.x0, keep.y0, keep.x0, keep.y1),
+        Rect::new(keep.x1, keep.y0, canvas.x1, keep.y1),
+    ] {
+        surf.fill_rect(added, px);
     }
 }
 
@@ -1035,6 +1041,23 @@ mod tests {
         let mut s = session();
         s.execute("image.canvasSize", json!({"width": 20, "height": 10, "relative": true, "anchor": "center"})).unwrap();
         assert_eq!(doc(&s).layers[1].surface().unwrap().content_bounds(), Rect::new(20, 10, 30, 20));
+    }
+
+    /// The Background's own pixels stay without being read back whole, here 40 gigapixels.
+    #[test]
+    fn the_largest_canvas_extends_a_large_background() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 200_000, "height": 200_000, "mode": "gray"})).unwrap();
+        s.execute("image.canvasSize", json!({"width": 300_000, "height": 300_000, "anchor": "topLeft", "extensionColor": "black"})).unwrap();
+        let d = doc(&s);
+        assert_eq!(d.size, Size::new(300_000, 300_000));
+        let bg = d.layers[0].surface().unwrap();
+        for (x, y) in [(0, 0), (150_000, 150_000), (199_999, 199_999)] {
+            assert_eq!(bg.rgba(x, y), [1.0; 4], "({x}, {y})");
+        }
+        for (x, y) in [(200_000, 0), (0, 200_000), (200_000, 200_000), (299_999, 299_999)] {
+            assert_eq!(bg.rgba(x, y), [0.0, 0.0, 0.0, 1.0], "({x}, {y})");
+        }
     }
 
     /// An odd size change on a centred anchor drops the half pixel toward zero, both growing

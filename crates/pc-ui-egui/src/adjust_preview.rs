@@ -188,7 +188,12 @@ fn dialog(app: &PhotocraftApp) -> Option<(String, Value, bool)> {
     crate::dialogs::validate_document_target(app, &d.fields).ok()?;
     let kind = d.fields.get("__adjust")?.as_str()?.to_string();
     let preview = d.fields.get("__preview").and_then(Value::as_bool).unwrap_or(true);
-    Some((kind, crate::filter_dialog::params_of(&d.fields), preview))
+    let params = crate::filter_dialog::params_of(&d.fields);
+    // Building the preview layer reads the file the params name (a Color Lookup `file`).
+    if crate::automation_preview::refusal(app, d, &format!("image.adjustments.{kind}"), &params).is_some() {
+        return None;
+    }
+    Some((kind, params, preview))
 }
 
 /// Whether Image › Adjustments `kind` on document `idx` would edit a channel (the Channels panel's

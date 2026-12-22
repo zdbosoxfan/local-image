@@ -169,10 +169,12 @@ pub(crate) fn rotate_doc(doc: &mut Document, deg: f64, interp: Interp, bg: [f32;
 
 // Flatten helpers
 
-/// The flattened image as straight RGBA (over white when `opaque`).
-fn composite(doc: &Document, opaque: bool) -> Vec<[f32; 4]> {
+/// The flattened image as straight RGBA (over white when `opaque`). Refuses a canvas past the
+/// working-memory budget, which is below the compositor's render limit (where a flatten is empty).
+fn composite(doc: &Document, opaque: bool, purpose: &str) -> Result<Vec<[f32; 4]>> {
+    crate::allocation::check_dense(doc.bounds(), std::mem::size_of::<[f32; 4]>() as u64, purpose)?;
     let buf = photocraft_compose::flatten(doc);
-    if opaque { buf.over_background([1.0, 1.0, 1.0]).px } else { buf.px }
+    Ok(if opaque { buf.over_background([1.0, 1.0, 1.0]).px } else { buf.px })
 }
 
 /// Replace the document's layers by one 8-bit layer holding `px` in `mode`'s storage format.
@@ -233,7 +235,7 @@ fn indexed_color(s: &mut Session, p: &Value) -> Result<Value> {
     let amount = num(p, "amount", 75.0).clamp(0.0, 100.0) / 100.0;
     let transparency = p.get("transparency").and_then(Value::as_bool).unwrap_or(true);
     let (pal_len, transparent) = s.edit("Indexed Color", |doc, active| {
-        let mut px = composite(doc, !transparency);
+        let mut px = composite(doc, !transparency, "Indexed Color")?;
         let has_clear = transparency && px.iter().any(|q| q[3] < 0.5);
         let mut pal = quantize::build_palette(&px, kind, if has_clear { colors.saturating_sub(1).max(2) } else { colors }, forced).map_err(|e| bad(CMD, e))?;
         // Exact must reserve one palette slot for clear pixels.
@@ -395,7 +397,7 @@ fn bitmap(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     s.edit("Bitmap", |doc, active| {
-        let px = composite(doc, true);
+        let px = composite(doc, true, "Bitmap")?;
         let mut gray: Vec<f32> = px.iter().map(|q| li_color::convert::rgb_to_gray([q[0], q[1], q[2]])).collect();
         quantize::to_bitmap(&mut gray, doc.size.width as usize, method);
         let out: Vec<[f32; 4]> = gray.iter().map(|g| [*g, *g, *g, 1.0]).collect();

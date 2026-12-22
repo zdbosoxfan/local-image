@@ -42,8 +42,9 @@ fn with_alpha(doc: &Document) -> PixelFormat {
 }
 
 /// A new pixel layer holding the composite of `doc`'s visible layers, rendered in bands.
-fn stamp_layer(doc: &Document, name: String) -> Result<Layer> {
+fn stamp_layer(doc: &Document, name: String, purpose: &str) -> Result<Layer> {
     let fmt = with_alpha(doc);
+    crate::allocation::check_layer(doc.bounds(), fmt.bytes_per_pixel() as u64, purpose)?;
     let mut layer = Layer::raster(name, fmt);
     *crate::pixels_mut(&mut layer)? = photocraft_compose::flatten_to_surface(doc, fmt, None);
     Ok(layer)
@@ -65,7 +66,7 @@ fn stamp_visible(s: &mut Session, p: &Value) -> Result<Value> {
         if !doc.walk().iter().any(|(path, _, l)| !l.is_group() && (1..=path.len()).all(|n| doc.layer_at(&path[..n]).is_some_and(|a| a.visible))) {
             return Err(EngineError::Other("there are no visible layers to stamp".into()));
         }
-        let layer = stamp_layer(doc, doc.next_layer_name("Layer"))?;
+        let layer = stamp_layer(doc, doc.next_layer_name("Layer"), "Stamp Visible")?;
         let id = doc.insert_above(*active, layer);
         *active = Some(id);
         Ok(id)
@@ -108,6 +109,7 @@ fn stamp_down(s: &mut Session, p: &Value) -> Result<Value> {
         tmp.layers = vec![base, upper];
         let fmt = doc.pixel_format();
         let fmt = if lower.locks.transparency { fmt } else { PixelFormat::new(fmt.mode, fmt.sample, true) };
+        crate::allocation::check_layer(tmp.bounds(), fmt.bytes_per_pixel() as u64, "Stamp Down")?;
         let surf = photocraft_compose::flatten_to_surface(&tmp, fmt, None);
         let mut merged = Layer::new(lower.name.clone(), LayerContent::Raster(surf));
         merged.id = lower.id;
@@ -132,7 +134,7 @@ fn stamp_selected(s: &mut Session, sel: &[LayerId]) -> Result<Value> {
             return Err(EngineError::Other("the selected layers are all hidden".into()));
         }
         let name = format!("{} (merged)", doc.layer(top).map_or("Layer", |l| l.name.as_str()));
-        let layer = stamp_layer(&solo, name)?;
+        let layer = stamp_layer(&solo, name, "Stamp Down")?;
         let id = doc.insert_above(Some(top), layer);
         *active = Some(id);
         Ok(id)

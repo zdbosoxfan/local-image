@@ -270,6 +270,7 @@ pub(crate) fn confirm(app: &mut PhotocraftApp, fields: &Map<String, Value>, comm
 
 pub(crate) fn submit(app: &mut PhotocraftApp, command: String, params: Value, remembered: Option<Remembered>) -> Result<Value, String> {
     let result = app.run(&command, params)?;
+    crate::jobs_ui::photomerge_landed(app, &command, &result);
     if let Some(remembered) = remembered {
         if result.get("pending").and_then(Value::as_bool) == Some(true) {
             if let Some(job) = result.get("job").and_then(Value::as_u64).map(photocraft_engine::jobs::JobId)

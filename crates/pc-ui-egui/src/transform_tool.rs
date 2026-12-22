@@ -149,9 +149,7 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String>
         return begin_lone(app, ctx, doc, surf, target);
     }
     let active = st.active_layer.ok_or("no active layer")?;
-    // Several layers selected: one box moves them all, the Background left out (upstream #6501).
-    let targets = photocraft_engine::transform_cmds::selection_targets(st);
-    let ids = if targets.len() > 1 || doc.selection.is_some() { targets } else { photocraft_engine::layer_multi_cmds::move_targets(&doc, &targets) };
+    let ids = moving_layers(st);
     // One layer moving (the Background selected beside it stays put): the box is that layer's.
     let id = match ids.as_slice() {
         [only] => *only,
@@ -572,31 +570,51 @@ fn contains(l: &photocraft_doc::Layer, id: LayerId) -> bool {
     l.id == id || matches!(&l.content, LayerContent::Group(g) if g.children.iter().any(|c| contains(c, id)))
 }
 
+/// Applies the box and ends the session. A warp over several layers is refused with the box open.
 pub fn commit(app: &mut PhotocraftApp) {
-    if app.ui.transform.as_ref().is_some_and(|t| t.warp.is_some()) && app.transform_preview.as_ref().is_some_and(|p| p.layers.len() > 1) {
-        app.ui.status = "Warp needs one layer or group".into();
-        return;
+    let Err(e) = apply(app) else { return };
+    if app.ui.transform.is_some() {
+        app.ui.status = e;
+    } else {
+        crate::command_feedback::report(app, e);
     }
-    let Some(t) = app.ui.transform.take() else { return };
+}
+
+/// Applies an open box before its document is saved, so the file holds what the canvas shows.
+/// A script commits or cancels the box itself first: its authorization covers one command.
+pub(crate) fn commit_for_save(app: &mut PhotocraftApp) -> Result<(), String> {
+    let boxed = app.transform_preview.as_ref().map(|pv| pv.doc.id);
+    if app.ui.transform.is_none() || boxed != app.active_doc_id().ok() {
+        return Ok(());
+    }
+    if app.automation_input || app.session.authorize.is_some() {
+        return Err(COMMIT_FIRST.into());
+    }
+    apply(app)
+}
+
+/// [`commit`] with the refusal returned instead of reported.
+fn apply(app: &mut PhotocraftApp) -> Result<(), String> {
+    if app.ui.transform.as_ref().is_some_and(|t| t.warp.is_some()) && app.transform_preview.as_ref().is_some_and(|p| p.layers.len() > 1) {
+        return Err("Warp needs one layer or group".into());
+    }
+    let Some(t) = app.ui.transform.take() else { return Ok(()) };
     let layers = app.transform_preview.take().map_or_else(Vec::new, |p| p.layers);
     let quad = t.quad.map(|p| p.map(whole_if_noise));
     if t.selection {
         let mut p = json!({"rect": t.rect, "interpolation": t.interpolation});
         match &t.warp {
             Some(w) if !w.is_identity() => p["warp"] = json!(w),
-            Some(_) => return,
-            None if quad == corners(t.rect) => return,
+            Some(_) => return Ok(()),
+            None if quad == corners(t.rect) => return Ok(()),
             None => p["quad"] = json!(quad),
         }
-        if let Err(e) = app.run("select.transformSelection", p) {
-            crate::command_feedback::report(app, e);
-        }
-        return;
+        return app.run("select.transformSelection", p).map(|_| ());
     }
     let made = t.made;
     let r = if let Some(w) = &t.warp {
         if w.is_identity() {
-            return;
+            return Ok(());
         }
         if layers.len() > 1 {
             Err("Warp needs one layer or group".into())
@@ -605,7 +623,7 @@ pub fn commit(app: &mut PhotocraftApp) {
         }
     } else {
         if quad == corners(t.rect) {
-            return; // untouched: nothing to do and no history step; a ⌥⌘T copy or a place stays
+            return Ok(()); // untouched: nothing to do and no history step; a ⌥⌘T copy or a place stays
         }
         let mut p = json!({"layer": t.layer, "rect": t.rect, "quad": quad, "interpolation": t.interpolation});
         if let Some(target) = t.target {
@@ -621,12 +639,13 @@ pub fn commit(app: &mut PhotocraftApp) {
             if let Some(made) = made {
                 fold_made(app, made);
             }
+            Ok(())
         }
         Err(e) => {
             if made.is_some() {
                 take_back_made(app);
             }
-            crate::command_feedback::report(app, e);
+            Err(e)
         }
     }
 }
@@ -668,6 +687,30 @@ pub fn track_steps(app: &mut PhotocraftApp, ctx: &egui::Context) {
     pv.steps.settle(Step::of(t));
 }
 
+/// The layers one box moves: all the selected ones but the Background, or with one selected and no
+/// selection outline, that layer and those linked to it.
+fn moving_layers(st: &photocraft_engine::DocState) -> Vec<LayerId> {
+    let targets = photocraft_engine::transform_cmds::selection_targets(st);
+    if targets.len() > 1 || st.doc.selection.is_some() { targets } else { photocraft_engine::layer_multi_cmds::move_targets(&st.doc, &targets) }
+}
+
+/// Does the open box, or the one Free Transform would open, move editable type? Distort and
+/// Perspective need it rasterized first. A lone mask or channel and the selection outline move no
+/// layers, so they can be distorted.
+pub fn moves_type(app: &PhotocraftApp) -> bool {
+    let Some(st) = app.session.active() else { return false };
+    let layers = if app.ui.transform.is_some() {
+        app.transform_preview.as_ref().map_or_else(Vec::new, |pv| pv.layers.iter().copied().map(LayerId).collect())
+    } else {
+        let target = json!({ "target": crate::canvas::paint_target(app) });
+        match photocraft_engine::transform_cmds::lone_target(&st.doc, st.active_layer, &target) {
+            Ok(None) => moving_layers(st),
+            _ => return false,
+        }
+    };
+    layers.iter().any(|id| st.doc.layer(*id).is_some_and(photocraft_engine::transform_cmds::holds_type))
+}
+
 /// While transforming, Undo and Redo apply to the box: `Some(enabled)` for those commands (and
 /// Toggle Last State, which would change the document under the box), `None` for the rest.
 pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
@@ -681,15 +724,18 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
     }
 }
 
+const COMMIT_FIRST: &str = "Commit or cancel the transform first";
+
 /// While transforming, the box owns the history for every caller (menus, shortcuts, the control
-/// channel, MCP): Undo and Redo step through it, and Toggle Last State, which would change the
-/// document under the box, is refused. `None` for other commands or when not transforming.
+/// channel, MCP): Undo and Redo step through it. Toggle Last State, which would change the
+/// document under the box, and the engine's Save a Copy, which would write the document without
+/// it, are refused. `None` for other commands or when not transforming.
 pub fn intercept(app: &mut PhotocraftApp, id: &str) -> Option<Result<serde_json::Value, String>> {
     app.ui.transform.as_ref()?;
     match id {
         "edit.undo" => Some(Ok(step(app, false))),
         "edit.redo" => Some(Ok(step(app, true))),
-        "edit.toggleLastState" => Some(Err("Commit or cancel the transform first".into())),
+        "edit.toggleLastState" | "file.saveACopy" => Some(Err(COMMIT_FIRST.into())),
         _ => None,
     }
 }
@@ -765,6 +811,7 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: egui::Modifiers) ->
         warp_pointer(app, ev, tol, mods);
         return true;
     }
+    let typed = moves_type(app);
     let Some(pv) = app.transform_preview.as_mut() else { return false };
     match ev {
         ToolEvent::Down { x, y, .. } => {
@@ -787,7 +834,10 @@ pub fn pointer(app: &mut PhotocraftApp, ev: ToolEvent, mods: egui::Modifiers) ->
             }
             let legacy = app.session.prefs().general.use_legacy_free_transform;
             if let (Some(g), Some(s)) = (g, app.ui.transform.as_mut()) {
-                apply_mode_drag(s, g, [x, y], t.mode, corner_mods(legacy, g.hit, mods));
+                // Type can't be distorted: its corners scale in every mode, ⌘ held or not.
+                let (mode, mods) =
+                    if typed && matches!(g.hit, Hit::Corner(_)) { (TransformMode::Free, egui::Modifiers { command: false, ..mods }) } else { (t.mode, mods) };
+                apply_mode_drag(s, g, [x, y], mode, corner_mods(legacy, g.hit, mods));
             }
         }
     }
@@ -1676,6 +1726,10 @@ fn rotate_about_pivot(app: &mut PhotocraftApp, da: f64) {
 mod transform_rotate90_bounds_tests;
 
 #[cfg(test)]
+#[path = "transform_save_tests.rs"]
+mod transform_save_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2106,6 +2160,46 @@ mod tests {
         assert!(((q[0][0] - g.quad0[0][0]) + (q[0][1] - g.quad0[0][1]) * 5.0).abs() < 1e-9, "slid along the edge: {q:?}");
         assert!([q[1][0] - q[0][0] - 100.0, q[1][1] - q[0][1] + 20.0].iter().all(|v| v.abs() < 1e-9), "{q:?}");
         assert!(q[0][0] < -1.0, "it still slid: {q:?}");
+    }
+
+    /// Type takes only affine transforms, alone or in a group: Distort and Perspective are greyed,
+    /// and a ⌘-drag of the box's corner scales it, so Enter commits and the type stays editable.
+    #[test]
+    fn type_and_a_group_holding_it_are_not_distorted() {
+        let mut app = app_with_square(200, photocraft_geom::Rect::new(8, 8, 24, 24));
+        app.ui.extras.snap = false;
+        let ctx = egui::Context::default();
+        let distorts = ["edit.transform.distort", "edit.transform.perspective"];
+        for id in distorts {
+            assert!(crate::menus::is_enabled(&app, id), "{id} is available on pixels");
+        }
+        let text = LayerId(app.run("type.create", json!({"x": 60, "y": 120, "text": "Type", "size": 24})).unwrap()["layer"].as_u64().unwrap());
+        for id in distorts {
+            assert!(!crate::menus::is_enabled(&app, id), "{id} is greyed on type");
+        }
+        let group = app.run("layer.groupLayers", json!({})).unwrap()["layer"].as_u64().map(LayerId);
+        assert_eq!(app.session.active().unwrap().active_layer, group);
+        assert!(crate::menus::is_enabled(&app, "edit.freeTransform"));
+        for id in distorts {
+            assert!(!crate::menus::is_enabled(&app, id), "{id} is greyed on a group holding type");
+        }
+        let bounds = |app: &PhotocraftApp| {
+            let layer = app.session.active().unwrap().doc.layer(text).unwrap();
+            assert!(matches!(layer.content, LayerContent::Text(_)), "still editable type");
+            layer.surface().unwrap().content_bounds()
+        };
+        let before = bounds(&app);
+        crate::menus::invoke(&mut app, &ctx, "edit.freeTransform", json!({})).unwrap();
+        assert!(!crate::menus::is_enabled(&app, "edit.transform.distort"), "greyed in the open box too");
+        let q0 = app.ui.transform.as_ref().unwrap().quad;
+        press_drag(&mut app, q0[1], [q0[1][0] + 15.0, q0[1][1] - 10.0], egui::Modifiers::COMMAND);
+        let q = app.ui.transform.as_ref().unwrap().quad;
+        assert_ne!(q, q0, "the drag scaled the box");
+        let skew = (0..2).map(|k| (q[0][k] + q[2][k] - q[1][k] - q[3][k]).abs()).fold(0.0, f64::max);
+        assert!(skew < 1e-6, "the box stays a parallelogram: {q:?}");
+        commit(&mut app);
+        assert!(!app.ui.status_error, "the commit goes through: {}", app.ui.status);
+        assert_ne!(bounds(&app), before, "the type scaled with the group");
     }
 
     #[test]

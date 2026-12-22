@@ -1,3 +1,4 @@
+use photocraft_cms::{Builtin, Transform};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, MAX_GROUP_DEPTH, Pattern};
 use photocraft_geom::Rect;
@@ -98,6 +99,29 @@ fn converts_to_the_destinations_depth_and_colour_mode() {
         let px = surf.read_region(Rect::new(5, 7, 6, 8));
         assert!(px[0] > 0.1 && px[0] < 0.9 && px[1] == 1.0, "red as a mid grey, opaque: {px:?}");
     }
+}
+
+#[test]
+fn a_layer_copied_into_an_untagged_document_lands_in_its_space() {
+    // Both documents are made under the default settings, so the destination stays untagged.
+    let (mut s, paint) = two_docs(40, 30, 8);
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    let v = [0.9, 0.2, 0.2];
+    s.edit("block", |doc, _| {
+        doc.layer_mut(paint).unwrap().surface_mut().unwrap().fill_rect(Rect::new(4, 6, 14, 16), &[v[0], v[1], v[2], 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    let id = copied(&s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0]})).unwrap());
+    assert!(doc(&s, 1).icc_profile.is_none(), "the destination is still untagged");
+    let px = doc(&s, 1).layer(id).unwrap().surface().unwrap().pixel(5, 7);
+    // It keeps its look, so it is re-encoded into the space the destination is shown in.
+    let mut want = [0.0f32; 3];
+    let (working, settings) = (s.color.working(ColorMode::Rgb), &s.color.settings);
+    Transform::new(Builtin::Srgb.profile(), &working, settings.intent(), settings.bpc).unwrap().eval(&v, &mut want).unwrap();
+    assert!((0..3).all(|c| (px[c] - want[c]).abs() <= 2.0 / 255.0), "the copy landed as {px:?}, not in the destination's space ({want:?})");
+    assert!((0..3).any(|c| (px[c] - v[c]).abs() > 8.0 / 255.0), "the fixture must tell a raw copy from a re-encoded one: {px:?} vs {v:?}");
 }
 
 #[test]
@@ -417,5 +441,37 @@ fn shapes_copied_to_a_smaller_document_are_placed_by_their_source_bounds() {
                 }
             }
         }
+    }
+}
+
+/// A smart object imported from a PSD can still be opened after its layer is copied to another
+/// document, and after undo and redo there.
+#[test]
+fn layers_copied_to_another_document_keep_psd_embedded_sources() {
+    let contents = |s: &Session, i: usize, id: LayerId| {
+        let LayerContent::Smart(sm) = &doc(s, i).layer(id).unwrap().content else { panic!("smart object") };
+        crate::smart_cmds::source_bytes(&doc(s, i).metadata, &sm.source).map(|(_, bytes)| bytes)
+    };
+    for depth in [8, 16] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let psd = photocraft_io::export(doc(&s, 0), "psd", &Default::default()).unwrap().bytes;
+        let mut s = Session::new();
+        s.add_document(photocraft_io::import("placed.psd", &psd).unwrap().document, None);
+        let original = doc(&s, 0).layers.last().unwrap().id;
+        let expected = contents(&s, 0, original);
+        assert!(expected.is_some());
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        let r = s.execute("layer.copyToDocument", json!({"source": 0, "document": 1, "layers": [original.0]})).unwrap();
+        let id = copied(&r);
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}");
+        assert!(s.undo());
+        assert!(s.redo());
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}, after redo");
+        s.execute("layer.smartObjects.editContents", json!({"layer": id.0})).unwrap();
+        assert_eq!(photocraft_compose::flatten(&s.active().unwrap().doc).px[0], [1.0, 0.0, 0.0, 1.0]);
     }
 }

@@ -97,6 +97,7 @@ mod ai_remove_ui;
 pub mod ai_ui;
 pub mod analysis_ui;
 pub mod artboard_ui;
+mod automation_preview;
 mod background_ui;
 mod brand;
 pub mod brush_panel;
@@ -678,6 +679,11 @@ pub struct PhotocraftApp {
     /// makes shortcut- and dialog-triggered commands pass the same policy as
     /// direct control calls.
     pub(crate) automation_input: bool,
+    /// The dialogs open when this frame's synthetic input began, to tell which ones it reached.
+    pub(crate) automation_pass_dialogs: Vec<state::Dialog>,
+    /// Open dialogs a control request or synthetic input opened or edited: their live previews
+    /// pass the automation policy as confirming them would (`automation_preview`).
+    pub(crate) automation_dialogs: Vec<u64>,
     /// Levels/Curves histogram cache: (document, adjustment layer, revision it is valid for).
     pub(crate) tone_hist: Option<(DocId, photocraft_doc::LayerId, u64, std::sync::Arc<tone::Histograms>)>,
     /// Histogram panel cache: (document, revision, computed at ms, counted pixels, histograms).
@@ -733,6 +739,11 @@ pub struct PhotocraftApp {
     /// When (in `egui::InputState::time`) to try saving unsaved work for recovery again after a
     /// failed attempt; the app closes only once it succeeded.
     window_recovery_retry: Option<f64>,
+    /// When (in `egui::InputState::time`) to save unsaved work for recovery after a panic in GPU
+    /// work (see `gpu_status`); `None` when nothing is due.
+    gpu_panic_recovery: Option<f64>,
+    /// Failed attempts at that save; it is given up after `gpu_status::PANIC_RECOVERY_ATTEMPTS`.
+    gpu_panic_attempts: u32,
     /// Run once the first frames have rendered (see [`Self::on_started`]).
     started: Option<gpu_status::StartedHook>,
     /// Frame and canvas-upload timings (exposed via `ui.inspect`).
@@ -854,6 +865,8 @@ impl PhotocraftApp {
             levels_clipping: None,
             synthetic: Vec::new(),
             automation_input: false,
+            automation_pass_dialogs: Vec::new(),
+            automation_dialogs: Vec::new(),
             channel_thumbs: None,
             channel_views: HashMap::new(),
             type_layout: None,
@@ -878,6 +891,8 @@ impl PhotocraftApp {
             window_device: None,
             window_lost: false,
             window_recovery_retry: None,
+            gpu_panic_recovery: None,
+            gpu_panic_attempts: 0,
             started: None,
             perf: Default::default(),
             prefs_rt: Default::default(),
@@ -1289,6 +1304,7 @@ impl PhotocraftApp {
     /// continues once it is answered, see `file_dialog`). Returns `{"path", "warnings"}` (the
     /// export warnings are also shown to the user), with the job of a save still running.
     pub fn save_as(&mut self, path: Option<String>) -> Result<Value, String> {
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         // Edit Contents documents save back into their smart object.
         if path.is_none() && self.session.is_enabled("layer.smartObjects.saveContents") {
@@ -1340,6 +1356,7 @@ impl PhotocraftApp {
         if self.pending_save.is_some() {
             return Err("A save is already running; wait for it to finish or finish cancelling".into());
         }
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         if save_worker::enabled(self) {
             return save_worker::begin(self, path, settings);
@@ -1422,6 +1439,7 @@ impl PhotocraftApp {
         if self.pending_save.is_some() {
             return Err("A save is already running; wait for it to finish".into());
         }
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         let state = self.session.active().ok_or("no document")?;
         // As File › Save: without `path` only a layered file is written back (#416).
@@ -1632,7 +1650,7 @@ impl eframe::App for PhotocraftApp {
         // Fonts registered via set_fonts only take effect next frame; named families would panic now.
         if !self.fonts_ready {
             ctx.request_repaint();
-            self.automation_input = false;
+            automation_preview::finish_input(self);
             return;
         }
         let t0 = gpu_canvas::now_ms();
@@ -1705,7 +1723,7 @@ impl eframe::App for PhotocraftApp {
         }
         // A device lost while drawing this frame: switch to the CPU canvas before the next one.
         gpu_status::check(self, &ctx);
-        self.automation_input = false;
+        automation_preview::finish_input(self);
         native_menu::sync(self, &ctx);
         self.perf.frame(gpu_canvas::now_ms() - t0);
         // Synthetic input is injected one press/release step per frame: keep frames coming until
@@ -1912,7 +1930,8 @@ impl PhotocraftApp {
             .position(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: false, .. }))
             .map_or(self.synthetic.len(), |i| i + 1);
         let events: Vec<_> = self.synthetic.drain(..n).collect();
-        if !events.is_empty() {
+        if !events.is_empty() && !self.automation_input {
+            self.automation_pass_dialogs = self.ui.dialogs.clone();
             self.automation_input = true;
         }
         events

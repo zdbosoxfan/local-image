@@ -1,9 +1,10 @@
 //! GPU health in the shell (#243, #4): recoverable errors pause GPU compute while the existing
 //! canvas presents CPU-composited textures, then compute resumes on the same device after backoff.
-//! A lost device drops the GPU canvas, and every document keeps drawing through the CPU compositor
-//! and egui textures for the rest of the session, with a recovery warning. Also runs the desktop
-//! app's "started" hook once the first frames have rendered (the crash-safe startup marker), and
-//! provides the Help › System Info text (including the monitor profile in use).
+//! A lost device or a panic in GPU work drops the GPU canvas, and every document keeps drawing
+//! through the CPU compositor and egui textures for the rest of the session, with a recovery
+//! warning. Also runs the desktop app's "started" hook once the first frames have rendered (the
+//! crash-safe startup marker), and provides the Help › System Info text (including the monitor
+//! profile in use).
 
 use serde_json::json;
 
@@ -19,10 +20,12 @@ const STARTED_MAX_FRAMES: u64 = 120;
 /// Hook run once the app has rendered its first frames (see [`PhotocraftApp::on_started`]).
 pub type StartedHook = Box<dyn FnOnce(&mut PhotocraftApp)>;
 
-/// Per-frame check: switch to the CPU canvas when the GPU device was lost, and run the started hook.
+/// Per-frame check: switch to the CPU canvas when the GPU device was lost or GPU work panicked, and
+/// run the started hook.
 pub fn check(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    recover_after_panic(app, ctx);
     // A frame boundary for the error strikes (`li_gpu::health`): recoverable errors invalidate
-    // cached GPU results and pause compute; only device loss drops the GPU canvas.
+    // cached GPU results and pause compute; only device loss or a panic drops the GPU canvas.
     if let Some(g) = &app.gpu {
         g.begin_frame(app.frame);
     }
@@ -31,8 +34,25 @@ pub fn check(app: &mut PhotocraftApp, ctx: &egui::Context) {
         app.proxy_uploaded = None;
         ctx.request_repaint();
     }
-    if let Some(fault) = app.gpu.as_ref().and_then(|g| g.fault()) {
+    let fault = app.gpu.as_ref().and_then(|g| {
+        let fault = g.fault()?;
+        // A `Lost` fault can be recorded without a real loss (an error's text, a simulated loss) and
+        // must not make a panic skip its save, so the device decides.
+        Some(match g.health().panicked() {
+            Some(detail) if !g.health().device_lost() => li_gpu::Fault::Panicked(detail),
+            _ => fault,
+        })
+    });
+    if let Some(fault) = fault {
         fall_back(app, &fault);
+        // The window can still be drawn, so the app stays open, but the CPU canvas runs the same
+        // compositor: save unsaved work now, in case the bug takes the process down next. A device
+        // that is lost, now or on a later frame, takes the loss path in `check_window` instead.
+        if matches!(fault, li_gpu::Fault::Panicked(_)) {
+            app.gpu_panic_recovery = Some(0.0);
+            app.gpu_panic_attempts = 0;
+            recover_after_panic(app, ctx);
+        }
         ctx.request_repaint();
     }
     if app.started.is_some() {
@@ -95,7 +115,50 @@ pub fn check_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
 }
 
-/// Seconds between attempts to save unsaved work for recovery after the window's device was lost.
+/// Save unsaved work for recovery after a panic in GPU work, once it is due
+/// (`gpu_panic_recovery`), without closing: the window can still draw. A host without crash-recovery
+/// autosave (the web build) has nowhere to save to and says nothing; a save that fails is reported
+/// once and tried again every [`RECOVERY_RETRY_SECS`], up to [`PANIC_RECOVERY_ATTEMPTS`] times. Once
+/// the window's device is lost, `check_window` saves.
+fn recover_after_panic(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    let Some(at) = app.gpu_panic_recovery else { return };
+    let now = ctx.input(|i| i.time);
+    if now < at {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
+        return;
+    }
+    if app.window_lost || app.services.autosave.is_none() {
+        app.gpu_panic_recovery = None;
+        return;
+    }
+    match save_for_recovery(app) {
+        Ok(()) => {
+            log::info!("unsaved documents saved for recovery after a panic in GPU work");
+            app.gpu_panic_recovery = None;
+        }
+        Err(e) => {
+            app.gpu_panic_attempts += 1;
+            log::error!("{e} (after a panic in GPU work; attempt {} of {PANIC_RECOVERY_ATTEMPTS})", app.gpu_panic_attempts);
+            if app.gpu_panic_attempts == 1 {
+                let title = tl!("Local Image could not save your unsaved work for recovery after a graphics error; save it yourself.");
+                crate::notices::post(app, title, vec![e], true, None);
+            }
+            if app.gpu_panic_attempts >= PANIC_RECOVERY_ATTEMPTS {
+                app.gpu_panic_recovery = None;
+            } else {
+                app.gpu_panic_recovery = Some(now + RECOVERY_RETRY_SECS);
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(RECOVERY_RETRY_SECS));
+            }
+        }
+    }
+}
+
+/// How many times the recovery save after a panic in GPU work is tried before it is left to the
+/// user: each attempt queues every unsaved document again and waits for the writes on this thread.
+const PANIC_RECOVERY_ATTEMPTS: u32 = 3;
+
+/// Seconds between attempts to save unsaved work for recovery after the window's device was lost
+/// or GPU work panicked.
 pub const RECOVERY_RETRY_SECS: f64 = 2.0;
 
 /// Write every document with unsaved changes to crash recovery, whatever the autosave timer and
@@ -345,6 +408,211 @@ mod tests {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| status_pill(&mut app, ui));
         output.textures_delta.clear();
+    }
+
+    type Saves = std::rc::Rc<std::cell::RefCell<Vec<(u64, u64)>>>;
+
+    /// An app on the GPU canvas with one unsaved document, and the (document, revision) pairs its
+    /// crash-recovery autosave wrote.
+    fn app_with_unsaved_work() -> (PhotocraftApp, eframe::egui_wgpu::RenderState, Saves) {
+        let rs = egui_kittest::wgpu::create_render_state(crate::gpu_canvas::wgpu_setup(), Default::default());
+        let saved = Saves::default();
+        let (saves, flushed) = (saved.clone(), saved.clone());
+        let services = crate::Services {
+            autosave: Some(Box::new(move |doc, revision, _| {
+                saves.borrow_mut().push((doc.id.0, revision));
+                Ok(())
+            })),
+            flush_autosaves: Some(Box::new(move || flushed.borrow().iter().map(|&(id, revision)| (id, revision, Ok(()))).collect())),
+            ..Default::default()
+        };
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        app.set_wgpu(rs.clone());
+        app.run("file.new", json!({"width": 64, "height": 48})).unwrap();
+        app.run("layer.new.layer", json!({})).unwrap();
+        (app, rs, saved)
+    }
+
+    /// The open document and its revision, which is unsaved.
+    fn unsaved(app: &PhotocraftApp) -> (u64, u64) {
+        app.session.active().filter(|d| d.is_dirty()).map(|d| (d.doc.id.0, d.revision)).expect("an unsaved document")
+    }
+
+    /// A panic inside an upload, as a bug in the CPU work around the write raises it.
+    fn panic_in_upload(app: &PhotocraftApp, message: &'static str) {
+        let rgba = vec![255u8; 8 * 8 * 4];
+        let gpu = app.gpu.as_ref().expect("a GPU canvas");
+        gpu.upload_full(1, [8, 8], &rgba);
+        crate::gpu_canvas::test_hooks::arm_upload_panic(message);
+        assert!(!gpu.upload_rect(1, [0, 0], [8, 8], &rgba));
+    }
+
+    /// A panic in the work around an upload on a working device keeps the window open, drops to the
+    /// CPU canvas and saves unsaved work for recovery, even when its text names a lost device.
+    #[test]
+    fn a_panicking_upload_saves_unsaved_work_for_recovery_and_keeps_the_window_open() {
+        let _gate = crate::gpu_test_support::lock();
+        for message in ["index out of bounds: the len is 4 but the index is 9", "Error in Queue::write_texture: Parent device is lost"] {
+            let (mut app, _rs, saved) = app_with_unsaved_work();
+            panic_in_upload(&app, message);
+            let ctx = egui::Context::default();
+            check(&mut app, &ctx);
+            check_window(&mut app, &ctx);
+            assert!(!app.gpu_active(), "{message}: the CPU canvas draws now");
+            assert_eq!(app.perf.gpu_info.lost, Some(format!("GPU work panicked: {message}")));
+            assert_eq!(*saved.borrow(), [unsaved(&app)], "{message}: saved for recovery once");
+            assert!(app.ui.notices.is_empty(), "{message}: the save succeeded");
+            assert!(!app.window_lost() && !app.allow_close, "{message}: the window is not closed for it");
+            li_gpu::device::release_window();
+        }
+    }
+
+    /// A panic whose text names no loss, on a device that really is lost, is a loss: the device is
+    /// asked, and the recovery save and close of the loss path run.
+    #[test]
+    fn a_panic_on_a_destroyed_device_takes_the_loss_path() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, rs, saved) = app_with_unsaved_work();
+        let gpu = app.gpu.clone().expect("a GPU canvas");
+        let rgba = vec![255u8; 8 * 8 * 4];
+        gpu.upload_full(1, [8, 8], &rgba);
+        assert!(gpu.health().wait(&rs.device, None));
+        // Destroyed, and not polled yet: wgpu has not reported the loss to the health flag.
+        rs.device.destroy();
+        assert!(gpu.fault().is_none(), "the loss is not known yet");
+        crate::gpu_canvas::test_hooks::arm_upload_panic("something unrelated panicked");
+        assert!(!gpu.upload_rect(1, [0, 0], [8, 8], &rgba));
+        assert!(gpu.health().device_lost(), "the device was asked");
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        check_window(&mut app, &ctx);
+        assert!(app.window_lost() && app.allow_close, "the loss path saves and closes");
+        assert_eq!(*saved.borrow(), [unsaved(&app)], "saved for recovery");
+        li_gpu::device::release_window();
+    }
+
+    /// The panic is kept when an error was recorded before it and another one after it.
+    #[test]
+    fn a_panic_survives_other_faults_and_still_saves_for_recovery() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        let health = app.gpu_health().expect("health");
+        health.mark(li_gpu::Fault::Error("Validation Error".into()));
+        health.note_panic(&"boom".to_string(), None);
+        health.mark(li_gpu::Fault::Error("Out of Memory".into()));
+        check(&mut app, &egui::Context::default());
+        assert_eq!(app.perf.gpu_info.lost.as_deref(), Some("GPU work panicked: boom"));
+        assert_eq!(*saved.borrow(), [unsaved(&app)], "saved for recovery");
+        li_gpu::device::release_window();
+    }
+
+    /// A host without crash-recovery autosave (the web build) has nowhere to save to and says
+    /// nothing.
+    #[test]
+    fn a_panic_without_an_autosave_service_shows_no_error() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        app.services.autosave = None;
+        app.services.flush_autosaves = None;
+        panic_in_upload(&app, "boom");
+        check(&mut app, &egui::Context::default());
+        assert!(!app.gpu_active() && app.gpu_panic_recovery.is_none(), "on the CPU canvas, nothing pending");
+        assert!(app.ui.notices.is_empty(), "no error notice");
+        assert!(saved.borrow().is_empty());
+        li_gpu::device::release_window();
+    }
+
+    /// A configured save that fails is tried again until it works.
+    #[test]
+    fn a_failed_recovery_save_after_a_panic_is_tried_again() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        let saves = saved.clone();
+        let mut failed = false;
+        app.services.autosave = Some(Box::new(move |doc, revision, _| {
+            if !std::mem::replace(&mut failed, true) {
+                return Err("disk full".into());
+            }
+            saves.borrow_mut().push((doc.id.0, revision));
+            Ok(())
+        }));
+        panic_in_upload(&app, "boom");
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        assert!(app.gpu_panic_recovery.is_some() && saved.borrow().is_empty(), "the failed save is scheduled again");
+        assert_eq!(app.ui.notices.len(), 1, "the first failure is said once");
+        assert!(!app.window_lost() && !app.allow_close);
+        // Due now: the second attempt works.
+        app.gpu_panic_recovery = Some(0.0);
+        check(&mut app, &ctx);
+        assert!(app.gpu_panic_recovery.is_none(), "saved");
+        assert_eq!(*saved.borrow(), [unsaved(&app)]);
+        li_gpu::device::release_window();
+    }
+
+    /// A save that keeps failing is reported once and given up after [`PANIC_RECOVERY_ATTEMPTS`].
+    #[test]
+    fn a_recovery_save_that_keeps_failing_is_reported_once_and_given_up() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, _) = app_with_unsaved_work();
+        let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = attempts.clone();
+        app.services.autosave = Some(Box::new(move |_, _, _| {
+            count.set(count.get() + 1);
+            Err("disk full".into())
+        }));
+        panic_in_upload(&app, "boom");
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        for _ in 0..PANIC_RECOVERY_ATTEMPTS + 2 {
+            if app.gpu_panic_recovery.is_some() {
+                app.gpu_panic_recovery = Some(0.0);
+            }
+            check(&mut app, &ctx);
+        }
+        assert_eq!(attempts.get(), PANIC_RECOVERY_ATTEMPTS, "stops after the attempts");
+        assert!(app.gpu_panic_recovery.is_none());
+        assert_eq!(app.ui.notices.len(), 1, "said once, not on every attempt");
+        li_gpu::device::release_window();
+    }
+
+    /// A `Lost` fault recorded without a real loss (an error's text, a simulated loss) doesn't make a
+    /// recorded panic skip its save: the device decides.
+    #[test]
+    fn a_panic_then_a_loss_text_on_a_healthy_device_still_saves_for_recovery() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        let health = app.gpu_health().expect("health");
+        health.note_panic(&"boom".to_string(), None);
+        health.mark(li_gpu::Fault::Lost("simulated (the text of an uncaptured error)".into()));
+        assert!(!health.device_lost());
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        check_window(&mut app, &ctx);
+        assert_eq!(*saved.borrow(), [unsaved(&app)], "saved for recovery");
+        assert!(!app.window_lost() && !app.allow_close, "the window stays open");
+        li_gpu::device::release_window();
+    }
+
+    /// A panic inside the compositor's refresh is a panic like the others: saved for recovery, the
+    /// window kept, not a lost device.
+    #[test]
+    fn a_compositor_refresh_panic_is_saved_not_lost() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        let doc = app.session.active().expect("a document").doc.clone();
+        crate::gpu_canvas::test_hooks::arm_refresh_panic("index out of bounds in the compositor");
+        let gpu = app.gpu.clone().expect("a GPU canvas");
+        assert!(gpu.composite(&doc, doc.bounds(), false).is_err());
+        assert_eq!(gpu.health().panicked().as_deref(), Some("index out of bounds in the compositor"));
+        assert!(!gpu.health().device_lost());
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        check_window(&mut app, &ctx);
+        assert_eq!(app.perf.gpu_info.lost.as_deref(), Some("GPU work panicked: index out of bounds in the compositor"));
+        assert_eq!(*saved.borrow(), [unsaved(&app)], "saved for recovery");
+        assert!(!app.window_lost() && !app.allow_close);
+        li_gpu::device::release_window();
     }
 
     #[test]

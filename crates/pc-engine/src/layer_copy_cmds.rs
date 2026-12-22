@@ -8,10 +8,14 @@
 //! document. Pixels are converted to the destination's colour profile (Color Settings' intent and
 //! black point compensation) and bit depth, as Photoshop converts dragged layers.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use photocraft_color::ColorMode;
 use photocraft_compose::{effects, masks};
-use photocraft_doc::{Document, Layer, LayerContent, LayerId};
+use photocraft_doc::{Document, Layer, LayerContent, LayerId, PsdGlobalBlock, SmartObject, SmartSource};
 use photocraft_geom::Rect;
+use photocraft_io::linked::{block_uuids, rebuild_block};
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
@@ -116,6 +120,30 @@ fn prepare_shapes(layers: &mut [Layer], doc: &Document, new_canvas: bool) {
     }
 }
 
+/// The linked-file blocks `dest` needs for the smart objects of `copies` that name their contents
+/// by uuid (as PSD import leaves them): only the files they name and `dest` doesn't hold yet.
+fn linked_files_to_land(copies: &mut Document, dest: &Document) -> Vec<PsdGlobalBlock> {
+    let mut named = HashSet::new();
+    let mut note = |l: &mut Layer| {
+        if let LayerContent::Smart(SmartObject { source: SmartSource::Linked { path }, .. }) = &l.content {
+            named.insert(path.clone());
+        }
+    };
+    crate::image_cmds::for_each_layer(&mut copies.layers, &mut note);
+    for master in &mut copies.symbols {
+        crate::image_cmds::for_each_layer(&mut master.layers, &mut note);
+    }
+    let mut blocks = Vec::new();
+    for (signature, key, data) in copies.metadata.psd_global_blocks.iter().filter(|(_, k, _)| matches!(k, b"lnk2" | b"lnk3" | b"lnkD" | b"lnkE")) {
+        let held: HashSet<String> = dest.metadata.psd_global_blocks.iter().filter(|(_, k, _)| k == key).flat_map(|(_, _, d)| block_uuids(d)).collect();
+        let lands = |uuid: &str| named.contains(uuid) && !held.contains(uuid);
+        if block_uuids(data).iter().any(|uuid| lands(uuid)) {
+            blocks.push((*signature, *key, rebuild_block(data, &lands, &[]).map_or_else(|| data.clone(), Arc::new)));
+        }
+    }
+    blocks
+}
+
 /// `layer.copyToDocument`.
 fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     let dest = doc_index(s, p, "document")?.ok_or_else(|| bad("missing `document` (the destination's index)"))?;
@@ -189,6 +217,8 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         copies.layers.push(l);
     }
     crate::vector_packages::symbols::transfer_definitions(&sdoc, &ddoc, &mut copies)?;
+    // Smart objects imported from a PSD re-render from the files in these blocks.
+    copies.metadata.psd_global_blocks = sdoc.metadata.psd_global_blocks.clone();
     // A shape without a cache has no bounds to place it by: render it in the source's space.
     prepare_shapes(&mut copies.layers, &sdoc, false);
     let centred = p.get("center").and_then(Value::as_bool).unwrap_or(false);
@@ -201,8 +231,11 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         Rect::EMPTY
     };
     if (copies.mode, &copies.icc_profile) != (ddoc.mode, &ddoc.icc_profile) {
-        let profile = crate::color_cmds::document_profile(&ddoc);
-        crate::color_cmds::convert_document(&mut copies, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
+        // Untagged documents are read in the working space they are shown in, so the copies keep
+        // their look on the destination's canvas.
+        let untagged = s.color.untagged_profile(&copies);
+        let profile = s.color.document_profile(&ddoc);
+        crate::color_cmds::convert_document_from(&mut copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
     }
     if copies.depth != ddoc.depth {
         crate::image_cmds::for_each_surface(&mut copies.layers, true, &mut |surf, _| {
@@ -247,11 +280,13 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
         crate::vector_packages::symbols::validation::document(&copies).map_err(|e| EngineError::Other(e.to_string()))?;
     }
     let patterns: Vec<_> = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
+    let linked = linked_files_to_land(&mut copies, &ddoc);
     s.set_active(dest);
     let label = if ids.len() == 1 { "Duplicate Layer" } else { "Duplicate Layers" };
     let edited = s.edit(label, |doc, active| {
         doc.patterns.extend(patterns);
         doc.symbols.extend(copies.symbols);
+        doc.metadata.psd_global_blocks.extend(linked);
         let mut above = *active;
         let mut new = Vec::with_capacity(copies.layers.len());
         for l in copies.layers {
