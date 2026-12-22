@@ -40,6 +40,8 @@ fn with_timeline(s: &mut Session, f: impl FnOnce(&mut Option<Timeline>)) -> Resu
     crate::video_cmds::sync(&mut doc);
     st.doc = Arc::new(doc);
     st.revision += 1;
+    // Video layers show another frame.
+    st.last_damage = None;
     info(s)
 }
 

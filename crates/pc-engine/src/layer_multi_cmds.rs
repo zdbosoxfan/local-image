@@ -18,8 +18,8 @@ mod moves;
 mod selection;
 mod structure;
 use align::{align, distribute};
-pub(crate) use damage::note_damage;
 pub use damage::{layer_bounds, layers_damage};
+pub(crate) use damage::{note_damage, step_damage};
 use moves::link_groups;
 #[cfg(test)]
 pub(crate) use moves::with_links;
