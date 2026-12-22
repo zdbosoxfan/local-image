@@ -290,34 +290,7 @@ fn import_data_sets(s: &mut Session, p: &Value) -> Result<Value> {
     let path = p.get("path").and_then(Value::as_str).ok_or_else(|| bad("file.import.variableDataSets", "need `path`"))?;
     let delim = p.get("delimiter").and_then(Value::as_str).and_then(|d| d.chars().next()).unwrap_or(',');
     let text = std::fs::read_to_string(path).map_err(|e| EngineError::Other(format!("read `{path}`: {e}")))?;
-    let vars = s.active().ok_or(EngineError::NoDocument)?.doc.variables.clone();
-    let mut records = parse_csv(&text, delim).into_iter();
-    let header: Vec<String> = records.next().unwrap_or_default();
-    if header.is_empty() {
-        return Err(bad("file.import.variableDataSets", "empty CSV"));
-    }
-    let named = header[0].trim().is_empty() || header[0].eq_ignore_ascii_case("dataset");
-    let mut sets = Vec::new();
-    for (row, cells) in records.enumerate() {
-        let name = if named {
-            cells.first().cloned().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| format!("Data Set {}", row + 1))
-        } else {
-            format!("Data Set {}", row + 1)
-        };
-        let start = if named { 1 } else { 0 };
-        let mut values = Vec::new();
-        for (ci, var) in header.iter().enumerate().skip(start) {
-            let Some(cell) = cells.get(ci) else { continue };
-            let Some(def) = vars.def(var) else { continue };
-            let value = match def.kind {
-                VarKind::Visibility => VarValue::Visibility(matches!(cell.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "visible" | "on")),
-                VarKind::PixelReplacement { .. } => VarValue::Pixels(cell.clone()),
-                VarKind::TextReplacement => VarValue::Text(cell.clone()),
-            };
-            values.push(DataValue { variable: var.clone(), value });
-        }
-        sets.push(DataSet { name, values });
-    }
+    let sets = read_data_sets(&s.active().ok_or(EngineError::NoDocument)?.doc.variables, &text, delim)?;
     let n = sets.len();
     // A History step of its own, so an import can be undone.
     s.edit("Import Data Sets", |doc, _| {
@@ -325,6 +298,67 @@ fn import_data_sets(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({"imported": n}))
+}
+
+/// Whether a first header cell labels the column of data-set names: `DataSet` in any case, spaces
+/// ignored, or nothing.
+fn labels_name_column(cell: &str) -> bool {
+    let squeezed: String = cell.split_whitespace().collect();
+    squeezed.is_empty() || squeezed.eq_ignore_ascii_case("dataset")
+}
+
+/// The data sets in `text`. The header must name each of `vars` once and every row must fill every
+/// column, so a file that doesn't fit the document is refused as a whole.
+fn read_data_sets(vars: &Variables, text: &str, delim: char) -> Result<Vec<DataSet>> {
+    let refuse = |why: String| EngineError::Other(format!("This file can't be imported as data sets. {why}"));
+    let mut records = parse_csv(text, delim).into_iter();
+    let header = records.next().unwrap_or_default();
+    let Some(first) = header.first() else {
+        return Err(bad("file.import.variableDataSets", "empty CSV"));
+    };
+    // A variable may itself be called `DataSet`: its column holds values.
+    let named = vars.def(first).is_none() && labels_name_column(first);
+    let start = usize::from(named);
+    let names = &header[start..];
+    if names.len() > vars.defs.len() {
+        return Err(refuse("The first line lists more names than the document has variables.".into()));
+    }
+    if names.len() < vars.defs.len() {
+        return Err(refuse("The first line lists fewer names than the document has variables.".into()));
+    }
+    let mut defs: Vec<&VariableDef> = Vec::with_capacity(names.len());
+    for name in names {
+        let def = vars.def(name).ok_or_else(|| refuse(format!("'{name}' in the first line is not a variable in this document.")))?;
+        if defs.iter().any(|d| d.name == def.name) {
+            return Err(refuse(format!("The first line names '{name}' more than once.")));
+        }
+        defs.push(def);
+    }
+    let mut sets = Vec::new();
+    for (i, cells) in records.enumerate() {
+        let row = i + 1;
+        if cells.len() > header.len() {
+            return Err(refuse(format!("Row {row} has more values than the first line has names.")));
+        }
+        if cells.len() < header.len() || cells[start..].iter().any(String::is_empty) {
+            return Err(refuse(format!("Row {row} is missing a value.")));
+        }
+        let name = cells.first().filter(|c| named && !c.trim().is_empty()).cloned().unwrap_or_else(|| format!("Data Set {row}"));
+        let values = defs
+            .iter()
+            .zip(&cells[start..])
+            .map(|(def, cell)| {
+                let value = match def.kind {
+                    VarKind::Visibility => VarValue::Visibility(matches!(cell.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "visible" | "on")),
+                    VarKind::PixelReplacement { .. } => VarValue::Pixels(cell.clone()),
+                    VarKind::TextReplacement => VarValue::Text(cell.clone()),
+                };
+                DataValue { variable: def.name.clone(), value }
+            })
+            .collect();
+        sets.push(DataSet { name, values });
+    }
+    Ok(sets)
 }
 
 /// RFC 4180 record parser: quoted fields may hold the delimiter, doubled quotes and line breaks; a
@@ -501,3 +535,6 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod import_validation_tests;
