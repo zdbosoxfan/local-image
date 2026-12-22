@@ -35,21 +35,21 @@ fn feather_unit(feather: f64) -> f32 {
     if feather.is_nan() { 0.0 } else { (feather / 100.0).clamp(0.0, 1.0) as f32 }
 }
 
-/// Samples of `img` on an annulus (24 angles x inner/mid/outer radius).
-fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
-    let mut out = Vec::with_capacity(72);
-    let n = 24;
-    for i in 0..n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        for rr in [r0, (r0 + r1) / 2.0, r1] {
+/// Samples of `img` on an annulus (24 angles x inner/mid/outer radius); `None` for one that falls outside the image.
+fn ring_samples(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> impl Iterator<Item = Option<[f32; 3]>> {
+    (0..24).flat_map(move |i| {
+        let a = i as f32 / 24.0 * std::f32::consts::TAU;
+        [r0, (r0 + r1) / 2.0, r1].map(|rr| {
             let (x, y) = (c.0 + a.cos() * rr, c.1 + a.sin() * rr);
-            if x < 0.0 || y < 0.0 || x >= img.width as f32 || y >= img.height as f32 {
-                return None;
-            }
-            out.push(img.sample_bilinear(x, y));
-        }
-    }
-    Some(out)
+            let outside = x < 0.0 || y < 0.0 || x >= img.width as f32 || y >= img.height as f32;
+            (!outside).then(|| img.sample_bilinear(x, y))
+        })
+    })
+}
+
+/// [`ring_samples`], `None` when any falls outside the image.
+fn ring_stats(img: &RgbFrame, c: (f32, f32), r0: f32, r1: f32) -> Option<Vec<[f32; 3]>> {
+    ring_samples(img, c, r0, r1).collect()
 }
 
 /// Mismatch of the source's surroundings against the target's ring samples `a`.
@@ -72,23 +72,49 @@ fn score(img: &RgbFrame, a: &[[f32; 3]], source: (f32, f32), r: f32) -> f32 {
     s
 }
 
+/// [`score`] over the samples that lie inside the image for both target and source, as a mean so that fewer samples
+/// don't score better; `f32::MAX` when they share none. For spots whose own surroundings the photo's edge cuts off.
+fn score_partial(img: &RgbFrame, target: (f32, f32), source: (f32, f32), r: f32) -> f32 {
+    let (mut sum, mut mean_a, mut n) = (0.0f32, 0.0f32, 0usize);
+    for (p, q) in ring_samples(img, target, r * 1.05, r * 1.6).zip(ring_samples(img, source, r * 1.05, r * 1.6)) {
+        let (Some(p), Some(q)) = (p, q) else { continue };
+        for c in 0..3 {
+            let (u, v) = (p[c].max(0.0).sqrt(), q[c].max(0.0).sqrt());
+            sum += (u - v) * (u - v);
+        }
+        mean_a += p[1].max(0.0).sqrt();
+        n += 1;
+    }
+    if n == 0 {
+        return f32::MAX;
+    }
+    mean_a /= n as f32;
+    let mut s = sum / n as f32;
+    let inside: Vec<f32> = ring_samples(img, source, r * 0.2, r * 0.9).flatten().map(|p| p[1].max(0.0).sqrt()).collect();
+    if !inside.is_empty() {
+        s += inside.iter().map(|g| (g - mean_a).powi(2)).sum::<f32>() / inside.len() as f32 * 0.5;
+    }
+    s
+}
+
+/// The source offsets (output pixels) tried for a spot of radius `r`: 16 directions on each of three rings.
+fn candidates(r: f32) -> impl Iterator<Item = (f32, f32)> {
+    [2.4f32, 3.2, 4.2].into_iter().flat_map(move |ring| {
+        (0..16).map(move |i| {
+            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
+            (ang.cos() * r * ring, ang.sin() * r * ring)
+        })
+    })
+}
+
 /// Candidate source offsets (output pixels) for a spot of radius `r` at `target`, best first
 /// (candidates reaching outside the image are left out).
 pub fn ranked_sources(img: &RgbFrame, target: (f32, f32), r: f32) -> Vec<(f32, f32)> {
     // the target's ring is the same for every candidate: sample it once
     let Some(a) = ring_stats(img, target, r * 1.05, r * 1.6) else { return Vec::new() };
-    let mut cand: Vec<(f32, (f32, f32))> = Vec::with_capacity(48);
-    for ring in [2.4f32, 3.2, 4.2] {
-        for i in 0..16 {
-            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
-            cand.push((0.0, (ang.cos() * r * ring, ang.sin() * r * ring)));
-        }
-    }
     // (48 candidates x ~150 samples: too little work to be worth the thread hand-off)
-    for c in &mut cand {
-        c.0 = score(img, &a, (target.0 + c.1.0, target.1 + c.1.1), r);
-    }
-    cand.retain(|c| c.0 < f32::MAX);
+    let mut cand: Vec<(f32, (f32, f32))> =
+        candidates(r).map(|d| (score(img, &a, (target.0 + d.0, target.1 + d.1), r), d)).filter(|c| c.0 < f32::MAX).collect();
     cand.sort_by(|a, b| a.0.total_cmp(&b.0));
     cand.into_iter().map(|(_, d)| d).collect()
 }
@@ -100,7 +126,9 @@ pub fn auto_source(img: &RgbFrame, target: (f32, f32), r: f32) -> (f32, f32) {
 
 /// A source offset (normalized, as [`Spot::source_offset`]) for `spot` on `src` developed with
 /// `s`: the best match, or with `avoid` (the current offset) the best one at least a spot radius
-/// away from it ("refresh source"). `None` when no candidate fits in the image.
+/// away from it ("refresh source"). Unlike [`auto_source`], which a saved Clone spot without a source renders with, this
+/// takes the whole stroke into account, so the source stays inside the photo where it can. `None` when no candidate
+/// has even its centre there.
 ///
 /// The candidates are scored on the photo with `s`'s AI removals and heals composited
 /// ([`crate::patches::apply_spots`]), so a source is never taken from what one of them removed.
@@ -120,16 +148,50 @@ pub fn pick_source(
     let mut img = frame.sample(src, w, h);
     crate::patches::apply_spots(&mut img, &s.spots, &frame);
     let (to_out, to_norm) = (frame.norm_to_out(w, h), frame.out_to_norm(w, h));
-    let t = to_out.apply(*spot.points.first()?);
+    let pts: Vec<Point> = spot.points.iter().map(|p| to_out.apply(*p)).collect();
+    let first = *pts.first()?;
+    if !pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
+        return None;
+    }
     let r = radius_px(spot.size, frame.px_per_long(w)) as f32;
     let avoid = avoid.map(|o| {
         let (a, b) = (to_out.apply(Point::new(0.0, 0.0)), to_out.apply(o));
         ((b.x - a.x) as f32, (b.y - a.y) as f32)
     });
     let far = |d: &(f32, f32)| avoid.is_none_or(|a| ((d.0 - a.0).powi(2) + (d.1 - a.1).powi(2)).sqrt() > r);
-    let d = ranked_sources(&img, (t.x as f32, t.y as f32), r).into_iter().find(far)?;
-    let (n0, n1) = (to_norm.apply(t), to_norm.apply(Point::new(t.x + d.0 as f64, t.y + d.1 as f64)));
-    Some(Point::new(n1.x - n0.x, n1.y - n0.y))
+    let offset = |d: (f32, f32)| {
+        let (n0, n1) = (to_norm.apply(first), to_norm.apply(Point::new(first.x + d.0 as f64, first.y + d.1 as f64)));
+        Point::new(n1.x - n0.x, n1.y - n0.y)
+    };
+    // the box the stroke writes, clipped to the photo
+    let (pw, ph, pr) = (w as f64, h as f64, r as f64);
+    let (mut x0, mut y0, mut x1, mut y1) = (pw, ph, 0.0f64, 0.0f64);
+    for p in &pts {
+        (x0, y0, x1, y1) = (x0.min(p.x - pr), y0.min(p.y - pr), x1.max(p.x + pr), y1.max(p.y + pr));
+    }
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(pw), y1.min(ph));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    // how far that box moved by `d` passes a side of the photo (moved along a side, `d`'s rounding doesn't count)
+    let overrun = |d: &(f32, f32)| {
+        let (dx, dy) = (d.0 as f64, d.1 as f64);
+        let over = (-(x0 + dx)).max(-(y0 + dy)).max(x1 + dx - pw).max(y1 + dy - ph);
+        if over < 1e-3 { 0.0 } else { over }
+    };
+    if let Some(d) = ranked_sources(&img, (first.x as f32, first.y as f32), r).into_iter().find(|d| far(d) && overrun(d) == 0.0) {
+        return Some(offset(d));
+    }
+    // Near an edge: the candidate that passes the photo least, then matches best on what both it and the target have
+    // inside.
+    let in_photo = |x: f64, y: f64| x >= 0.0 && y >= 0.0 && x < pw && y < ph;
+    let at = pts.iter().find(|p| in_photo(p.x, p.y)).unwrap_or(&first);
+    let target = (at.x as f32, at.y as f32);
+    candidates(r)
+        .filter(|d| far(d) && in_photo(at.x + d.0 as f64, at.y + d.1 as f64))
+        .map(|d| (overrun(&d), score_partial(&img, target, (target.0 + d.0, target.1 + d.1), r), d))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, _, d)| offset(d))
 }
 
 /// Apply all spots to `img` (output resolution). `ppl` = output pixels per long-edge unit.

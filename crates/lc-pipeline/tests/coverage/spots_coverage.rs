@@ -159,6 +159,55 @@ fn pick_source_respects_avoid() {
     assert_ne!(first, second, "avoid should change the source");
 }
 
+/// Horizontal stripes: a source level with the target matches it exactly, however far along x.
+fn striped_rows() -> RgbFrame {
+    RgbFrame::from_fn(480, 320, |_, y| {
+        let v = 0.3 + 0.25 * (y as f32 * 0.35).sin() + 0.15 * (y as f32 * 0.11).sin();
+        [v, v * 0.8, v * 0.6]
+    })
+}
+
+/// The source `pick_source` gives `spot` takes the box the stroke writes (clipped to the photo) inside the photo,
+/// give or take a pixel or two of the small render it is picked on. Returns the source's offset.
+fn assert_source_stays_inside(img: &RgbFrame, spot: &Spot) -> Point {
+    let off = spots::pick_source(img, &lightcraft_pipeline::SourceInfo::default(), &DevelopSettings::default(), spot, None)
+        .unwrap_or_else(|| panic!("no source for {spot:?}"));
+    let (rx, ry) = (spot.size, spot.size * img.width as f64 / img.height as f64);
+    let span = |f: fn(&Point) -> f64, r: f64| {
+        let lo = spot.points.iter().map(f).fold(f64::INFINITY, f64::min) - r;
+        let hi = spot.points.iter().map(f).fold(f64::NEG_INFINITY, f64::max) + r;
+        (lo.max(0.0), hi.min(1.0))
+    };
+    let ((x0, x1), (y0, y1)) = (span(|p| p.x, rx), span(|p| p.y, ry));
+    let tol = 0.004;
+    assert!(
+        x0 + off.x >= -tol && x1 + off.x <= 1.0 + tol && y0 + off.y >= -tol && y1 + off.y <= 1.0 + tol,
+        "the source {off:?} of {:?} leaves the photo (box {x0:.3}..{x1:.3} x {y0:.3}..{y1:.3})",
+        spot.points
+    );
+    off
+}
+
+#[test]
+fn a_source_picked_near_an_edge_stays_inside_the_photo() {
+    let img = striped_rows();
+    for (x, y) in [(0.01, 0.5), (0.99, 0.5), (0.5, 0.01), (0.5, 0.99), (0.01, 0.01), (0.99, 0.99)] {
+        assert_source_stays_inside(&img, &make_spot(SpotMode::Clone, vec![Point::new(x, y)], 0.03, 50.0, None));
+    }
+}
+
+#[test]
+fn a_source_picked_for_a_stroke_running_into_an_edge_stays_inside_the_photo() {
+    let img = striped_rows();
+    // into each edge, and out from one
+    for (from, to) in
+        [((0.3, 0.5), (0.01, 0.5)), ((0.7, 0.5), (0.99, 0.5)), ((0.5, 0.3), (0.5, 0.01)), ((0.5, 0.7), (0.5, 0.99)), ((0.99, 0.5), (0.7, 0.5))]
+    {
+        let points = vec![Point::new(from.0, from.1), Point::new(to.0, to.1)];
+        assert_source_stays_inside(&img, &make_spot(SpotMode::Clone, points, 0.03, 50.0, None));
+    }
+}
+
 #[test]
 fn clone_with_opacity_zero_leaves_image_unchanged() {
     let mut img = synthetic(80, 60);
