@@ -373,10 +373,8 @@ impl CallbackTrait for CanvasCallback {
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(res) = resources.get_mut::<Resources>() else { return Vec::new() };
-        if !res.health.can_present() {
-            return Vec::new();
-        }
-        let scaled = self.prepare_scaled(device, queue, screen, res);
+        let health = res.health.clone();
+        let Some(scaled) = health.guard(Some(device), || self.prepare_scaled(device, queue, screen, res)) else { return Vec::new() };
         let mut data = self.uniforms(screen.size_in_pixels, screen.pixels_per_point, res.out_linear, &res.style);
         data[29] = scaled as f32;
         let high = res.docs.get(&self.params.doc).is_some_and(|d| d.format == FORMAT_HIGH);
@@ -410,8 +408,7 @@ impl CallbackTrait for CanvasCallback {
             });
             ViewGpu { buffer, bind_group, frame_data: [f32::NAN; VIEW_FLOATS] }
         });
-        if v.frame_data != data {
-            queue.write_buffer(&v.buffer, 0, &f32_bytes(&data));
+        if v.frame_data != data && health.guard(Some(device), || queue.write_buffer(&v.buffer, 0, &f32_bytes(&data))).is_some() {
             v.frame_data = data;
         }
         Vec::new()

@@ -14,7 +14,7 @@
 //! the handler. [`DeviceHealth::watch`] replaces the handler with one that records the fault,
 //! registers the device-lost callback, and [`DeviceHealth::wait`] polls only while the device is
 //! healthy (catching the poll's panic as a last resort). Every GPU entry point checks
-//! [`DeviceHealth::fault`] first.
+//! [`DeviceHealth::fault`] first. [`DeviceHealth::guard`] catches a panic in the work itself.
 //!
 //! Builds for the web too: the callbacks only touch atomics and a mutex.
 
@@ -31,6 +31,9 @@ pub enum Fault {
     /// Repeated wgpu errors (out of memory, validation, internal): discard affected output
     /// and wait for retry backoff. A subsequent loss callback makes the fault terminal.
     Error(String),
+    /// Work around GPU calls (compositing, texel conversion) panicked on a device that is not
+    /// lost: a bug, so the GPU is not used again, but the window can still be drawn.
+    Panicked(String),
 }
 
 impl Fault {
@@ -39,10 +42,24 @@ impl Fault {
         matches!(self, Fault::Lost(_))
     }
 
-    /// The driver's or wgpu's message.
+    /// Whether no retry on this device clears the fault.
+    pub fn is_final(&self) -> bool {
+        !matches!(self, Fault::Error(_))
+    }
+
+    /// The driver's or wgpu's message, or the panic's.
     pub fn detail(&self) -> &str {
         match self {
-            Fault::Lost(s) | Fault::Error(s) => s,
+            Fault::Lost(s) | Fault::Error(s) | Fault::Panicked(s) => s,
+        }
+    }
+
+    /// Orders faults for [`DeviceHealth::mark`]: a worse one replaces the recorded one.
+    fn severity(&self) -> u8 {
+        match self {
+            Fault::Error(_) => 0,
+            Fault::Panicked(_) => 1,
+            Fault::Lost(_) => 2,
         }
     }
 }
@@ -53,8 +70,32 @@ impl fmt::Display for Fault {
             Fault::Lost(s) if s.is_empty() => f.write_str("GPU device lost"),
             Fault::Lost(s) => write!(f, "GPU device lost: {s}"),
             Fault::Error(s) => write!(f, "GPU error: {s}"),
+            Fault::Panicked(s) => write!(f, "GPU work panicked: {s}"),
         }
     }
+}
+
+/// The text of a caught panic's payload (`panic!` gives a `String` or a `&str`).
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload.downcast_ref::<String>().cloned().or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string())).unwrap_or_else(|| "(no message)".into())
+}
+
+/// Whether the text of a wgpu error or panic says the device itself is lost, which can precede
+/// the loss callback (it fires on the next poll).
+fn names_device_loss(text: &str) -> bool {
+    text.to_ascii_lowercase().lines().map(str::trim).any(|line| {
+        // A destroyed texture/buffer is recoverable even when the error context names
+        // Device::create_bind_group. Match the diagnostic's subject, not separate words.
+        let state = line.strip_prefix("parent device ").or_else(|| line.strip_prefix("device "));
+        state.is_some_and(|state| {
+            ["is lost", "was lost", "has been lost", "is destroyed", "was destroyed", "has been destroyed"].iter().any(|p| state.starts_with(p))
+        })
+    })
+}
+
+/// Whether a panic message is wgpu's own ("Error in <operation>: <error>") about a lost device.
+fn wgpu_panic_names_device_loss(message: &str) -> bool {
+    message.strip_prefix("Error in ").and_then(|m| m.split_once(": ")).is_some_and(|(_, error)| names_device_loss(error))
 }
 
 /// Frames with uncaptured errors (without [`DECAY_FRAMES`] clean frames in between) after which
@@ -148,16 +189,7 @@ impl DeviceHealth {
         log::error!("uncaptured wgpu error: {text}");
         let line = first_line(text);
         *self.0.last_error.lock().unwrap_or_else(PoisonError::into_inner) = Some(line.clone());
-        let lower = text.to_ascii_lowercase();
-        let device_loss = lower.lines().map(str::trim).any(|line| {
-            // A destroyed texture/buffer is recoverable even when the error context names
-            // Device::create_bind_group. Match the diagnostic's subject, not separate words.
-            let state = line.strip_prefix("parent device ").or_else(|| line.strip_prefix("device "));
-            state.is_some_and(|state| {
-                ["is lost", "was lost", "has been lost", "is destroyed", "was destroyed", "has been destroyed"].iter().any(|p| state.starts_with(p))
-            })
-        });
-        if device_loss {
+        if names_device_loss(text) {
             self.mark(Fault::Lost(line));
             return;
         }
@@ -201,14 +233,11 @@ impl DeviceHealth {
         self.0.last_error.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Mark the device unusable. The first fault is kept; a later device loss upgrades an error.
+    /// Mark the device unusable. The first fault is kept; a later panic or device loss upgrades an
+    /// error, and a loss upgrades a panic.
     pub fn mark(&self, fault: Fault) {
         let mut slot = self.0.fault.lock().unwrap_or_else(PoisonError::into_inner);
-        let replace = match slot.as_ref() {
-            None => true,
-            Some(old) => !old.is_lost() && fault.is_lost(),
-        };
-        if replace {
+        if slot.as_ref().is_none_or(|old| fault.severity() > old.severity()) {
             *slot = Some(fault);
         }
         self.0.faulted.store(true, Ordering::Release);
@@ -268,13 +297,14 @@ impl DeviceHealth {
         retry.until.is_none_or(|until| now >= until || idle_epoch.is_some_and(|epoch| epoch != retry.epoch))
     }
     /// Resume recoverable errors (including the strike circuit breaker) after backoff.
-    /// A genuinely lost device stays closed; only its owner can supply a replacement.
+    /// A genuinely lost device stays closed (only its owner can supply a replacement), and so does
+    /// one whose work panicked.
     pub fn resume_retry(&self, now: Instant, idle_epoch: Option<u64>) -> bool {
         // Same fault -> retry lock order as mark. Error recording releases its strike lock
         // before marking a fault; callbacks never call back into wgpu here.
         let mut fault = self.0.fault.lock().unwrap_or_else(PoisonError::into_inner);
         let mut retry = self.0.retry.lock().unwrap_or_else(PoisonError::into_inner);
-        if fault.as_ref().is_some_and(Fault::is_lost) || retry.until.is_some_and(|until| now < until && idle_epoch.is_none_or(|epoch| epoch == retry.epoch)) {
+        if fault.as_ref().is_some_and(Fault::is_final) || retry.until.is_some_and(|until| now < until && idle_epoch.is_none_or(|epoch| epoch == retry.epoch)) {
             return false;
         }
         if fault.take().is_some() {
@@ -308,9 +338,9 @@ impl DeviceHealth {
     }
 
     /// Whether the hardware can display freshly uploaded CPU results. A recoverable
-    /// compute circuit breaker pauses processing; genuine device loss also stops display.
+    /// compute circuit breaker pauses processing; device loss or a panic also stops display.
     pub fn can_present(&self) -> bool {
-        self.is_ok() || self.fault().is_none_or(|fault| !fault.is_lost())
+        self.is_ok() || self.fault().is_none_or(|fault| !fault.is_final())
     }
 
     /// Why the device can't be used, if it can't.
@@ -382,7 +412,36 @@ impl DeviceHealth {
         }
     }
 
-    /// `Device::poll` panicked: wgpu found the device lost.
+    /// Run display work (queue writes, submissions, the CPU work around them) while
+    /// [`can_present`](Self::can_present), catching a panic in it. wgpu panics inside
+    /// `Queue::write_*` when the device was lost but its callback hasn't run yet (a DirectX 12
+    /// device removed between polls): that is recorded as a loss. After any other panic `device` is
+    /// probed, so a lost device is a loss whatever the message says; otherwise the panic is a bug in
+    /// the work, recorded as [`Fault::Panicked`]. `None` when the work was skipped or panicked.
+    pub fn guard<R>(&self, device: Option<&wgpu::Device>, work: impl FnOnce() -> R) -> Option<R> {
+        if !self.can_present() {
+            return None;
+        }
+        let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            Ok(r) => return Some(r),
+            Err(payload) => payload,
+        };
+        let message = panic_message(payload.as_ref());
+        if wgpu_panic_names_device_loss(&message) {
+            self.lost_by_poll();
+        } else if let Some(device) = device {
+            self.probe(device);
+        }
+        if self.device_lost() {
+            log::error!("GPU work panicked and the device is lost: {message}");
+        } else {
+            log::error!("GPU work panicked, not because the device was lost: {message}");
+            self.mark(Fault::Panicked(first_line(&message)));
+        }
+        None
+    }
+
+    /// wgpu panicked because the device is lost.
     fn lost_by_poll(&self) {
         self.0.device_lost.store(true, Ordering::Release);
         self.mark(Fault::Lost("the device stopped responding".into()));
@@ -401,6 +460,53 @@ fn first_line(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panic in guarded work is a device loss only when wgpu raised it and says so ("Error in
+    /// <operation>: ... Parent device is lost"). A CPU failure in the same closure, a destroyed
+    /// buffer, or a message of another shape that names a loss is a recorded panic, which doesn't
+    /// take the recovery-save-and-close path and which no retry clears.
+    #[test]
+    fn guard_tells_a_lost_device_from_a_cpu_panic() {
+        let panics = |message: &'static str| {
+            let h = DeviceHealth::new();
+            assert_eq!(h.guard(None, || -> u32 { std::panic::panic_any(message.to_string()) }), None);
+            h
+        };
+        for message in
+            ["Error in Queue::write_texture: Parent device is lost", "Error in Queue::write_buffer: Validation Error\n\nCaused by:\n  Parent device is lost"]
+        {
+            let lost = panics(message);
+            assert!(lost.device_lost() && lost.fault().is_some_and(|f| f.is_lost()), "{message}");
+        }
+        let literal = DeviceHealth::new();
+        assert_eq!(literal.guard(None, || -> u32 { panic!("Error in Queue::submit: Parent device is lost") }), None);
+        assert!(literal.device_lost(), "a &str payload is read too");
+
+        for message in [
+            "index out of bounds: the len is 4 but the index is 9\nstack detail",
+            "device is lost in the cache",
+            "Error in Queue::write_buffer: Buffer 'x' is destroyed",
+        ] {
+            let cpu = panics(message);
+            assert!(!cpu.device_lost(), "{message}: not a lost device");
+            let fault = cpu.fault().expect("the GPU is not used again");
+            assert!(matches!(fault, Fault::Panicked(_)) && !fault.is_lost(), "{fault}");
+            assert!(!fault.detail().contains('\n'), "only the first line is kept: {}", fault.detail());
+            assert_eq!(cpu.guard(None, || 1), None, "no GPU work after a panic");
+            cpu.retry_now();
+            assert!(!cpu.can_present() && !cpu.can_render(), "a retry would run into the same bug");
+        }
+    }
+
+    /// Errors and panics are read by the same words.
+    #[test]
+    fn one_classifier_for_errors_and_panics() {
+        for text in ["Parent device is lost", "Device was destroyed", "Device IS LOST"] {
+            assert!(names_device_loss(text) && wgpu_panic_names_device_loss(&format!("Error in Queue::write_texture: {text}")), "{text}");
+            assert!(!wgpu_panic_names_device_loss(text), "{text}: not wgpu's panic shape");
+        }
+        assert!(!names_device_loss("Validation Error"));
+    }
 
     #[test]
     fn first_fault_wins_but_loss_upgrades_an_error() {

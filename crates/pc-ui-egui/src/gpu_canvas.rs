@@ -211,10 +211,11 @@ impl GpuCanvas {
         &self.health
     }
 
-    /// Terminal presentation fault: recoverable compute errors keep the canvas alive so
-    /// CPU-composited textures remain visible while acceleration waits for its retry.
+    /// Terminal presentation fault (a lost device, or a panic in GPU work): recoverable compute
+    /// errors keep the canvas alive so CPU-composited textures remain visible while acceleration
+    /// waits for its retry.
     pub fn fault(&self) -> Option<Fault> {
-        self.health.fault().filter(Fault::is_lost)
+        self.health.fault().filter(Fault::is_final)
     }
 
     /// Advance strikes once per app frame, even when the host checks health twice.
@@ -425,11 +426,11 @@ impl GpuCanvas {
 
     /// Replace the whole document image with a `format` texture of premultiplied `texels`.
     fn upload_full_as(&self, doc: u64, size: [u32; 2], format: wgpu::TextureFormat, texels: &[u8]) {
-        if size[0] == 0
-            || size[1] == 0
-            || texels.len() as u64 != u64::from(size[0]).saturating_mul(u64::from(size[1])).saturating_mul(texel_bytes(format))
-            || !self.health.can_present()
-        {
+        self.health.guard(Some(&self.rs.device), || self.upload_full_unguarded(doc, size, format, texels));
+    }
+
+    fn upload_full_unguarded(&self, doc: u64, size: [u32; 2], format: wgpu::TextureFormat, texels: &[u8]) {
+        if size[0] == 0 || size[1] == 0 || texels.len() as u64 != u64::from(size[0]).saturating_mul(u64::from(size[1])).saturating_mul(texel_bytes(format)) {
             return;
         }
         if !self.fits_canvas(size, format) {
@@ -452,9 +453,10 @@ impl GpuCanvas {
     /// in its texture format (`size[0] * size[1]` texels: RGBA8 or RGBA16F). Returns false if the
     /// document isn't uploaded, the rectangle doesn't fit or the buffer has the wrong size.
     pub fn upload_rect(&self, doc: u64, origin: [u32; 2], size: [u32; 2], texels: &[u8]) -> bool {
-        if !self.health.can_present() {
-            return false;
-        }
+        self.health.guard(Some(&self.rs.device), || self.upload_rect_unguarded(doc, origin, size, texels)).unwrap_or(false)
+    }
+
+    fn upload_rect_unguarded(&self, doc: u64, origin: [u32; 2], size: [u32; 2], texels: &[u8]) -> bool {
         let (device, queue) = (&self.rs.device, &self.rs.queue);
         let mut renderer = self.rs.renderer.write();
         let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return false };
@@ -468,6 +470,8 @@ impl GpuCanvas {
         if size[0] == 0 || size[1] == 0 {
             return true;
         }
+        #[cfg(test)]
+        test_hooks::panic_if_armed();
         d.write(queue, origin, size, size[0], texels);
         d.regenerate_mips(device, queue, res, [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]]);
         true
@@ -792,8 +796,12 @@ impl GpuCanvas {
     /// band (each band converted and uploaded before the next is rendered), so a huge document
     /// never needs a full-size float composite or texture-format copy in memory.
     pub fn upload_composite(&self, key: u64, doc: &photocraft_doc::Document, display: Option<&photocraft_engine::display_color::CanvasDisplay>) {
+        self.health.guard(Some(&self.rs.device), || self.upload_composite_unguarded(key, doc, display));
+    }
+
+    fn upload_composite_unguarded(&self, key: u64, doc: &photocraft_doc::Document, display: Option<&photocraft_engine::display_color::CanvasDisplay>) {
         let size = [doc.size.width, doc.size.height];
-        if size[0] == 0 || size[1] == 0 || !self.health.can_present() {
+        if size[0] == 0 || size[1] == 0 {
             return;
         }
         let format = self.format_for(doc.depth, size);
@@ -922,9 +930,10 @@ impl GpuCanvas {
     }
 
     pub fn set_display_lut_format(&self, doc: u64, output: u32, size: u32, rgba: Option<&[u8]>, format: wgpu::TextureFormat) {
-        if !self.health.can_present() {
-            return;
-        }
+        self.health.guard(Some(&self.rs.device), || self.set_display_lut_unguarded(doc, output, size, rgba, format));
+    }
+
+    fn set_display_lut_unguarded(&self, doc: u64, output: u32, size: u32, rgba: Option<&[u8]>, format: wgpu::TextureFormat) {
         let (device, queue) = (&self.rs.device, &self.rs.queue);
         let mut renderer = self.rs.renderer.write();
         let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return };
@@ -1072,6 +1081,26 @@ pub fn now_ms() -> f64 {
     }
     #[cfg(target_arch = "wasm32")]
     0.0
+}
+
+/// Fault injection: makes this thread's next rectangle upload panic with a message of the test's.
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::Cell;
+
+    thread_local! {
+        static PANIC_NEXT_UPLOAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn arm_upload_panic(message: &'static str) {
+        PANIC_NEXT_UPLOAD.set(Some(message));
+    }
+
+    pub(super) fn panic_if_armed() {
+        if let Some(message) = PANIC_NEXT_UPLOAD.take() {
+            std::panic::panic_any(message);
+        }
+    }
 }
 
 #[cfg(test)]
