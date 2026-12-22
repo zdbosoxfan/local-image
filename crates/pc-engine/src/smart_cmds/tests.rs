@@ -1,5 +1,7 @@
 use super::*;
 
+mod replace_fit;
+
 const DEPTHS: [u64; 3] = [8, 16, 32];
 const W: i32 = 64;
 const H: i32 = 48;
@@ -622,9 +624,17 @@ fn export_replace_and_linked_contents() {
     );
     let png = dir.join("yellow.png");
     std::fs::write(&png, photocraft_io::export(&png_doc, "png", &Default::default()).unwrap().bytes).unwrap();
-    s.execute("layer.smartObjects.replaceContents", json!({"path": png.to_str().unwrap()})).unwrap();
+    let r = s.execute("layer.smartObjects.replaceContents", json!({"path": png.to_str().unwrap()})).unwrap();
     let sm = active_smart(&s);
-    assert_eq!(sm.cache.as_ref().unwrap().content_bounds(), Rect::new(-6, 5, -2, 9), "transform kept");
+    assert_eq!(sm.transform.m, [11.5, 0.0, 0.0, 8.25, -6.0, 5.0], "scaled onto the frame on both axes");
+    let b = source_box(&s.active().unwrap().doc, &sm).unwrap().unwrap();
+    let p = placement(&sm);
+    let (a, b) = (p.apply(f64::from(b.x0), f64::from(b.y0)), p.apply(f64::from(b.x1), f64::from(b.y1)));
+    assert_eq!((a.0, a.1, b.0, b.1), (-6.0, 5.0, 40.0, 38.0), "the 46 × 33 px frame is filled corner for corner");
+    assert_eq!(
+        r["warnings"],
+        json!(["layer \"Layer 1\": the new contents are 4 × 4 px and the frame they replace is 46 × 33 px, so they are stretched to fill the frame"])
+    );
     assert!(s.execute("layer.smartObjects.replaceContents", json!({})).is_err());
     // Linked: write out, edit the file, update.
     let linked = dir.join("linked.png");
@@ -635,7 +645,7 @@ fn export_replace_and_linked_contents() {
     red.layers[0].surface_mut().unwrap().fill_rect(rb, &[1.0, 0.0, 0.0, 1.0]);
     std::fs::write(&linked, photocraft_io::export(&red, "png", &Default::default()).unwrap().bytes).unwrap();
     s.execute("layer.smartObjects.updateAllModifiedContent", json!({})).unwrap();
-    assert_eq!(active_smart(&s).cache.unwrap().rgba(-5, 6), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(active_smart(&s).cache.unwrap().rgba(4, 20), [1.0, 0.0, 0.0, 1.0]);
     s.execute("layer.smartObjects.convertToEmbedded", json!({})).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     // Missing linked file: re-rendering fails cleanly and changes nothing.

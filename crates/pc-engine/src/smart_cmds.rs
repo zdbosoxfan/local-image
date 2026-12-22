@@ -65,7 +65,16 @@ pub fn encode_source(doc: &Document) -> Result<Vec<u8>> {
 
 /// Decodes smart-object contents (a `.pcraft` bundle, PSD/PSB, or any flat image format).
 pub fn decode_source(file_name: &str, bytes: &[u8]) -> Result<Document> {
-    photocraft_io::import(file_name, bytes).map(|r| r.document).map_err(|e| other(format!("can't read smart object contents \"{file_name}\": {e}")))
+    photocraft_io::import(file_name, bytes).map(|r| r.document).map_err(|e| {
+        let ext = std::path::Path::new(file_name).extension().and_then(|e| e.to_str()).unwrap_or_default();
+        let artwork = bytes.starts_with(b"%PDF-") || bytes.starts_with(b"%!PS") || ["ai", "pdf", "eps"].iter().any(|k| ext.eq_ignore_ascii_case(k));
+        let reason = if artwork {
+            "AI, PDF and EPS artwork can't be opened as contents; replace the contents with a PNG, PSD or .pcraft file".to_string()
+        } else {
+            e.to_string()
+        };
+        other(format!("can't read smart object contents \"{file_name}\": {reason}"))
+    })
 }
 
 fn base_name(path: &str) -> String {
@@ -870,10 +879,19 @@ fn path_param<'a>(cmd: &str, p: &'a Value) -> Result<&'a str> {
     p.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(|| bad(cmd, "pass `path`"))
 }
 
-/// Swaps a smart object's source, keeping its transform and filters, and re-renders.
-fn set_source(s: &mut Session, p: &Value, label: &str, keep_psd: bool, make: impl FnOnce(&Metadata, &SmartSource) -> Result<SmartSource>) -> Result<Value> {
+/// Swaps a smart object's source, keeping its filters, and re-renders. `fit` puts other artwork
+/// into the frame the old contents filled; a new reference to the same artwork keeps the transform.
+fn set_source(
+    s: &mut Session,
+    p: &Value,
+    label: &str,
+    keep_psd: bool,
+    fit: bool,
+    make: impl FnOnce(&Metadata, &SmartSource) -> Result<SmartSource>,
+) -> Result<Value> {
     let id = layer_param(s, p)?;
     s.edit(label, |doc, _| {
+        let frame = if fit { replace_fit::contents_frame(doc, smart(doc, id)?) } else { None };
         let new = make(&doc.metadata, &smart(doc, id)?.source)?;
         let previous_source = crate::develop_layer_cmds::source_of(smart(doc, id)?).map(str::to_owned);
         let keeps_origin = keep_psd || p.get("path").and_then(Value::as_str) == previous_source.as_deref();
@@ -887,8 +905,9 @@ fn set_source(s: &mut Session, p: &Value, label: &str, keep_psd: bool, make: imp
         if !keep_psd {
             detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
         }
+        let warnings = if fit { replace_fit::fit_contents(doc, id, frame)? } else { Vec::new() };
         refresh_or_fail(doc, id)?;
-        Ok(json!({"layer": id.0}))
+        Ok(json!({"layer": id.0, "warnings": warnings}))
     })
 }
 
@@ -897,7 +916,7 @@ fn replace_contents(s: &mut Session, p: &Value) -> Result<Value> {
     let bytes = photocraft_format::read_file(std::path::Path::new(&path)).map_err(|e| other(format!("can't read {path}: {e}")))?;
     let name = base_name(&path);
     decode_source(&name, &bytes)?; // fail before touching the document
-    set_source(s, p, "Replace Contents", false, |_, _| Ok(SmartSource::Embedded { file_name: name, bytes: Arc::new(bytes) }))
+    set_source(s, p, "Replace Contents", false, true, |_, _| Ok(SmartSource::Embedded { file_name: name, bytes: Arc::new(bytes) }))
 }
 
 /// Writes the smart object's file as it is. To a path with another extension (a `.png` for
@@ -1241,12 +1260,19 @@ pub fn specs() -> Vec<CommandSpec> {
             let i = s.active_index().ok_or(EngineError::NoDocument)?;
             Ok(json!({"updated": commit_child(s, i)?}))
         }),
-        spec!("layer.smartObjects.replaceContents", "Replace Contents…", SO, r##"{"layer":id?,"path":str}"##, has_smart, replace_contents),
+        spec!(
+            "layer.smartObjects.replaceContents",
+            "Replace Contents…",
+            SO,
+            r##"{"layer":id?,"path":str} → {layer, warnings} (the new contents and any warp fill the old contents' frame, which keeps its position, rotation and size; warnings say when that frame couldn't be measured or the contents were stretched to its shape)"##,
+            has_smart,
+            replace_contents
+        ),
         spec!("layer.smartObjects.exportContents", "Export Contents…", SO, r##"{"layer":id?,"path":str}"##, has_smart, export_contents),
         spec!("layer.smartObjects.relinkToFile", "Relink to File…", SO, r##"{"layer":id?,"path":str}"##, has_smart, |s, p| {
             let path = path_param("layer.smartObjects.relinkToFile", p)?.to_string();
             approve_link(&path)?;
-            set_source(s, p, "Relink to File", false, |_, _| Ok(SmartSource::Linked { path }))
+            set_source(s, p, "Relink to File", false, false, |_, _| Ok(SmartSource::Linked { path }))
         }),
         spec!("layer.smartObjects.updateModifiedContent", "Update Modified Content", SO, r##"{"layer":id?}"##, has_linked, |s, p| {
             let id = layer_param(s, p)?;
@@ -1270,7 +1296,7 @@ pub fn specs() -> Vec<CommandSpec> {
             unpack::convert_to_layers
         ),
         spec!("layer.smartObjects.convertToEmbedded", "Convert to Embedded", SO, r##"{"layer":id?}"##, has_linked, |s, p| {
-            set_source(s, p, "Convert to Embedded", true, |meta, src| {
+            set_source(s, p, "Convert to Embedded", true, false, |meta, src| {
                 let (file_name, bytes) = source_bytes(meta, src).ok_or_else(|| other("the linked file can't be read"))?;
                 Ok(SmartSource::Embedded { file_name, bytes })
             })
@@ -1283,7 +1309,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_smart,
             |s, p| {
                 let path = path_param("layer.smartObjects.convertToLinked", p)?.to_string();
-                set_source(s, p, "Convert to Linked", false, |meta, src| {
+                set_source(s, p, "Convert to Linked", false, false, |meta, src| {
                     let (_, bytes) = source_bytes(meta, src).ok_or_else(|| other("the smart object's contents are unavailable"))?;
                     crate::file_cmds::write_file(&path, &bytes)?;
                     approve_link(&path)?;
@@ -1362,6 +1388,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+mod replace_fit;
 mod unpack;
 
 #[cfg(test)]
