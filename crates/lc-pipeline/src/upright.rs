@@ -101,7 +101,8 @@ pub fn detect_segments(lum: &GrayFrame) -> Vec<Segment> {
     }
     sorted.sort_by(f32::total_cmp);
     let p90 = sorted[sorted.len() * 9 / 10];
-    let thr = (p90 * 0.35).max(0.008);
+    // a quarter of the 90th percentile: a post's edge against foliage stays in
+    let thr = (p90 * 0.25).max(0.008);
     let mut order: Vec<u32> = (0..n as u32).filter(|&i| mag[i as usize] > thr).collect();
     order.sort_by(|&a, &b| mag[b as usize].total_cmp(&mag[a as usize]));
     let mut used = vec![false; n];
@@ -275,6 +276,11 @@ fn refine_vp(segs: &[&Segment]) -> [f64; 3] {
 /// The dominant vanishing point of a segment family: RANSAC over pairs, then least squares on the inliers.
 /// Returns the point and the total inlier length, or None with fewer than two consistent segments.
 pub fn vanishing_point(segs: &[Segment]) -> Option<([f64; 3], f64)> {
+    vanishing_point_where(segs, |_| true)
+}
+
+/// [`vanishing_point`] among the candidate points `ok` accepts.
+fn vanishing_point_where(segs: &[Segment], ok: impl Fn([f64; 3]) -> bool) -> Option<([f64; 3], f64)> {
     if segs.len() < 2 {
         return None;
     }
@@ -292,6 +298,9 @@ pub fn vanishing_point(segs: &[Segment]) -> Option<([f64; 3], f64)> {
                 continue;
             }
             let v = norm(v);
+            if !ok(v) {
+                continue;
+            }
             let sc = score(v);
             if best.is_none_or(|b| sc > b.1) {
                 best = Some((v, sc));
@@ -303,7 +312,8 @@ pub fn vanishing_point(segs: &[Segment]) -> Option<([f64; 3], f64)> {
     if inl.len() < 2 {
         return None;
     }
-    let v = refine_vp(&inl);
+    // refined, the point must still be one `ok` accepts (else the candidate it came from stands)
+    let v = Some(refine_vp(&inl)).filter(|r| ok(*r)).unwrap_or(v);
     let total: f64 = segs.iter().filter(|s| vp_error(s, v) < thr * 2.0).map(|s| s.len()).sum();
     let count = segs.iter().filter(|s| vp_error(s, v) < thr * 2.0).count();
     (count >= 2).then_some((v, total))
@@ -446,6 +456,7 @@ pub struct Analysis {
     pub horizontal_vp: Option<[f64; 3]>,
     /// A vertical vanishing point that is reliable but nearer the centre than [`NEAR_VP`]: a steep
     /// tilt (or a scene feature), used by explicit Vertical and Full only (see [`steep_tilt`]).
+    /// Other lines may give a `vertical_vp` beside it (posts over a deck running to the horizon).
     pub vertical_vp_steep: Option<[f64; 3]>,
     /// Half width and height of the analysed frame (half-long-edge units).
     pub extent: Option<[f64; 2]>,
@@ -477,21 +488,42 @@ impl Reject {
     /// In words for the user: "No vertical correction: …".
     pub fn message(self) -> &'static str {
         match self {
-            Reject::TooFew => "it found too few straight lines",
-            Reject::TooShort => "the straight lines it found are too short",
+            Reject::TooFew => "too few straight lines",
+            Reject::TooShort => "the straight lines are too short",
             Reject::OneObject => "the straight lines are all on one object",
-            Reject::Disagree => "the straight lines point in different directions (people, trees or folds rather than buildings)",
-            Reject::MeetInside => "the straight lines meet inside the photo (a scene feature rather than a tilted camera)",
+            Reject::Disagree => "the long lines lean different ways",
+            Reject::MeetInside => "the lines meet inside the photo (a floor or a road, not a tilted camera)",
         }
     }
 }
 
+/// How far (degrees) the camera turns to send the vertical vanishing point `v` to the image's y axis.
+fn tilt_degrees(v: [f64; 3]) -> f64 {
+    let d = direction(v, DEFAULT_FOCAL);
+    d[1].abs().clamp(0.0, 1.0).acos().to_degrees()
+}
+
+/// Whether a (homogeneous) vanishing point lies within `near` (half-long-edge units) of the image centre.
+fn within(v: [f64; 3], near: f64) -> bool {
+    v[2].abs() > 1e-9 && (v[0] / v[2]).hypot(v[1] / v[2]) < near
+}
+
+/// A long line (in half long edges: 7.5 % of the long edge), and how far apart (across the family) two of them
+/// must be to vouch for a vanishing point. Tuned on photos corrected by hand.
+const LONG_LINE: f64 = 0.15;
+const LONG_APART: f64 = 0.25;
+/// Camera turns (degrees) above which a vertical correction needs three long lines and half the long lines'
+/// length agreeing, and above which it needs most of it.
+const BIG_TILT: f64 = 10.0;
+const HUGE_TILT: f64 = 20.0;
+
 /// Whether a family's vanishing point is backed by real structure rather than one object: at least three
-/// inlier segments, a total inlier length of a quarter of the long edge, and inliers spread across at least a
-/// fifth of the long edge perpendicular to the family, and most of the family's long lines agreeing (the
-/// mirrored flanks of conical trees or peaks converge somewhere but say nothing about the camera), or at least
-/// the lines that disagree not gathering at a rival point (two posts flanking a crowd). A vanishing point
-/// within `near` of the centre is a scene feature.
+/// inlier segments, a total inlier length of a quarter of the long edge, inliers spread across at least a
+/// fifth of the long edge perpendicular to the family, two long lines apart among them (more for a big camera
+/// turn), and most of the family agreeing (the mirrored flanks of conical trees or peaks converge somewhere but
+/// say nothing about the camera), or at least the lines that disagree not gathering at a rival point (two posts
+/// flanking a crowd). A vanishing point within `near` of the centre is a scene feature, and the lines meeting
+/// at one don't count against `v`.
 fn reliable(segs: &[Segment], v: [f64; 3], vertical: bool, near: f64) -> Result<(), Reject> {
     let thr = 3f64.to_radians();
     let inl: Vec<&Segment> = segs.iter().filter(|s| vp_error(s, v) < thr).collect();
@@ -500,7 +532,7 @@ fn reliable(segs: &[Segment], v: [f64; 3], vertical: bool, near: f64) -> Result<
     let (lo, hi) = inl.iter().map(across).fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
     // a camera-tilt vanishing point lies far outside the frame; one inside or near it is a scene feature
     // (sun rays, a road to the horizon), not perspective to correct
-    if v[2].abs() > 1e-9 && (v[0] / v[2]).hypot(v[1] / v[2]) < near {
+    if within(v, near) {
         return Err(Reject::MeetInside);
     }
     if inl.len() < 3 {
@@ -512,27 +544,157 @@ fn reliable(segs: &[Segment], v: [f64; 3], vertical: bool, near: f64) -> Result<
     if hi - lo < 0.4 {
         return Err(Reject::OneObject);
     }
+    // real structure has long straight edges: at least two long lines, apart, agree (folds of a dress, hair
+    // and foliage are short pieces that agree by chance)
+    let long: Vec<f64> = inl.iter().filter(|s| s.len() >= LONG_LINE).map(across).collect();
+    let spread = long.iter().fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+    if long.len() < 2 || spread.1 - spread.0 < LONG_APART {
+        return Err(Reject::TooShort);
+    }
+    // a big correction needs more than a few lines (the folds of a gown spreading to the floor point at a far
+    // point too), judged on the long lines: a gown's many short folds don't outvote the posts around it
+    let tilt = if vertical { tilt_degrees(v) } else { 0.0 };
+    let long_family: f64 = segs.iter().filter(|s| s.len() >= LONG_LINE).map(Segment::len).sum();
+    let long_total: f64 = inl.iter().filter(|s| s.len() >= LONG_LINE).map(|s| s.len()).sum();
+    let share = if tilt > HUGE_TILT { 0.6 } else { 0.5 };
+    if tilt > BIG_TILT && (long.len() < 3 || long_total < share * long_family) {
+        return Err(Reject::Disagree);
+    }
     // consensus: real structure agrees; mirrored flanks (trees, peaks) split the family in two halves that each
     // converge somewhere. Most of the family agreeing settles it; else the lines that disagree must not gather at
     // a rival point of their own nearly as strongly (people, folds and foliage point every which way, so a few
     // long posts among them still decide)
-    let family: f64 = segs.iter().map(Segment::len).sum();
+    let mut family: f64 = segs.iter().map(Segment::len).sum();
     if total >= 0.6 * family {
         return Ok(());
     }
-    let rest: Vec<Segment> = segs.iter().copied().filter(|s| vp_error(s, v) >= thr).collect();
-    let rival = vanishing_point(&rest).map_or(0.0, |(_, support)| support);
+    // Lines that meet within `near` are scene features (floorboards running to the horizon, the apex of a
+    // drape, rays), never a camera tilt: they neither vote against the posts nor make a rival.
+    let mut rest: Vec<Segment> = segs.iter().copied().filter(|s| vp_error(s, v) >= thr).collect();
+    let mut rival = 0.0;
+    for _ in 0..4 {
+        let Some((r, support)) = vanishing_point(&rest) else { break };
+        if !within(r, near) {
+            rival = support;
+            break;
+        }
+        let (scene, other): (Vec<Segment>, Vec<Segment>) = rest.iter().partition(|s| vp_error(s, r) < thr);
+        if scene.is_empty() {
+            break;
+        }
+        family -= scene.iter().map(Segment::len).sum::<f64>();
+        rest = other;
+    }
+    if total >= 0.6 * family {
+        return Ok(());
+    }
     if total >= 0.3 * family && total >= 2.0 * rival {
+        return Ok(());
+    }
+    // most of the long lines agreeing settles it too (posts round a gown and its folds)
+    if long_total >= 0.6 * long_family {
         return Ok(());
     }
     Err(Reject::Disagree)
 }
 
-/// One family's vanishing point, if [`reliable`] with `near`, else why not.
-fn family_vp(segs: &[Segment], vertical: bool, near: f64) -> (Option<[f64; 3]>, Option<Reject>) {
-    match vanishing_point(segs) {
+/// Join the pieces of one straight edge (a post's side broken by a person in front of it, a branch, a
+/// highlight) into one line, so a long structural edge counts as long.
+fn merge_collinear(mut segs: Vec<Segment>) -> Vec<Segment> {
+    segs.sort_by(|a, b| b.len().total_cmp(&a.len()));
+    // each line and the pieces joined to it, longest first
+    let mut lines: Vec<(Segment, Vec<Segment>)> = Vec::with_capacity(segs.len());
+    for s in segs {
+        match lines.iter_mut().find(|(l, _)| collinear(l, &s)) {
+            Some((l, pieces)) => {
+                pieces.push(s);
+                *l = fit_line(pieces).unwrap_or(*l);
+            }
+            None => lines.push((s, vec![s])),
+        }
+    }
+    lines.into_iter().map(|(l, _)| l).collect()
+}
+
+/// Whether piece `s` lies on line `l` (within 1.5° and about 3 px at the analysis size) with a gap of at most a
+/// quarter of the half long edge between them.
+fn collinear(l: &Segment, s: &Segment) -> bool {
+    let (dx, dy) = (l.b.x - l.a.x, l.b.y - l.a.y);
+    let n = dx.hypot(dy);
+    if n < 1e-9 {
+        return false;
+    }
+    let (ux, uy) = (dx / n, dy / n);
+    let (sx, sy) = (s.b.x - s.a.x, s.b.y - s.a.y);
+    let sn = sx.hypot(sy).max(1e-12);
+    if ((ux * sx + uy * sy) / sn).abs() < 1.5f64.to_radians().cos() {
+        return false;
+    }
+    let off = |p: Point| (p.x - l.a.x) * -uy + (p.y - l.a.y) * ux;
+    if off(s.a).abs() > 0.006 || off(s.b).abs() > 0.006 {
+        return false;
+    }
+    let t = |p: Point| (p.x - l.a.x) * ux + (p.y - l.a.y) * uy;
+    let (t0, t1) = (t(s.a).min(t(s.b)), t(s.a).max(t(s.b)));
+    (t0 - n).max(-t1).max(0.0) <= 0.25
+}
+
+/// The line through pieces (their endpoints weighted by the piece's length, principal axis), from end to end.
+fn fit_line(pieces: &[Segment]) -> Option<Segment> {
+    let (mut sw, mut mx, mut my) = (0.0, 0.0, 0.0);
+    for s in pieces {
+        let w = s.len();
+        for p in [s.a, s.b] {
+            sw += w;
+            mx += w * p.x;
+            my += w * p.y;
+        }
+    }
+    if sw <= 0.0 {
+        return None;
+    }
+    let (mx, my) = (mx / sw, my / sw);
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for s in pieces {
+        let w = s.len();
+        for p in [s.a, s.b] {
+            let (dx, dy) = (p.x - mx, p.y - my);
+            sxx += w * dx * dx;
+            syy += w * dy * dy;
+            sxy += w * dx * dy;
+        }
+    }
+    let th = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let (ux, uy) = (th.cos(), th.sin());
+    let t = |p: Point| (p.x - mx) * ux + (p.y - my) * uy;
+    let (lo, hi) = pieces.iter().flat_map(|s| [t(s.a), t(s.b)]).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    Some(Segment { a: Point::new(mx + ux * lo, my + uy * lo), b: Point::new(mx + ux * hi, my + uy * hi) })
+}
+
+/// Whether most of the line length pointing at `v` points at `other` too.
+fn share_lines(segs: &[Segment], v: [f64; 3], other: [f64; 3]) -> bool {
+    let thr = 3f64.to_radians();
+    let (mut at_v, mut at_both) = (0.0, 0.0);
+    for s in segs.iter().filter(|s| vp_error(s, v) < thr) {
+        at_v += s.len();
+        if vp_error(s, other) < thr {
+            at_both += s.len();
+        }
+    }
+    at_both >= 0.5 * at_v
+}
+
+/// One family's vanishing point, if [`reliable`] beyond [`NEAR_VP`], else why not.
+fn family_vp(segs: &[Segment], vertical: bool) -> (Option<[f64; 3]>, Option<Reject>) {
+    let strongest = vanishing_point(segs);
+    // a camera tilt puts the point outside the photo: look there first, so lines meeting inside it (a deck
+    // running to the horizon) can't take the place of the posts. Lines meeting just inside NEAR_VP (a steep
+    // tilt) nearly meet just outside it as well: that point is no other lines' own.
+    let outside = vanishing_point_where(segs, |v| !within(v, NEAR_VP))
+        .filter(|(v, _)| !strongest.is_some_and(|(s, _)| within(s, NEAR_VP) && share_lines(segs, *v, s)));
+    match outside.or(strongest) {
         None => (None, Some(Reject::TooFew)),
-        Some((v, _)) => match reliable(segs, v, vertical, near) {
+        Some((v, _)) => match reliable(segs, v, vertical, NEAR_VP) {
             Ok(()) => (Some(v), None),
             Err(why) => (None, Some(why)),
         },
@@ -542,15 +704,12 @@ fn family_vp(segs: &[Segment], vertical: bool, near: f64) -> (Option<[f64; 3]>, 
 /// Group segments into near-vertical / near-horizontal families and find their vanishing points (only reliable
 /// ones; see [`reliable`]).
 pub fn analyze(segs: &[Segment]) -> Analysis {
-    let vertical: Vec<Segment> = segs.iter().copied().filter(|s| s.tilt_from_vertical() < 30.0).collect();
-    let horizontal: Vec<Segment> = segs.iter().copied().filter(|s| s.tilt_from_vertical() > 60.0).collect();
-    let (vvp, steep_why) = family_vp(&vertical, true, 0.0);
+    let vertical = merge_collinear(segs.iter().copied().filter(|s| s.tilt_from_vertical() < 30.0).collect());
+    let horizontal = merge_collinear(segs.iter().copied().filter(|s| s.tilt_from_vertical() > 60.0).collect());
+    let (vertical_vp, vertical_why) = family_vp(&vertical, true);
+    let (horizontal_vp, horizontal_why) = family_vp(&horizontal, false);
     // a reliable point nearer the centre than NEAR_VP may still be a steep tilt (see steep_tilt)
-    let near = vvp.map(|v| reliable(&vertical, v, true, NEAR_VP));
-    let vertical_vp = vvp.filter(|_| near == Some(Ok(())));
-    let vertical_vp_steep = vvp.filter(|_| vertical_vp.is_none());
-    let vertical_why = steep_why.or(near.and_then(Result::err));
-    let (horizontal_vp, horizontal_why) = family_vp(&horizontal, false, NEAR_VP);
+    let vertical_vp_steep = vanishing_point(&vertical).map(|(v, _)| v).filter(|v| within(*v, NEAR_VP) && reliable(&vertical, *v, true, 0.0).is_ok());
     Analysis { vertical, horizontal, vertical_vp, horizontal_vp, vertical_vp_steep, extent: None, focal: None, vertical_why, horizontal_why }
 }
 
@@ -571,11 +730,11 @@ fn steep_tilt(v: [f64; 3], extent: [f64; 2]) -> bool {
 }
 
 /// The vertical vanishing point `mode` corrects: Auto keeps to moderate tilts; an explicit Vertical or Full
-/// also takes a steep one (see [`steep_tilt`]).
+/// takes a steep one first (see [`steep_tilt`]), which most of the long lines agree on.
 fn vertical_vp_for(mode: Upright, a: &Analysis) -> Option<[f64; 3]> {
     let explicit = matches!(mode, Upright::Vertical | Upright::Full);
     let steep = a.vertical_vp_steep.filter(|v| explicit && a.extent.is_some_and(|e| steep_tilt(*v, e)));
-    a.vertical_vp.or(steep)
+    steep.or(a.vertical_vp)
 }
 
 /// Why `mode` corrects less than it asks for on this analysis: `None` when it does what it says (or it is Off,
@@ -712,6 +871,15 @@ fn analyze_lines(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> Anal
 /// The image an analysis reads: the lens-corrected source (optics applied, no perspective or crop)
 /// at [`ANALYSIS_LONG`] px, as perceptual lightness normalized to its bright end.
 pub(crate) fn analysis_plane(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> GrayFrame {
+    // Raw decoding keeps negative channels (noise near black through the camera matrix). Resampled as they are,
+    // they lower the luminance the segments are found in, so the analysis reads the source clipped at zero.
+    let clipped;
+    let src = if src.data.iter().flatten().any(|v| *v < 0.0) {
+        clipped = src.map(|p| p.map(|v| v.max(0.0)));
+        &clipped
+    } else {
+        src
+    };
     let mut base = s.clone();
     base.geometry = Geometry::default();
     base.crop = Crop::default();
@@ -773,5 +941,30 @@ pub fn homography(g: &Geometry, ow: f64, oh: f64) -> Homography {
             solve_guided(&segs)
         }
         _ => g.upright_transform.unwrap_or(Homography::IDENTITY),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The point refined from a candidate's lines is held to the same test as the candidate: one that test
+    /// turns down leaves the candidate itself.
+    #[test]
+    fn a_refined_vanishing_point_the_test_refuses_falls_back_to_its_candidate() {
+        // three near-vertical lines that nearly, not exactly, meet far above the photo
+        let segs = [
+            Segment { a: Point::new(-0.5, -0.8), b: Point::new(-0.45, 0.8) },
+            Segment { a: Point::new(0.5, -0.8), b: Point::new(0.45, 0.8) },
+            Segment { a: Point::new(0.0, -0.8), b: Point::new(0.0003, 0.8) },
+        ];
+        // only the candidates made from two of the lines pass; the least-squares point of all three does not
+        let candidates: Vec<[f64; 3]> = (0..3)
+            .flat_map(|i| (i + 1..3).map(move |j| (i, j)))
+            .flat_map(|(i, j)| [norm(cross(segs[i].line(), segs[j].line())), norm(cross(segs[j].line(), segs[i].line()))])
+            .collect();
+        let ok = |v: [f64; 3]| candidates.contains(&v);
+        let (v, _) = vanishing_point_where(&segs, ok).expect("a point");
+        assert!(ok(v), "{v:?} is not one of the candidates");
     }
 }
