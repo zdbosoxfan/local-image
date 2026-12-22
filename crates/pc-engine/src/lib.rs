@@ -481,7 +481,7 @@ impl Session {
         }
         let mut st = DocState::new(doc, path);
         st.history.max_states = self.prefs.get().performance.history_states.max(1) as usize;
-        st.history.max_bytes = self.prefs.get().performance.history_budget_bytes();
+        st.history.max_bytes = self.prefs.get().performance.history_limit_bytes(lightcraft_sysmem::profile());
         self.docs.push(st);
         let i = self.docs.len() - 1;
         self.active = Some(i);

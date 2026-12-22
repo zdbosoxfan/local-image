@@ -561,6 +561,26 @@ fn gpu_memory_preference_defaults_for_old_files_and_round_trips() {
     assert_eq!(restored.prefs().performance.gpu_memory_mb, 0);
 }
 
+/// History stays within 70 % of the machine's memory: the 8 GB default holds on a 16 GB machine, an
+/// 8 GB one gets 5.6 GB, and a machine whose RAM is unknown gets the preference as set.
+#[test]
+fn history_limit_stays_within_the_machine() {
+    let machine = |ram| lightcraft_sysmem::ComputeProfile {
+        hardware: lightcraft_sysmem::profile::hardware_from(Some(8), Default::default(), ram),
+        memory_percent_override: None,
+        ..lightcraft_sysmem::profile().clone()
+    };
+    let gib = 1u64 << 30;
+    let default = Performance::default();
+    for (ram, expected) in
+        [(None, 8_589_934_592), (Some(0), 8_589_934_592), (Some(64 * gib), 8_589_934_592), (Some(16 * gib), 8_589_934_592), (Some(8 * gib), 6_012_954_150)]
+    {
+        assert_eq!(default.history_limit_bytes(&machine(ram)), expected, "{ram:?}");
+    }
+    let small = Performance { memory_usage_mb: 1024, ..Performance::default() };
+    assert_eq!(small.history_limit_bytes(&machine(Some(8 * gib))), 1_073_741_824);
+}
+
 #[test]
 fn colour_preferences_take_only_plain_hex_digits() {
     for bad in ["#+f+f+f", "##0f0f0f", "#0f0f+f", "#gg0000", "#0f0f0"] {

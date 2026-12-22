@@ -500,10 +500,20 @@ pub struct SystemResources {
 }
 
 impl Performance {
-    /// Pixel memory a document and its History may hold (Memory Usage), in bytes: beyond it
-    /// the oldest history states are dropped.
+    /// Memory Usage as set, in bytes.
     pub fn history_budget_bytes(&self) -> usize {
         (self.memory_usage_mb as usize).saturating_mul(1 << 20)
+    }
+
+    /// Pixel memory a document and its History may hold on `machine`, in bytes: beyond it the
+    /// oldest history states are dropped. Memory Usage, within the machine's memory budget when its
+    /// RAM is known: the 8 GB default would otherwise let History fill an 8 GB machine.
+    pub fn history_limit_bytes(&self, machine: &lightcraft_sysmem::ComputeProfile) -> usize {
+        let set = self.history_budget_bytes();
+        if machine.hardware.fallbacks.contains(&"ram") {
+            return set;
+        }
+        set.min(usize::try_from(machine.memory_budget()).unwrap_or(usize::MAX))
     }
 }
 
@@ -1510,7 +1520,7 @@ impl Session {
     /// the layer-effect cache budget.
     pub fn apply_prefs(&mut self) {
         let n = self.prefs().performance.history_states.max(1) as usize;
-        let bytes = self.prefs().performance.history_budget_bytes();
+        let bytes = self.prefs().performance.history_limit_bytes(lightcraft_sysmem::profile());
         let budget = self.prefs().performance.effect_cache_mb as usize;
         for st in &mut self.docs {
             st.history.max_states = n;
