@@ -21,8 +21,14 @@ pub fn clean(k: &str) -> String {
     k.split(SEP).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("|")
 }
 
-/// `k` is `parent` or one of its descendants (`parent|…`), ignoring case.
+/// `k` is `parent` or one of its descendants (`parent|…`), ignoring case. Only two ASCII paths
+/// compare byte by byte: elsewhere a letter's case can change its length, and the Kelvin sign
+/// (U+212A) lower-cases to an ASCII `k`.
 pub fn is_under(k: &str, parent: &str) -> bool {
+    if k.is_ascii() && parent.is_ascii() {
+        let (k, p) = (k.as_bytes(), parent.as_bytes());
+        return k.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)) && k.get(p.len()).is_none_or(|b| *b == SEP as u8);
+    }
     let (k, p) = (k.to_lowercase(), parent.to_lowercase());
     k == p || k.strip_prefix(&p).is_some_and(|rest| rest.starts_with(SEP))
 }
@@ -312,6 +318,29 @@ mod tests {
         let op = c.merge_keywords_ops(&["ROAD".to_string()], "Weg").unwrap();
         c.apply(op).unwrap();
         assert_eq!(kws(&c, ids[0]), ["Weg|nord"]);
+    }
+
+    /// ASCII or not, a path is under its parent whatever the case of either (ẞ and ß differ in length,
+    /// the Kelvin sign U+212A is a `k`), and a longer name or a shorter path is not.
+    #[test]
+    fn is_under_ignores_case_and_stops_at_levels() {
+        for (k, parent, under) in [
+            ("Travel", "travel", true),
+            ("TRAVEL|Italy", "travel", true),
+            ("travelling", "travel", false),
+            ("trav", "travel", false),
+            ("a|b|c", "A|b", true),
+            ("a|bc", "a|b", false),
+            ("", "", true),
+            ("|x", "", true),
+            ("travel", "", false),
+            ("k|x", "\u{212A}", true),
+            ("\u{212A}|x", "K", true),
+            ("STRAẞE|nord", "straße", true),
+            ("ßa", "ẞA", true),
+        ] {
+            assert_eq!(is_under(k, parent), under, "{k:?} under {parent:?}");
+        }
     }
 
     #[test]
