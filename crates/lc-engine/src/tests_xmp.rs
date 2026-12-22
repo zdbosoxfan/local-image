@@ -169,6 +169,25 @@ fn auto_write_and_naming_preference() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// The sidecar carries the capture time, so correcting it is an edit auto-write saves.
+#[test]
+fn auto_write_saves_an_edited_capture_time() {
+    let src = temp_dir("auto-time");
+    let lib = temp_dir("auto-time-lib");
+    write_png(&src.join("a.png"), 3);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true, "naming": "full"})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setCaptureTime", &json!({"time": "2020-01-02T03:04:05", "each": true})).unwrap();
+    let sidecar = std::fs::read_to_string(src.join("a.png.xmp")).unwrap();
+    assert_eq!(crate::sidecar::parse_sidecar(&sidecar, false).unwrap().captured.as_deref(), Some("2020-01-02T03:04:05"));
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
 #[test]
 fn an_unknown_sidecar_naming_changes_no_preference() {
     let mut s = Session::new();
