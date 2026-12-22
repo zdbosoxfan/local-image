@@ -30,6 +30,7 @@ use photocraft_doc::{
 };
 use photocraft_geom::Rect;
 
+use crate::fallible::BufferAlloc;
 use crate::pattern::{Placement, PreparedPatterns};
 use crate::{Buffer, psblend};
 
@@ -493,13 +494,14 @@ fn glow_reach_edge(per_coverage: f32, v: f32) -> f32 {
 /// rounded down to a whole table step (at least one), so the knee lands on a table entry and the
 /// table interpolates the edge exactly.
 ///
-/// - Precise: `v = 1 - (d - solid) / soft` reaches 0 at `d = size`, so the distance left to the
-///   reach's end is `soft * v`: the last pixel steps down by how far inside the reach it is.
+/// - Precise: `v = 0.5 * (1 - (d - solid) / soft)` reaches 0 at `d = size + 1`, so the distance
+///   left to the reach's end is `2 * soft * v`: the last pixel steps down by how far inside the
+///   reach it is.
 /// - Softer: coverage is a tent blur, where the same coverage means a different distance for a
 ///   straight edge and a single pixel. The edge is full from [`softer_full_coverage`].
 fn glow_edge_per_coverage(g: &Glow) -> f32 {
     let full = match g.technique {
-        GlowTechnique::Precise => 1.0 / (g.size - g.size * g.spread).max(1e-3),
+        GlowTechnique::Precise => 0.5 / precise_ramp(g.size, g.spread).1,
         GlowTechnique::Softer => softer_full_coverage(spread_split(g.size, g.spread).1),
     };
     let steps = (GLOW_LUT_LEN - 1) as f32;
@@ -591,6 +593,20 @@ fn rgb(c: &photocraft_color::Color) -> [f32; 3] {
 fn offset(angle: f32, distance: f32) -> (f32, f32) {
     let a = angle.to_radians();
     ((-a.cos() * distance).round(), (a.sin() * distance).round())
+}
+
+/// The offset, on both axes, of the shape an Anti-aliased effect builds its map from: a third of a
+/// pixel towards the top-left, which fits Photoshop's measured glow profiles (half a pixel
+/// overshoots them). Only the built-in Gaussian contour was measured; the others get no offset.
+/// The GPU's map program calls this too, so both compositors shift the same maps.
+///
+/// It applies only where the map is the blurred shape. A spread that dilates gets none: the GPU
+/// dilates by the distance field of the unshifted shape. Nor does a blur of 1 px or less: that is
+/// the identity, so the offset alone would draw a line along the top and left edges.
+pub fn aa_shift(on: bool, c: &Contour, size: f32, spread: f32) -> f32 {
+    let measured = matches!(c, Contour::Custom { name, .. } if name.eq_ignore_ascii_case("Gaussian"));
+    let (r, bw) = spread_split(size, spread);
+    if on && measured && r <= 0.0 && bw > 1.0 { -1.0 / 3.0 } else { 0.0 }
 }
 
 /// The lengths a 100 % gradient at `angle` spans in a `w` × `h` frame: the chord (Linear and
@@ -710,6 +726,16 @@ pub fn spread_split(size: f32, spread: f32) -> (f32, f32) {
     ((size * spread).round(), size * (1.0 - spread))
 }
 
+/// The ramp of a Precise glow: (solid width, length of the falloff past it), in px centre to
+/// centre. Coverage is 1 within the spread / choke, whole pixels as for Softer, then falls
+/// linearly from 0.5 to 0 at `size + 1`. After the default 50 % Range that is Photoshop's
+/// `1 - (D - solid) / (size + 1 - solid)` (measured: outer and inner, sizes 10 and 20, spread 0
+/// and 40 %, choke 0 and 30 %; other Range values are unmeasured).
+pub fn precise_ramp(size: f32, spread: f32) -> (f32, f32) {
+    let (solid, _) = spread_split(size, spread);
+    (solid, (size + 1.0 - solid).max(1e-3))
+}
+
 fn shadow_map(shape: &Map, s: &Shadow, light: &GlobalLight, inner: bool, origin: (i32, i32)) -> Map {
     shadow_coverage(shape, s, light, inner, origin, false)
 }
@@ -755,14 +781,18 @@ fn glow_coverage(shape: &Map, g: &Glow, inner: bool, origin: (i32, i32), gate_on
     } else {
         shape.clone()
     };
+    // Anti-aliased is unmeasured for the Precise technique and the Inner Glow: they ignore it.
+    let aa = if inner || g.technique == GlowTechnique::Precise { 0.0 } else { aa_shift(g.anti_alias, &g.contour, g.size, g.spread) };
+    let src = if aa < 0.0 { src.shifted(aa, aa, 0.0) } else { src };
     let mut m = match g.technique {
         GlowTechnique::Precise => {
             let d = if inner && g.source == GlowSource::Edge { dist_inside(shape) } else { dist_outside(&src) };
-            let solid = g.size * g.spread;
-            let soft = (g.size - solid).max(1e-3);
+            let (solid, soft) = precise_ramp(g.size, g.spread);
             let mut m = Map::new(shape.w, shape.h, 0.0);
             for (o, d) in m.v.iter_mut().zip(d) {
-                *o = if d <= solid { 1.0 } else { (1.0 - (d - solid) / soft).clamp(0.0, 1.0) };
+                // The distance field is 0.5 px short of centre to centre.
+                let d = d + 0.5;
+                *o = if d <= solid { 1.0 } else { 0.5 * (1.0 - (d - solid) / soft).clamp(0.0, 1.0) };
             }
             if inner && g.source == GlowSource::Center {
                 m = m.map(|v| 1.0 - v);
@@ -898,17 +928,29 @@ pub fn glow_gradient_gain(range: f32) -> f32 {
 
 /// A glow's paint over its map `m`. A gradient runs along the glow rather than across the
 /// canvas: Photoshop colours the glow where its (ranged, contoured) strength is `v` with the
-/// gradient at `1 - v`, so the first stop hugs the edge, and the glow is opaque from `v = range²`
+/// gradient at `1 - v`, so the first stop hugs the edge. An outer glow is opaque from `v = range²`
 /// on (photoshop corpus outer-glow-gradient.psd: 1.4/255 mean, against bands across the canvas;
-/// psd-tools layer_params.psd). Glows have no gradient angle, style or Reverse.
+/// psd-tools layer_params.psd). An inner glow passes `whole_shape`, the shape's coverage: its
+/// gradient colours the whole layer, with the gradient's own opacity. Glows have no gradient
+/// angle, style or Reverse.
 #[allow(clippy::too_many_arguments)]
-fn paint_glow(dst: &mut Buffer, m: &Map, g: &Glow, shape_bounds: Rect, anchor: (f64, f64), big: Rect, patterns: &PreparedPatterns<'_>) {
+fn paint_glow(
+    dst: &mut Buffer,
+    m: &Map,
+    g: &Glow,
+    whole_shape: Option<&Map>,
+    shape_bounds: Rect,
+    anchor: (f64, f64),
+    big: Rect,
+    patterns: &PreparedPatterns<'_>,
+) {
     let FxPaint::Gradient(gradient) = &g.paint else {
         return paint_fx(dst, m, &g.paint, shape_bounds, anchor, big, g.common.blend, g.common.opacity, patterns);
     };
     let prepared = PreparedGradient::new(gradient);
     let gain = glow_gradient_gain(g.range);
-    let strength = Map { w: m.w, h: m.h, v: m.v.iter().map(|v| (v * gain).min(1.0)).collect() };
+    let outer = || Map { w: m.w, h: m.h, v: m.v.iter().map(|v| (v * gain).min(1.0)).collect() };
+    let strength = whole_shape.cloned().unwrap_or_else(outer);
     paint(dst, &strength, |i| prepared.sample(1.0 - m.v.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0)), g.common.blend, g.common.opacity);
 }
 
@@ -1293,6 +1335,9 @@ pub struct FxMaps {
     vdout: Option<Vec<f32>>,
     /// Shape layers: exact Euclidean distance outside the vector outline (from local coverage).
     vdout_exact: Option<Vec<f32>>,
+    /// Shape layers: the vector outline's local coverage, which leaves an outside stroke the rest
+    /// of each edge pixel.
+    vcov: Option<Vec<f32>>,
     /// `shape` joins the alpha with a filled shape's outline (`crate::effect_outline`).
     outline: bool,
     /// Frames of gradient strokes by outside width (bits): see [`stroke_frame`].
@@ -1316,7 +1361,8 @@ impl FxMaps {
             + usize::from(self.dout.is_some())
             + usize::from(self.vdout.is_some())
             + usize::from(self.dout_exact.is_some())
-            + usize::from(self.vdout_exact.is_some()))
+            + usize::from(self.vdout_exact.is_some())
+            + usize::from(self.vcov.is_some()))
         .saturating_mul(n)
         .saturating_mul(4)
     }
@@ -1410,11 +1456,11 @@ pub(crate) fn build_maps_prepared(
     let dout = chamfer.then(|| dist_outside_by(&shape, Metric::Chamfer));
     let dout_exact = exact.then(|| dist_outside_by(&shape, Metric::Euclidean));
     let outline = crate::effect_outline(layer).is_some();
-    let (vdout, vdout_exact) = if has_stroke && vector_shape && !outline {
+    let (vdout, vdout_exact, vcov) = if has_stroke && vector_shape && !outline {
         let coverage = local_coverage(&shape);
-        (chamfer.then(|| dist_outside_by(&coverage, Metric::Chamfer)), exact.then(|| dist_outside_by(&coverage, Metric::Euclidean)))
+        (chamfer.then(|| dist_outside_by(&coverage, Metric::Chamfer)), exact.then(|| dist_outside_by(&coverage, Metric::Euclidean)), Some(coverage.v))
     } else {
-        (None, None)
+        (None, None, None)
     };
     let mut frames: Vec<(u32, Rect)> = Vec::new();
     for e in &items {
@@ -1427,7 +1473,7 @@ pub(crate) fn build_maps_prepared(
             }
         }
     }
-    FxMaps { rect, shape, per, bevel_paint, din, dout, dout_exact, vdout, vdout_exact, outline, frames }
+    FxMaps { rect, shape, per, bevel_paint, din, dout, dout_exact, vdout, vdout_exact, vcov, outline, frames }
 }
 
 /// Far outside any shape (distance fill for cropped distance fields).
@@ -1451,9 +1497,15 @@ fn knock_out_exterior(map: &mut Map, shape: &Map, see_through: f32) {
     }
 }
 
+/// A shape without a fill is its stroke: the interior effects (overlays, satin, inner glow and
+/// shadow) paint over its vector stroke, which otherwise stays above them.
+pub fn stroke_under_interior(layer: &Layer) -> bool {
+    matches!(&layer.content, photocraft_doc::LayerContent::Shape(s) if s.fill.is_none())
+}
+
 /// Composites `content` (the layer's own pixels over `big`, alpha already
 /// masked, clipped layers applied) plus its effects into `backdrop`.
-pub(crate) fn composite_with_effects_prepared(
+pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     layer: &Layer,
     content: &Buffer,
     backdrop: &mut Buffer,
@@ -1461,7 +1513,8 @@ pub(crate) fn composite_with_effects_prepared(
     layer_bounds: Rect,
     patterns: &PreparedPatterns<'_>,
     vstroke: Option<VectorStroke<'_>>,
-) {
+    alloc: &A,
+) -> Result<(), A::Error> {
     let big = content.rect;
     let (w, h) = (big.width() as usize, big.height() as usize);
     // The effect shape: the content's alpha (with a split-off vector stroke, `content` is the
@@ -1482,9 +1535,9 @@ pub(crate) fn composite_with_effects_prepared(
     // Linked patterns tile from the effects reference point (else the layer's top-left).
     let anchor = layer.effects.reference.unwrap_or((f64::from(sb.x0), f64::from(sb.y0)));
     let rect = backdrop.rect;
-    let before = backdrop.clone();
+    let before = alloc.copy(backdrop)?;
     // Exterior effects are painted on a backdrop copy extended to `big`.
-    let mut work = Buffer::transparent(big);
+    let mut work = alloc.transparent(big)?;
     for y in rect.y0.max(big.y0)..rect.y1.min(big.y1) {
         for x in rect.x0.max(big.x0)..rect.x1.min(big.x1) {
             work.px[((y - big.y0) as usize) * w + (x - big.x0) as usize] = before.get(x, y);
@@ -1512,7 +1565,7 @@ pub(crate) fn composite_with_effects_prepared(
             // An opaque fill covers the glow anyway, so its anti-aliased edges are left alone.
             let mut m = fx(i, 0);
             knock_out_exterior(&mut m, &shape, 1.0 - layer.fill_opacity.clamp(0.0, 1.0));
-            paint_glow(&mut work, &m, g, sb, anchor, big, patterns);
+            paint_glow(&mut work, &m, g, None, sb, anchor, big, patterns);
         }
     }
 
@@ -1533,7 +1586,25 @@ pub(crate) fn composite_with_effects_prepared(
             fill
         }
     };
-    let mut lay = Buffer { rect: big, px: content.px.iter().zip(&shape.v).enumerate().map(|(i, (p, a))| [p[0], p[1], p[2], lay_alpha(i, p, *a)]).collect() };
+    let mut lay = alloc.copy(content)?;
+    for (i, (p, a)) in lay.px.iter_mut().zip(&shape.v).enumerate() {
+        p[3] = lay_alpha(i, p, *a);
+    }
+    // A stroked shape's vector stroke: Photoshop draws it above the fill's clipped layers and
+    // interior effects (without a fill beneath them: [`stroke_under_interior`]), below the stroke
+    // effect (psd-tools stroke-composite). Fill leaves it alone.
+    let paint_vector_stroke = |lay: &mut Buffer| {
+        let Some(vs) = &vstroke else { return };
+        for (i, ((p, s), a)) in lay.px.iter_mut().zip(&vs.stroke.px).zip(&shape.v).enumerate() {
+            if s[3] > 0.0 && inside(*a) {
+                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], (kmask(i) * s[3] / a).min(1.0)], 1.0);
+            }
+        }
+    };
+    let stroke_first = stroke_under_interior(layer);
+    if stroke_first {
+        paint_vector_stroke(&mut lay);
+    }
     let rel = |m: Map| -> Map {
         let v = m.v.iter().zip(&shape.v).map(|(m, a)| if inside(*a) { (m / a).min(1.0) } else { 0.0 }).collect();
         Map { w: m.w, h: m.h, v }
@@ -1562,7 +1633,7 @@ pub(crate) fn composite_with_effects_prepared(
     }
     for (i, e) in rev() {
         if let Effect::InnerGlow(g) = e {
-            paint_glow(&mut lay, &rel(fx(i, 0)), g, sb, anchor, big, patterns);
+            paint_glow(&mut lay, &rel(fx(i, 0)), g, Some(&full), sb, anchor, big, patterns);
         }
     }
     for (i, e) in rev() {
@@ -1571,14 +1642,8 @@ pub(crate) fn composite_with_effects_prepared(
             paint_color(&mut lay, &m, rgb(&s.color), s.common.blend, s.common.opacity);
         }
     }
-    // A stroked shape's vector stroke: Photoshop draws it above the fill's clipped layers and
-    // interior effects, below the stroke effect (psd-tools stroke-composite).
-    if let Some(vs) = &vstroke {
-        for (i, ((p, s), a)) in lay.px.iter_mut().zip(&vs.stroke.px).zip(&shape.v).enumerate() {
-            if s[3] > 0.0 && inside(*a) {
-                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], fill * (kmask(i) * s[3] / a).min(1.0)], 1.0);
-            }
-        }
+    if !stroke_first {
+        paint_vector_stroke(&mut lay);
     }
     // Strokes. Inside parts are painted over the layer (bottom instance first); outside parts
     // are slid beneath it, so the first listed (top) instance is processed first.
@@ -1622,8 +1687,11 @@ pub(crate) fn composite_with_effects_prepared(
     // coverage × opacity not yet taken by strokes above; for Normal strokes this equals stacking
     // them top over bottom.
     if strokes.iter().any(|st| widths(st).1 > 0.0) {
-        let base = work.clone();
-        let mut acc = vec![[0.0f32; 4]; w * h]; // premultiplied Σ share·blended
+        // How much of each pixel the stroked outline covers.
+        let estimated = maps.vcov.as_ref().map(|values| maps.crop_vec(values, big, 0.0));
+        let outline_cov = estimated.as_deref().unwrap_or(&shape.v);
+        let base = alloc.copy(&work)?;
+        let mut acc = alloc.transparent(big)?.px; // premultiplied Σ share·blended
         let mut cover = vec![0.0f32; w * h];
         for st in strokes.iter().copied() {
             let (_, out_w) = widths(st);
@@ -1631,8 +1699,7 @@ pub(crate) fn composite_with_effects_prepared(
                 continue;
             }
             // Shape layers: Photoshop strokes the vector outline (estimated from local coverage
-            // for unfilled shapes); the stroke never shows through the shape's pixels. Along a
-            // filled shape's outline it covers the part of each edge pixel outside the path.
+            // for unfilled shapes). The stroke covers the part of each edge pixel outside it.
             let exact = stroke_outside_exact(out_w);
             let field = match (vector_outline, exact) {
                 (true, true) => &vdout_exact,
@@ -1644,13 +1711,12 @@ pub(crate) fn composite_with_effects_prepared(
             let mut share = vec![0.0f32; w * h];
             for (i, sh) in share.iter_mut().enumerate() {
                 let band = (out_w + 0.5 - d[i]).clamp(0.0, 1.0);
-                let k =
-                    if inside(shape.v[i]) { if vector_shape && !maps.outline { 0.0 } else { band * outline_share(shape.v[i], lay.px[i][3]) } } else { band };
+                let k = if inside(shape.v[i]) { band * outline_share(outline_cov[i], lay.px[i][3]) } else { band };
                 *sh = k * st.common.opacity * (1.0 - cover[i]);
                 cover[i] += *sh;
             }
             // The stroke blended over the backdrop at full coverage.
-            let mut blended = base.clone();
+            let mut blended = alloc.copy(&base)?;
             let ones = Map { w, h, v: share.iter().map(|&s| if s > 0.0 { 1.0 } else { 0.0 }).collect() };
             paint_fx(&mut blended, &ones, &st.paint, frame(st), anchor, big, st.common.blend, 1.0, patterns);
             for ((a, b), s) in acc.iter_mut().zip(&blended.px).zip(&share) {
@@ -1713,6 +1779,7 @@ pub(crate) fn composite_with_effects_prepared(
             backdrop.px[i] = if layer.blend == BlendMode::Dissolve { if crate::dissolve_noise(x, y) < op { b } else { a } } else { mix_premul(a, b, op) };
         }
     }
+    Ok(())
 }
 
 /// Coverage of an outside stroke beneath a filled shape's edge pixel, for a pixel the outline
@@ -1825,9 +1892,13 @@ pub fn distance_field(kind: FieldKind, alpha: Vec<f32>, w: usize, h: usize) -> V
 }
 
 #[cfg(test)]
+mod inner_glow_gradient_render_tests;
+#[cfg(test)]
 mod inner_glow_size_one_tests;
 #[cfg(test)]
 mod inner_shadow_size_one_tests;
+#[cfg(test)]
+mod outer_glow_anti_alias_tests;
 #[cfg(test)]
 mod satin_invert_contour_tests;
 #[cfg(test)]

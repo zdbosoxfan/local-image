@@ -160,6 +160,15 @@ impl From<photocraft_raster::AllocationError> for EngineError {
     }
 }
 
+impl From<photocraft_compose::RenderBandsError<EngineError>> for EngineError {
+    fn from(error: photocraft_compose::RenderBandsError<EngineError>) -> Self {
+        match error {
+            photocraft_compose::RenderBandsError::Allocation(error) => error.into(),
+            photocraft_compose::RenderBandsError::Sink(error) => error,
+        }
+    }
+}
+
 /// The pixels of a raster layer (typically one a command just created), as an error instead
 /// of a panic if the layer has none.
 pub(crate) fn pixels_mut(l: &mut photocraft_doc::Layer) -> Result<&mut photocraft_raster::Surface> {

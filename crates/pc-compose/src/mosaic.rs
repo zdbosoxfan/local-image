@@ -1,21 +1,27 @@
 //! Sum disjoint subpixel coverage once, before compositing the partition over its backdrop.
 use crate::Buffer;
+use crate::fallible::{BufferAlloc, InfallibleBufferAlloc};
 use photocraft_doc::{Fill, Layer, LayerContent};
 use photocraft_geom::{Affine, Rect};
 pub fn render(layer: &Layer, rect: Rect, scale: f64) -> Option<Buffer> {
+    let Ok(buffer) = render_with(layer, rect, scale, &InfallibleBufferAlloc);
+    buffer
+}
+/// [`render`] with its buffer from `alloc`.
+pub(crate) fn render_with<A: BufferAlloc>(layer: &Layer, rect: Rect, scale: f64, alloc: &A) -> Result<Option<Buffer>, A::Error> {
     if !photocraft_doc::vector_design::mosaic::active(layer) {
-        return None;
+        return Ok(None);
     }
     let LayerContent::Group(group) = &layer.content else {
-        return None;
+        return Ok(None);
     };
-    let mut result = Buffer::transparent(rect);
+    let mut result = alloc.transparent(rect)?;
     for child in group.children.iter().filter(|l| l.visible) {
         let LayerContent::Shape(shape) = &child.content else {
-            return None;
+            return Ok(None);
         };
         let Some(Fill::Solid(color)) = &shape.fill else {
-            return None;
+            return Ok(None);
         };
         let rgb = color.to_rgb();
         let color = [rgb[0], rgb[1], rgb[2], color.alpha];
@@ -36,7 +42,7 @@ pub fn render(layer: &Layer, rect: Rect, scale: f64) -> Option<Buffer> {
         }
         pixel[3] = pixel[3].clamp(0., 1.);
     }
-    Some(result)
+    Ok(Some(result))
 }
 pub fn surface(layer: &Layer, rect: Rect, scale: f64, format: photocraft_color::PixelFormat) -> Option<photocraft_raster::Surface> {
     if u64::from(rect.width()) * u64::from(rect.height()) > crate::scaled_view::MAX_VIEW_PIXELS {

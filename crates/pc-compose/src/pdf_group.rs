@@ -1,5 +1,6 @@
 //! PDF nonisolated groups: preserve the incoming backdrop during child
 //! composition, but track newly painted group alpha independently of it.
+use super::fallible::BufferAlloc;
 use super::{Buffer, Ctx, composite_stack_covered, mask_k, mask_vals};
 use photocraft_doc::{Group, Layer};
 
@@ -46,31 +47,40 @@ impl Prepared {
     pub fn has_residual(&self) -> bool {
         self.residual.is_some()
     }
-    pub fn apply_residual(&self, layer: &Layer, clipped: &[Layer], before: &Buffer, out: &mut Buffer, mut coverage: Option<&mut [f32]>, cx: &Ctx) {
-        let Some(residual) = &self.residual else { return };
-        let operation = |input: &Buffer, paint_coverage: &[f32], cx: &Ctx| {
-            let (mut result, mut content) = decompose(layer, input, paint_coverage, before, &self.paint, &residual.baseline_coverage, &residual.masks);
+    pub fn apply_residual<A: BufferAlloc>(
+        &self,
+        layer: &Layer,
+        clipped: &[Layer],
+        before: &Buffer,
+        out: &mut Buffer,
+        mut coverage: Option<&mut [f32]>,
+        cx: &Ctx<A>,
+    ) -> Result<(), A::Error> {
+        let Some(residual) = &self.residual else { return Ok(()) };
+        let operation = |input: &Buffer, paint_coverage: &[f32], cx: &Ctx<A>| -> Result<(Buffer, Buffer), A::Error> {
+            let (mut result, mut content) =
+                decompose(layer, input, paint_coverage, before, &self.paint, &residual.baseline_coverage, &residual.masks, cx.alloc)?;
             for child in clipped.iter().filter(|child| child.visible) {
-                super::composite_atop(child, &mut content, cx);
+                super::composite_atop(child, &mut content, cx)?;
             }
             let mut style = layer.clone();
             style.opacity = 1.0;
-            let mut alpha = Buffer::transparent(before.rect);
+            let mut alpha = cx.alloc.transparent(before.rect)?;
             if super::effects::has_effects(layer) {
-                let maps = super::effect_maps(layer, cx);
+                let maps = super::effect_maps(layer, cx)?;
                 let bounds = super::paint_bounds(layer).unwrap_or_else(|| super::layer_bounds(layer, cx.canvas));
-                super::effects::composite_with_effects_prepared(&style, &content, &mut result, &maps, bounds, cx.patterns, None);
-                super::effects::composite_with_effects_prepared(&style, &content, &mut alpha, &maps, bounds, cx.patterns, None);
+                super::effects::composite_with_effects_prepared(&style, &content, &mut result, &maps, bounds, cx.patterns, None, cx.alloc)?;
+                super::effects::composite_with_effects_prepared(&style, &content, &mut alpha, &maps, bounds, cx.patterns, None, cx.alloc)?;
             } else {
                 super::blend_into(&mut result, &content, layer.blend, layer.fill_opacity);
                 super::blend_into(&mut alpha, &content, layer.blend, layer.fill_opacity);
             }
-            (result, alpha)
+            Ok((result, alpha))
         };
         let mut counter = cx.derived(true, cx.capture.clone());
         counter.counterfactual_root = cx.counterfactual_root.or(Some(layer.id));
-        let (actual, actual_alpha) = operation(&residual.actual, &residual.actual_coverage, cx);
-        let (baseline, _) = operation(&residual.baseline, &residual.baseline_coverage, &counter);
+        let (actual, actual_alpha) = operation(&residual.actual, &residual.actual_coverage, cx)?;
+        let (baseline, _) = operation(&residual.baseline, &residual.baseline_coverage, &counter)?;
         let q = layer.opacity;
         for (i, ((pixel, a), b)) in out.px.iter_mut().zip(&actual.px).zip(&baseline.px).enumerate() {
             let old_alpha = pixel[3];
@@ -87,6 +97,7 @@ impl Prepared {
                 coverage[i] = q * actual_alpha.px[i][3];
             }
         }
+        Ok(())
     }
 }
 // Native adjustments are alpha-neutral and cannot be encoded by paint coverage
@@ -95,7 +106,7 @@ impl Prepared {
 // rebalancing saturation between components without losing premultiplied color.
 // The counterfactual (no backdrop-reaching adjustments) keeps the exact original
 // PDF source. This makes identity edits and infinitesimal changes continuous.
-fn decompose(
+fn decompose<A: BufferAlloc>(
     layer: &Layer,
     input: &Buffer,
     coverage: &[f32],
@@ -103,9 +114,10 @@ fn decompose(
     reference: &Buffer,
     reference_coverage: &[f32],
     masks: &Option<Vec<f32>>,
-) -> (Buffer, Buffer) {
-    let mut backdrop = before.clone();
-    let mut source = Buffer::transparent(before.rect);
+    alloc: &A,
+) -> Result<(Buffer, Buffer), A::Error> {
+    let mut backdrop = alloc.copy(before)?;
+    let mut source = alloc.transparent(before.rect)?;
     for (i, (((x, b), ag), p)) in input.px.iter().zip(&before.px).zip(coverage).zip(&mut source.px).enumerate() {
         let ag = ag.clamp(0.0, 1.0);
         let retained = b[3] * (1.0 - ag);
@@ -138,7 +150,7 @@ fn decompose(
     }
     // Body blend/fill and each effect's own blend now operate normally on this
     // backdrop. No outer blend is applied to exterior style deltas afterwards.
-    (backdrop, source)
+    Ok((backdrop, source))
 }
 
 /// The layer's group when it is a PDF nonisolated group.
@@ -175,7 +187,7 @@ fn removed(mut result: Buffer, backdrop: &Buffer, coverage: &[f32], masks: &Opti
     }
     result
 }
-pub(super) fn prepare(layer: &Layer, group: &Group, backdrop: &Buffer, cx: &Ctx) -> Prepared {
+pub(super) fn prepare<A: BufferAlloc>(layer: &Layer, group: &Group, backdrop: &Buffer, cx: &Ctx<A>) -> Result<Prepared, A::Error> {
     if !cx.suppress_adjustments && cx.counterfactual_root == Some(layer.id) {
         let local = cx.derived(true, cx.capture.clone());
         return prepare(layer, group, backdrop, &local);
@@ -191,29 +203,29 @@ pub(super) fn prepare(layer: &Layer, group: &Group, backdrop: &Buffer, cx: &Ctx)
         paired = Some(local);
     }
     let cx = paired.as_ref().unwrap_or(cx);
-    let mut actual = backdrop.clone();
+    let mut actual = cx.alloc.copy(backdrop)?;
     let mut actual_coverage = vec![0.0; backdrop.px.len()];
-    composite_stack_covered(&group.children, &mut actual, cx, Some(&mut actual_coverage));
+    composite_stack_covered(&group.children, &mut actual, cx, Some(&mut actual_coverage))?;
     let masks = mask_vals(layer, backdrop.rect, cx);
     let actual_shape = actual_coverage.iter().enumerate().map(|(i, a)| a * mask_k(&masks, i)).collect();
     if needs_baseline && !cx.capture_done() {
         let mut counterfactual = cx.derived(true, cx.capture.clone());
         counterfactual.counterfactual_root = cx.counterfactual_root.or(Some(layer.id));
-        let mut baseline = backdrop.clone();
+        let mut baseline = cx.alloc.copy(backdrop)?;
         let mut baseline_coverage = vec![0.0; backdrop.px.len()];
-        composite_stack_covered(&group.children, &mut baseline, &counterfactual, Some(&mut baseline_coverage));
-        let paint = removed(baseline.clone(), backdrop, &baseline_coverage, &masks);
-        let (_, mut this_layer) = decompose(layer, &actual, &actual_coverage, backdrop, &paint, &baseline_coverage, &masks);
+        composite_stack_covered(&group.children, &mut baseline, &counterfactual, Some(&mut baseline_coverage))?;
+        let paint = removed(cx.alloc.copy(&baseline)?, backdrop, &baseline_coverage, &masks);
+        let (_, mut this_layer) = decompose(layer, &actual, &actual_coverage, backdrop, &paint, &baseline_coverage, &masks, cx.alloc)?;
         for (i, p) in this_layer.px.iter_mut().enumerate() {
             if actual_coverage[i] == 0.0 {
                 *p = actual.px[i];
                 p[3] *= mask_k(&masks, i);
             }
         }
-        Prepared { paint, this_layer, actual_shape, residual: Some(Residual { actual, baseline, actual_coverage, baseline_coverage, masks }) }
+        Ok(Prepared { paint, this_layer, actual_shape, residual: Some(Residual { actual, baseline, actual_coverage, baseline_coverage, masks }) })
     } else {
         let paint = removed(actual, backdrop, &actual_coverage, &masks);
-        Prepared { this_layer: paint.clone(), paint, actual_shape, residual: None }
+        Ok(Prepared { this_layer: cx.alloc.copy(&paint)?, paint, actual_shape, residual: None })
     }
 }
 

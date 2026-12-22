@@ -7,6 +7,7 @@
 
 use base64::Engine as _;
 use image::ImageEncoder as _;
+use photocraft_compose::RenderBandsError;
 use photocraft_doc::vector_design::appearance::{AppearanceItem, StrokeGradientMode};
 use photocraft_doc::vector_design::exchange::{ExportScope, ExportedVector, VectorWarning};
 use photocraft_doc::{BlendMode, DesignUnits, Document, Fill, FillRule, Layer, LayerContent, LayerId, Path, ShapeLayer, ShapeStroke};
@@ -587,7 +588,9 @@ impl Writer<'_, '_, '_> {
                 attrs.push_str(&format!(" clip-path=\"url(#{clip})\""));
             }
             self.line(&format!("<g id=\"{id}\" data-name=\"{}\"{attrs}><title>{}</title>", escape(&layer.name), escape(&layer.name)))?;
-            if layer.fill_opacity != 1.0 {
+            // Fill leaves a shape's vector stroke alone: `shape` applies it to the interior.
+            let fades = layer.fill_opacity != 1.0 && !photocraft_compose::split_layer_fill(layer);
+            if fades {
                 self.line(&format!("<g opacity=\"{}\">", self.n(f64::from(layer.fill_opacity))))?;
             }
             match &layer.content {
@@ -620,7 +623,7 @@ impl Writer<'_, '_, '_> {
                 }
                 _ => return Err(invalid("unhandled layer content")),
             }
-            if layer.fill_opacity != 1.0 {
+            if fades {
                 self.line("</g>")?;
             }
             self.line("</g>")?;
@@ -713,10 +716,14 @@ impl Writer<'_, '_, '_> {
         prepare_caches(&mut doc, self.cx, self.opts, rect)?;
         check_cancel(self.cx)?;
         let mut rgba = Vec::new();
-        photocraft_compose::render_bands(&doc, rect, 256, |band| {
+        photocraft_compose::try_render_bands(&doc, rect, 256, |band| {
             check_cancel(self.cx)?;
             rgba.extend_from_slice(&band.to_rgba8().pixels);
             check_cancel(self.cx)
+        })
+        .map_err(|e| match e {
+            RenderBandsError::Allocation(_) => ExportError::Budget("compositor memory"),
+            RenderBandsError::Sink(e) => e,
         })?;
         check_cancel(self.cx)?;
         let data = self.png_base64(&rgba, rect, "embedded PNG bytes")?;
@@ -798,7 +805,7 @@ impl Writer<'_, '_, '_> {
             }
         } else {
             if let Some(f) = &s.fill {
-                self.path_fill(layer, &s.path, f, 1.0)?;
+                self.path_fill(layer, &s.path, f, if s.stroke.is_some() { layer.fill_opacity } else { 1.0 })?;
             }
             if let Some(st) = &s.stroke {
                 self.path_stroke(layer, &s.path, st)?;

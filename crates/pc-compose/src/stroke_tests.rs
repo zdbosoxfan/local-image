@@ -135,6 +135,60 @@ fn outside_stroke_fills_the_rest_of_a_shapes_edge_pixel() {
     assert!((p[0] - 0.5).abs() <= 0.02 && (p[2] - 0.5).abs() <= 0.02, "{p:?}");
 }
 
+/// A red square with a 4 px black vector stroke inside its edges.
+fn black_stroked_square() -> Layer {
+    let stroke = ShapeStroke { width: 4.0, align: StrokeAlign::Inside, paint: Fill::Solid(Color::BLACK), ..ShapeStroke::default() };
+    shape(10.0, 30.0, Fill::Solid(Color::rgb(1.0, 0.0, 0.0)), Some(stroke))
+}
+
+#[test]
+fn zero_layer_fill_leaves_the_shapes_vector_stroke_visible() {
+    let mut d = doc(40, 40);
+    let mut layer = black_stroked_square();
+    layer.fill_opacity = 0.0;
+    d.layers.push(layer);
+    assert!(close4(px(&d, 20, 20), [1.0; 4]), "the fill reveals the white backdrop: {:?}", px(&d, 20, 20));
+    assert!(close4(px(&d, 12, 20), [0.0, 0.0, 0.0, 1.0]), "the vector stroke stays black: {:?}", px(&d, 12, 20));
+}
+
+#[test]
+fn layer_fill_scales_the_interior_while_opacity_and_mask_scale_the_vector_stroke() {
+    let mut d = doc(40, 40);
+    let mut layer = black_stroked_square();
+    layer.fill_opacity = 0.5;
+    layer.opacity = 0.5;
+    let mut mask = LayerMask::reveal_all();
+    mask.surface = photocraft_raster::Surface::with_default(PixelFormat::GRAY8, &[0.5]);
+    layer.mask = Some(mask);
+    d.layers.push(layer);
+    assert!(close4(px(&d, 20, 20), [1.0, 0.875, 0.875, 1.0]), "{:?}", px(&d, 20, 20));
+    assert!(close4(px(&d, 12, 20), [0.75, 0.75, 0.75, 1.0]), "the stroke takes the mask and layer opacity once: {:?}", px(&d, 12, 20));
+}
+
+#[test]
+fn zero_layer_fill_preserves_the_vector_stroke_on_a_clipped_shape() {
+    let mut d = doc(40, 40);
+    d.layers.push(shape(0.0, 24.0, Fill::Solid(Color::WHITE), None));
+    let mut layer = black_stroked_square();
+    layer.fill_opacity = 0.0;
+    layer.clipped = true;
+    d.layers.push(layer);
+    assert!(close4(px(&d, 20, 20), [1.0; 4]), "{:?}", px(&d, 20, 20));
+    assert!(close4(px(&d, 28, 20), [1.0; 4]), "the stroke stays inside the clipping base: {:?}", px(&d, 28, 20));
+    assert!(close4(px(&d, 12, 20), [0.0, 0.0, 0.0, 1.0]), "the clipped stroke stays black: {:?}", px(&d, 12, 20));
+}
+
+#[test]
+fn zero_layer_fill_keeps_the_vector_stroke_above_an_interior_effect() {
+    let mut d = doc(40, 40);
+    let mut layer = black_stroked_square();
+    layer.fill_opacity = 0.0;
+    layer.effects.items = vec![Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(0.0, 0.0, 1.0) }];
+    d.layers.push(layer);
+    assert!(close4(px(&d, 20, 20), [0.0, 0.0, 1.0, 1.0]), "the overlay stays visible: {:?}", px(&d, 20, 20));
+    assert!(close4(px(&d, 12, 20), [0.0, 0.0, 0.0, 1.0]), "the stroke stays above the overlay: {:?}", px(&d, 12, 20));
+}
+
 #[test]
 fn vector_stroke_stays_above_interior_effects_and_below_the_stroke_effect() {
     let mut d = doc(40, 40);
@@ -170,6 +224,24 @@ fn cached_pattern_fill_stays_beneath_clipped_layers_and_interior_effects() {
         assert!(close4(interior, [0.5, 0.0, 0.5, 1.0]), "{what} over the pattern: {interior:?}");
         assert!(close4(edge, [0.25, 0.0, 0.25, 1.0]), "{what} beneath the stroke: {edge:?}");
     }
+}
+
+#[test]
+fn interior_effects_cover_the_stroke_of_a_shape_without_a_fill() {
+    let mut d = doc(40, 40);
+    let vs = ShapeStroke { width: 6.0, align: StrokeAlign::Inside, paint: Fill::Solid(Color::rgb(0.0, 1.0, 0.0)), ..ShapeStroke::default() };
+    let mut l = shape(10.0, 30.0, Fill::Solid(Color::rgb(1.0, 0.0, 0.0)), Some(vs));
+    if let LayerContent::Shape(sh) = &mut l.content {
+        sh.fill = None;
+        sh.cache = Some(photocraft_vector::render_shape(sh, PixelFormat::RGBA8, Rect::new(0, 0, 40, 40)));
+    }
+    let gradient = Gradient { stops: vec![(0.0, Color::rgb(0.0, 0.0, 1.0)), (1.0, Color::rgb(1.0, 0.0, 1.0))], ..Gradient::default() };
+    l.effects.items = vec![Effect::GradientOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), gradient, dither: false }];
+    d.layers.push(l);
+    let (top, bottom) = (px(&d, 20, 12), px(&d, 20, 27));
+    assert!(top[1] < E && bottom[1] < E, "the overlay hides the green stroke: {top:?} {bottom:?}");
+    assert!((top[0] - bottom[0]).abs() > 0.5, "the ring carries the gradient: {top:?} {bottom:?}");
+    assert!(close4(px(&d, 20, 20), [1.0; 4]), "the hollow middle shows the background: {:?}", px(&d, 20, 20));
 }
 
 #[test]
@@ -330,4 +402,32 @@ fn outside_stroke_under_multiply_layer_leaves_interior_to_backdrop() {
         let stroke_pixel = px(&d, 13, 20);
         assert!(close4(stroke_pixel, [0.0, 0.0, 1.0, 1.0]), "{what}: outside stroke must be blue, got: {stroke_pixel:?}");
     }
+}
+
+/// An open line (no fill) with an outside stroke: the stroke fills the rest of every anti-aliased
+/// edge pixel beneath the line, so the backdrop never shows between them. Rendered one pixel at a
+/// time, as a tile would: the edge coverage comes from the whole layer.
+#[test]
+fn outside_stroke_fills_the_edge_pixels_beneath_an_unfilled_line() {
+    let mut d = doc(80, 50);
+    let red = ShapeStroke { width: 6.0, paint: Fill::Solid(Color::rgb(1.0, 0.0, 0.0)), align: StrokeAlign::Center, ..ShapeStroke::default() };
+    let path = Path::new(vec![Subpath::polyline(&[(5.0, 12.3), (40.0, 22.7), (75.0, 30.1)])]);
+    let mut sh = ShapeLayer { path, fill: None, stroke: Some(red), live: None, cache: None, psd_raw: None };
+    sh.cache = Some(photocraft_vector::render_shape(&sh, PixelFormat::RGBA8, Rect::new(0, 0, 80, 50)));
+    let mut layer = Layer::new("line", LayerContent::Shape(sh));
+    layer.effects.items = vec![stroke(4.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(0.1, 0.0, 0.0)))];
+    d.layers.push(layer);
+    let mut light = Vec::new();
+    for y in 0..50 {
+        for x in 8..72 {
+            let xf = x as f32;
+            let centre = if xf < 40.0 { 12.3 + (xf - 5.0) * 10.4 / 35.0 } else { 22.7 + (xf - 40.0) * 7.4 / 35.0 };
+            // On the line and its stroke: neither red has any green, the white backdrop does.
+            let p = px(&d, x, y);
+            if (y as f32 + 0.5 - centre).abs() < 3.6 && p[1] > 0.12 {
+                light.push((x, y, p));
+            }
+        }
+    }
+    assert!(light.is_empty(), "the backdrop shows between the line and its stroke at {:?}", &light[..light.len().min(6)]);
 }

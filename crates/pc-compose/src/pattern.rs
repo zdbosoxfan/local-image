@@ -197,14 +197,18 @@ impl Placement {
 
 /// Renders `tile` over `rect` (row-major straight RGBA).
 pub fn render(tile: &Tile, place: &Placement, rect: Rect) -> Vec<[f32; 4]> {
-    let mut out = Vec::with_capacity(rect.width() as usize * rect.height() as usize);
-    for y in rect.y0..rect.y1 {
-        for x in rect.x0..rect.x1 {
-            let (u, v) = place.map(f64::from(x) + 0.5, f64::from(y) + 0.5);
-            out.push(tile.sample(u, v));
-        }
+    let mut px = vec![[0.0; 4]; rect.width() as usize * rect.height() as usize];
+    render_into(tile, place, rect, &mut px);
+    px
+}
+
+/// [`render`] into `px`, the pixels of `rect`.
+pub(crate) fn render_into(tile: &Tile, place: &Placement, rect: Rect, px: &mut [[f32; 4]]) {
+    let points = (rect.y0..rect.y1).flat_map(|y| (rect.x0..rect.x1).map(move |x| (x, y)));
+    for (p, (x, y)) in px.iter_mut().zip(points) {
+        let (u, v) = place.map(f64::from(x) + 0.5, f64::from(y) + 0.5);
+        *p = tile.sample(u, v);
     }
-    out
 }
 
 #[cfg(test)]

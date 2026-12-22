@@ -371,7 +371,8 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
-        for (fill_kind, vector_stroke, masked) in [(0, false, false), (1, false, true), (0, true, false), (1, true, true)] {
+        // Fill kind 2: no fill, so the interior effects cover the vector stroke.
+        for (fill_kind, vector_stroke, masked) in [(0, false, false), (1, false, true), (0, true, false), (1, true, true), (2, true, false)] {
             let mut d = fx_doc(90, 70, depth);
             let path = Path::new(vec![Subpath::polygon(&[(14.3, 12.6), (70.2, 18.1), (60.7, 58.4), (24.9, 50.2)])]);
             let mut clear = Color::rgb(0.9, 0.3, 0.1);
@@ -381,13 +382,14 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
             } else {
                 Fill::gradient(vec![(0.0, Color::rgb(0.9, 0.3, 0.1)), (1.0, clear)], 20.0, 1.0, GradientStyle::Linear, false)
             };
+            // Wider than the inside stroke effect, so the interior effects show on it.
             let stroke_v = vector_stroke.then(|| ShapeStroke {
-                width: 3.0,
+                width: if fill_kind == 2 { 8.0 } else { 3.0 },
                 align: StrokeAlign::Inside,
                 paint: Fill::Solid(Color::rgb(0.1, 0.8, 0.2)),
                 ..ShapeStroke::default()
             });
-            let mut sh = ShapeLayer { path, fill: Some(fill), stroke: stroke_v, live: None, cache: None, psd_raw: None };
+            let mut sh = ShapeLayer { path, fill: (fill_kind != 2).then_some(fill), stroke: stroke_v, live: None, cache: None, psd_raw: None };
             sh.cache = Some(photocraft_vector::render_shape(&sh, d.pixel_format(), d.bounds()));
             let mut l = Layer::new("shape", LayerContent::Shape(sh));
             if masked {
@@ -405,6 +407,30 @@ fn stroke_effects_on_filled_and_stroked_shapes() {
             c.clipped = true;
             d.layers.push(c);
             fx_check(&mut g, &d, &format!("{depth:?} fill {fill_kind} vector stroke {vector_stroke} masked {masked}"));
+        }
+    }
+}
+
+/// Outside strokes fill the rest of an open line's edge pixels beneath it, as on the CPU, also
+/// where the line crosses from one page to the next.
+#[test]
+fn outside_strokes_under_the_edge_of_an_unfilled_line() {
+    let mut g = gpu();
+    use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
+    for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        for opacity in [1.0, 0.5] {
+            let mut d = fx_doc(300, 70, depth);
+            let path = Path::new(vec![Subpath::polyline(&[(8.0, 20.3), (220.0, 38.7), (292.0, 24.1)])]);
+            let line = ShapeStroke { width: 6.0, align: StrokeAlign::Center, opacity, paint: Fill::Solid(Color::rgb(0.9, 0.1, 0.1)), ..ShapeStroke::default() };
+            let mut sh = ShapeLayer { path, fill: None, stroke: Some(line), live: None, cache: None, psd_raw: None };
+            sh.cache = Some(photocraft_vector::render_shape(&sh, d.pixel_format(), d.bounds()));
+            let mut l = Layer::new("line", LayerContent::Shape(sh));
+            l.effects.items = vec![
+                Effect::Stroke(stroke(2.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(1.0, 1.0, 1.0)))),
+                Effect::Stroke(stroke(4.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(0.1, 0.0, 0.0)))),
+            ];
+            d.layers.push(l);
+            fx_check(&mut g, &d, &format!("{depth:?} unfilled line at {opacity}"));
         }
     }
 }
@@ -559,6 +585,34 @@ fn wide_glow_fields_remain_exact_inside_the_reference_region() {
     d.layers.push(l);
     // Corner pixels inside the reference map can be farther from the shape than MAX_REACH.
     fx_check(&mut g, &d, "wide glow/spread fields beyond 512 pixels");
+}
+
+/// A black Outer Glow with the Gaussian contour around an orange rectangle on white.
+fn gaussian_glow_doc(size: f32, spread: f32, anti_alias: bool) -> Document {
+    let mut d = Document::new("glow", Size::new(400, 300), ColorMode::Rgb, SampleType::U8);
+    let mut bg = Layer::raster("bg", PixelFormat::RGBA8);
+    bg.surface_mut().unwrap().fill_rect(d.bounds(), &[1.0; 4]);
+    let mut l = Layer::raster("rectangle", PixelFormat::RGBA8);
+    l.surface_mut().unwrap().fill_rect(Rect::new(100, 75, 300, 225), &[1.0, 0.5, 0.0, 1.0]);
+    let points = [(0.0, 0.0), (0.172, 0.055), (0.305, 0.234), (0.523, 0.688), (0.703, 0.891), (1.0, 1.0)];
+    l.effects.items = vec![Effect::OuterGlow(Glow {
+        common: FxCommon::new(BlendMode::Normal, 1.0),
+        contour: Contour::Custom { name: "Gaussian".into(), points: points.map(|(input, output)| Cp { input, output }).to_vec() },
+        anti_alias,
+        ..glow(FxPaint::Color(Color::BLACK), GlowTechnique::Softer, size, spread, GlowSource::Edge)
+    })];
+    d.layers = vec![bg, l];
+    d
+}
+
+#[test]
+fn anti_aliased_outer_glow_matches_cpu() {
+    let mut g = gpu();
+    check(&mut g, &gaussian_glow_doc(10.0, 0.0, false), "outer glow without Anti-aliased");
+    // Offset at the first three; a Spread that dilates or a 1 px blur gets none.
+    for (size, spread) in [(10.0, 0.0), (2.0, 0.0), (10.0, 0.04), (10.0, 0.05), (10.0, 0.5), (2.0, 0.5), (1.0, 0.0)] {
+        check(&mut g, &gaussian_glow_doc(size, spread, true), &format!("Anti-aliased outer glow, Size {size} Spread {spread}"));
+    }
 }
 
 #[test]

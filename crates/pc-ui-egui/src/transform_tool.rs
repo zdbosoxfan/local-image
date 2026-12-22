@@ -231,7 +231,8 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String>
         session,
         doc: Arc::new(pd),
         texture,
-        opacity: if ids.len() > 1 { 1.0 } else { layer.opacity * layer.fill_opacity },
+        // A flattened render already carries the layer's Opacity and Fill; raw pixels don't.
+        opacity: if ids.len() > 1 || !matches!(layer.content, LayerContent::Raster(_)) { 1.0 } else { layer.opacity * layer.fill_opacity },
         layers: ids.iter().map(|id| id.0).collect(),
         gesture: None,
         warp_drag: None,

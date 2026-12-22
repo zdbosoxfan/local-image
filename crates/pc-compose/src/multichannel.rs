@@ -11,10 +11,11 @@ use photocraft_doc::Document;
 use photocraft_geom::Rect;
 
 use crate::Buffer;
+use crate::fallible::BufferAlloc;
 
 /// The printed inks of `doc` over `rect` (opaque).
-pub fn inks(doc: &Document, rect: Rect) -> Buffer {
-    let mut buf = Buffer::filled(rect, [1.0, 1.0, 1.0, 1.0]);
+fn inks<A: BufferAlloc>(doc: &Document, rect: Rect, alloc: &A) -> Result<Buffer, A::Error> {
+    let mut buf = alloc.filled(rect, [1.0, 1.0, 1.0, 1.0])?;
     let mut vals = Vec::new();
     for ch in &doc.channels {
         let alpha = ch.spot.is_none();
@@ -38,12 +39,12 @@ pub fn inks(doc: &Document, rect: Rect) -> Buffer {
             }
         }
     }
-    buf
+    Ok(buf)
 }
 
 /// The starting backdrop of a document render: the inks for Multichannel, else transparent.
-pub(crate) fn backdrop(doc: &Document, rect: Rect) -> Buffer {
-    if doc.mode == photocraft_color::ColorMode::Multichannel { inks(doc, rect) } else { Buffer::transparent(rect) }
+pub(crate) fn backdrop<A: BufferAlloc>(doc: &Document, rect: Rect, alloc: &A) -> Result<Buffer, A::Error> {
+    if doc.mode == photocraft_color::ColorMode::Multichannel { inks(doc, rect, alloc) } else { alloc.transparent(rect) }
 }
 
 #[cfg(test)]
