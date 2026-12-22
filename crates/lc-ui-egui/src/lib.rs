@@ -44,6 +44,7 @@ pub mod tasks;
 pub mod theme;
 #[cfg(test)]
 mod tool_icon_tests;
+mod unfinished_edits;
 pub mod vectorize_handoff;
 pub mod widgets;
 
@@ -97,6 +98,8 @@ mod tests_smart_sort;
 mod tests_space_hand;
 #[cfg(test)]
 mod tests_switch_library;
+#[cfg(test)]
+mod tests_text_field_saves;
 #[cfg(test)]
 mod tests_unsaved;
 
@@ -406,6 +409,7 @@ impl LightcraftApp {
     /// local-image: work that must go on while the host shows another mode: renders, merges,
     /// imports, exports and other background tasks, library saves, and the quit check.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
+        self.save_edits_left_behind(ctx);
         if !self.styled {
             return;
         }
@@ -821,6 +825,7 @@ impl LightcraftApp {
             self.fonts_ready = true;
         }
         panels::notices::logic(self);
+        self.save_edits_left_behind(ctx);
         // closing the window (or Quit) with changes only in memory: retry, else ask first
         if ctx.input(|i| i.viewport().close_requested()) && !panels::notices::may_close(self) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
