@@ -82,7 +82,10 @@ fn top_height(app: &LightcraftApp) -> f32 {
 fn strip_button(app: &LightcraftApp, ui: &mut egui::Ui, tool: T, sz: egui::Vec2, on: bool, enabled: bool) -> egui::Response {
     let r = tool_button(ui, tool.id(), tool.icon(), sz, on, enabled, "");
     attach(app.ui.settings.tool_tips, ui, &r, tool);
-    if r.gained_focus() {
+    // (`Response::gained_focus` misses a focus moved by an arrow key)
+    let focused = ui.memory(|m| m.has_focus(r.id));
+    let had_focus = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(r.id.with("had-focus")), focused));
+    if focused && !had_focus {
         r.scroll_to_me(None);
     }
     r
@@ -217,6 +220,33 @@ mod tests {
             .collect()
     }
 
+    /// Turns the wheel over the strip, down for a negative `dy`, until it stops scrolling.
+    fn wheel(h: &mut Headless, dy: f32) {
+        let over = rect(h, "panel:toolStripInner").center();
+        h.app.synthetic.push(egui::Event::PointerMoved(over));
+        h.app.synthetic.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        for _ in 0..60 {
+            h.step();
+        }
+    }
+
+    /// Presses `key`. Returns the strip button the keyboard focus is then on, and whether all of it shows.
+    fn press(h: &mut Headless, key: serde_json::Value) -> Option<(&'static str, bool)> {
+        h.request("ui.key", key, Duration::from_secs(10));
+        // (the scroll is animated)
+        for _ in 0..30 {
+            h.step();
+        }
+        let ctx = &h.view.ctx;
+        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id))?;
+        buttons(h).into_iter().find(|(_, rect, _)| *rect == focused.rect).map(|(id, _, shown)| (id, shown))
+    }
+
     /// In a window too short for both groups (a small one, or a large interface zoom) no button covers
     /// another, and each one shows, at the top or once the strip is scrolled down.
     #[test]
@@ -231,17 +261,7 @@ mod tests {
                 assert!(rb.top() >= ra.bottom(), "{case}: {b} {rb:?} overlaps {a} {ra:?}");
             }
             assert!(before[0].2, "{case}: Presets shows");
-            // scroll the strip all the way down
-            h.app.synthetic.push(egui::Event::PointerMoved(before[0].1.center()));
-            h.app.synthetic.push(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -2000.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: egui::Modifiers::NONE,
-            });
-            for _ in 0..60 {
-                h.step();
-            }
+            wheel(&mut h, -2000.0);
             let after = buttons(&h);
             for ((id, _, shown_before), (_, _, shown_after)) in before.iter().zip(&after) {
                 assert!(*shown_before || *shown_after, "{case}: {id} never shows");
@@ -256,32 +276,44 @@ mod tests {
         }
     }
 
-    /// In a strip too short for both groups, Tab to Keywords and Info scrolls them into view.
+    /// In a strip too short for both groups, the button the keyboard focus moves to is scrolled into view: by
+    /// Tab down the strip, by Shift+Tab from after it and by an arrow key.
     #[test]
-    fn in_a_short_strip_tab_brings_the_focused_button_into_view() {
+    fn in_a_short_strip_the_focused_button_is_brought_into_view() {
         // with a photo open, so every button takes the focus
         let mut h = headless(lightcraft_engine::Session::with_demo(), [900.0, 560.0]);
         assert!(h.app.session.active().is_some(), "the demo opens a photo");
         assert!(!buttons(&h)[10].2, "Info starts out of view");
+        let tab = json!({"key": "Tab"});
         let mut reached = Vec::new();
         for _ in 0..100 {
-            h.request("ui.key", json!({"key": "Tab"}), Duration::from_secs(10));
-            // (the scroll is animated)
-            for _ in 0..30 {
-                h.step();
-            }
-            let ctx = &h.view.ctx;
-            let Some(focused) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { continue };
-            for (id, rect, shown) in buttons(&h) {
-                if focused.rect == rect {
-                    assert!(shown, "{id} has the keyboard focus but is out of view");
-                    reached.push(id);
-                }
-            }
-            if reached.contains(&"icon:info") {
+            let Some((id, shown)) = press(&mut h, tab.clone()) else { continue };
+            assert!(shown, "{id} has the keyboard focus but is out of view");
+            reached.push(id);
+            if id == "icon:info" {
                 break;
             }
         }
         assert!(reached.contains(&"icon:keywords") && reached.contains(&"icon:info"), "Tab reaches Keywords and Info: {reached:?}");
+
+        assert!((0..100).any(|_| press(&mut h, tab.clone()).is_none()), "Tab leaves the strip");
+        wheel(&mut h, 2000.0);
+        assert!(!buttons(&h)[10].2, "scrolled up, Info is out of view");
+        let shift_tab = json!({"key": "Tab", "shift": true});
+        assert_eq!((0..100).find_map(|_| press(&mut h, shift_tab.clone())), Some(("icon:info", true)), "Shift+Tab from after the strip");
+
+        assert!((0..100).any(|_| press(&mut h, shift_tab.clone()) == Some(("icon:keywords", true))), "Shift+Tab reaches Keywords");
+        wheel(&mut h, 2000.0);
+        assert!(!buttons(&h)[10].2, "scrolled up, Info is out of view");
+        assert_eq!(press(&mut h, json!({"key": "down"})), Some(("icon:info", true)), "Down from Keywords");
+    }
+
+    /// In a strip that scrolls, a click near a button's right edge goes to the button, not to a scroll bar.
+    #[test]
+    fn in_a_short_strip_the_right_edge_of_a_button_takes_its_click() {
+        let mut h = headless(lightcraft_engine::Session::with_demo(), [900.0, 560.0]);
+        let crop = rect(&h, "icon:crop");
+        h.request("ui.click", json!({"x": crop.right() - 4.0, "y": crop.center().y}), Duration::from_secs(10));
+        assert_eq!(h.app.ui.right, RightPanel::Crop);
     }
 }
