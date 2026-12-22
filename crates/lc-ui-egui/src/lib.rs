@@ -22,6 +22,7 @@ pub mod file_dialog;
 pub mod headless;
 pub mod icons;
 pub mod import;
+mod keep_awake;
 #[cfg(test)]
 mod keymap_tests;
 pub mod library_labels;
@@ -107,6 +108,7 @@ use serde_json::Value;
 
 pub use control::{ControlRequest, ControlResponse};
 pub use file_dialog::{FileDialogAnswer, FileDialogFn, FileDialogReply, FileDialogRequest};
+pub use keep_awake::KeepAwakeFn;
 pub use state::UiState;
 
 pub type WriteFn = Box<dyn FnMut(&str, &[u8]) -> Result<(), String>>;
@@ -161,6 +163,9 @@ pub struct Services {
     /// read-only Layers list ([`panels::doc_layers`]); the host reads them (this crate has no
     /// layered-document reader). Runs on a worker thread.
     pub doc_layers: Option<panels::doc_layers::DocLayersFn>,
+    /// Keep the system from sleeping or slowing the app down while a long job runs (macOS idle
+    /// sleep and App Nap).
+    pub keep_awake: Option<KeepAwakeFn>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -272,6 +277,8 @@ pub struct LightcraftApp {
     pub scan: Option<import::ScanTask>,
     /// A background export in progress.
     pub export: Option<export_task::ExportTask>,
+    /// What `services.keep_awake` was last told.
+    kept_awake: bool,
     pub smart_sort: Option<smart_sort_task::SmartSortTask>,
     pub people_task: Option<people_task::PeopleTask>,
     pub people_images: people_task::SeedImages,
@@ -380,6 +387,7 @@ impl LightcraftApp {
             import_preview_queue: Default::default(),
             scan: None,
             export: None,
+            kept_awake: false,
             smart_sort: None,
             people_task: None,
             people_images: Default::default(),
@@ -421,6 +429,7 @@ impl LightcraftApp {
         export_task::poll(self, ctx);
         smart_sort_task::poll(self, ctx);
         people_task::poll(self, ctx);
+        keep_awake::sync(self, ctx);
         self.session.persist_if_dirty();
     }
 
@@ -851,6 +860,7 @@ impl LightcraftApp {
         panels::enhance::poll(self, ctx);
         export_task::poll(self, ctx);
         people_task::poll(self, ctx);
+        keep_awake::sync(self, ctx);
         self.preview_build_status(ctx);
         self.save_status(ctx);
         self.slideshow_tick(ctx);

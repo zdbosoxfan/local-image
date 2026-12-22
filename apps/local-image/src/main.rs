@@ -38,6 +38,8 @@ mod develop_ai;
 mod doc_layers;
 mod file_dialog_probe;
 mod gpu_startup;
+#[cfg(target_os = "macos")]
+mod keep_awake;
 mod library_host;
 #[cfg(target_os = "macos")]
 mod mac_menu;
