@@ -870,7 +870,23 @@ pub(crate) fn run_batch_shaped(
         // no threads in the browser: each photo is rendered and encoded when the writer reaches it
         let mut work: std::collections::HashMap<usize, PreparedExport> = work.into_iter().collect();
         let mut next = |i: usize| work.remove(&i).map(|item| item.run_with_ctl(ctl));
-        return write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, &same_file, stop_on_error, progress, ctl, &flow, &join);
+        return write_stage(
+            &mut next,
+            &renders,
+            &slots,
+            &heads,
+            o,
+            to,
+            single,
+            write,
+            exists,
+            &same_file,
+            stop_on_error,
+            progress,
+            ctl,
+            &flow,
+            &join,
+        );
     }
     let stop = AtomicBool::new(false);
     let stopped = || stop.load(Ordering::Relaxed) || ctl.is_cancelled();

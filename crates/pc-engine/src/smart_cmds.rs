@@ -1277,8 +1277,7 @@ fn move_filter(s: &mut Session, p: &Value) -> Result<Value> {
 /// edits) rather than on the active layer, which stays active (#466). `None` for other commands or
 /// without that target.
 pub(crate) fn target_enabled(s: &mut Session, spec: &CommandSpec, p: &Value) -> Option<std::result::Result<(), String>> {
-    let targeted =
-        spec.id.starts_with("layer.smartFilter.") || crate::layer_style::sets_effects(spec.id) || matches!(spec.id, PERSPECTIVE | PERSPECTIVE_SMART);
+    let targeted = spec.id.starts_with("layer.smartFilter.") || crate::layer_style::sets_effects(spec.id) || matches!(spec.id, PERSPECTIVE | PERSPECTIVE_SMART);
     if !targeted {
         return None;
     }
