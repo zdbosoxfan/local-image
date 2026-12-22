@@ -22,7 +22,19 @@ fn stacks_of(s: &Session, targets: &[PhotoId]) -> Vec<StackId> {
 
 fn in_stack(s: &Session) -> std::result::Result<(), String> {
     has_selection(s)?;
-    if stacks_of(s, &s.selected()).is_empty() { Err("no stacked photo selected".into()) } else { Ok(()) }
+    let stacked = || s.catalog.stacks().flat_map(|st| st.photos.iter().copied());
+    let mut selected = s.selected();
+    // Every menu refresh asks this once per stack command. Sort the shorter side and search it,
+    // so Select All in a library with many stacks doesn't compare every photo with every stack.
+    let found = if selected.len() <= stacked().count() {
+        selected.sort_unstable();
+        stacked().any(|p| selected.binary_search(&p).is_ok())
+    } else {
+        let mut members: Vec<PhotoId> = stacked().collect();
+        members.sort_unstable();
+        selected.iter().any(|p| members.binary_search(p).is_ok())
+    };
+    if found { Ok(()) } else { Err("no stacked photo selected".into()) }
 }
 
 fn has_stacks(s: &Session) -> std::result::Result<(), String> {
