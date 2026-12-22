@@ -70,7 +70,8 @@ impl SettingsHashes {
 // now renders differently.
 // The Camera look follows a DNG's own profile curve under Automatic.
 // 28: a raw whose JPEG fits no camera look keeps its camera profile's colour.
-pub const RENDER_CACHE_VERSION: u64 = 28;
+// 29: a fitted camera look matrix whose rows aren't led by their own channel is refused.
+pub const RENDER_CACHE_VERSION: u64 = 29;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];

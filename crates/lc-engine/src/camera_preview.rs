@@ -223,6 +223,19 @@ fn collect_pairs(sensor: &RgbFrame, reference: &RgbFrame) -> Option<(Pairs, Pair
     (pairs.len() >= 256).then_some((pairs, bright))
 }
 
+/// How many times a row's own weight must exceed any positive weight of another channel's input
+/// ([`plausible_matrix`]). Refused fits measured 0.87 to 1.15 on their blue rows and turned oranges magenta or
+/// greens blue; a Canon EOS 6D fit that renders a turquoise scene like its camera JPEG has 2.08.
+const MIN_OWN_TO_CROSS: f64 = 1.5;
+
+/// Whether a matrix fitted to camera JPEGs can be a camera's colour: in every row the channel's own input weighs
+/// at least [`MIN_OWN_TO_CROSS`] times any other channel's positive weight. A fit on a proxy with few saturated
+/// colours can pass the holdout gates with a row such as blue = 2.97·R - 4.50·G + 2.57·B, which gives a saturated
+/// orange as much blue as red.
+pub(crate) fn plausible_matrix(m: &Mat3) -> bool {
+    (0..3).all(|r| (0..3).all(|c| c == r || m.0[r][c] <= 0.0 || m.0[r][r] >= MIN_OWN_TO_CROSS * m.0[r][c]))
+}
+
 /// Ridge-regularised 3×3 chromaticity matrix (luminance-normalised RGB) on the training pairs.
 fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
     let mut gram = [[0.0; 3]; 3];
@@ -255,7 +268,12 @@ fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
         cross[i][i] += regularization;
     }
     let matrix = Mat3(cross).mul(&Mat3(gram).inverse()?);
-    matrix.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0).then_some(matrix)
+    let bounded = matrix.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0);
+    let plausible = plausible_matrix(&matrix);
+    if bounded && !plausible && lightcraft_pipeline::profiling() {
+        log::debug!("[profile] fitted matrix {:?} refused: a row's own weight is under {MIN_OWN_TO_CROSS}× another channel's", matrix.0);
+    }
+    (bounded && plausible).then_some(matrix)
 }
 
 /// The photo's look: its own matrix (with and without a hue/saturation table), or the given
@@ -945,6 +963,24 @@ mod tests {
             .sum::<f64>()
             / samples as f64;
         assert!(error.sqrt() < 0.02, "this photo's own tone is followed: RMS {}", error.sqrt());
+    }
+
+    /// Matrices fitted to real files: rows led by another channel's input are refused, ordinary ones kept.
+    #[test]
+    fn a_fitted_matrix_led_by_another_channel_is_refused() {
+        let eos_400d = Mat3([[1.105, 0.017, -0.158], [-0.301, 1.387, -0.076], [2.970, -4.496, 2.569]]);
+        assert!(!plausible_matrix(&eos_400d), "blue row led by red");
+        // only the blue row of this fit is known; the first two are ordinary
+        let x_s10_row = Mat3([[1.2, -0.1, -0.1], [-0.2, 1.3, -0.1], [-1.9, 1.58, 1.39]]);
+        assert!(!plausible_matrix(&x_s10_row), "blue row led by green");
+        let eos_400d_all = Mat3([[1.063, 0.073, -0.169], [-0.205, 1.267, -0.055], [2.066, -3.371, 2.376]]);
+        assert!(!plausible_matrix(&eos_400d_all), "red at 2.07 under a blue of only 2.38");
+        let z7_ii = Mat3([[1.791, -0.633, -0.149], [-0.305, 1.390, -0.089], [-0.020, -1.653, 2.675]]);
+        assert!(plausible_matrix(&z7_ii));
+        // only the blue row of this fit is known; the first two are the Z 7II's
+        let eos_6d_row = Mat3([z7_ii.0[0], z7_ii.0[1], [1.862, -4.651, 3.871]]);
+        assert!(plausible_matrix(&eos_6d_row), "a cross weight of 1.86 under a blue of 3.87 is kept");
+        assert!(plausible_matrix(&Mat3::IDENTITY));
     }
 
     #[test]
