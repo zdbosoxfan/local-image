@@ -534,6 +534,13 @@ pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, inter
     warp(src, src_rect, h, interp, Some(clip))
 }
 
+/// The part of `src_rect` to warp. Over a clear default only the pixels that are not clear are
+/// content, whatever colour the clear ones store; any other default is content everywhere in the
+/// rect, stored or not, so the rect stays whole.
+fn warp_source_rect(src: &Surface, src_rect: Rect) -> Rect {
+    if src.default_is_clear() { src_rect.intersect(&src.covered_bounds()) } else { src_rect }
+}
+
 fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Option<Rect>) -> Surface {
     let mut fmt = src.format();
     let converted;
@@ -545,11 +552,11 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
         &converted
     };
     let mut out = Surface::new(fmt);
+    let mut src_rect = warp_source_rect(src, src_rect);
     if src_rect.is_empty() || clip.is_some_and(|c| c.is_empty()) {
         return out;
     }
     let mut h = *h;
-    let mut src_rect = src_rect;
     // A Bicubic reduction first resizes the source by the whole local scale with the same Keys
     // cubic widened by 1 / scale (`BicubicSharper` is a = −0.75), so the warp samples it at about
     // 1:1; a plain 4×4 kernel aliases at 50 %. The others sample the source directly. With a clip,
@@ -953,6 +960,69 @@ mod tests {
         }
         let quarter = Homography([0.25, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0]);
         assert_eq!(warp_surface(&s, r, &quarter, Interp::Bilinear).pixel(0, 1), vec![0.25, 0.5, 0.75, 1.0], "direct sampling misses the line");
+    }
+
+    /// A rotation by 15 degrees about (`c`, `c`), scaled by `k`.
+    fn turned(c: f64, k: f64) -> Homography {
+        let (sin, cos) = 15.0_f64.to_radians().sin_cos();
+        let (a, b) = (k * cos, k * sin);
+        Homography([a, -b, c - a * c + b * c, b, a, c - b * c - a * c, 0.0, 0.0, 1.0])
+    }
+
+    #[test]
+    fn white_and_black_clear_pixels_transform_alike() {
+        let [white, black] = [1.0, 0.0].map(|v| {
+            let mut s = rgba();
+            s.fill_rect(Rect::new(0, 0, 96, 96), &[v, v, v, 0.0]);
+            s.fill_rect(Rect::new(32, 32, 64, 64), &[0.2, 0.4, 0.6, 1.0]);
+            s
+        });
+        assert_eq!((white.content_bounds(), black.content_bounds()), (Rect::new(0, 0, 96, 96), Rect::new(32, 32, 64, 64)));
+        for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+            let [a, b] = [&white, &black].map(|s| warp_surface(s, s.content_bounds(), &turned(48.0, 0.6), interp));
+            for y in -8..104 {
+                for x in -8..104 {
+                    let (aa, ba) = (a.sample_channel(x, y, 3), b.sample_channel(x, y, 3));
+                    assert!((aa - ba).abs() <= 1e-4, "{interp:?} ({x}, {y}): white {aa}, black {ba}");
+                }
+            }
+        }
+    }
+
+    /// A source rect that cuts opaque pixels, as a selection does, lets none of the rest in.
+    #[test]
+    fn a_source_rect_inside_the_content_keeps_its_edge() {
+        let mut s = rgba();
+        s.fill_rect(Rect::new(0, 0, 64, 64), &[1.0, 0.0, 0.0, 1.0]);
+        let h = turned(32.0, 1.0);
+        let inv = h.inverse().unwrap();
+        for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+            let out = warp_surface(&s, Rect::new(16, 16, 48, 48), &h, interp);
+            for y in -10..80 {
+                for x in -10..80 {
+                    let (u, v) = inv.apply(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let outside = (16.0 - u).max(u - 48.0).max(16.0 - v).max(v - 48.0);
+                    let alpha = out.sample_channel(x, y, 3);
+                    assert!(outside < 1.5 || alpha < 1e-4, "{interp:?} ({x}, {y}): alpha {alpha}, {outside:.2} px outside the rect");
+                }
+            }
+        }
+    }
+
+    /// Untouched pixels are content unless the default is clear: opaque, translucent, or in a
+    /// surface without alpha.
+    #[test]
+    fn a_default_that_is_not_clear_survives_a_warp() {
+        let rgb = PixelFormat::new(PixelFormat::RGBA8.mode, PixelFormat::RGBA8.sample, false);
+        for (fmt, default, alpha) in [(PixelFormat::RGBA8, [0.0, 0.0, 0.0, 1.0], 1.0), (PixelFormat::RGBA8, [0.0, 0.0, 0.0, 0.5], 0.5), (rgb, [0.0; 4], 1.0)] {
+            let mut s = Surface::with_default(fmt, &default);
+            s.fill_rect(Rect::new(8, 8, 16, 16), &[1.0, 0.0, 0.0, 1.0]);
+            for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+                let out = warp_surface(&s, Rect::new(0, 0, 32, 32), &Homography::IDENTITY, interp);
+                assert!((out.sample_channel(2, 2, 3) - alpha).abs() < 0.01, "{interp:?}, default {default:?}: {:?}", out.pixel(2, 2));
+                assert!((out.sample_channel(12, 12, 0) - 1.0).abs() < 1e-4, "{interp:?}, default {default:?}: {:?}", out.pixel(12, 12));
+            }
+        }
     }
 
     fn poly_contains(q: &[[f64; 2]; 4], p: [f64; 2]) -> bool {
