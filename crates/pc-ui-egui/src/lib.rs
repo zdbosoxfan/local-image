@@ -97,6 +97,7 @@ mod ai_remove_ui;
 pub mod ai_ui;
 pub mod analysis_ui;
 pub mod artboard_ui;
+mod automation_preview;
 mod background_ui;
 mod brand;
 pub mod brush_panel;
@@ -675,6 +676,11 @@ pub struct PhotocraftApp {
     /// makes shortcut- and dialog-triggered commands pass the same policy as
     /// direct control calls.
     pub(crate) automation_input: bool,
+    /// The dialogs open when this frame's synthetic input began, to tell which ones it reached.
+    pub(crate) automation_pass_dialogs: Vec<state::Dialog>,
+    /// Open dialogs a control request or synthetic input opened or edited: their live previews
+    /// pass the automation policy as confirming them would (`automation_preview`).
+    pub(crate) automation_dialogs: Vec<u64>,
     /// Levels/Curves histogram cache: (document, adjustment layer, revision it is valid for).
     pub(crate) tone_hist: Option<(DocId, photocraft_doc::LayerId, u64, std::sync::Arc<tone::Histograms>)>,
     /// Histogram panel cache: (document, revision, computed at ms, counted pixels, histograms).
@@ -856,6 +862,8 @@ impl PhotocraftApp {
             levels_clipping: None,
             synthetic: Vec::new(),
             automation_input: false,
+            automation_pass_dialogs: Vec::new(),
+            automation_dialogs: Vec::new(),
             channel_thumbs: None,
             channel_views: HashMap::new(),
             type_layout: None,
@@ -1630,7 +1638,7 @@ impl eframe::App for PhotocraftApp {
         // Fonts registered via set_fonts only take effect next frame; named families would panic now.
         if !self.fonts_ready {
             ctx.request_repaint();
-            self.automation_input = false;
+            automation_preview::finish_input(self);
             return;
         }
         let t0 = gpu_canvas::now_ms();
@@ -1703,7 +1711,7 @@ impl eframe::App for PhotocraftApp {
         }
         // A device lost while drawing this frame: switch to the CPU canvas before the next one.
         gpu_status::check(self, &ctx);
-        self.automation_input = false;
+        automation_preview::finish_input(self);
         native_menu::sync(self, &ctx);
         self.perf.frame(gpu_canvas::now_ms() - t0);
         // Synthetic input is injected one press/release step per frame: keep frames coming until
@@ -1910,7 +1918,8 @@ impl PhotocraftApp {
             .position(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. } | egui::Event::Key { pressed: false, .. }))
             .map_or(self.synthetic.len(), |i| i + 1);
         let events: Vec<_> = self.synthetic.drain(..n).collect();
-        if !events.is_empty() {
+        if !events.is_empty() && !self.automation_input {
+            self.automation_pass_dialogs = self.ui.dialogs.clone();
             self.automation_input = true;
         }
         events
