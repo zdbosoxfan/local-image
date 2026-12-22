@@ -203,7 +203,11 @@ pub fn parse_sidecar(xmp: &str, raw: bool) -> std::result::Result<SidecarData, S
             out.rating = Some(r.clamp(0, 5) as u8);
         }
     }
-    if let Some(f) = lc("flag").and_then(|f| Flag::parse(&f)) {
+    // LightCraft never writes `-1` beside an `lc:flag` other than `reject`: a `-1` there is a reject another app made
+    // after LightCraft's last save (keeping the `lc:` properties it doesn't know), which the older flag doesn't undo
+    if let Some(f) = lc("flag").and_then(|f| Flag::parse(&f))
+        && out.flag != Some(Flag::Reject)
+    {
         out.flag = Some(f);
     }
     if let Some(l) = &m.label {

@@ -50,6 +50,23 @@ fn packet_roundtrip_restores_everything() {
     assert_eq!(q.edited.as_deref(), Some("now"));
 }
 
+/// Another app rejects a photo in a sidecar LightCraft wrote (Bridge writes `xmp:Rating="-1"` and keeps the
+/// `lc:` properties it doesn't know): the reject is read, not undone by the `lc:flag` LightCraft wrote before.
+#[test]
+fn a_reject_another_app_wrote_wins_over_an_older_lc_flag() {
+    let cat = lightcraft_catalog::Catalog::new();
+    for flag in [Flag::None, Flag::Pick] {
+        let mut p = photo();
+        p.flag = flag;
+        let ours = sidecar_packet(&p, &cat);
+        let rating = "<xmp:Rating>4</xmp:Rating>";
+        assert!(ours.contains(rating), "{ours}");
+        let theirs = ours.replace(rating, "<xmp:Rating>-1</xmp:Rating>");
+        let sc = parse_sidecar(&theirs, true).unwrap();
+        assert_eq!((sc.rating, sc.flag), (Some(0), Some(Flag::Reject)), "lc:flag {flag:?}");
+    }
+}
+
 #[test]
 fn foreign_sidecar_rating_reject_label_and_crs() {
     let x = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
