@@ -471,7 +471,7 @@ impl GpuCanvas {
             return true;
         }
         #[cfg(test)]
-        test_hooks::panic_if_armed();
+        test_hooks::panic_in_upload();
         d.write(queue, origin, size, size[0], texels);
         d.regenerate_mips(device, queue, res, [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]]);
         true
@@ -582,9 +582,11 @@ impl GpuCanvas {
         let mut encode_index = 0usize;
         // A float canvas keeps values above 1.0 (32-bit documents, for the 32-bit preview).
         let keep_hdr = i32::from(format == FORMAT_HIGH);
-        // Last-resort guard: a wgpu panic (e.g. polling a device lost mid-refresh) marks the
-        // device lost instead of taking the app and its documents down.
+        // Last-resort guard: a panic (e.g. polling a device lost mid-refresh) is recorded instead of
+        // taking the app and its documents down.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            test_hooks::panic_in_refresh();
             comp.render_with_finish(
                 device,
                 queue,
@@ -652,10 +654,15 @@ impl GpuCanvas {
         let Some(res) = renderer.callback_resources.get_mut::<Resources>() else { return Err(photocraft_gpu::Unsupported("no GPU canvas".into())) };
         encode_pool.truncate(encode_index);
         res.encode_pool = encode_pool;
-        let Ok(result) = result else {
-            self.health.mark(Fault::Lost("the GPU compositor stopped (internal error)".into()));
-            res.docs.remove(&key);
-            return Err(photocraft_gpu::Unsupported("GPU device lost".into()));
+        let result = match result {
+            Ok(result) => result,
+            Err(payload) => {
+                // A wgpu panic (a device lost mid-refresh) and a bug in the CPU work around it look
+                // alike: only the device can tell them apart.
+                self.health.note_panic(payload.as_ref(), Some(device));
+                res.docs.remove(&key);
+                return Err(photocraft_gpu::Unsupported("the GPU compositor stopped (internal error)".into()));
+            }
         };
         // Lost during the refresh: its output can't be trusted.
         let result = match self.health.fault() {
@@ -1083,21 +1090,33 @@ pub fn now_ms() -> f64 {
     0.0
 }
 
-/// Fault injection: makes this thread's next rectangle upload panic with a message of the test's.
+/// Fault injection: makes this thread's next rectangle upload or compositor refresh panic with a
+/// message of the test's.
 #[cfg(test)]
 pub(crate) mod test_hooks {
     use std::cell::Cell;
 
     thread_local! {
         static PANIC_NEXT_UPLOAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+        static PANIC_NEXT_REFRESH: Cell<Option<&'static str>> = const { Cell::new(None) };
     }
 
     pub(crate) fn arm_upload_panic(message: &'static str) {
         PANIC_NEXT_UPLOAD.set(Some(message));
     }
 
-    pub(super) fn panic_if_armed() {
+    pub(crate) fn arm_refresh_panic(message: &'static str) {
+        PANIC_NEXT_REFRESH.set(Some(message));
+    }
+
+    pub(super) fn panic_in_upload() {
         if let Some(message) = PANIC_NEXT_UPLOAD.take() {
+            std::panic::panic_any(message);
+        }
+    }
+
+    pub(super) fn panic_in_refresh() {
+        if let Some(message) = PANIC_NEXT_REFRESH.take() {
             std::panic::panic_any(message);
         }
     }
