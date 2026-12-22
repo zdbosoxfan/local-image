@@ -204,6 +204,18 @@ fn a_family_only_character_style_preserves_an_inherited_face() {
 }
 
 #[test]
+fn a_character_style_with_another_family_drops_an_inherited_face() {
+    let (mut s, layer_id) = session("Heading");
+    s.execute("type.paragraphStyle.set", json!({"id": 0, "attrs": {"font_family": "Inter", "postscript_name": "Inter-SemiBold"}})).unwrap();
+    assert_eq!(run_at(&layer(&s, layer_id), 0).postscript_name.as_deref(), Some("Inter-SemiBold"));
+
+    let created = s.execute("type.characterStyle.new", json!({"attrs": {"font": "Georgia"}, "fromSelection": false})).unwrap();
+    s.execute("type.characterStyle.apply", json!({"id": created["id"], "layer": layer_id})).unwrap();
+    let after = run_at(&layer(&s, layer_id), 0);
+    assert_eq!((after.font_family.as_str(), after.postscript_name), ("Georgia", None));
+}
+
+#[test]
 fn naming_a_family_drops_a_stored_face_only_when_the_family_changes() {
     for (family, postscript) in [("Inter", Some("Inter-SemiBold")), ("Georgia", None)] {
         let (mut s, layer_id) = session("Heading");
