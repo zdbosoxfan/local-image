@@ -232,6 +232,38 @@ fn brush_modes_paint_add_subtract_and_erase() {
     assert_eq!(h.app.ui.toast.as_ref().map(|t| t.0.as_str()), Some("Choose a brush component to erase from"));
 }
 
+/// While the pointer is down the stroke is tinted as it will cover: unbroken between far-apart
+/// pointer samples, fading out over the Feather. Letting go commits it and takes the tint away.
+#[test]
+fn a_stroke_under_way_shows_its_coverage() {
+    let mut h = canvas(RightPanel::Masking);
+    key(&mut h, "k", false);
+    (h.app.ui.brush_flow, h.app.ui.brush_feather, h.app.ui.brush_size) = (100.0, 100.0, 0.06);
+    let img = h.app.image_rect.expect("the photo on the canvas");
+    let before = h.paint();
+    // each in a frame of its own: a frame takes one sample
+    for event in
+        [json!({"kind": "down", "x": 0.2, "y": 0.5}), json!({"kind": "move", "x": 0.25, "y": 0.5}), json!({"kind": "move", "x": 0.75, "y": 0.5})]
+    {
+        pointer(&mut h, json!([event]), json!({}));
+    }
+    h.step();
+    let held = h.paint();
+    let long = img.width().max(img.height());
+    // how far the photo has moved towards the tint, midway between two samples
+    let tint = |out: f32| {
+        let at = [(img.left() + 0.5 * img.width()) as usize, (img.center().y + out * 0.06 * long) as usize];
+        let (a, b) = (before[(at[0], at[1])], held[(at[0], at[1])]);
+        (0..3).map(|c| i32::from(a[c]).abs_diff(i32::from(b[c]))).sum::<u32>()
+    };
+    let (centre, half, outside) = (tint(0.0), tint(0.6), tint(1.2));
+    assert!(centre > 40 && half > 5 && half < centre && outside == 0, "{centre} {half} {outside}");
+    assert!(develop(&h).masks.iter().all(|m| m.components.is_empty()), "nothing is committed yet");
+    pointer(&mut h, json!([{"kind": "up", "x": 0.75, "y": 0.5}]), json!({}));
+    let MaskShape::Brush { strokes } = last_shape(&h) else { panic!("a brush") };
+    assert!(strokes[0].by_stroke && h.app.live_stroke.is_none());
+}
+
 /// Capture One's E erases on the chosen mask: no new mask, and the stroke lands in its brush.
 #[test]
 fn the_erase_key_erases_on_the_chosen_mask() {
@@ -427,7 +459,7 @@ fn new_mask_and_an_undrawn_gradient_put_down_leave_nothing() {
     click_new_mask(&mut h);
     pick_shape(&mut h, "linear");
     key(&mut h, "Escape", false);
-    assert!(develop(&h).masks.is_empty(), "nothing placed, the mask goes");
+    assert!(develop(&h).masks.iter().all(|m| m.components.is_empty()), "nothing placed, the mask goes");
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
     assert_eq!(h.app.ai_status.note.as_ref().map(|n| n.0.as_str()), Some("Nothing placed"));
 }

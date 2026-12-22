@@ -14,6 +14,7 @@
 #![cfg_attr(test, expect(clippy::unused_result_ok, reason = "baseline 2026-10-25: unreviewed"))]
 
 mod auto_settings;
+mod brush_live;
 mod color_icons;
 pub mod control;
 mod crop_tools;
@@ -273,6 +274,8 @@ pub struct LightcraftApp {
     pub widgets: Vec<(String, egui::Rect)>,
     /// In-progress on-canvas gesture (brush stroke points, gradient drag…).
     pub gesture: Option<panels::detail::Gesture>,
+    /// What the mask stroke in [`Self::gesture`] covers so far.
+    live_stroke: Option<brush_live::LiveStroke>,
     /// Space is held over a tool on the photo: the view's hand has the pointer ([`space_hand`]).
     pub space_hand: Option<space_hand::SpaceHand>,
     /// What the loupe drew last frame: photo and source ("render", "cached", "embedded", "small",
@@ -391,6 +394,7 @@ impl LightcraftApp {
             film_scroll: None,
             widgets: vec![],
             gesture: None,
+            live_stroke: None,
             space_hand: None,
             loupe_shown: None,
             merge: merge::MergeState::default(),

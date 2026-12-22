@@ -132,6 +132,11 @@ impl CanvasMap {
         let q = self.from_norm.apply(n);
         pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k)
     }
+    /// [`CanvasMap::screen`] as a transform.
+    fn to_screen(self) -> Affine {
+        let k = 1.0 / f64::from(self.k);
+        Affine::translate(Point::new(f64::from(self.rect.left()), f64::from(self.rect.top())).to_vec()) * Affine::scale(k, k) * self.from_norm
+    }
     /// Screen points per unit of the uncropped photo's long edge, the unit of brush, spot and eye
     /// sizes ([`Frame::px_per_long`]). `rect` is the cropped photo.
     fn per_long(&self) -> f32 {

@@ -2,8 +2,8 @@
 //! (brush, gradients, Object and Pick Sky picks and boxes, the people a People part may be of),
 //! which K / M / Shift+M take up and Esc, Enter or another panel put down.
 
-use egui::{Color32, PointerButton, Pos2, Rect, Stroke, StrokeKind, vec2};
-use lightcraft_develop::{DevelopSettings, MaskOp, MaskShape};
+use egui::{PointerButton, Pos2, Rect, Stroke, StrokeKind, vec2};
+use lightcraft_develop::{BrushStroke, DevelopSettings, MaskOp, MaskShape};
 use lightcraft_geom::Point;
 use serde_json::{Value, json};
 
@@ -653,26 +653,36 @@ fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map:
         && let Some(last) = target.and_then(|(_, _, last)| last)
     {
         app.gesture = Some(Gesture::Brush { points: vec![last, map.norm(q)] });
+        app.live_stroke = None;
     } else if let Some(q) = resp.interact_pointer_pos()
         && (resp.drag_started() || resp.dragged() || resp.clicked())
     {
         let n = map.norm(q);
         match &mut app.gesture {
             Some(Gesture::Brush { points }) => points.push(n),
-            _ => app.gesture = Some(Gesture::Brush { points: vec![n] }),
+            _ => {
+                app.gesture = Some(Gesture::Brush { points: vec![n] });
+                app.live_stroke = None;
+            }
         }
     }
     // the stroke being painted (the render shows it once it's committed), in the overlay's colour
     if let Some(Gesture::Brush { points }) = &app.gesture {
-        let [cr, cg, cb] = app.ui.mask_overlay_color;
-        let tint: Color32 = egui::Rgba::from_srgba_unmultiplied(cr, cg, cb, 110).into();
-        for q in points {
-            p.circle_filled(map.screen(*q), r, tint);
-        }
+        let stroke = BrushStroke {
+            points: points.clone(),
+            size: f64::from(app.ui.brush_size),
+            feather: f64::from(app.ui.brush_feather),
+            flow: f64::from(app.ui.brush_flow),
+            auto_mask: app.ui.brush_auto_mask,
+            by_stroke: true,
+            ..Default::default()
+        };
+        crate::brush_live::draw(&mut app.live_stroke, &p, p.clip_rect(), &stroke, &map.to_screen(), map.per_long(), app.ui.mask_overlay_color);
     }
     if (resp.drag_stopped() || resp.clicked())
         && let Some(Gesture::Brush { points }) = app.gesture.take()
     {
+        app.live_stroke = None;
         stroke(app, ui.ctx(), mode, target.map(|(k, op, _)| (k, op)), &points);
     }
 }
