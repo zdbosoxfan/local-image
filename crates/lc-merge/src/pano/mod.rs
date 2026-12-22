@@ -80,6 +80,8 @@ pub struct PanoResult {
     /// pixel (x, y) (before boundary warp) shows surface point (x + 0.5 + origin.0, y + 0.5 + origin.1).
     pub focal: f64,
     pub origin: (f64, f64),
+    /// The panorama's size at its photos' own resolution, before the size limit (megapixels).
+    pub native_megapixels: f64,
     pub color: FrameColor,
     pub metadata: lightcraft_meta::Metadata,
     pub raw: bool,
@@ -294,7 +296,7 @@ pub fn check_frame_count(n: usize) -> Result<()> {
 }
 
 /// Stitch `frames` (oriented, linear) into a panorama.
-pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
     let n = frames.len();
     check_frame_count(n)?;
     check(progress, 0.01, "Finding features")?;
@@ -321,7 +323,8 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
     // of a frame is then one pixel of the photo, and nothing is upsampled past that.
     let lens = used.iter().filter_map(|&i| exif_focal(&frames[i])).fold(0.0, f64::max);
     let native = if fmed > 0.0 { (lens / fmed).max(1.0) } else { 1.0 };
-    let s = (max_px / ((bx1 - bx0) * (by1 - by0))).sqrt().min(native);
+    let surface = (bx1 - bx0) * (by1 - by0);
+    let s = (max_px / surface).sqrt().min(native);
     let f_out = fmed * s;
     let (ox, oy) = (bx0 * s, by0 * s);
     let (cw, ch) = (((bx1 - bx0) * s).ceil() as usize + 1, ((by1 - by0) * s).ceil() as usize + 1);
@@ -350,6 +353,10 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         .collect();
     check(progress, 0.6, "Exposure compensation")?;
     compensate_gains(&tiles, &mut gains, &frames);
+    // The blend reads only the tiles: free the photos' pixels before it allocates its own.
+    for f in &mut frames {
+        f.image = RgbFrame::new(0, 0);
+    }
 
     // seams: label = max feather weight
     let mut best = vec![0f32; pw * ph];
@@ -459,6 +466,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         fov,
         focal: f_out,
         origin: (ox, oy),
+        native_megapixels: surface * native * native / 1e6,
         color: r.color.clone(),
         metadata,
         raw: r.raw,

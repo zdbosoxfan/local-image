@@ -21,6 +21,10 @@ use serde_json::{Value, json};
 
 use crate::{EngineError, Result, Session};
 
+mod pano_memory;
+
+use pano_memory::{fit_in_memory, pixels, size_limit};
+
 /// Long edge of the frames of a preview merge.
 pub const PREVIEW_EDGE: usize = 1024;
 
@@ -506,10 +510,13 @@ impl MergeJob {
             }
             MergeKind::Panorama { pano } => {
                 lightcraft_merge::pano::check_frame_count(self.sources.len()).map_err(err)?;
+                // Read before the photos are loaded: the size that fits is counted beside them.
+                let room = lightcraft_sysmem::heavy_jobs().headroom();
                 let frames = self.load(true, true, progress, (0.0, 0.25))?;
                 let p = sub(0.25, 0.9);
-                let r = lightcraft_merge::stitch(frames, pano, &p).map_err(err)?;
-                let info = pano_info(&r, &self.sources, 1);
+                let fit = fit_in_memory(pano, pixels(&frames), room)?;
+                let r = lightcraft_merge::stitch(frames, &fit, &p).map_err(err)?;
+                let info = pano_info(&r, &self.sources, 1, pano, &fit);
                 (
                     r.image,
                     r.color,
@@ -537,6 +544,8 @@ impl MergeJob {
                 }
                 let groups = self.sources.len() / b;
                 lightcraft_merge::pano::check_frame_count(groups).map_err(err)?;
+                // Read before the first bracket is merged: the size that fits is counted beside them all.
+                let room = lightcraft_sysmem::heavy_jobs().headroom();
                 let mut merged = Vec::new();
                 let mut raw_domains = Vec::with_capacity(groups);
                 for g in 0..groups {
@@ -563,8 +572,9 @@ impl MergeJob {
                     drop(permit);
                 }
                 let p = sub(0.6, 0.9);
-                let r = lightcraft_merge::stitch(merged, pano, &p).map_err(err)?;
-                let mut info = pano_info(&r, &self.sources, b);
+                let fit = fit_in_memory(pano, pixels(&merged), room)?;
+                let r = lightcraft_merge::stitch(merged, &fit, &p).map_err(err)?;
+                let mut info = pano_info(&r, &self.sources, b, pano, &fit);
                 info["bracket"] = json!(b);
                 info["rawDomain"] = json!(raw_domains.iter().all(|raw| *raw));
                 info["rawDomainBrackets"] = json!(raw_domains);
@@ -681,8 +691,8 @@ pub(crate) fn pixelshift_memory_bytes(width: usize, height: usize, shots: usize)
 }
 
 /// The stitched frames are brackets of `bracket` consecutive sources (1 for a plain panorama);
-/// the caller gets photo ids, in source order.
-fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)], bracket: usize) -> Value {
+/// the caller gets photo ids, in source order. `fit` is `asked` held to the memory.
+fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)], bracket: usize, asked: &PanoOptions, fit: &PanoOptions) -> Value {
     let (used, omitted): (Vec<_>, Vec<_>) = sources.iter().enumerate().partition(|(i, _)| r.used.contains(&(i / bracket)));
     let ids = |frame: usize| sources[frame * bracket..][..bracket].iter().map(|(id, _)| id.0).collect::<Vec<_>>();
     json!({
@@ -696,6 +706,7 @@ fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)], br
         "rmsPx": r.rms,
         "gains": r.gains,
         "crop": r.crop,
+        "limit": size_limit(asked.max_megapixels, fit.max_megapixels, r.native_megapixels),
     })
 }
 
