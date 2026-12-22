@@ -996,14 +996,16 @@ fn upright_vertical_follows_the_posts_not_the_deck_or_the_drapes() {
     assert!(a.vertical_vp.is_some(), "the posts give a vertical vanishing point: {:?}", a.vertical_why);
     let post_x = |img: &Rgba8, y: usize, right: bool| {
         let (a, b) = if right { (img.width * 3 / 4, img.width) } else { (0, img.width / 4) };
+        // Weighted by how far above the sky (158 of 255) each pixel is, so a post's edge pixels count by
+        // the part they cover: a whole-pixel count moves the middle in steps of half a pixel.
         let (mut s, mut n) = (0.0f64, 0.0f64);
         for x in a..b {
-            if img.get(x, y)[1] > 235 {
-                s += x as f64;
-                n += 1.0;
-            }
+            let post = f64::from(img.get(x, y)[1].saturating_sub(162));
+            s += x as f64 * post;
+            n += post;
         }
-        s / n.max(1.0)
+        assert!(n > 0.0, "no post in view at row {y}");
+        s / n
     };
     let lean = |img: &Rgba8, right: bool| post_x(img, img.height / 8, right) - post_x(img, img.height * 5 / 8, right);
     let raw = render(&src, &SourceInfo::default(), &DevelopSettings::default(), &RenderRequest::fit(w, h)).image;
