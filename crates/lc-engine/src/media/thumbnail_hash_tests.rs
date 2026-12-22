@@ -94,3 +94,28 @@ fn source_from_before_content_reload_is_not_accepted() {
     s.accept(&old);
     assert_eq!(s.media.source_usage().0, 0);
 }
+
+/// A raw imported on the relative white balance scale (6500 / 0 meaning as shot) still looks as the
+/// camera rendered it, whether or not its as-shot white has been read since: the numbers As Shot
+/// stores don't change how it renders. The grid shows the camera's JPEG first.
+#[test]
+fn as_shot_on_the_old_relative_scale_keeps_the_camera_thumbnail() {
+    for as_shot in [None, Some((3109.0, 2.0))] {
+        let mut s = crate::Session::new();
+        s.media.preview_loader =
+            Some(Arc::new(|_: &str, edge: usize| Some(Rgba8 { width: edge.min(64), height: 2, data: vec![[9, 8, 7, 255]; edge.min(64) * 2] })));
+        let mut raw = Photo::new(PhotoId(1), Source::File { path: "IMG_1370.CR3".into() }, "IMG_1370.CR3", "CR3", 6000, 4000, "2026-10-01");
+        raw.kind = MediaKind::Raw;
+        raw.as_shot_wb = as_shot;
+        raw.develop = Arc::new(DevelopSettings::for_raw(6500.0, 0.0));
+        assert!(crate::import::has_import_look(&raw), "as-shot white {as_shot:?}");
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(raw.clone()) }).unwrap();
+        let job = s.thumb_job(PhotoId(1), 256).unwrap();
+        assert!(s.quick_thumb_job(&job).is_some(), "as-shot white {as_shot:?}");
+        let mut custom = (*raw.develop).clone();
+        custom.wb.mode = lightcraft_develop::WbMode::Custom;
+        s.catalog.apply(Op::SetDevelop { id: PhotoId(1), settings: Arc::new(custom), label: "wb".into(), edited: None }).unwrap();
+        let job = s.thumb_job(PhotoId(1), 256).unwrap();
+        assert!(s.quick_thumb_job(&job).is_none(), "a white balance of one's own is rendered");
+    }
+}
