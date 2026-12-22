@@ -736,7 +736,7 @@ impl RenderJob {
                 // Thumbnails (many small jobs side by side) stay on the CPU; views and exports use
                 // the GPU when there is one.
                 let gpu = self.cache.is_none();
-                if let Err(e) = lightcraft_pipeline::check_brush_budget(&src, &info, &settings, &self.request) {
+                if let Err(e) = lightcraft_pipeline::check_mask_budget(&src, &info, &settings, &self.request) {
                     return RenderResult {
                         request_id: self.request_id,
                         source_key: self.source_key,

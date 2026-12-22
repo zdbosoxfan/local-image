@@ -306,15 +306,23 @@ pub fn check_output_size(max_w: usize, max_h: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Fails when a visible brush mask holds more dabs than its budget ([`masks::MAX_STROKE_DABS`]) at
-/// this render's output size: the render would otherwise skip its later strokes and show a wrong
-/// mask.
-pub fn check_brush_budget(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest) -> Result<(), String> {
+/// Fails when the visible masks are over a budget at this render's output size: a brush mask with
+/// more dabs than [`masks::MAX_STROKE_DABS`], or more alpha planes than [`masks::max_planes`]. The
+/// render would otherwise skip the later strokes or masks and show a wrong picture.
+pub fn check_mask_budget(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings, req: &RenderRequest) -> Result<(), String> {
     let brush = |m: &lightcraft_develop::Mask| m.visible && m.live().any(|(_, c)| matches!(c.shape, lightcraft_develop::MaskShape::Brush { .. }));
-    if !s.masks.iter().any(brush) {
+    let planes = masks::planes_held(s);
+    if planes <= masks::MIN_PLANES && !s.masks.iter().any(brush) {
         return Ok(());
     }
     let p = plan(src, info, s, req);
+    let max = masks::max_planes(p.w, p.h);
+    if planes > max {
+        return Err(format!(
+            "{planes} masks need too much memory at {}×{} (at most {max} fit): hide or delete some, or render a smaller size",
+            p.w, p.h
+        ));
+    }
     for m in s.masks.iter().filter(|m| brush(m)) {
         for (_, c) in m.live() {
             if let lightcraft_develop::MaskShape::Brush { strokes } = &c.shape
@@ -670,6 +678,7 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
             info.camera_profile.as_ref().filter(|p| p.look_table.is_some()).map(|_| s.light.exposure.to_bits()),
         ),
     ));
+    masks::limit_planes(&mut settings, w, h);
     Plan { settings, frame, w, h, px_per_long, src_long, geo, lin_key, eyes }
 }
 

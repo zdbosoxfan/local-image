@@ -3,8 +3,10 @@
 //! Shapes are defined in normalized oriented-image coordinates; sizes are in "long-edge units".
 //! Components combine with Add (max), Subtract (a·(1−c)) and Intersect (a·c).
 
+use std::borrow::Cow;
+
 use li_raster::{GrayFrame, RgbFrame};
-use lightcraft_develop::{BrushStroke, LocalAdjustments, Mask, MaskOp, MaskShape, SegMask};
+use lightcraft_develop::{BrushStroke, DevelopSettings, LocalAdjustments, Mask, MaskOp, MaskShape, SegMask};
 use lightcraft_geom::Point;
 
 use crate::for_rows;
@@ -74,6 +76,50 @@ fn single_live(m: &Mask) -> Option<(usize, &lightcraft_develop::MaskComponent)> 
 fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Most bytes of alpha planes a render keeps at once, and the fewest planes it always keeps: every spatial mask holds
+/// a full-size `f32` plane, so a document listing thousands of masks must not multiply the output size.
+const MAX_ALPHA_BYTES: u64 = 8 << 30;
+pub(crate) const MIN_PLANES: usize = 16;
+
+/// How many masks of a `w` × `h` render may hold an alpha plane at once.
+pub fn max_planes(w: usize, h: usize) -> usize {
+    let plane = (w as u64).saturating_mul(h as u64).saturating_mul(4).max(1);
+    usize::try_from(MAX_ALPHA_BYTES / plane).unwrap_or(usize::MAX).max(MIN_PLANES)
+}
+
+/// Whether `m` holds an alpha plane next to the other masks'. Under a layer stack (`stacked`) only imported
+/// adjustments are evaluated together: a layer's own plane is dropped once the layer is applied.
+fn holds_plane(m: &Mask, stacked: bool) -> bool {
+    m.visible && !m.is_empty_live() && scalar_alpha(m).is_none() && (!stacked || crate::layers::adjusts(m))
+}
+
+/// How many alpha planes a render of `s` holds at once without [`limit_planes`].
+pub(crate) fn planes_held(s: &DevelopSettings) -> usize {
+    let stacked = crate::layers::active(s);
+    s.masks.iter().filter(|m| holds_plane(m, stacked)).count()
+}
+
+/// Keeps the first [`max_planes`] masks that hold a plane in a `w` × `h` render. A later one loses its imported
+/// adjustments, and is left out altogether unless it has layer tools.
+pub(crate) fn limit_planes(s: &mut Cow<'_, DevelopSettings>, w: usize, h: usize) {
+    let max = max_planes(w, h);
+    if planes_held(s) <= max {
+        return;
+    }
+    let stacked = crate::layers::active(s);
+    let mut held = 0;
+    s.to_mut().masks.retain_mut(|m| {
+        if !holds_plane(m, stacked) {
+            return true;
+        }
+        held += 1;
+        if held > max {
+            m.adjust = LocalAdjustments { amount: m.adjust.amount, ..Default::default() };
+        }
+        held <= max || !m.tools.is_empty()
+    });
 }
 
 /// The visible masks with live components, evaluated in order.
@@ -744,7 +790,7 @@ fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, w: usize, h: usize, i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lightcraft_develop::{DevelopSettings, MaskComponent};
+    use lightcraft_develop::MaskComponent;
     use lightcraft_geom::Rect;
 
     fn frame(w: usize, h: usize) -> Frame {
@@ -883,6 +929,52 @@ mod tests {
         let k = MAX_STROKE_DABS / m;
         assert!(!brush_over_budget(&vec![s.clone(); k], &frame(w, h), w, h), "{k} strokes of {m} dabs fill the budget exactly");
         assert!(brush_over_budget(&vec![s; k + 1], &frame(w, h), w, h), "one more stroke is over it");
+    }
+
+    #[test]
+    fn the_alpha_planes_a_render_holds_are_bounded_by_their_memory() {
+        assert!(max_planes(6000, 4000) as u64 * 6000 * 4000 * 4 <= MAX_ALPHA_BYTES);
+        assert_eq!(max_planes(20_000, 20_000), MIN_PLANES);
+        assert!(max_planes(1, 1) >= 1000);
+        assert!(max_planes(0, 0) >= MIN_PLANES);
+    }
+
+    /// A render keeps the first masks that fit the plane budget; hidden, empty and Full-only masks
+    /// take no share of it, and a mask past it keeps its layer tools. `check_mask_budget` reports
+    /// a size at which masks would be left out.
+    #[test]
+    fn masks_past_the_plane_budget_are_left_out_and_reported() {
+        let src = RgbFrame::from_fn(4, 4, |_, _| [0.2; 3]);
+        let info = crate::SourceInfo::default();
+        let huge = crate::RenderRequest::fit(20_000, 20_000);
+        let mask = |id: u32, shape: MaskShape| Mask {
+            id,
+            components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
+            adjust: LocalAdjustments { exposure: 0.1, ..Default::default() },
+            ..Default::default()
+        };
+        let linear = || MaskShape::Linear { start: Point::new(0.0, 0.0), end: Point::new(1.0, 0.0) };
+        let mut s = DevelopSettings::default();
+        s.masks.push(Mask { visible: false, ..mask(100, linear()) });
+        s.masks.push(Mask { components: Vec::new(), ..mask(101, linear()) });
+        s.masks.push(mask(102, MaskShape::Full));
+        s.masks.extend((1..=MIN_PLANES as u32).map(|id| mask(id, linear())));
+        assert!(crate::check_mask_budget(&src, &info, &s, &huge).is_ok());
+        s.masks.extend((17..=20).map(|id| mask(id, linear())));
+        let ids = |s: &DevelopSettings| s.masks.iter().map(|m| m.id).collect::<Vec<_>>();
+        let kept: Vec<u32> = [100, 101, 102].into_iter().chain(1..=16).collect();
+        assert_eq!(ids(&crate::plan(&src, &info, &s, &huge).settings), kept);
+        assert!(crate::check_mask_budget(&src, &info, &s, &huge).unwrap_err().starts_with("20 masks"));
+        let small = crate::RenderRequest::fit(64, 64);
+        assert_eq!(ids(&crate::plan(&src, &info, &s, &small).settings), ids(&s));
+        assert!(crate::check_mask_budget(&src, &info, &s, &small).is_ok());
+
+        // the last one is a layer as well: its tools stay, its imported adjustments don't
+        s.masks.last_mut().unwrap().tools.light = Some(lightcraft_develop::Light { exposure: 1.0, ..Default::default() });
+        let plan = crate::plan(&src, &info, &s, &huge);
+        assert_eq!(ids(&plan.settings), kept.into_iter().chain([20]).collect::<Vec<_>>());
+        let last = plan.settings.masks.last().unwrap();
+        assert_eq!((&last.tools, last.adjust), (&s.masks.last().unwrap().tools, LocalAdjustments::default()));
     }
 
     #[test]
