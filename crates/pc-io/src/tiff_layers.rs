@@ -25,12 +25,22 @@ use crate::{ExportOptions, ExportResult, ImportResult, IoError};
 /// `true` when saving `doc` as TIFF writes layer data: anything beyond a single Background
 /// layer (one plain, transparency-locked raster layer), which a flat TIFF already represents
 /// exactly, and paths, which only the layered form stores. A lone unlocked layer keeps its layer
-/// data, as in Photoshop, so it reopens as that layer rather than as a Background. A Duotone
-/// Background stays flat even with paths: the layered form would write it without its inks.
+/// data, as in Photoshop, so it reopens as that layer rather than as a Background. A Lab or
+/// Duotone Background stays flat even with paths: Lab has no layered form, and a Duotone's would
+/// leave out its inks.
 pub fn would_write_layers(doc: &Document) -> bool {
     let background = single_layer(doc).is_some() && doc.layers.first().is_some_and(|l| l.locks.transparency && l.generation.is_none());
-    let paths = !doc.paths.is_empty() || doc.work_path.is_some() || doc.clipping_path.is_some();
-    !background || paths && doc.mode != ColorMode::Duotone
+    !background || has_paths(doc) && layered_mode(doc) && doc.mode != ColorMode::Duotone
+}
+
+/// Whether `doc` has a saved path, a work path or a clipping path.
+pub(crate) fn has_paths(doc: &Document) -> bool {
+    !doc.paths.is_empty() || doc.work_path.is_some() || doc.clipping_path.is_some()
+}
+
+/// Whether `doc` has paths that its colour mode keeps out of a TIFF, even one saved with layers.
+pub fn drops_paths(doc: &Document) -> bool {
+    has_paths(doc) && !(would_write_layers(doc) && layered_mode(doc))
 }
 
 /// The warning for `count` alpha channels a TIFF save leaves out; `None` when there are none.

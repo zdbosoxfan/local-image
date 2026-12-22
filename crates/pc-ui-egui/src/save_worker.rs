@@ -90,9 +90,10 @@ pub(crate) fn enabled(app: &PhotocraftApp) -> bool {
     app.background_jobs && !app.automation_input && !cfg!(target_arch = "wasm32") && app.services.prepare_save.is_some()
 }
 /// Whether `doc` adopts `path` and counts as saved once written there, rather than having saved a
-/// copy. A TIFF holds no alpha channels, so a document with some stays unsaved.
+/// copy. A document stays unsaved when the TIFF leaves out its alpha channels or its paths.
 pub(crate) fn preserves(doc: &Document, path: &str, settings: &ExportSettings) -> bool {
-    photocraft_engine::file_cmds::saves_in_place(path) || crate::tiff_options_ui::is_tiff_path(path) && settings.tiff_layers && doc.channels.is_empty()
+    photocraft_engine::file_cmds::saves_in_place(path)
+        || crate::tiff_options_ui::is_tiff_path(path) && settings.tiff_layers && doc.channels.is_empty() && !photocraft_io::tiff_layers::drops_paths(doc)
 }
 
 pub(crate) fn begin(app: &mut PhotocraftApp, path: String, settings: &ExportSettings) -> Result<(String, Vec<String>), String> {

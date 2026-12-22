@@ -131,11 +131,13 @@ fn a_plain_background_needs_no_layer_data() {
 }
 
 /// A lone Background is stored flat, but not at the silent cost of what else the document holds:
-/// saved selections are named in a warning and paths are written.
+/// saved selections are named in a warning and paths are written, or named too in a colour mode
+/// that has no layered form.
 #[test]
 fn a_background_does_not_lose_saved_selections_or_paths_silently() {
-    use photocraft_doc::{AlphaChannel, Color, NamedPath, Path, PixelFormat, Subpath, Surface};
-    let photo = Document::with_background("photo", photocraft_geom::Size::new(8, 8), ColorMode::Rgb, SampleType::U8, Color::rgb(0.2, 0.4, 0.6));
+    use photocraft_doc::{AlphaChannel, Color, Duotone, DuotoneInk, NamedPath, Path, PixelFormat, Subpath, Surface};
+    let background = |mode| Document::with_background("photo", photocraft_geom::Size::new(8, 8), mode, SampleType::U8, Color::rgb(0.2, 0.4, 0.6));
+    let photo = background(ColorMode::Rgb);
     let mut selected = photo.clone();
     selected.channels.push(AlphaChannel::new("Alpha 1", Surface::new(PixelFormat::GRAY8)));
     let warnings = tiff(&selected, true).warnings;
@@ -147,6 +149,19 @@ fn a_background_does_not_lose_saved_selections_or_paths_silently() {
     let back = import("x.tif", &tiff(&outlined, true).bytes).unwrap().document;
     assert_eq!(back.paths.iter().map(|p| (p.name.as_str(), &p.path)).collect::<Vec<_>>(), [("Outline", &path)]);
     assert_eq!(back.layers.len(), 1);
+    assert!(!tiff_layers::drops_paths(&outlined));
+
+    let mut duotone = background(ColorMode::Grayscale);
+    duotone.mode = ColorMode::Duotone;
+    duotone.duotone = Some(Duotone { inks: vec![DuotoneInk::new("Black", [0.0; 3])], psd_raw: None });
+    for mut doc in [duotone, background(ColorMode::Lab)] {
+        doc.paths = outlined.paths.clone();
+        assert!(tiff_layers::drops_paths(&doc), "{:?}", doc.mode);
+        let r = tiff(&doc, true);
+        assert_eq!(tags(&r.bytes), (None, None), "{:?}", doc.mode);
+        assert!(r.warnings.iter().any(|w| w.contains("paths are not written")), "{:?}", r.warnings);
+        assert!(!r.warnings.iter().any(|w| w.contains("layers are not kept")), "{:?}", r.warnings);
+    }
 }
 
 #[test]

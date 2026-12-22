@@ -597,6 +597,9 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
         // A Multichannel document's channels are the image itself.
         warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len()));
     }
+    if format == Format::Tiff && crate::tiff_layers::has_paths(doc) {
+        warnings.push("the document's paths are not written to a flat TIFF".into());
+    }
     if opts.xmp == XmpEmbed::None {
         // Export As's Metadata: None: the packet lists the text of every type layer and one id
         // per placed document (#647).
