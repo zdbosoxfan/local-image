@@ -60,6 +60,15 @@ fn pattern_filled_shape_draws_the_pattern_from_its_frame() {
 }
 
 #[test]
+fn linked_pattern_starts_at_the_shapes_edge_outside_the_canvas() {
+    let mut s = session(8);
+    let id = create(&mut s, json!({"kind": "rect", "rect": [-5, 5, 12, 6], "fill": {"pattern": "Stripes"}}));
+    // Counted from x = -5, column 0 is the sixth one: blue.
+    assert!(near(cached(&s, id, 0, 8), BLUE), "{:?}", cached(&s, id, 0, 8));
+    assert!(near(cached(&s, id, 1, 8), RED), "{:?}", cached(&s, id, 1, 8));
+}
+
+#[test]
 fn pattern_stroke_draws_the_pattern_along_the_path() {
     let mut s = session(8);
     let stroke = json!({"width": 2, "fill": {"pattern": "Stripes"}, "align": "inside"});

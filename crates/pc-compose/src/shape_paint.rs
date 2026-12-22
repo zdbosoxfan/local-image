@@ -5,7 +5,6 @@
 use std::sync::Arc;
 
 use photocraft_doc::{Document, Fill, Pattern, ShapeLayer};
-use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use photocraft_vector::{CompiledShape, DEFAULT_TOLERANCE, Paint, PaintSource};
 
@@ -30,22 +29,14 @@ impl PaintSource for PatternPaint {
     }
 }
 
-/// The frame a shape's linked pattern starts from: the path's bounds on whole pixels within
-/// `canvas`, as a pattern fill layer's vector mask places it ([`crate::fill_frame`]); the canvas
-/// when that is empty.
-fn shape_frame(bounds: (f64, f64, f64, f64), canvas: Rect) -> Rect {
-    let (x0, y0, x1, y1) = bounds;
-    let b = Rect::new(x0.floor() as i32, y0.floor() as i32, x1.ceil() as i32, y1.ceil() as i32).intersect(&canvas);
-    if b.is_empty() { canvas } else { b }
-}
-
 /// The paint of a pattern `fill` on a shape whose path has the control bounds `bounds`. `None` for
 /// other fills, and for a pattern that is missing or not paintable (the shape then draws no paint
-/// there, as a pattern fill layer).
-fn pattern_paint(patterns: &[Pattern], fill: &Fill, bounds: (f64, f64, f64, f64), canvas: Rect) -> Option<Paint> {
+/// there, as a pattern fill layer). A linked pattern starts from the path's whole-pixel corner,
+/// also outside the canvas, as the appearance renderer places it.
+fn pattern_paint(patterns: &[Pattern], fill: &Fill, bounds: (f64, f64, f64, f64)) -> Option<Paint> {
     let Fill::Pattern { name, scale, id, angle, link, phase } = fill else { return None };
     let tile = Tile::new(photocraft_doc::pattern::find(patterns, id, name)?)?;
-    let place = Placement::new(shape_frame(bounds, canvas), *link, *phase, *scale, *angle);
+    let place = Placement::anchored((bounds.0.floor(), bounds.1.floor()), *link, *phase, *scale, *angle);
     Some(Paint::Source(Arc::new(PatternPaint { tile, place })))
 }
 
@@ -54,6 +45,5 @@ fn pattern_paint(patterns: &[Pattern], fill: &Fill, bounds: (f64, f64, f64, f64)
 /// document's patterns.
 pub fn render_shape(doc: &Document, shape: &ShapeLayer) -> Surface {
     let canvas = doc.bounds();
-    CompiledShape::with_paints(shape, DEFAULT_TOLERANCE, canvas, &|fill, bounds| pattern_paint(&doc.patterns, fill, bounds, canvas))
-        .render(doc.pixel_format(), canvas)
+    CompiledShape::with_paints(shape, DEFAULT_TOLERANCE, canvas, &|fill, bounds| pattern_paint(&doc.patterns, fill, bounds)).render(doc.pixel_format(), canvas)
 }
