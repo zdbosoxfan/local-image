@@ -459,7 +459,7 @@ fn new_mask_and_an_undrawn_gradient_put_down_leave_nothing() {
     click_new_mask(&mut h);
     pick_shape(&mut h, "linear");
     key(&mut h, "Escape", false);
-    assert!(develop(&h).masks.iter().all(|m| m.components.is_empty()), "nothing placed, the mask goes");
+    assert!(develop(&h).masks.is_empty(), "nothing placed, the mask goes");
     assert_eq!(h.app.session.undo.len(), undo, "History is as it was");
     assert_eq!(h.app.ai_status.note.as_ref().map(|n| n.0.as_str()), Some("Nothing placed"));
 }
