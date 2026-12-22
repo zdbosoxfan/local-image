@@ -479,7 +479,12 @@ impl Ex {
         // Effects: the original lfx2 while the effects are unchanged (or
         // could not be decoded at all); otherwise regenerated.
         let fx = &l.effects;
+        let multi = extra.iter().any(|b| &b.key == b"lmfx");
+        // An unedited style read from `lrFX` is written as that block alone: a generated `lfx2`
+        // would supersede it on reopen and lose the effects the import skips (bevels).
+        let legacy_only = fx.psd_raw.is_none() && !multi && extra.iter().any(|b| &b.key == b"lrFX");
         let lfx2 = match effects_unchanged(l) {
+            _ if legacy_only => None,
             Some(true) | None if fx.psd_raw.is_some() => fx.psd_raw.as_ref().map(|r| r.to_vec()),
             _ => (!fx.items.is_empty()).then(|| {
                 let mut data = crate::effects_map::write_lfx2(fx.enabled, &fx.items);
@@ -488,7 +493,7 @@ impl Ex {
                 data
             }),
         };
-        if lfx2.is_some() || extra.iter().any(|b| &b.key == b"lmfx") {
+        if lfx2.is_some() || multi {
             flags.0 |= LAYER_HAS_EFFECTS;
         }
         if let Some(d) = lfx2 {
@@ -554,6 +559,10 @@ impl Ex {
         // A stale multi-effects block would override the regenerated lfx2.
         if effects_unchanged(l) == Some(false) {
             raw.retain(|(k, _)| k != b"lmfx");
+        }
+        // A stale legacy block would be read back once no `lfx2` is written (Clear Layer Style).
+        if !legacy_effects_current(l) {
+            raw.retain(|(k, _)| k != b"lrFX");
         }
         let mut regenerated: Vec<([u8; 4], Vec<u8>)> = Vec::new();
         // `keys` is in the importer's priority order (`psd_raw` came from the first key present),
@@ -1044,6 +1053,23 @@ fn effects_unchanged(l: &Layer) -> Option<bool> {
     let src = l.psd_blocks.iter().find(|(k, _)| k == b"lmfx").map(|(_, d)| d.clone()).or_else(|| l.effects.psd_raw.clone())?;
     let (m, items) = crate::effects_map::parse_lfx2(&src)?;
     Some(m == l.effects.enabled && items == l.effects.items)
+}
+
+/// Whether a preserved legacy `lrFX` may be written back: the layer's effects are still the ones
+/// read with it, judged by the preserved `lmfx`/`lfx2` when there is one, else by the `lrFX` itself
+/// (one that can't be decoded gave the layer no effects). Groups never read their effects from it,
+/// so theirs stays until they have a style.
+fn legacy_effects_current(l: &Layer) -> bool {
+    let Some((_, legacy)) = l.psd_blocks.iter().find(|(k, _)| k == b"lrFX") else { return true };
+    let fx = &l.effects;
+    let modern = fx.psd_raw.is_some() || l.psd_blocks.iter().any(|(k, _)| k == b"lmfx");
+    if l.is_group() {
+        return !modern && fx.items.is_empty();
+    }
+    if modern {
+        return effects_unchanged(l) != Some(false);
+    }
+    crate::effects_map::parse_lrfx(legacy).map_or(fx.items.is_empty(), |(enabled, items)| enabled == fx.enabled && items == fx.items)
 }
 
 fn cmyk_of(fmt: &PixelFormat) -> bool {
