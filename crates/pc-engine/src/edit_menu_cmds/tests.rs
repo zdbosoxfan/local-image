@@ -413,6 +413,28 @@ fn define_custom_shape_and_preset_manager() {
 }
 
 #[test]
+fn an_export_import_round_trip_keeps_two_shapes_of_one_name() {
+    let mut s = session(8);
+    for (name, at) in [("Star", 10.0), ("Other", 40.0)] {
+        s.edit("path", |doc, _| {
+            doc.work_path = Some(square_path(at, at, 10.0));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("edit.defineCustomShape", json!({"name": name})).unwrap();
+    }
+    s.execute("edit.presets.presetManager", json!({"action": "rename", "kind": "customShapes", "name": "Other", "newName": "Star"})).unwrap();
+    let exported = s.execute("edit.presets.exportImportPresets", json!({"action": "export", "kinds": ["customShapes"]})).unwrap();
+    let mut t = Session::new();
+    // Importing again replaces each by position.
+    for round in ["added", "replaced"] {
+        t.execute("edit.presets.exportImportPresets", json!({"action": "import", "data": exported["data"]})).unwrap();
+        let shapes: Vec<_> = custom_shapes(&t).iter().map(|c| (c.name.as_str(), c.path.clone())).collect();
+        assert_eq!(shapes, [("Star", square_path(10.0, 10.0, 10.0)), ("Star", square_path(40.0, 40.0, 10.0))], "{round}");
+    }
+}
+
+#[test]
 fn define_brush_preset_wraps_define_from_selection() {
     let mut s = session(8);
     assert!(!s.is_enabled("edit.defineBrushPreset"));

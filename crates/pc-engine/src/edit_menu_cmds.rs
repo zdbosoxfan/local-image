@@ -1032,10 +1032,14 @@ fn export_import(s: &mut Session, p: &Value) -> Result<Value> {
                 s.brush_presets_changed();
             }
             if want("customShapes") {
+                // Shapes may share a name, so an import replaces each shape already in the library at
+                // most once: the nth "Star" of the file replaces the nth "Star" there, the rest are added.
+                let library = &mut s.edit_state.custom_shapes;
+                let mut replaceable: Vec<usize> = (0..library.len()).collect();
                 for c in file.custom_shapes {
-                    match s.edit_state.custom_shapes.iter_mut().find(|x| x.name == c.name) {
-                        Some(x) => *x = c,
-                        None => s.edit_state.custom_shapes.push(c),
+                    match replaceable.iter().position(|i| library[*i].name == c.name) {
+                        Some(n) => library[replaceable.remove(n)] = c,
+                        None => library.push(c),
                     }
                     ns += 1;
                 }
