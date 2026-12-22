@@ -528,7 +528,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     match right {
         _ if panning => {}
         RightPanel::Crop => crop_overlay(app, ui, &resp, &map, &frame, &d, id),
-        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => mask_tools::mask_overlay(app, ui, &resp, &map, &d),
+        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => {
+            mask_tools::mask_overlay(app, ui, &resp, &map, &d, if split { main_area } else { canvas })
+        }
         RightPanel::Remove => remove_overlay(app, ui, &resp, &map, &d),
         RightPanel::RedEye => eye_overlay(app, ui, &resp, &map, &d),
         _ => general_interaction(app, ui, &resp, &map, img_rect, canvas, native, aspect),

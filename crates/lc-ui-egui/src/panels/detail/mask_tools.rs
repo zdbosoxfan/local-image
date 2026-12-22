@@ -214,11 +214,13 @@ fn other_pin_at(grips: &[(u32, usize, u8, Pos2)], active: Option<u32>, q: Pos2) 
 /// The mask tools on the photo: outlines and handles of the selected mask, a pin per mask
 /// component (click selects its mask, drag moves the component), the picks of its Object and Sky
 /// shapes, and the tool in hand. The mask itself shows as a rendered overlay ([`super::view_overlay`]).
-pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
+///
+/// `pane` is where the photo shows. Side by side that is the After pane only, while `resp` covers the
+/// Before pane too: no mask is drawn or grabbed there.
+pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings, pane: Rect) {
     let t = Tokens::get(ui.ctx());
     let active = app.session.active_mask;
-    let clip = app.canvas_rect.unwrap_or(map.rect);
-    let p = &ui.painter_at(clip);
+    let p = &ui.painter_at(pane);
     let outline = Stroke::new(1.5, t.overlay_fg);
     // (mask, component, handle, screen position) of everything that can be grabbed
     let mut grips: Vec<(u32, usize, u8, Pos2)> = Vec::new();
@@ -338,6 +340,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     };
     if resp.clicked()
         && let Some(q) = resp.interact_pointer_pos()
+        && pane.contains(q)
         && let Some((mid, ..)) = hit(q)
         && Some(mid) != active
     {
@@ -345,6 +348,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     }
     if resp.drag_started()
         && let Some(q) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
+        && pane.contains(q)
     {
         let grip = hit(q).map(|(m, c, h, _)| (m, c, h)).or_else(|| {
             // anywhere on the photo drags the selected linear gradient
