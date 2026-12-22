@@ -168,6 +168,20 @@ fn a_demoted_packet_stays_with_its_photo_on_the_next_rename() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A raw that leaves its stem in the same batch is no rival for a photo arriving at it: the photo's stem sidecar goes along
+/// under the new stem, as it does when the raw never was there.
+#[test]
+fn a_raw_leaving_a_stem_is_no_rival_for_a_photo_arriving_at_it() {
+    let on_disk = [("2.dng", "raw"), ("2.xmp", "raw edits"), ("a.jpg", "jpeg"), ("a.xmp", "jpeg edits")];
+    let (dir, mut s) = library("stem-share-leaving-raw", &on_disk, &["2.dng", "a.jpg"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1, 2], "{seq}");
+    assert_eq!(listing(&dir), files(&[("1.dng", "raw"), ("1.xmp", "raw edits"), ("2.jpg", "jpeg"), ("2.xmp", "jpeg edits")]));
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A photo alone with its stem, renamed beside a raw of the new name, gets its stem sidecar back on undo, although the
 /// library now ranks it below that raw.
 #[test]

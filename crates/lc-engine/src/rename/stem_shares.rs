@@ -97,10 +97,12 @@ impl Session {
             }
         }
         // where sidecars are named after the stem: the moving files that own the stem sidecar at their new name, ranked
-        // against each other and the library as it is now
+        // against each other and the library's files that stay
         let at_destination = (self.xmp.naming == SidecarNaming::Stem).then(|| {
             let arriving = moves.iter().filter_map(|(a, b)| by_path.get(a.as_str()).map(|(_, kind)| (b.as_str(), *kind)));
-            ImportStems::for_import(&ImportStems::library_files(&self.catalog), arriving)
+            let mut staying = ImportStems::library_files(&self.catalog);
+            staying.retain(|(path, ..)| !from.contains(path.as_str()));
+            ImportStems::for_import(&staying, arriving)
         });
         let mut shares = StemShares::new();
         for (a, b) in moves {
