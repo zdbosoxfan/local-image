@@ -925,23 +925,22 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(dir)) => list_images(dir)?,
         _ => return Err(EngineError::BadParams { cmd: cmd.into(), msg: "missing \"paths\"".into() }),
     };
-    if paths.is_empty() {
-        return Err(EngineError::BadParams { cmd: cmd.into(), msg: "no files to load".into() });
-    }
     let mut docs = Vec::new();
     for path in &paths {
         let bytes = read_file(path)?;
         docs.push((file_name(path), import(&file_name(path), &bytes)?));
     }
-    let first = &docs[0].1;
+    // The last file is the bottom layer and gives the stack its mode, depth, resolution and
+    // profile, as Photoshop's Load Layers does.
+    let Some((_, base)) = docs.last() else { return Err(EngineError::BadParams { cmd: cmd.into(), msg: "no files to load".into() }) };
     let w = docs.iter().map(|(_, d)| d.size.width).max().unwrap_or(1);
     let h = docs.iter().map(|(_, d)| d.size.height).max().unwrap_or(1);
-    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), first.mode, first.depth);
-    stack.resolution_dpi = first.resolution_dpi;
-    stack.icc_profile = first.icc_profile.clone();
+    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), base.mode, base.depth);
+    stack.resolution_dpi = base.resolution_dpi;
+    stack.icc_profile = base.icc_profile.clone();
     let fmt = stack.pixel_format();
-    // First file at the bottom, like Photoshop's script.
-    for (name, d) in &docs {
+    // Layers are stored bottom first, so the first file goes in last.
+    for (name, d) in docs.iter().rev() {
         stack.layers.push(Layer::new(name.clone(), LayerContent::Raster(flattened_checked(d, fmt, cmd)?)));
     }
     let n = stack.layers.len();
