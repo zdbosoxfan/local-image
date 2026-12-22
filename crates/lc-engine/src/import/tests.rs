@@ -98,12 +98,14 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
             path: source.join("waiting.png").to_string_lossy().into_owned(),
             info: info.clone(),
             sidecar: None,
+            restore: None,
         })),
         Entry::Copy(Box::new(PendingCopy {
             task: 1,
             path: source.join("copied.png").to_string_lossy().into_owned(),
             info: info.clone(),
             sidecar: None,
+            restore: None,
         })),
         Entry::Done(PreparedItem::Ready(Box::new(ReadyFile {
             path: placed.src.to_string_lossy().into_owned(),
@@ -111,6 +113,7 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
             info,
             sidecar: None,
             placed: Some(placed),
+            restore: None,
         }))),
     ];
     let mut prepared = Prepared { scanned: 3, items: Vec::new() };

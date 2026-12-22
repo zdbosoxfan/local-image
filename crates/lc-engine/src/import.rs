@@ -7,7 +7,8 @@
 //!    on native targets.
 //! 4. Skip **duplicates by content** (same bytes already in the library, or twice in this batch).
 //!    A duplicate (by path or content) of a photo in Recently Deleted is restored instead, with
-//!    its edits, unless the import says otherwise ([`OnDeleted`]).
+//!    its edits, unless the import says otherwise ([`OnDeleted`]). *Copy* and *move* place its file
+//!    as in step 5 when the photo has no other one, and restore it there.
 //! 5. *Add* in place (the photo points at the original file), *copy* into the library's
 //!    `Originals/YYYY/YYYY-MM-DD/` folder (names made unique) and point at the copy, or *move*
 //!    there: placed like a copy (with its XMP sidecars), and the original removed only once its
@@ -79,6 +80,7 @@ pub struct InheritedOrganization {
 pub enum OnDeleted {
     /// Bring the trashed photo back, with its edits ([`ImportReport::restored`]); a photo matched
     /// by content whose file is no longer where the library had it is relinked to the imported file.
+    /// Copy and Move relink it to the file they place, also when the imported file is the photo's own.
     #[default]
     Restore,
     /// Leave it there; the report says so ([`Duplicate::existing_deleted`]). Browsing a folder,
@@ -721,6 +723,8 @@ pub struct ImportJob {
     local_sizes: HashMap<String, u64>,
     /// content hash → the photo that has it (`None`: a file earlier in this import)
     by_hash: HashMap<String, Option<PhotoId>>,
+    /// Copy and Move that restore: the photos in Recently Deleted → their file and its content hash.
+    trashed: HashMap<PhotoId, (String, Option<String>)>,
     probe: Option<crate::media::FileProbe>,
     file_bytes: Option<crate::merge::ByteReader>,
     /// Probes from a preceding scan (not read again).
@@ -769,6 +773,8 @@ struct ReadyFile {
     info: ProbeInfo,
     sidecar: Option<crate::sidecar::SidecarData>,
     placed: Option<crate::import_move::Placed>,
+    /// The photo in Recently Deleted that comes back on `stored`, instead of a new one.
+    restore: Option<PhotoId>,
 }
 
 impl Prepared {
@@ -861,11 +867,16 @@ impl ImportJob {
         let mut by_path = HashMap::new();
         let mut local_sizes = HashMap::new();
         let mut by_hash = HashMap::new();
+        let mut trashed = HashMap::new();
+        let restores_copies = matches!(mode, ImportMode::Copy | ImportMode::Move) && opts.on_deleted == OnDeleted::Restore && !opts.local;
         for p in s.catalog.photos() {
             if let Source::File { path } = &p.source {
                 // a virtual copy shares its original's file: the path is the original's
                 if p.copy_of.is_none() || !by_path.contains_key(path.as_str()) {
                     by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                }
+                if restores_copies && p.deleted && !p.local {
+                    trashed.insert(p.id, (path.clone(), crate::cmd::missing::stored_hash(p)));
                 }
                 if p.local {
                     local_sizes.insert(path.clone(), p.file_size);
@@ -887,6 +898,7 @@ impl ImportJob {
             by_path,
             local_sizes,
             by_hash,
+            trashed,
             probe: s.media.file_probe.clone(),
             file_bytes: s.media.file_bytes.clone(),
             cache: std::mem::take(&mut s.import_probes),
@@ -924,6 +936,30 @@ impl ImportJob {
     /// When the import started ([`Session::clock`]), for [`commit_prepared`].
     pub fn now(&self) -> &str {
         &self.now
+    }
+
+    /// Whether Copy or Move puts the file at `path` into the destination: one already in there, or in the library,
+    /// is added where it is.
+    fn transfers(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        matches!(self.mode, ImportMode::Copy | ImportMode::Move)
+            && self.copy_root.as_ref().is_some_and(|root| !crate::import_move::inside(path, root))
+            && !self.lib_dir.as_ref().is_some_and(|l| crate::import_move::inside(path, l))
+    }
+
+    /// The photo in Recently Deleted that comes back on the copy made of the file at `path` (content `hash`): the
+    /// file is its own, or has its content while its own is gone. One with a file elsewhere keeps that file, and a
+    /// file a browsed record holds is not copied.
+    fn restored_by_copy(&self, path: &str, hash: Option<&str>) -> Option<PhotoId> {
+        if let Some((id, _, _)) = self.by_path.get(path) {
+            let (_, own_hash) = self.trashed.get(id)?;
+            if own_hash.as_deref() == hash {
+                return Some(*id);
+            }
+        }
+        let id = self.by_hash.get(hash?).copied().flatten()?;
+        let (file, _) = self.trashed.get(&id)?;
+        (self.transfers(path) && gone_or_same_file(file, path)).then_some(id)
     }
 
     /// [`ImportJob::prepare`] for files [`ImportJob::expand`] returned.
@@ -967,6 +1003,8 @@ impl ImportJob {
                     out.items.push(PreparedItem::Promote(id, None));
                     self.done.fetch_add(1, Relaxed);
                 }
+                // read like a new file: another photo can have the deleted one's path by now
+                Some((id, _, _)) if self.trashed.contains_key(&id) && self.transfers(&f) => todo.push(f),
                 Some((id, _, _)) => {
                     out.items.push(PreparedItem::Duplicate { path: f, existing: Some(id), reason: "path", hash: None });
                     self.done.fetch_add(1, Relaxed);
@@ -1056,7 +1094,9 @@ impl ImportJob {
                 {
                     self.by_hash.insert(h.clone(), None);
                 }
-                if !opts.local
+                let restore = self.restored_by_copy(&path, info.content_hash.as_deref());
+                if restore.is_none()
+                    && !opts.local
                     && let Some(h) = info.content_hash.clone()
                     && let Some(existing) = self.by_hash.get(&h).copied()
                 {
@@ -1131,10 +1171,7 @@ impl ImportJob {
                 }
                 let mut placed = None;
                 let stored = match (mode, &self.copy_root) {
-                    (ImportMode::Copy | ImportMode::Move, Some(root))
-                        if !crate::import_move::inside(Path::new(&path), root)
-                            && !self.lib_dir.as_ref().is_some_and(|l| crate::import_move::inside(Path::new(&path), l)) =>
-                    {
+                    (ImportMode::Copy | ImportMode::Move, Some(root)) if self.transfers(&path) => {
                         // the templates see the photo as it will be catalogued (undated: the import time)
                         let own = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         let mut q = Photo::new(PhotoId(0), Source::File { path: path.clone() }, &own, &info.format, 0, 0, &self.now);
@@ -1188,7 +1225,7 @@ impl ImportJob {
                             if let Some(h) = &info.content_hash {
                                 pending_hash.insert(h.clone(), task);
                             }
-                            entries.push(Entry::Copy(Box::new(PendingCopy { task, path, info, sidecar })));
+                            entries.push(Entry::Copy(Box::new(PendingCopy { task, path, info, sidecar, restore })));
                             continue;
                         }
                     }
@@ -1206,7 +1243,7 @@ impl ImportJob {
                 if let Some(h) = &info.content_hash {
                     self.by_hash.insert(h.clone(), None);
                 }
-                entries.push(Entry::Done(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed }))));
+                entries.push(Entry::Done(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed, restore }))));
             }
         });
         // Cancellation can leave holes: an earlier task may still be waiting for memory or
@@ -1236,7 +1273,7 @@ fn append_completed_entries(
         match entry {
             Entry::Done(item) => items.push(item),
             Entry::Copy(pending) => {
-                let PendingCopy { task, path, mut info, sidecar } = *pending;
+                let PendingCopy { task, path, mut info, sidecar, restore } = *pending;
                 match outcomes.get(task).cloned().unwrap_or(CopyOutcome::Skipped) {
                     CopyOutcome::Copied { stored, dng } => {
                         if let Some(hash) = &info.content_hash {
@@ -1245,7 +1282,7 @@ fn append_completed_entries(
                         if dng {
                             info.format = "DNG".into();
                         }
-                        items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None })));
+                        items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None, restore })));
                     }
                     CopyOutcome::Failed(error) => items.push(PreparedItem::Failed(path, error)),
                     CopyOutcome::Skipped => {}
@@ -1261,6 +1298,8 @@ struct PendingCopy {
     path: String,
     info: ProbeInfo,
     sidecar: Option<crate::sidecar::SidecarData>,
+    /// See [`ReadyFile::restore`].
+    restore: Option<PhotoId>,
 }
 
 /// One file to copy into the library (and, with Copy as DNG, convert).
@@ -1504,6 +1543,14 @@ fn trashed_file_is_gone(cat: &lightcraft_catalog::Catalog, id: PhotoId) -> bool 
         }
 }
 
+/// Whether a deleted photo's `file` is gone, or is `source` spelled another way.
+fn gone_or_same_file(file: &str, source: &str) -> bool {
+    match std::fs::canonicalize(file) {
+        Ok(file) => std::fs::canonicalize(source).is_ok_and(|source| source == file),
+        Err(_) => true,
+    }
+}
+
 /// The catalog half of an import: add the photos [`ImportJob::prepare`] readied (one undoable op;
 /// a Move's sources are removed once it is saved). On a failed commit a Move's placed files are
 /// taken back.
@@ -1515,7 +1562,8 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut placed: Vec<crate::import_move::Placed> = Vec::new();
     // photos added by this batch, by content (a duplicate of a file earlier in the import names it)
     let mut new_hash: HashMap<String, PhotoId> = HashMap::new();
-    // browsed records brought up to date with their replaced files: their cached previews are stale
+    // records whose file is another one now (browsed and replaced since, or restored on its copy): their cached
+    // previews are stale
     let mut stale: Vec<PhotoId> = Vec::new();
     for it in prepared.items {
         match it {
@@ -1561,8 +1609,29 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             PreparedItem::Failed(path, e) => report.failed.push((path, e)),
             PreparedItem::Kept(k) => report.kept.push(k),
             PreparedItem::Ready(r) => {
-                let ReadyFile { path, stored, info, sidecar, placed: pl } = *r;
+                let ReadyFile { path, stored, info, sidecar, placed: pl, restore } = *r;
                 placed.extend(pl);
+                // a copy is catalogued under its new name
+                let name = Path::new(&stored).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+                // (one deleted permanently meanwhile is imported as a new photo)
+                if let Some(id) = restore.filter(|id| s.catalog.photo(*id).is_some()) {
+                    if let Some(h) = &info.content_hash {
+                        new_hash.insert(h.clone(), id);
+                    }
+                    ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+                    for member in crate::cmd::missing::family_ids(s, id) {
+                        let source = Source::File { path: stored.clone() };
+                        ops.push(Op::Relink { id: member, file_name: name.clone(), source, format: Some(info.format.clone()) });
+                        if let Some(p) = s.catalog.photo(member) {
+                            ops.extend(crate::cmd::convert::content_op(member, p, info.clone()));
+                        }
+                        stale.push(member);
+                    }
+                    if !report.restored.contains(&id.0) {
+                        report.restored.push(id.0);
+                    }
+                    continue;
+                }
                 let id = s.catalog.alloc_photo_id();
                 if let Some(h) = &info.content_hash {
                     new_hash.insert(h.clone(), id);
@@ -1570,8 +1639,6 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                 let sidecar = sidecar.map(|sc| sc.resolve_label(&s.catalog)).filter(|sc| *sc != crate::sidecar::SidecarData::default());
                 // the photo is upright as the file's own orientation turns it, when the file states one
                 let sidecar = sidecar.map(|sc| crate::sidecar::SidecarData { orientation: info.orientation.or(sc.orientation), ..sc });
-                // a copy is catalogued under its new name
-                let name = Path::new(&stored).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
                 let mut p = Photo::new(id, Source::File { path: stored }, &name, &info.format, info.width, info.height, &now);
                 p.kind = info.kind;
                 p.file_size = info.file_size;
