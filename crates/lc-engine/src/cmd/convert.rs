@@ -168,7 +168,26 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
     crate::export::export_batch(s, &[id], &opts, &to, &mut write, &|path| Path::new(path).exists()).map_err(|e| bad(C, e))?;
     let out = written.into_iter().find(|w| w.ends_with(".tif")).ok_or_else(|| bad(C, "nothing was written"))?;
     let r = s.execute("library.import", &json!({"paths": [out]}))?;
-    let new = r["imported"].get(0).and_then(Value::as_u64).ok_or_else(|| bad(C, "the edit copy could not be added"))?;
+    let Some(new) = r["imported"].get(0).and_then(Value::as_u64) else {
+        // the render is the same bytes as a copy the library already has (the last one was never changed): that copy
+        // is the one to open, and the file just written is an orphan nobody would ever see
+        let existing = r["restored"]
+            .get(0)
+            .and_then(Value::as_u64)
+            .or_else(|| r["duplicates"].get(0).and_then(|d| d["existing"].as_u64()))
+            .and_then(|i| s.catalog.photo(lightcraft_catalog::PhotoId(i)))
+            .filter(|p| !p.deleted)
+            .and_then(|p| match &p.source {
+                Source::File { path } => Some((p.id, path.clone())),
+                Source::Demo { .. } => None,
+            });
+        if let Err(e) = std::fs::remove_file(&out) {
+            log::warn!("{out}: the unused edit copy could not be removed: {e}");
+        }
+        let (copy, path) = existing.ok_or_else(|| bad(C, "the edit copy could not be added"))?;
+        s.selection = crate::Selection::single(copy);
+        return Ok(json!({"path": path, "id": copy.0, "original": id.0}));
+    };
     // stack: the edit on top of the original, expanded so both show
     let _ = s.execute("stack.group", &json!({"ids": [new, id.0], "top": new, "collapsed": false}));
     s.selection = crate::Selection::single(lightcraft_catalog::PhotoId(new));
