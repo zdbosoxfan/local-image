@@ -119,6 +119,10 @@ pub(crate) fn control_t(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopS
 /// `used_only` hides the tools it doesn't set.
 pub fn tool_sections(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, d: &DevelopSettings, raw: bool, target: Target, used_only: bool) {
     let t = Tokens::get(ui.ctx());
+    // a B&W photo has no Point Color or Skin Tone row: their pickers would edit what nothing shows
+    if crate::is_bw(d) && matches!(app.ui.tool.as_str(), "pointColor" | "skinTone") {
+        app.ui.tool.clear();
+    }
     let tools = match target {
         Target::Global => None,
         Target::Layer(mid) => app.session.develop_of(id).and_then(|dd| dd.masks.iter().find(|m| m.id == mid).map(|m| m.tools.clone())),

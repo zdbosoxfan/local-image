@@ -1018,11 +1018,13 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             Ok(Value::Null)
         }
         "photo.editInExternal" => {
-            let editor = p.get("app").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| app.ui.settings.external_editor.clone());
+            let editor = match requested_editor(p, &app.ui.settings.external_editor) {
+                Ok(editor) => editor,
+                Err(e) => return Some(Err(e)),
+            };
             // Hosted with no other editor named: the host's own editor opens the photo itself,
             // linked to Develop, instead of a baked TIFF copy.
-            let own_editor = editor.trim().is_empty() || editor.trim().eq_ignore_ascii_case("local image");
-            if let Some(id) = app.session.active().filter(|_| app.hosted_menus && own_editor) {
+            if let Some(id) = app.session.active().filter(|_| app.hosted_menus && is_own_editor(&editor)) {
                 app.host_composite_open = Some(id);
                 return Some(Ok(Value::Null));
             }
@@ -1408,20 +1410,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
-        "app.exportPrevious" => match app.session.last_export.clone() {
-            Some(prev) => {
-                let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
-                let mut dlg = crate::panels::export_dialog::new_dialog(dir);
-                crate::panels::export_dialog::apply_export_params(&mut dlg, &prev, true);
-                if !crate::panels::export_dialog::ready_to_export(app, &mut dlg) {
-                    app.ui.dialog = Some(dlg);
-                    Ok(json!({"needsConflictChoice": true}))
-                } else {
-                    crate::control::export_active(app, &prev)
-                }
-            }
-            None => Err("nothing exported yet — use Export…".into()),
-        },
+        "app.exportPrevious" => crate::export_task::export_previous(app),
         _ => return None,
     };
     Some(r)
@@ -1643,6 +1632,23 @@ pub fn run_save_over(app: &mut LightcraftApp, ctx: &egui::Context, plan: &Value,
     app.ui.toast = Some((msg, ctx.input(|i| i.time).max(app.last_time) + 6.0));
     ctx.request_repaint();
     Ok(r)
+}
+
+/// The editor Photo ▸ Edit In opens the copy in: `configured`, the one set in Preferences. `p`'s
+/// `app` may name it again or ask for Local Image's own editor, never another program: a control
+/// client must not choose what runs.
+fn requested_editor(p: &Value, configured: &str) -> Result<String, String> {
+    match p.get("app") {
+        None | Some(Value::Null) => Ok(configured.to_string()),
+        Some(Value::String(a)) if is_own_editor(a) || a.trim() == configured.trim() => Ok(a.trim().to_string()),
+        Some(_) => Err("Edit In opens only the application set in Preferences ▸ Library General ▸ External Editor, or Local Image itself".into()),
+    }
+}
+
+/// Whether the external editor setting `editor` stands for Local Image's own editor.
+fn is_own_editor(editor: &str) -> bool {
+    let editor = editor.trim();
+    editor.is_empty() || editor.eq_ignore_ascii_case("local image")
 }
 
 /// Reveal the active photo's original in the system file manager.

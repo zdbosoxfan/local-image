@@ -11,6 +11,7 @@
 
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 use li_raster::resample::ResampleChoice;
+use lightcraft_engine::catalog::PhotoId;
 use lightcraft_engine::export::{
     Anchor, Conflict, ExportFormat as F, ExportOptions, MetadataPolicy as M, OutputSpace, Resize, ResizeMode as R, SharpenAmount, SharpenFor,
 };
@@ -176,12 +177,11 @@ pub fn example_name(app: &mut LightcraftApp, dlg: &Dialog) -> Option<String> {
     Some(o.file_name_for(app.session.catalog.photo(id)?, 1))
 }
 
-/// How many of the export's files already exist (Existing Files ▸ Ask what to do).
-pub fn existing_outputs(app: &mut LightcraftApp, dlg: &Dialog) -> usize {
+/// How many of the files an export of `ids` writes already exist (Existing Files ▸ Ask what to do).
+fn existing_outputs(app: &LightcraftApp, dlg: &Dialog, ids: &[PhotoId]) -> usize {
     let (Some(o), Dialog::Export { dir, .. }) = (effective(dlg), dlg) else { return 0 };
-    let ids = crate::control::export_targets(app);
     let to = lightcraft_engine::export::Destination { dir: dir.trim().to_string(), exact: None };
-    lightcraft_engine::export::planned_paths(&app.session.catalog, &ids, &o, &to)
+    lightcraft_engine::export::planned_paths(&app.session.catalog, ids, &o, &to)
         .into_iter()
         .flatten()
         .filter(|p| std::path::Path::new(p).exists() || (o.format == F::Original && std::path::Path::new(p).with_extension("xmp").exists()))
@@ -190,8 +190,14 @@ pub fn existing_outputs(app: &mut LightcraftApp, dlg: &Dialog) -> usize {
 
 /// A repeated confirmation cannot bypass a pending Existing Files question.
 pub fn ready_to_export(app: &mut LightcraftApp, dlg: &mut Dialog) -> bool {
+    let ids = crate::control::export_targets(app);
+    ready_to_export_photos(app, dlg, &ids)
+}
+
+/// [`ready_to_export`] for an export of `ids`, whatever is selected.
+pub fn ready_to_export_photos(app: &LightcraftApp, dlg: &mut Dialog, ids: &[PhotoId]) -> bool {
     if matches!(dlg, Dialog::Export { ask_existing: true, existing: None, .. }) {
-        let count = existing_outputs(app, dlg);
+        let count = existing_outputs(app, dlg, ids);
         if let Dialog::Export { existing, .. } = dlg {
             *existing = Some(count);
         }

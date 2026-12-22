@@ -142,6 +142,9 @@ pub struct Headless {
     pub(crate) last_cursor: egui::CursorIcon,
     control: Sender<ControlRequest>,
     quit: bool,
+    /// The next frame carries the window's close request ([`Self::request_close`]).
+    #[cfg(test)]
+    close_next: bool,
 }
 
 impl Headless {
@@ -161,7 +164,15 @@ impl Headless {
             last_cursor: egui::CursorIcon::Default,
             control: tx,
             quit: false,
+            #[cfg(test)]
+            close_next: false,
         }
+    }
+
+    /// The next frame carries the window's close request, as the close button or Quit sends it.
+    #[cfg(test)]
+    pub(crate) fn request_close(&mut self) {
+        self.close_next = true;
     }
 
     pub fn frames(&self) -> u64 {
@@ -177,6 +188,10 @@ impl Headless {
     pub fn step(&mut self) {
         let mut raw = HeadlessView::raw_input(self.size, self.pixels_per_point, self.time, std::mem::take(&mut self.events));
         self.app.raw_input_hook(&mut raw);
+        #[cfg(test)]
+        if std::mem::take(&mut self.close_next) {
+            raw.viewports.entry(ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        }
         let app = &mut self.app;
         let mut cursor = egui::CursorIcon::Default;
         let commands = self.view.run(raw, |ui| {
@@ -200,11 +215,12 @@ impl Headless {
         }
     }
 
-    /// Is anything still in progress (renders, file-system checks the sidebar waits for, queued
-    /// input)?
+    /// Is anything still in progress (renders, file-system checks the sidebar waits for, the albums'
+    /// counts, queued input)?
     pub fn busy(&self) -> bool {
         self.app.renderer.in_flight() > 0
             || crate::panels::left::fs_cached_running(&self.view.ctx) > 0
+            || self.app.caches.album_recount_running()
             || self.app.merge.busy()
             || self.app.scan.is_some()
             || self.app.import.is_some()

@@ -3,12 +3,13 @@
 
 use egui::{Align2, Rect, Sense, pos2, vec2};
 use lightcraft_catalog::PhotoId;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::RightPanel;
 use crate::theme::Tokens;
+use crate::unfinished_edits::{Save, record};
 use crate::widgets::{divider, register, text_button};
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
@@ -654,11 +655,9 @@ fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         let mut text = metadata_draft(app, ui, gid, &gps);
         let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text("latitude, longitude").desired_width(f32::INFINITY));
         register(ui.ctx(), "field:gps", r.rect);
-        if metadata_blur(app, ui, gid, &r, &text)
-            && text.trim() != gps
-            && let Err(e) = app.run("photo.setMeta", json!({"gps": text.trim()}))
-        {
-            app.toast(ui.ctx(), e);
+        let change = (text.trim() != gps).then(|| json!({"gps": text.trim()}));
+        if let Some(save) = metadata_blur(app, ui, gid, &r, &text, change) {
+            app.run_save(ui.ctx(), save);
         }
         if let Some((la, lo)) = m.gps {
             let pretty = format!("{:.5}° {}, {:.5}° {}", la.abs(), if la >= 0.0 { "N" } else { "S" }, lo.abs(), if lo >= 0.0 { "E" } else { "W" });
@@ -854,15 +853,18 @@ fn copyright_status(app: &mut LightcraftApp, ui: &mut egui::Ui, current: lightcr
     ui.add_space(6.0);
 }
 
+/// The photos the metadata fields edit, in the library they belong to.
+fn metadata_target(app: &LightcraftApp) -> egui::Id {
+    egui::Id::new((app.session.library_identity(), app.session.library_generation, app.session.active())).with(&app.session.selection.ids)
+}
+
 // A host modal may remove TextEdit focus even though the user did not leave the
 // Library field. Retain that draft through dismissal, without manufacturing a
 // commit. The same field must regain focus before ordinary blur can publish it.
 // Capture the actual metadata target set and source value so resumed drafts can
 // never migrate to another photo/catalog or overwrite a changed base value.
 fn metadata_draft(app: &LightcraftApp, ui: &egui::Ui, id: egui::Id, value: &str) -> String {
-    let owner = egui::Id::new((app.session.library_identity(), app.session.library_generation, app.session.active()))
-        .with(&app.session.selection.ids)
-        .with(value);
+    let owner = metadata_target(app).with(value);
     ui.data_mut(|d| {
         let state = id.with("metadata-owner");
         if d.get_temp::<egui::Id>(state) != Some(owner) {
@@ -874,28 +876,40 @@ fn metadata_draft(app: &LightcraftApp, ui: &egui::Ui, id: egui::Id, value: &str)
     })
 }
 
-fn metadata_blur(app: &LightcraftApp, ui: &egui::Ui, id: egui::Id, response: &egui::Response, text: &str) -> bool {
-    // Response focus access reads Context memory; do it before taking its data lock.
-    let (has_focus, lost_focus) = (response.has_focus(), response.lost_focus());
-    ui.data_mut(|d| {
+/// The save of `change` (`photo.setMeta` fields; `None`: the text is as it was) when the field is
+/// left, except with Esc. Until then it is recorded, in case the field goes away first.
+fn metadata_blur(app: &LightcraftApp, ui: &egui::Ui, id: egui::Id, response: &egui::Response, text: &str, change: Option<Value>) -> Option<Save> {
+    // Focus access reads Context memory; do it before taking its data lock.
+    // (`Response::has_focus` is also false while another app is in front: that ends no edit)
+    let has_focus = ui.memory(|m| m.has_focus(response.id));
+    let left = response.lost_focus() && !app.host_modal && !ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let editing = ui.data_mut(|d| {
         let suspended = id.with("metadata-suspended");
         if app.host_modal {
-            if d.get_temp::<String>(id).is_some() {
+            let draft = d.get_temp::<String>(id).is_some();
+            if draft {
                 d.insert_temp(suspended, true);
             }
-            return false;
+            return draft;
         }
         if has_focus {
             d.insert_temp(id, text.to_owned());
             d.remove::<bool>(suspended);
-            return false;
+            return true;
         }
         if d.get_temp::<bool>(suspended).unwrap_or(false) {
-            return false;
+            return true;
         }
         d.remove::<String>(id);
-        lost_focus
-    })
+        false
+    });
+    let mut save = change.map(|mut params| {
+        params["ids"] = json!(app.session.selected());
+        Save { command: "photo.setMeta", params }
+    });
+    // Recorded per target: after a change of selection the photos before it still get their text.
+    record(ui.ctx(), id.with(metadata_target(app)), if editing { save.take() } else { None });
+    save.filter(|_| left)
 }
 
 fn meta_field(app: &mut LightcraftApp, ui: &mut egui::Ui, label: &str, key: &str, value: &str, lines: usize) {
@@ -906,8 +920,9 @@ fn meta_field(app: &mut LightcraftApp, ui: &mut egui::Ui, label: &str, key: &str
     let edit = if lines > 1 { egui::TextEdit::multiline(&mut text).desired_rows(lines) } else { egui::TextEdit::singleline(&mut text) };
     let r = ui.add(edit.desired_width(f32::INFINITY));
     register(ui.ctx(), format!("field:{key}"), r.rect);
-    if metadata_blur(app, ui, id, &r, &text) && text != value {
-        let _ = app.run("photo.setMeta", json!({key: text}));
+    let change = (text != value).then(|| json!({key: text}));
+    if let Some(save) = metadata_blur(app, ui, id, &r, &text, change) {
+        app.run_save(ui.ctx(), save);
     }
     ui.add_space(6.0);
 }

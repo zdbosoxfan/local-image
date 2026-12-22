@@ -605,6 +605,57 @@ fn edit_in_external_editor_opens_the_copy() {
     h.settle(SETTLE);
 }
 
+/// A control client can't choose the program Edit In starts: `app` may only name the configured
+/// editor again or ask for Local Image's own, and `ui.set` doesn't change the setting.
+#[test]
+fn edit_in_starts_only_the_editor_set_in_settings() {
+    let dir = std::env::temp_dir().join(format!("lc-ui-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let opened: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let o = opened.clone();
+    let services = Services {
+        open_with: Some(Box::new(move |_: &str, app: &str| {
+            o.lock().unwrap().push(app.to_string());
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let app = LightcraftApp::new(lightcraft_engine::Session::with_demo().with_fs(), services);
+    let mut h = Headless::new(app, [1200.0, 800.0], 1.0);
+    h.app.ui.settings.external_editor = "Other Editor".into();
+    let demo = h.app.session.active().unwrap();
+    let edit_in = |h: &mut Headless, app: serde_json::Value| {
+        exec(h, "library.select", json!({"ids": [demo.0]}));
+        h.request("engine.execute", json!({"command": "photo.editInExternal", "params": {"dir": dir.to_string_lossy(), "app": app}}), T)
+    };
+
+    let n = h.app.session.catalog.len();
+    for other in [json!("/bin/sh"), json!("cmd.exe"), json!(crate::SYSTEM_DEFAULT_APP), json!(42)] {
+        let r = edit_in(&mut h, other.clone());
+        assert_eq!(r["ok"], false, "{other}: {r}");
+    }
+    assert_eq!(h.app.session.catalog.len(), n, "a refused Edit In makes no copy");
+    assert!(opened.lock().unwrap().is_empty(), "a program the client named was started");
+
+    for (name, starts) in [(" Other Editor ", "Other Editor"), ("Local Image", "Local Image")] {
+        let r = edit_in(&mut h, json!(name));
+        assert_eq!(r["ok"], true, "{name:?}: {r}");
+        assert_eq!(opened.lock().unwrap().last().map(String::as_str), Some(starts));
+    }
+
+    let r = h.request("ui.set", json!({"settings": {"externalEditor": "/bin/sh"}}), T);
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(h.app.ui.settings.external_editor, "Other Editor");
+    for settings in [json!({"filmNames": false}), json!({"externalEditor": "Other Editor"})] {
+        let r = h.request("ui.set", json!({"settings": settings}), T);
+        assert_eq!(r["ok"], true, "{settings}: {r}");
+    }
+    assert!(!h.app.ui.settings.film_names);
+    let _ = std::fs::remove_dir_all(&dir);
+    h.settle(SETTLE);
+}
+
 #[test]
 fn second_window_shows_the_active_photo() {
     let mut h = detail("panel.edit");

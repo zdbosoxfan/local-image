@@ -496,6 +496,18 @@ pub fn planned_paths(
         .collect()
 }
 
+/// Whether the export folder `dir` is gone (renamed, or on a drive that isn't connected). An error
+/// when it can't be checked or is no folder. A stalled network share keeps the caller waiting.
+pub fn folder_is_missing(dir: &str) -> Result<bool, String> {
+    use std::io::ErrorKind;
+    match std::fs::metadata(dir) {
+        Ok(m) if m.is_dir() => Ok(false),
+        Ok(_) => Err(format!("{dir}: {}", std::io::Error::from(ErrorKind::NotADirectory))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("{dir}: {e}")),
+    }
+}
+
 /// Export `ids` in order ([`prepare_batch`] + [`run_batch`]), stopping at the first error.
 pub fn export_batch(
     session: &mut crate::Session,
@@ -729,15 +741,28 @@ fn sidecar_path(main: &str, ext: &str) -> String {
     std::path::Path::new(main).with_extension(ext).to_string_lossy().to_string()
 }
 
+/// `path` in one case, so names that differ only in letter case share it (`Sunset.jpg`,
+/// `sunset.jpg`). Upper case: lower case tells the Greek final sigma apart (`Φως`, `ΦΩΣ` → `φως`,
+/// `φωσ`). Lower case first: some letters are upper case already and still fold to another one, as
+/// a disk folds them (the Kelvin sign and `k`, `ϴ` and `θ`, `ẞ` and `ß`). Wider than a disk's own
+/// folding, which only costs a same-file question.
+fn case_key(path: &str) -> String {
+    path.to_lowercase().to_uppercase()
+}
+
 /// Run prepared exports in order: pick each one's path, and hand the bytes (and sidecars) to
 /// `write`. `exists` tells whether a path is taken. The conflict policy applies to a file and its
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
-/// either is taken. A path that is a catalogued original (or its sidecar) is refused whatever the
-/// policy. `progress(done, next file)` is called before each file; returning false cancels the
-/// rest. A photo Smart Sort puts in several folders is rendered once and written to all of them
-/// together, so a cancelled sort leaves each folder partly filled rather than the first ones
-/// complete. Returns one JSON object per file, in the order of `items`: `{path, photo, width,
-/// height, bytes, sidecars, warnings?}` (warnings: [`PreparedExport::warnings`]),
+/// either is taken. Two files of the batch with the same name both get written, the later one
+/// numbered, whatever the policy: Overwrite and Skip are for files that were already there. The
+/// same goes for two names that differ only in letter case where the disk says they are one file
+/// (`Sunset.jpg` and `sunset.jpg` on a disk that doesn't tell case apart). A path that is a
+/// catalogued original (or its sidecar) is refused whatever the policy.
+/// `progress(done, next file)` is called before each file; returning false cancels the rest. A
+/// photo Smart Sort puts in several folders is rendered once and written to all of them together,
+/// so a cancelled sort leaves each folder partly filled rather than the first ones complete.
+/// Returns one JSON object per file, in the order of `items`: `{path, photo, width, height, bytes,
+/// sidecars, warnings?}` (warnings: [`PreparedExport::warnings`]),
 /// `{skipped: path}` or (unless `stop_on_error`) `{photo, file, error}`.
 pub fn run_batch(
     items: Vec<PreparedExport>,
@@ -839,13 +864,13 @@ pub(crate) fn run_batch_shaped(
 
     let renders = shared_renders(&slots, &heads);
     let work: Vec<_> = renders.iter().enumerate().filter_map(move |(r, files)| Some((r, prepared.remove(files.first()?)?))).collect();
-
+    let same_file = |a: &str, b: &str| li_fs::same_file(std::path::Path::new(a), std::path::Path::new(b));
     let flow = pipeline::Flow::default();
     if cfg!(target_arch = "wasm32") {
         // no threads in the browser: each photo is rendered and encoded when the writer reaches it
         let mut work: std::collections::HashMap<usize, PreparedExport> = work.into_iter().collect();
         let mut next = |i: usize| work.remove(&i).map(|item| item.run_with_ctl(ctl));
-        return write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join);
+        return write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, &same_file, stop_on_error, progress, ctl, &flow, &join);
     }
     let stop = AtomicBool::new(false);
     let stopped = || stop.load(Ordering::Relaxed) || ctl.is_cancelled();
@@ -877,7 +902,7 @@ pub(crate) fn run_batch_shaped(
                     Err(_) => return Some(Err("the export stopped unexpectedly: its worker threads could not run".to_string())),
                 }
             };
-            write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join)
+            write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, &same_file, stop_on_error, progress, ctl, &flow, &join)
             // `next` goes here with the receiver and the results held back: an encoder waiting
             // to hand over a photo sees the channel closed
         }
@@ -937,6 +962,7 @@ fn shared_renders(slots: &[Slot], heads: &[Head]) -> Vec<Vec<usize>> {
 
 /// The write stage of [`run_batch_shaped`], on the caller's thread: takes the results of
 /// `renders` in order (`next(render)`) and names, checks and writes the files of each.
+/// `same_file` tells whether two existing paths are one file.
 fn write_stage(
     next: &mut dyn FnMut(usize) -> Option<Result<Exported, String>>,
     renders: &[Vec<usize>],
@@ -947,6 +973,7 @@ fn write_stage(
     single: bool,
     write: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
     exists: &dyn Fn(&str) -> bool,
+    same_file: &dyn Fn(&str, &str) -> bool,
     stop_on_error: bool,
     progress: &mut dyn FnMut(usize, &str) -> bool,
     ctl: &lightcraft_sysmem::JobCtl,
@@ -954,7 +981,8 @@ fn write_stage(
     join: &dyn Fn(&str, &str) -> String,
 ) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
-    let mut taken = std::collections::HashSet::new();
+    // the files this batch wrote, by `case_key`: those a name in another case may be
+    let mut taken: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<Option<serde_json::Value>> = vec![None; slots.len()];
     // the render being written, held until its last file is
     let mut rendered: Option<(usize, Result<Exported, String>)> = None;
@@ -997,23 +1025,31 @@ fn write_stage(
             Some(p) => Ok(p.to_string()),
             None => {
                 let path = join(dir, name);
-                let busy = |main: &str| group(main).iter().any(|p| taken.contains(p) || exists(p));
-                if !busy(&path) {
-                    Ok(path)
+                // a name in another case is the batch's own file where the disk says it is that file
+                // (a disk that doesn't tell letter case apart); elsewhere it is another file
+                let in_batch = |main: &str| {
+                    group(main).iter().any(|p| taken.get(&case_key(p)).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
+                };
+                let on_disk = |main: &str| group(main).iter().any(|p| exists(p));
+                // a name an earlier photo of this batch took gets a number whatever the policy
+                // (a raw and the JPEG beside it, both named `{name}`): Overwrite and Skip are
+                // about files that were on disk before, never about the batch's own files
+                let clash = |main: &str| in_batch(main) || (o.conflict == Conflict::Unique && on_disk(main));
+                let free = if clash(&path) {
+                    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), None), |(a, b)| (a, Some(b)));
+                    let name = |n: usize| join(dir, &ext.map_or(format!("{stem}-{n}"), |x| format!("{stem}-{n}.{x}")));
+                    (2..1_000_000).map(name).find(|p| !clash(p)).ok_or_else(|| format!("{path}: no free file name"))
                 } else {
-                    match o.conflict {
-                        Conflict::Overwrite if !group(&path).iter().any(|p| taken.contains(p)) => Ok(path),
-                        Conflict::Skip => {
-                            out[i] = Some(json!({"skipped": path}));
-                            continue;
-                        }
-                        Conflict::Unique | Conflict::Overwrite => {
-                            let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), None), |(a, b)| (a, Some(b)));
-                            let name = |n: usize| join(dir, &ext.map_or(format!("{stem}-{n}"), |x| format!("{stem}-{n}.{x}")));
-                            (2..1_000_000).map(name).find(|p| !busy(p)).ok_or_else(|| format!("{path}: no free file name"))
-                        }
-                    }
+                    Ok(path)
+                };
+                if let Ok(p) = &free
+                    && o.conflict == Conflict::Skip
+                    && on_disk(p)
+                {
+                    out[i] = Some(json!({"skipped": p}));
+                    continue;
                 }
+                free
             }
         };
         if ctl.is_cancelled() {
@@ -1036,7 +1072,9 @@ fn write_stage(
         });
         match written {
             Ok((path, files, sidecars)) => {
-                taken.extend(files);
+                for f in files {
+                    taken.entry(case_key(&f)).or_default().push(f);
+                }
                 let mut done =
                     json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars});
                 if !warnings.is_empty() {

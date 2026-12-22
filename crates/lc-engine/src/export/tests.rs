@@ -232,6 +232,182 @@ fn one_failed_photo_does_not_stop_the_others_and_is_reported_in_place() {
     assert_eq!(written, ["/exports/a.bin", "/exports/a.xmp", "/exports/b.bin", "/exports/b.xmp"]);
 }
 
+/// Two photos of one batch that get the same name (a raw and the JPEG beside it, naming `{name}`)
+/// both reach the folder with their sidecars whatever the conflict policy: Overwrite and Skip are
+/// about files already on disk, not about a name an earlier photo of the batch took.
+#[test]
+fn photos_of_one_batch_with_the_same_name_never_replace_or_skip_each_other() {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
+        let o = ExportOptions { conflict, format: ExportFormat::Original, ..Default::default() };
+        let items = file_items(&session, &["IMG_0001", "IMG_0001"], read.clone());
+        let (files, written, _) = shaped_run(items, &o, &wide_open(), parallel());
+        assert!(files.iter().all(|f| f.get("path").is_some()), "{conflict:?}: {files:?}");
+        let paths: Vec<_> = written.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["/exports/IMG_0001.bin", "/exports/IMG_0001.xmp", "/exports/IMG_0001-2.bin", "/exports/IMG_0001-2.xmp"], "{conflict:?}");
+    }
+}
+
+/// The batch's own names don't change the policy for files that were there before: Overwrite
+/// writes over them, Skip leaves them and Unique numbers the new file.
+#[test]
+fn the_conflict_policy_still_applies_to_files_already_on_disk() {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    for (conflict, want) in [(Conflict::Overwrite, Some("/exports/a.bin")), (Conflict::Skip, None), (Conflict::Unique, Some("/exports/a-2.bin"))] {
+        let mut written = Vec::new();
+        run_batch(
+            file_items(&session, &["a"], read.clone()),
+            &ExportOptions { conflict, format: ExportFormat::Original, ..Default::default() },
+            &Destination { dir: "/exports".into(), exact: None },
+            &mut |p, _| {
+                written.push(p.to_string());
+                Ok(())
+            },
+            &|p| p == "/exports/a.bin",
+            true,
+            &mut |_, _| true,
+        )
+        .unwrap();
+        assert_eq!(written.first().map(String::as_str), want, "{conflict:?}");
+    }
+}
+
+/// Write `batch` (name, bytes) into `out` on a fake disk that holds `before` and tells letter case
+/// apart or not (`blind`); the disk afterwards, sorted, and whether any photo was skipped.
+fn export_on_disk(blind: bool, before: &[(&str, &[u8])], batch: &[(&str, &[u8])], conflict: Conflict) -> (Vec<(String, Vec<u8>)>, bool) {
+    let same = |a: &str, b: &str| if blind { a.to_lowercase() == b.to_lowercase() } else { a == b };
+    let disk = std::cell::RefCell::new(before.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect::<Vec<_>>());
+    let exists = |p: &str| disk.borrow().iter().any(|(q, _)| same(q, p));
+    let guard = std::sync::Arc::new(crate::originals::OriginalGuard::default());
+    let slots: Vec<_> = batch.iter().map(|_| Slot::Run { dir: "out".into(), has_subfolder: false }).collect();
+    let heads: Vec<Head> =
+        batch.iter().zip(1..).map(|((name, _), id)| (lightcraft_catalog::PhotoId(id), name.to_string(), guard.clone(), vec![])).collect();
+    let files = write_stage(
+        &mut |i| Some(Ok(Exported { file_name: batch[i].0.into(), bytes: batch[i].1.to_vec(), width: 1, height: 1, sidecars: vec![] })),
+        &slots,
+        &heads,
+        &ExportOptions { conflict, ..Default::default() },
+        &Destination { dir: "out".into(), exact: None },
+        false,
+        &mut |p, b| {
+            let mut files = disk.borrow_mut();
+            files.retain(|(q, _)| !same(q, p));
+            files.push((p.to_string(), b.to_vec()));
+            Ok(())
+        },
+        &exists,
+        &|a, b| same(a, b) && exists(a),
+        true,
+        &mut |_, _| true,
+        &lightcraft_sysmem::JobCtl::new(),
+        &pipeline::Flow::default(),
+        &|dir, name| format!("{dir}/{name}"),
+    )
+    .unwrap();
+    let mut disk = disk.into_inner();
+    disk.sort();
+    (disk, files.iter().any(|f| f.get("skipped").is_some()))
+}
+
+/// On a disk that doesn't tell letter case apart (macOS, Windows), two photos of one batch whose
+/// names differ only in case (titles `Sunset` and `sunset` named `{title}`) are one file: the
+/// second gets a number whatever the policy, as for the same name. Also when the folder already
+/// holds the file from an earlier export.
+#[test]
+fn photos_of_one_batch_whose_names_differ_only_in_case_never_replace_or_skip_each_other() {
+    // also letters that are upper case already and fold to another one: the Kelvin sign, `ϴ`, `ẞ`
+    for (first, second) in [("Sunset.jpg", "sunset.jpg"), ("\u{212a}.jpg", "k.jpg"), ("\u{3f4}.jpg", "\u{3b8}.jpg"), ("\u{1e9e}.jpg", "\u{df}.jpg")] {
+        let at = format!("out/{first}");
+        for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
+            for before in [&[][..], &[(at.as_str(), &b"old"[..])][..]] {
+                // Skip keeps the file that was there, and the second photo's name in another case is that file
+                if conflict == Conflict::Skip && !before.is_empty() {
+                    continue;
+                }
+                let (disk, skipped) = export_on_disk(true, before, &[(first, b"one"), (second, b"two")], conflict);
+                let ours = disk.iter().filter(|(_, b)| b.as_slice() != b"old").count();
+                assert!(!skipped, "{first:?} {conflict:?} {before:?}: {disk:?}");
+                assert_eq!(ours, 2, "{first:?} {conflict:?} {before:?}: both photos are on disk: {disk:?}");
+            }
+        }
+    }
+}
+
+/// On a disk that tells letter case apart, `Sunset.jpg` and `sunset.jpg` are two files: no photo
+/// gets a number, and one already in the folder is overwritten (Overwrite) or kept (Skip).
+#[test]
+fn on_a_case_sensitive_disk_names_that_differ_only_in_case_stay_two_files() {
+    for (first, second) in [("Sunset.jpg", "sunset.jpg"), ("IMG_0001.JPG", "img_0001.jpg")] {
+        let at = |n: &str| format!("out/{n}");
+        for conflict in [Conflict::Overwrite, Conflict::Skip] {
+            for before in [&[][..], &[(at(second).as_str(), &b"old"[..])][..]] {
+                let (disk, _) = export_on_disk(false, before, &[(first, b"one"), (second, b"two")], conflict);
+                let kept = if conflict == Conflict::Skip && !before.is_empty() { b"old".to_vec() } else { b"two".to_vec() };
+                let mut want = vec![(at(first), b"one".to_vec()), (at(second), kept)];
+                want.sort();
+                assert_eq!(disk, want, "{conflict:?} {before:?}");
+            }
+        }
+    }
+}
+
+/// The same on the disk the tests run on, whichever kind it is (APFS on macOS doesn't tell case
+/// apart, most Linux file systems do): two exports of `Sunset` and `sunset` (or Greek `Φως` and
+/// `ΦΩΣ`, whose lower case differs in the final sigma, or the Kelvin sign and `k`, whose upper case
+/// differs) with Overwrite keep both photos and their sidecars.
+#[test]
+fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
+    for (tag, first, second) in [
+        ("latin", "Sunset", "sunset"),
+        ("greek", "Φως", "ΦΩΣ"),
+        ("kelvin", "\u{212a}", "k"),
+        ("theta", "\u{3f4}", "\u{3b8}"),
+        ("sharp-s", "\u{1e9e}", "\u{df}"),
+    ] {
+        names_keep_both_photos_on_the_real_disk(tag, first, second);
+    }
+}
+
+#[test]
+fn only_a_missing_export_folder_requires_replacement() {
+    let dir = std::env::temp_dir().join(format!("lc-export-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("file");
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(folder_is_missing(&dir.to_string_lossy()), Ok(false));
+    assert_eq!(folder_is_missing(&dir.join("gone").to_string_lossy()), Ok(true));
+    assert!(folder_is_missing(&file.to_string_lossy()).is_err(), "a file is no folder to export to");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn names_keep_both_photos_on_the_real_disk(tag: &str, first: &str, second: &str) {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    let dir = std::env::temp_dir().join(format!("lc-export-case-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut want = [format!("/input/{first}"), format!("/input/{second}"), "<xmp/>".into(), "<xmp/>".into()];
+    want.sort();
+    for round in 0..2 {
+        run_batch(
+            file_items(&session, &[first, second], read.clone()),
+            &ExportOptions { conflict: Conflict::Overwrite, format: ExportFormat::Original, ..Default::default() },
+            &Destination { dir: dir.to_string_lossy().into_owned(), exact: None },
+            &mut write_file,
+            &|p| std::path::Path::new(p).exists(),
+            true,
+            &mut |_, _| true,
+        )
+        .unwrap();
+        let mut on_disk: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+        on_disk.sort();
+        assert_eq!(on_disk, want, "{first} and {second}, round {round}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn cancelling_mid_batch_leaves_only_whole_files() {
     let _gpu = crate::tests_gpu::gpu_state();
@@ -740,6 +916,51 @@ fn naming_uses_the_rename_tokens() {
     // nothing left after expanding: the original name
     p.meta.title.clear();
     assert_eq!(o("{title}").file_name_for(&p, 1), "DSC_0815.jpg");
+}
+
+/// A name made only of dots (a creator of `.` or `..` under `{creator}`) never becomes a hidden
+/// file: the original name is used.
+#[test]
+fn a_dots_only_creator_does_not_make_a_hidden_file_name() {
+    for (format, want) in [(ExportFormat::Jpeg, "IMG_1.jpg"), (ExportFormat::Original, "IMG_1.cr2")] {
+        for dots in [".", "..", " . "] {
+            let mut p = named("IMG_1.cr2");
+            p.meta.creator = dots.into();
+            let o = ExportOptions { format, naming: "{creator}".into(), ..Default::default() };
+            assert_eq!(o.file_name_for(&p, 1), want, "{dots:?}");
+        }
+    }
+}
+
+/// A name that starts with a dot (a title `...and then` or `.22 calibre` under `{title}`) never
+/// becomes a hidden file: the leading dots are dropped.
+#[test]
+fn a_name_starting_with_a_dot_does_not_make_a_hidden_file() {
+    for format in [ExportFormat::Jpeg, ExportFormat::Original] {
+        for title in ["...and then", ".22 calibre"] {
+            let o = ExportOptions { format, naming: "{title}".into(), ..Default::default() };
+            let mut p = named("IMG_1.cr2");
+            p.meta.title = title.into();
+            let name = o.file_name_for(&p, 1);
+            assert!(!name.starts_with('.'), "{title:?} gave the hidden file name {name:?}");
+            assert!(name.contains(title.trim_start_matches('.')), "{title:?} gave {name:?}");
+        }
+    }
+}
+
+/// A character Windows, exFAT or SMB refuses in a file name (a title `Why?` or `"Hi"` under
+/// `{title}`) or a control character (a line break in a title) is written as `_`.
+#[test]
+fn a_name_never_holds_a_character_a_file_name_cannot() {
+    for format in [ExportFormat::Jpeg, ExportFormat::Original] {
+        for title in ["Why?", "\"Hi\"", "a*b<c>d|e", "two\nlines\tand a tab"] {
+            let o = ExportOptions { format, naming: "{title}".into(), ..Default::default() };
+            let mut p = named("IMG_1.cr2");
+            p.meta.title = title.into();
+            let name = o.file_name_for(&p, 1);
+            assert!(!name.chars().any(|c| matches!(c, '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()), "{title:?} gave {name:?}");
+        }
+    }
 }
 
 #[test]

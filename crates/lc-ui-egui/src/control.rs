@@ -296,6 +296,10 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
             lightcraft_develop::presets::deep_merge(&mut v, p);
             match serde_json::from_value::<crate::UiState>(v) {
                 Ok(mut u) => {
+                    // The program Edit In starts is the user's to choose, never a client's.
+                    if u.settings.external_editor != app.ui.settings.external_editor {
+                        return err("ui.set: settings.externalEditor is chosen in Preferences ▸ Library General ▸ External Editor, not by a client");
+                    }
                     u.toast = app.ui.toast.clone();
                     u.dialog = app.ui.dialog.clone();
                     u.status = app.ui.status.clone();
