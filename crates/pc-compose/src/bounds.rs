@@ -71,3 +71,30 @@ pub fn content_bounds(s: &Surface) -> Rect {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photocraft_color::PixelFormat;
+
+    #[test]
+    fn the_surface_keeps_its_bounds_until_the_next_edit() {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        assert_eq!((content_bounds(&s), s.known_content_bounds()), (Rect::EMPTY, Some(Rect::EMPTY)));
+        let edits = [
+            (Rect::new(10, 300, 40, 700), [1.0, 0.0, 0.0, 1.0], Rect::new(10, 300, 40, 700)),
+            (Rect::new(-50, 5, -3, 9), [0.0, 0.0, 1.0, 0.5], Rect::new(-50, 5, 40, 700)),
+            (Rect::new(600, 600, 601, 601), [0.0, 1.0, 0.0, 1.0], Rect::new(-50, 5, 601, 700)),
+            // Erasing shrinks them again.
+            (Rect::new(-50, 5, -3, 9), [0.0; 4], Rect::new(10, 300, 601, 700)),
+        ];
+        for (rect, px, want) in edits {
+            s.fill_rect(rect, &px);
+            assert_eq!(s.known_content_bounds(), None);
+            assert_eq!((content_bounds(&s), s.known_content_bounds()), (want, Some(want)));
+        }
+        let mut mask = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
+        mask.fill_rect(Rect::new(3, 3, 9, 9), &[0.5]);
+        assert_eq!(content_bounds(&mask), Rect::new(3, 3, 9, 9));
+    }
+}
