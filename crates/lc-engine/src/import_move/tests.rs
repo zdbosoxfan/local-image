@@ -16,7 +16,7 @@ impl Fixture {
     fn place(&self, fault: Fault) -> Placed {
         fs::write(self.source(), b"ORIGINAL").unwrap();
         inject(fault);
-        let result = place(&self.source(), &self.0.join("destination"), "photo.jpg");
+        let result = place(&self.source(), &self.0.join("destination"), "photo.jpg", true);
         inject(Fault::None);
         result.unwrap()
     }

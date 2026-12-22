@@ -1154,7 +1154,7 @@ impl ImportJob {
                             let name = name.unwrap_or(own);
                             // a copy queued before it that could take the same name goes first
                             copies.wait_for_name(&name_key(&dir, &name));
-                            match crate::import_move::place(Path::new(&path), &dir, &name) {
+                            match crate::import_move::place(Path::new(&path), &dir, &name, stems.owns(&path)) {
                                 Ok(pl) => {
                                     let dst = pl.dst.to_string_lossy().to_string();
                                     placed = Some(pl);
@@ -1683,9 +1683,14 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
         }
         return;
     }
-    for p in placed {
+    // A shared stem sidecar leaves the source once no photo is left beside it: its owner is finished
+    // after the others, and the report keeps the order of the import.
+    let (owners, others): (Vec<_>, Vec<_>) = placed.iter().enumerate().partition(|(_, p)| p.sidecars.iter().any(|sc| sc.stem));
+    let mut finished: Vec<_> = others.into_iter().chain(owners).map(|(i, p)| (i, p, crate::import_move::finish(p))).collect();
+    finished.sort_by_key(|(i, ..)| *i);
+    for (_, p, result) in finished {
         let from = p.src.to_string_lossy().to_string();
-        match crate::import_move::finish(&p) {
+        match result {
             Ok(kept) => {
                 let sidecars = p.sidecars.iter().map(|sc| sc.dst.to_string_lossy().to_string()).collect();
                 report.moved.push(Moved { from, to: p.dst.to_string_lossy().to_string(), sidecars });
