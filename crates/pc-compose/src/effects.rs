@@ -593,6 +593,14 @@ fn offset(angle: f32, distance: f32) -> (f32, f32) {
     ((-a.cos() * distance).round(), (a.sin() * distance).round())
 }
 
+/// The offset, on both axes, of the shape an Anti-aliased effect builds its map from: a third of a
+/// pixel towards the top-left, which fits Photoshop's measured glow profiles (half a pixel
+/// overshoots them). Only the built-in Gaussian contour was measured; the others get no offset.
+fn aa_shift(on: bool, c: &Contour) -> f32 {
+    let measured = matches!(c, Contour::Custom { name, .. } if name.eq_ignore_ascii_case("Gaussian"));
+    if on && measured { -1.0 / 3.0 } else { 0.0 }
+}
+
 /// The lengths a 100 % gradient at `angle` spans in a `w` × `h` frame: the chord (Linear and
 /// Reflected) and the ellipse-norm length (Radial, Angle, Diamond; its half is the radius).
 pub fn gradient_units(angle: f32, w: f32, h: f32) -> (f32, f32) {
@@ -755,6 +763,9 @@ fn glow_coverage(shape: &Map, g: &Glow, inner: bool, origin: (i32, i32), gate_on
     } else {
         shape.clone()
     };
+    // Anti-aliased is unmeasured for the Precise technique and the Inner Glow: they ignore it.
+    let aa = if inner || g.technique == GlowTechnique::Precise { 0.0 } else { aa_shift(g.anti_alias, &g.contour) };
+    let src = if aa < 0.0 { src.shifted(aa, aa, 0.0) } else { src };
     let mut m = match g.technique {
         GlowTechnique::Precise => {
             let d = if inner && g.source == GlowSource::Edge { dist_inside(shape) } else { dist_outside(&src) };
@@ -1854,6 +1865,8 @@ mod inner_glow_gradient_render_tests;
 mod inner_glow_size_one_tests;
 #[cfg(test)]
 mod inner_shadow_size_one_tests;
+#[cfg(test)]
+mod outer_glow_anti_alias_tests;
 #[cfg(test)]
 mod satin_invert_contour_tests;
 #[cfg(test)]
