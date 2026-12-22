@@ -787,3 +787,6 @@ fn quick_webp_without_conversion_embeds_the_untagged_working_rgb() {
     assert!(!std::path::Path::new(&blocked).exists());
     s.execute("prefs.reset", json!({"path": "export"})).unwrap();
 }
+
+#[path = "srgb_composite_convert_tests.rs"]
+mod srgb_composite_convert_tests;

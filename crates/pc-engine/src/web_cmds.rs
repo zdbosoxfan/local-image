@@ -278,18 +278,16 @@ pub fn preset_settings(name: &str) -> Option<WebSettings> {
 
 // The image
 
-/// The document as Save for Web sees it: RGB (converted to sRGB unless told otherwise), resized
-/// by `"width"`/`"height"`/`"percent"`, flattened. Returns the document and the scale factors.
+/// The document as Save for Web sees it: RGB, converted to sRGB unless told otherwise, and resized
+/// by `"width"`/`"height"`/`"percent"`. At the original size, documents that
+/// `flattens_before_srgb` accepts are flattened before the conversion; every other export
+/// converts layer by layer, before any resize. Returns the document and the scale factors.
 pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Document, f64, f64)> {
     let mut tmp = Session::new();
     tmp.add_document(crate::vector_integration::project_for_output(doc)?, None);
     let mode = doc.mode;
     if mode != photocraft_color::ColorMode::Rgb {
         tmp.execute("image.mode.rgb", json!({}))?;
-    }
-    if st.convert_to_srgb && doc.icc_profile.is_some() {
-        // Documents without a profile are treated as sRGB already.
-        tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
     }
     let (w0, h0) = (f64::from(doc.size.width), f64::from(doc.size.height));
     let pct = p.get("percent").and_then(Value::as_f64).filter(|v| *v > 0.0);
@@ -303,12 +301,69 @@ pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Docu
         _ => (w0, h0),
     };
     let (nw, nh) = (nw.round().max(1.0), nh.round().max(1.0));
-    if (nw - w0).abs() >= 1.0 || (nh - h0).abs() >= 1.0 {
+    let resized = (nw - w0).abs() >= 1.0 || (nh - h0).abs() >= 1.0;
+    if st.convert_to_srgb && doc.icc_profile.is_some() {
+        if !resized && flattens_before_srgb(doc) {
+            tmp.edit("Flatten for export", |d, active| {
+                let format = d.pixel_format();
+                // No matte, so transparency survives.
+                let surface = crate::file_cmds::flattened_checked(d, format, "file.export.saveForWebLegacy")?;
+                let mut flat = photocraft_doc::Layer::raster("Background", format);
+                *crate::pixels_mut(&mut flat)? = surface;
+                *active = Some(flat.id);
+                d.layers = vec![flat];
+                Ok(())
+            })?;
+        }
+        // Documents without a profile are treated as sRGB already.
+        tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
+    }
+    if resized {
         let resample = p.get("resample").and_then(Value::as_str).unwrap_or("bicubic");
         tmp.execute("image.imageSize", json!({"width": nw, "height": nh, "resample": resample}))?;
     }
     let out = (*tmp.active().ok_or(EngineError::NoDocument)?.doc).clone();
     Ok((out, nw / w0, nh / h0))
+}
+
+/// Whether Convert to sRGB blends in the document's space and converts the flattened image. Only
+/// the measured case does: an 8-bit RGB document tagged with an Adobe RGB (1998)-compatible profile
+/// whose visible layers are plain (see [`plain_layers`]).
+fn flattens_before_srgb(doc: &Document) -> bool {
+    doc.mode == photocraft_color::ColorMode::Rgb
+        && doc.depth == photocraft_color::SampleType::U8
+        // Before the profile: this is cheap, and comparing profiles samples a colour grid.
+        && plain_layers(&doc.layers, 0)
+        && doc
+            .icc_profile
+            .as_ref()
+            .and_then(|b| crate::color_cmds::profile_from_bytes(b).ok())
+            .is_some_and(|p| p.same_colors(photocraft_cms::Builtin::AdobeRgbCompat.profile()))
+}
+
+/// Whether every visible layer is pixels or a group that blends Normal (a group may pass through)
+/// with no active effects or Blend If, no excluded channels and no vector data. Adjustment, fill,
+/// text, shape and smart object layers, symbols, artboards and video layers were not measured.
+fn plain_layers(layers: &[photocraft_doc::Layer], depth: usize) -> bool {
+    use photocraft_doc::BlendMode;
+    if depth > photocraft_doc::MAX_GROUP_DEPTH {
+        return false;
+    }
+    layers.iter().filter(|l| l.visible).all(|l| {
+        let content = match &l.content {
+            LayerContent::Raster(_) => l.blend == BlendMode::Normal,
+            LayerContent::Group(g) => {
+                matches!(l.blend, BlendMode::Normal | BlendMode::PassThrough) && g.artboard.is_none() && plain_layers(&g.children, depth + 1)
+            }
+            _ => false,
+        };
+        content
+            && l.video.is_none()
+            && l.vector.is_empty()
+            && !photocraft_compose::effects::has_effects(l)
+            && !photocraft_compose::blend_if_active(l, photocraft_color::ColorMode::Rgb)
+            && l.excluded_channels == 0
+    })
 }
 
 /// An optimised image.
