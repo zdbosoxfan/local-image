@@ -1731,6 +1731,10 @@ fn film_label(name: &str) -> String {
     if name.chars().nth(14).is_some() { format!("{}…", name.chars().take(13).collect::<String>()) } else { name.to_string() }
 }
 
+/// Thumbnail textures the filmstrip lets pile up before it drops the off-screen ones (the grid's
+/// limit; the grid trims only while it is on screen).
+const MAX_THUMBS: usize = 600;
+
 pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_filled(r, 0.0, t.canvas);
@@ -1749,6 +1753,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     child.style_mut().always_scroll_the_only_direction = true;
     // only a new active photo (or the strip appearing) scrolls it; see `grid::follow_active`
     let follow = super::grid::follow_active(child.ctx(), egui::Id::new("film-follow-active"), active);
+    let mut keep = std::collections::HashSet::new();
     egui::ScrollArea::horizontal().id_salt("filmstrip").auto_shrink([false, false]).show_viewport(&mut child, |ui, vp| {
         let (area, _) = ui.allocate_exact_size(vec2(ids.len() as f32 * cell_w, r.height() - 16.0), Sense::hover());
         app.film_scroll = Some(vp.left());
@@ -1762,6 +1767,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             if !local.intersects(vp.expand2(vec2(cell_w * 4.0, 0.0))) {
                 continue;
             }
+            keep.insert(*id);
             let resp = ui.interact(cr, egui::Id::new(("film", id.0)), Sense::click());
             register(ui.ctx(), format!("film:{}", id.0), cr);
             let sel = Some(*id) == active;
@@ -1817,6 +1823,13 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             resp.context_menu(|ui| super::grid::context_menu(app, ui, *id));
         }
     });
+    if app.renderer.thumb_textures() > MAX_THUMBS {
+        // the photos above the strip stand in with their thumbnails until they have rendered
+        let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
+        keep.extend(active.into_iter().chain(compared));
+        keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
+        app.renderer.evict_thumbs(&keep, MAX_THUMBS);
+    }
 }
 
 /// Rating, flag and edited badges along a filmstrip thumbnail's bottom edge (Settings → Interface).
