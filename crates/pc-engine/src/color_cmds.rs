@@ -478,7 +478,7 @@ fn merge(mut a: Value, b: Value) -> Value {
     a
 }
 
-fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
+pub(crate) fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
     EngineError::Other(format!("colour management: {e}"))
 }
 
