@@ -176,6 +176,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- Photo > Edit In: when the other application can't be started, or the copy can't be stacked on its
+  original, that is now the message, instead of one saying the copy was opened and stacked.
 - Layer styles render closer to Photoshop. A Bevel & Emboss gloss contour no longer washes a
   bevelled shape's flat face white. An Inner Shadow and a Softer Inner Glow at Size 1 draw their
   one-pixel edge instead of nothing. Satin's Invert flips the result after the contour. Stroke

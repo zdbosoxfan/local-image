@@ -1046,7 +1046,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             if let Some(f) = app.services.open_with.as_mut()
                 && let Err(e) = f(&path, &editor)
             {
-                app.toast(&ctx, li_i18n::tr_format!("Couldn't open the editor: {e}", e = e));
+                return Some(Err(li_i18n::tr_format!("Couldn't open the editor: {e}", e = e)));
             }
             let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if unsaved {

@@ -28,6 +28,24 @@ fn external_edit_copy_is_stacked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A copy that can't be stacked is an error that names it; the copy stays on disk and in the library.
+#[test]
+fn external_edit_reports_a_failed_stack() {
+    let dir = temp_dir("extedit-stack");
+    let src = dir.join("beach.png");
+    write_png(&src, 9);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let mut catalog = serde_json::to_value(&s.catalog).unwrap();
+    catalog["next_stack"] = json!(u64::MAX);
+    s.catalog = serde_json::from_value(catalog).unwrap();
+    let err = s.execute("photo.editExternal", &json!({})).unwrap_err().to_string();
+    assert!(err.contains("stack.group") && err.contains("beach-Edit.tif"), "{err}");
+    assert!(dir.join("beach-Edit.tif").exists(), "the copy is kept");
+    assert_eq!(s.catalog.photos().count(), 2, "and stays in the library");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A second Edit in External Editor on a photo whose first copy is unchanged renders the same bytes, which import skips
 /// as a duplicate: the first copy is opened again and no new file is left behind.
 #[test]

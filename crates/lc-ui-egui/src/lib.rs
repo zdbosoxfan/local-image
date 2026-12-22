@@ -68,6 +68,8 @@ mod tests_dialogs;
 #[cfg(test)]
 mod tests_doc_layers;
 #[cfg(test)]
+mod tests_edit_in;
+#[cfg(test)]
 mod tests_grid;
 #[cfg(test)]
 mod tests_host_composite;

@@ -192,12 +192,12 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
         // like a new copy, it ends on top of the original's stack with the stack open, so both show: it may have been
         // taken out, or be under the original or collapsed
         if !s.catalog.stack_of(copy).is_some_and(|st| st.photos.contains(&id) && st.top() == copy && !st.collapsed) {
-            stack_on_top(s, copy.0, id.0)?;
+            stack_on_top(s, copy.0, id.0, &path)?;
         }
         s.selection = crate::Selection::single(copy);
         return Ok(json!({"path": path, "id": copy.0, "original": id.0}));
     };
-    stack_on_top(s, new, id.0)?;
+    stack_on_top(s, new, id.0, &out)?;
     s.selection = crate::Selection::single(lightcraft_catalog::PhotoId(new));
     Ok(json!({"path": out, "id": new, "original": id.0}))
 }
@@ -211,10 +211,10 @@ fn is_edit_copy(opts: &crate::export::ExportOptions, original: &lightcraft_catal
         && stem(copy).starts_with(&stem(&opts.file_name_for(original, 1)))
 }
 
-/// Stack an edit copy on top of its original, expanded so both show.
-fn stack_on_top(s: &mut Session, copy: u64, original: u64) -> Result<()> {
+/// Stack an edit copy (the file at `path`) on top of its original, expanded so both show.
+fn stack_on_top(s: &mut Session, copy: u64, original: u64, path: &str) -> Result<()> {
     s.execute("stack.group", &json!({"ids": [copy, original], "top": copy, "collapsed": false}))
-        .map_err(|e| bad("photo.editExternal", format!("the edit copy is in the library, but couldn't be stacked on the original: {e}")))?;
+        .map_err(|e| bad("photo.editExternal", format!("{path} was saved and added to the library, but couldn't be stacked on the original: {e}")))?;
     Ok(())
 }
 
