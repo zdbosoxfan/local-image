@@ -107,7 +107,8 @@ impl CropGeometry {
     /// the largest, so one a turn shrank grows back as the angle returns.
     pub fn with_angle(&self, angle_deg: f64, w: f64, h: f64) -> CropGeometry {
         let r = self.rect_px(w, h);
-        let aspect = Some(r.width() / r.height());
+        // an empty crop has no aspect to keep: the photo's own
+        let aspect = Some(r.width() / r.height()).filter(|a| a.is_finite() && *a > 0.0);
         let own = self.rect;
         let largest = crop_fit_angle(w, h, self.angle, aspect).rect;
         let is_largest =
@@ -253,6 +254,13 @@ mod tests {
         // a smaller crop is one the user drew: it is kept, not grown
         let drawn = CropGeometry { rect: Rect::new(0.4, 0.4, 0.6, 0.6), angle: 30.0 };
         assert_eq!(drawn.with_angle(0.0, 600.0, 400.0), CropGeometry { rect: drawn.rect, angle: 0.0 });
+    }
+
+    #[test]
+    fn an_empty_crop_turned_off_the_photo_becomes_the_largest_of_the_photos_shape() {
+        let empty = CropGeometry { rect: Rect::new(0.0, 0.0, 0.0, 0.0), angle: 0.0 };
+        let r = empty.with_angle(10.0, 600.0, 400.0).rect_px(600.0, 400.0);
+        assert!((r.width() - 481.819342).abs() < 1e-6 && (r.height() - 321.212895).abs() < 1e-6, "{r:?}");
     }
 
     #[test]

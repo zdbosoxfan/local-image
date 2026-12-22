@@ -635,8 +635,11 @@ fn a_rotate_drag_keeps_the_crop_it_started_from() {
         assert_eq!(steps[0], steps[4], "{drawn:?}: 10° on the way out and back");
         assert_eq!(steps[5], drawn);
     }
+    let before = active_dev(&s).crop.geometry;
     assert!(s.execute("crop.straighten", &json!({"angle": 5.0, "from": [0.1, 0.1]})).is_err());
+    assert!(s.execute("crop.straighten", &json!({"angle": 5.0, "from": {"rect": [0.5, 0.5, 0.5, 0.5], "angle": 0.0}})).is_err(), "zero size");
     assert_eq!(active_dev(&s).crop.geometry.angle, 0.0, "a malformed `from` changes nothing");
+    assert_eq!(active_dev(&s).crop.geometry, before);
 }
 
 #[test]

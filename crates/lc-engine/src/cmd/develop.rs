@@ -63,6 +63,9 @@ fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Rect>> {
 fn crop_param(p: &Value, key: &str, cmd: &str) -> Result<Option<CropGeometry>> {
     let Some(crop) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
     let rect = rect_param(crop, "rect", cmd)?.ok_or_else(|| bad(cmd, format!("{key} needs a rect")))?;
+    if rect.is_empty() {
+        return Err(bad(cmd, format!("the rect of {key} is empty")));
+    }
     Ok(Some(CropGeometry { rect, angle: f64_req(crop, "angle", cmd)? }))
 }
 
