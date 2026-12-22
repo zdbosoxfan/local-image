@@ -192,6 +192,12 @@ pub fn moves_whole(l: &Layer) -> bool {
     matches!(l.content, LayerContent::Group(_) | LayerContent::Text(_) | LayerContent::Shape(_) | LayerContent::Smart(_) | LayerContent::Symbol(_))
 }
 
+/// Does a transform of `l` move editable type: a type layer, or a group holding one at any depth?
+/// Type keeps its transform, which is affine, so Distort and Perspective refuse it.
+pub fn holds_type(l: &Layer) -> bool {
+    matches!(l.content, LayerContent::Text(_)) || l.children().is_some_and(|children| children.iter().any(holds_type))
+}
+
 /// The locks `id` inherits from the groups around it.
 pub(crate) fn group_locks(doc: &Document, id: LayerId) -> Locks {
     doc.path_of(id).and_then(|p| Some(doc.locks_at(p.split_last()?.1))).unwrap_or_default()

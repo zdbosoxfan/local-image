@@ -73,6 +73,9 @@ pub fn disabled_reason(app: &PhotocraftApp, id: &str) -> String {
     if matches!(id, "file.save" | "file.saveAs" | "file.export.exportAs" | "file.export.quickExportAsPng") {
         return tl!("Saving is unavailable in this session.").into();
     }
+    if crate::enable_rules::needs_rasterized_type(app, id) {
+        return tl!("Rasterize the type layer first.").into();
+    }
     if app.ui.transform.is_some() && id.contains("ransform") {
         return tl!("Finish or cancel the current transform first.").into();
     }
