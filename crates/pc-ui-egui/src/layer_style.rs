@@ -521,20 +521,14 @@ fn validate_params(f: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the dialog's commands through `run`: blending options, then the whole
-/// effect list in one `layer.layerStyle.replace` (instances keep their order;
-/// their snapshots carry what the dialog doesn't model).
+/// Runs the dialog's commands through `run`: the whole effect list in one
+/// `layer.layerStyle.replace` (instances keep their order; their snapshots carry
+/// what the dialog doesn't model), then the blending options, so a style refused
+/// on a Lock All layer changes nothing.
 fn apply(f: &Map<String, Value>, mut run: impl FnMut(&str, Value) -> Result<Value, String>) -> Result<Value, String> {
     validate_params(f)?;
     let layer = f.get("layer").cloned().unwrap_or(Value::Null);
     let initial_light_angle = f.get("globalLight").and_then(Value::as_f64);
-    if let Some(bo) = f.get(&format!("p:{BLENDING}")).and_then(Value::as_object) {
-        let mut p = Value::Object(bo.clone());
-        if let Some(params) = p.as_object_mut() {
-            params.insert("layer".into(), layer.clone());
-        }
-        run("layer.layerStyle.blendingOptions", p)?;
-    }
     let mut entries = Vec::new();
     for e in effects_of(f) {
         let (Some(kind), Some(_)) = (e.get("kind").and_then(Value::as_str), e.get("id").and_then(Value::as_str)) else { continue };
@@ -559,6 +553,13 @@ fn apply(f: &Map<String, Value>, mut run: impl FnMut(&str, Value) -> Result<Valu
         entries.push(entry);
     }
     run("layer.layerStyle.replace", json!({"layer": layer, "effects": entries}))?;
+    if let Some(bo) = f.get(&format!("p:{BLENDING}")).and_then(Value::as_object) {
+        let mut p = Value::Object(bo.clone());
+        if let Some(params) = p.as_object_mut() {
+            params.insert("layer".into(), layer);
+        }
+        run("layer.layerStyle.blendingOptions", p)?;
+    }
     // An effect lit by the global light follows the document's light angle, so the Angle slider
     // drives that shared angle rather than the per-effect angle the compositor ignores.
     let mut light_angle: Option<f64> = None;
