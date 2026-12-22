@@ -985,7 +985,8 @@ pub fn render(
     lap("planes", &mut t, &mut cx);
     let (stacked, stack, counts) = match &stack_settings {
         Some(original) => {
-            let (result, stack, counts) = render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault);
+            let (result, stack, counts) =
+                render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault, stages);
             cx.flush(); // Publish cached buffers only after their commands have been submitted.
             (Some(result), stack, counts)
         }
@@ -1017,9 +1018,7 @@ pub fn render(
 
     // 5. per-pixel stage
     let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
-    if let Some(stages) =
-        stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
-    {
+    if let Some(stages) = view_stages(stages, req) {
         let r = present(&mut cx, &out, w, h, req, stages);
         lap("finish + present", &mut t, &mut cx);
         return r;
@@ -1981,7 +1980,7 @@ mod tests;
 
 #[path = "present.rs"]
 mod present;
-use present::present;
+use present::{present, view_stages};
 
 #[path = "source.rs"]
 mod source;
@@ -2341,6 +2340,7 @@ fn render_stack(
     base_key: u64,
     cache: Vec<StackLayer>,
     fault: Option<crate::Fault>,
+    stages: Option<&GpuStages>,
 ) -> (Option<Rendered>, Vec<StackLayer>, (usize, usize)) {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
@@ -2528,6 +2528,9 @@ fn render_stack(
     let op = layer_plan(plan, DevelopSettings::default(), 0);
     let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
     let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
+    if let Some(stages) = view_stages(stages, req) {
+        return (present(cx, &out, w, h, req, stages), keep, counts);
+    }
     let Output { mut image, deep, scope } = read_output(cx, &out, w, h, req);
     if crate::ctx::failed() {
         return (None, keep, counts);
