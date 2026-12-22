@@ -355,6 +355,93 @@ fn merging_down_keeps_the_lower_layers_style_live_on_the_union() {
     }
 }
 
+fn set_fill(s: &mut Session, id: LayerId, fill: f32) {
+    s.edit("fill", |doc, _| {
+        doc.layer_mut(id).unwrap().fill_opacity = fill;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Merging onto a Fill 0% lower layer keeps the upper layer's ink in the pixels but invisible, and
+/// only the live style, re-rendered around the union, shows.
+#[test]
+fn merging_down_inherits_the_lower_layers_fill_opacity() {
+    let at = |s: &Session, x: i32, y: i32| photocraft_compose::render(doc(s), doc(s).bounds()).get(x, y);
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 30, 30));
+        let upper = rect_layer(&mut s, Rect::new(60, 20, 72, 32));
+        s.execute("layer.layerStyle.outerGlow", json!({"layer": lower.0, "blend": "normal", "size": 6, "color": "#000000", "add": true})).unwrap();
+        set_fill(&mut s, lower, 0.0);
+        let (before_ink, before_glow) = (at(&s, 66, 26), at(&s, 75, 26));
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        let merged = doc(&s).layer(lower).unwrap();
+        assert_eq!(merged.fill_opacity, 0.0, "depth {depth}: the fill inherits onto the merged layer");
+        assert_eq!(merged.effects.items.len(), 1, "depth {depth}: the style stays live");
+        let (after_ink, after_glow) = (at(&s, 66, 26), at(&s, 75, 26));
+        assert!(after_ink.iter().take(3).all(|v| *v > 0.9), "depth {depth}: the inherited zero fill hides the union ink: {before_ink:?} -> {after_ink:?}");
+        assert!(
+            after_glow.iter().take(3).zip(&before_glow).all(|(a, b)| *a < *b - 0.03),
+            "depth {depth}: the glow re-renders around the invisible union: {before_glow:?} -> {after_glow:?}"
+        );
+    }
+}
+
+/// Observed in Photoshop with one opaque and one half-transparent shape per layer: the bake
+/// already applies the lower layer's Fill and the merged layer inherits it, so at Fill 50% the
+/// lower shapes land on a quarter and an eighth while the upper ones stay at half and a quarter.
+/// At Fill 0% nothing shows, and at Fill 100% the merge changes nothing visible.
+#[test]
+fn merging_down_applies_the_inherited_fill_to_the_baked_ink() {
+    let alphas = |s: &Session| {
+        let b = photocraft_compose::render(doc(s), doc(s).bounds());
+        [(30, 30), (30, 80), (130, 30), (130, 80)].map(|(x, y)| b.get(x, y)[3])
+    };
+    let close = |got: &[f32; 4], want: [f32; 4]| got.iter().zip(&want).all(|(g, w)| (g - w).abs() < 0.01);
+    let half = |s: &mut Session, id: LayerId, r: Rect| {
+        s.edit("half", |doc, _| {
+            doc.layer_mut(id).unwrap().surface_mut().unwrap().fill_rect(r, &[0.0, 0.0, 1.0, 0.5]);
+            Ok(())
+        })
+        .unwrap();
+    };
+    let (all, top_only) = (Rect::new(10, 10, 150, 100), Rect::new(110, 10, 150, 100));
+    // (Fill, alpha of [lower opaque, lower half, upper opaque, upper half] after the merge,
+    //  the ink baked into the merged layer)
+    let cases = [(1.0f32, [1.0, 0.5, 1.0, 0.5], all), (0.5, [0.25, 0.125, 0.5, 0.25], all), (0.0, [0.0; 4], top_only)];
+    for (fill, want, baked) in cases {
+        for depth in [8, 16, 32] {
+            let mut s = Session::new();
+            s.execute("file.new", json!({"width": 160, "height": 120, "depth": depth, "background": "transparent"})).unwrap();
+            let lower = rect_layer(&mut s, Rect::new(10, 10, 50, 50));
+            let upper = rect_layer(&mut s, Rect::new(110, 10, 150, 50));
+            half(&mut s, lower, Rect::new(10, 60, 50, 100));
+            half(&mut s, upper, Rect::new(110, 60, 150, 100));
+            set_fill(&mut s, lower, fill);
+            let before = alphas(&s);
+            assert!(
+                close(&before, [fill, fill * 0.5, 1.0, 0.5]),
+                "depth {depth}, fill {fill}: the lower layer's own fill attenuates it once before the merge: {before:?}"
+            );
+            let layers_before = doc(&s).layer_count();
+            s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+            let merged = doc(&s).layer(lower).unwrap();
+            assert!(doc(&s).layer(upper).is_none(), "depth {depth}, fill {fill}: the upper layer merged down");
+            assert_eq!(doc(&s).layer_count(), layers_before - 1, "depth {depth}, fill {fill}: the merge took one layer");
+            assert_eq!(merged.fill_opacity, fill, "depth {depth}, fill {fill}: the fill inherits onto the merged layer");
+            assert_eq!(layer_bounds(merged).unwrap(), baked, "depth {depth}, fill {fill}: the merge bakes the visible pixels of both layers");
+            let got = alphas(&s);
+            assert!(close(&got, want), "depth {depth}, fill {fill}: the inherited fill applies to the baked ink again: {got:?}, want {want:?}");
+            s.undo();
+            assert_eq!(doc(&s).layer_count(), layers_before, "depth {depth}, fill {fill}: undo brings both layers back");
+            assert!(doc(&s).layer(upper).is_some(), "depth {depth}, fill {fill}: undo restores the upper layer");
+            assert_eq!(doc(&s).layer(lower).unwrap().fill_opacity, fill, "depth {depth}, fill {fill}: undo restores the fill");
+            assert!(close(&alphas(&s), before), "depth {depth}, fill {fill}: undo restores the composite");
+        }
+    }
+}
+
 /// With the upper layer fully inside the lower one's shape, the union is the same shape, so the
 /// merge is a pixel match: the style is neither lost nor applied twice, and Global Light follows
 /// the document.

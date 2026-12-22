@@ -256,6 +256,9 @@ pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result
     merged.id = lower.id;
     merged.blend = lower.blend;
     merged.opacity = 1.0;
+    // Inherited as in Photoshop although the bake applied it too: a zero-fill layer keeps its ink
+    // hidden, with only its style showing.
+    merged.fill_opacity = lower.fill_opacity;
     merged.effects = style;
     Ok(merged)
 }
