@@ -683,7 +683,7 @@ mod tests {
         file.folder = "upscale_models".into();
         file.url = "https://example.invalid/CodeFormer.pth".into();
         file.bytes = 7;
-        file.sha256 = format!("{:x}", sha2::Sha256::digest(b"weights"));
+        file.sha256 = hex::encode(sha2::Sha256::digest(b"weights"));
         let path = target_path(&dir, file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"weights").unwrap();

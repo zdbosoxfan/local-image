@@ -10,28 +10,43 @@ use crate::{Companion, DEPTH, Group, MODELS, ModelSpec, SKY, SUBJECT, Task, clip
 type FileStamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>, &'static str);
 pub(crate) static VERIFIED_FILES: std::sync::Mutex<Vec<(FileStamp, bool)>> = std::sync::Mutex::new(Vec::new());
 
+/// Lowercase hex SHA-256 of the file at `path`, read in parts: model files run to gigabytes.
+pub(crate) fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::Digest;
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(digest.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn verified_file(stamp: FileStamp) -> bool {
-    use sha2::{Digest, Sha256};
     let mut cache = VERIFIED_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, valid)) = cache.iter().find(|(s, _)| *s == stamp) {
         return *valid;
     }
-    let valid = if stamp.3.is_empty() {
-        true
-    } else {
-        std::fs::File::open(&stamp.0).is_ok_and(|mut f| {
-            let mut digest = Sha256::new();
-            std::io::copy(&mut f, &mut digest).is_ok() && format!("{:x}", digest.finalize()) == stamp.3
-        })
-    };
+    let valid = stamp.3.is_empty() || file_sha256(&stamp.0).is_ok_and(|sha256| sha256 == stamp.3);
     // Only keep the current metadata of each file, avoiding growth after repeated reinstalls.
     cache.retain(|(s, _)| s.0 != stamp.0);
     cache.push((stamp, valid));
     valid
 }
 
+/// Whether `file` is there at its listed size. Its hash is not checked, so paint and the status
+/// commands never wait for one.
+pub fn file_present(models_dir: &Path, file: Companion) -> bool {
+    std::fs::metadata(companion_path(models_dir, file.file)).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
+}
+
 /// Verified files from an interrupted bundle download can be retained on retry. Metadata
-/// invalidates the checksum cache when a file changes, so Settings need not hash weights per frame.
+/// invalidates the checksum cache when a file changes.
 pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
     let path = companion_path(models_dir, file.file);
     let Ok(m) = std::fs::metadata(&path) else {
@@ -40,9 +55,13 @@ pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
     m.is_file() && m.len() == file.bytes && verified_file((path, m.len(), m.modified().ok(), file.sha256))
 }
 
-/// Size of the installed copy of `spec`, when it is installed. Settings paints with it, so the
-/// large bundles (restoration, LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash
-/// them with [`verified_bytes`].
+/// Size of the copy of `spec` that is there, going by its files' sizes. No hash is checked, so
+/// paint and the status commands never wait for one; the loaders refuse a damaged copy.
+pub fn present_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
+    bundle_bytes(models_dir, spec, false)
+}
+/// Size of the installed copy of `spec`, when it is installed. The large bundles (restoration,
+/// LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash them with [`verified_bytes`].
 pub fn installed_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
     bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::MosaicDenoise | Task::Inpaint | Task::Objects | Task::Phrase))
 }
@@ -143,10 +162,7 @@ fn forget(spec: &ModelSpec) {
         denoise::greycard::forget();
     }
     for slot in [&SUBJECT, &SKY, &DEPTH] {
-        let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
-            *g = None;
-        }
+        slot.forget_if(|key| key.model == spec.id);
     }
 }
 
@@ -160,9 +176,9 @@ pub(crate) fn forget_group(group: Group) {
         sam::forget();
         return;
     }
-    let Some(slot) = slot(group) else { return };
-    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *g = None;
+    if let Some(slot) = slot(group) {
+        slot.forget();
+    }
 }
 
 #[cfg(test)]

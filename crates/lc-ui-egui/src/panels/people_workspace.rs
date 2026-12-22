@@ -251,7 +251,9 @@ fn refresh(app: &mut LightcraftApp, s: &mut PeopleUi, scope: &[PhotoId]) {
         s.error = e;
         return;
     }
-    if !clustered && app.session.smart.people.store.entries(app.session.smart.people.model_id()).map(|(_, f)| f.len()).sum::<usize>() >= 256 {
+    let large = !clustered && app.session.smart.people.store.entries(app.session.smart.people.model_id()).map(|(_, f)| f.len()).sum::<usize>() >= 256;
+    // Each photo that face analysis adds would cancel the query, so grouping waits for its end.
+    if large && app.people_task.is_none() {
         let query = PeopleQuery {
             revision: app.session.catalog.revision,
             face_revision: app.session.smart.people.store.revision(),
@@ -294,7 +296,7 @@ fn refresh(app: &mut LightcraftApp, s: &mut PeopleUi, scope: &[PhotoId]) {
         s,
         "smartSort.people",
         json!({
-            "folderIds":scope,"showEveryone":s.show_everyone,"limit":if s.show_all {usize::MAX} else {60},"cluster":!clustered
+            "folderIds":scope,"showEveryone":s.show_everyone,"limit":if s.show_all {usize::MAX} else {60},"cluster":!clustered && !large
         }),
     ) {
         s.list = list;

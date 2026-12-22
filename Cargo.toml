@@ -121,7 +121,7 @@ rayon = { version = "1" }
 rfd = { version = "0.17" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = { version = "0.10" }
+sha2 = { version = "0.11" }
 siphasher = { version = "1" }
 thiserror = { version = "2" }
 tiff = { version = "0.11" }

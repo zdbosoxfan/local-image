@@ -1041,6 +1041,28 @@ fn wrong_bundle_hash_is_not_installed() {
 }
 
 #[test]
+fn a_bundle_is_told_present_by_its_sizes_without_hashing_it() {
+    let dir = temp_models();
+    let mut bundle = *spec("clip-b32-laion").unwrap();
+    bundle.bytes = 2;
+    bundle.sha256 = "incorrect";
+    bundle.companions = &[Companion { file: "tiny-vocab", url: "", bytes: 1, sha256: "" }];
+    let path = model_path(&dir, &bundle);
+    std::fs::write(&path, b"xx").unwrap();
+    std::fs::write(companion_path(&dir, "tiny-vocab"), b"x").unwrap();
+    let hashed = || installed::VERIFIED_FILES.lock().unwrap().iter().any(|(stamp, _)| stamp.0 == path);
+    assert_eq!(present_bytes(&dir, &bundle), Some(3));
+    assert!(bundle.files().all(|file| file_present(&dir, file)));
+    assert!(!hashed());
+    assert_eq!(installed_bytes(&dir, &bundle), None, "the loaders still refuse it");
+    assert!(hashed());
+    std::fs::write(&path, b"x").unwrap();
+    assert_eq!(present_bytes(&dir, &bundle), None, "partial file");
+    assert!(!file_present(&dir, bundle.files().next().unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn tagging_requires_its_bundle_and_refuses_custom_models() {
     let dir = temp_models();
     let source = picked(&dir, "single.onnx", Some((32, 32)), Out::Map);

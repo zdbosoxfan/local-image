@@ -60,7 +60,7 @@ pub(super) fn status_value(s: &mut Session) -> Result<Value> {
     let missing: Vec<_> = if injected {
         Vec::new()
     } else {
-        spec.files().filter(|f| s.quick_seg_dir.as_ref().is_none_or(|d| !li_seg::file_installed(d, *f))).map(|f| f.file).collect()
+        spec.files().filter(|f| s.quick_seg_dir.as_ref().is_none_or(|d| !li_seg::file_present(d, *f))).map(|f| f.file).collect()
     };
     Ok(
         json!({"id":s.smart.people.model_id(),"enabled":enabled,"installed":injected||missing.is_empty(),"bytes":if injected{0}else{spec.download_bytes()},"missing":missing,

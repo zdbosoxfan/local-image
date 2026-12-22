@@ -41,7 +41,7 @@ pub fn plan_removal(mut what: String, target: RemoveTarget) -> RemoveAsk {
     }
     let model_dir = AiSettings::load().model_dir();
     let (bytes, kept) = match &target {
-        RemoveTarget::Seg(spec) => (li_seg::installed_bytes(&photocraft_engine::seg::models_dir(), spec).unwrap_or(0), Vec::new()),
+        RemoveTarget::Seg(spec) => (li_seg::present_bytes(&photocraft_engine::seg::models_dir(), spec).unwrap_or(0), Vec::new()),
         RemoveTarget::Presets(ids) => {
             let (these, others) = split_presets(ids);
             let mut files = BTreeMap::new();
