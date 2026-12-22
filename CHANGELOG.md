@@ -176,6 +176,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- Two photos of one export whose names differ only in how an accent is encoded no longer replace or
+  skip each other on macOS.
 - Select and Mask's Feather matches the measured edge at 0.5 to 4 px, and is wider above that.
 - Merge to HDR Pro keeps the white balance of the source photos; greys in a colourful scene no longer
   pick up a cast.

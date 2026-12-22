@@ -127,6 +127,7 @@ thiserror = { version = "2" }
 tiff = { version = "0.11" }
 tiny_http = { version = "0.12" }
 tungstenite = { version = "0.30" }
+unicode-normalization = { version = "0.1.24" }
 ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 uuid = { version = "1", features = ["v4"] }
