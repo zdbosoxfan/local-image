@@ -386,6 +386,21 @@ fn a_png_or_psd_gives_the_orientation_the_import_gives() {
     assert_eq!(psd_orientation(&mut std::io::Cursor::new(&past)), None);
 }
 
+/// Replacing the regions replaces what describes them too: a packet with no size or orientation of its own
+/// (`mwg-rs:Rotation`, or no `AppliedToDimensions`) is not turned by the packet it replaces.
+#[test]
+fn replacing_regions_drops_the_earlier_packets_size_and_orientation() {
+    let mut base = SidecarData {
+        regions: Some(Vec::new()),
+        regions_drawn_on: Some((32.0, 24.0)),
+        orientation: Some(lightcraft_meta::Orientation::Rotate90),
+        ..Default::default()
+    };
+    base.override_with(SidecarData { regions: Some(Vec::new()), ..Default::default() });
+    assert!(base.regions_drawn_on.is_none());
+    assert!(base.orientation.is_none());
+}
+
 #[test]
 fn op_photo_collection() {
     let mut v = Vec::new();

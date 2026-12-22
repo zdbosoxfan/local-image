@@ -371,12 +371,11 @@ impl SidecarData {
         if other.keywords.is_some() {
             self.keywords = other.keywords;
         }
-        // the size regions were drawn on belongs to those regions
         if other.regions.is_some() {
             self.regions = other.regions;
+            // what describes the regions goes with them: a replacement that states no size or orientation must not
+            // be turned by the earlier packet's
             self.regions_drawn_on = other.regions_drawn_on;
-        }
-        if other.orientation.is_some() {
             self.orientation = other.orientation;
         }
         if other.captured.is_some() {
