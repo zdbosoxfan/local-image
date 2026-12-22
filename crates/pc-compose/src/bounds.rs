@@ -1,6 +1,6 @@
-//! `Surface::content_bounds` with the per-tile scan cached by copy-on-write tile identity, so
-//! layer bounds cost a hash lookup per tile instead of a pixel scan per render tile (the CPU
-//! compositor asks for an effect layer's bounds in every tile; the GPU planner every frame).
+//! `Surface::content_bounds` with the per-tile scan cached by copy-on-write tile identity, so an
+//! edit rescans only the tiles it changed. The surface keeps the result between edits (the CPU
+//! compositor asks for an effect layer's bounds in every render tile; the GPU planner every frame).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -38,9 +38,10 @@ fn scan(t: &Tile, dp: &[u8]) -> Option<(u16, u16, u16, u16)> {
 
 /// `Surface::content_bounds`, cached per tile.
 pub fn content_bounds(s: &Surface) -> Rect {
-    if let Some(bounds) = s.known_content_bounds() {
-        return bounds;
-    }
+    s.content_bounds_with(|| union_of_tiles(s))
+}
+
+fn union_of_tiles(s: &Surface) -> Rect {
     if s.tile_count() == 0 {
         return Rect::EMPTY;
     }
@@ -65,7 +66,7 @@ pub fn content_bounds(s: &Surface) -> Rect {
         };
         if let Some((x0, y0, x1, y1)) = b {
             let o = coord.rect();
-            let r = Rect::new(o.x0 + x0 as i32, o.y0 + y0 as i32, o.x0 + x1 as i32, o.y0 + y1 as i32);
+            let r = Rect::new(x0.into(), y0.into(), x1.into(), y1.into()).translate(o.x0, o.y0);
             out = if out.is_empty() { r } else { out.union(&r) };
         }
     }

@@ -270,11 +270,18 @@ impl Surface {
 
     /// Exact bounds of pixels that differ from the default pixel.
     pub fn content_bounds(&self) -> Rect {
-        *self.content_bounds.get_or_init(|| self.scan_content_bounds())
+        self.content_bounds_with(|| self.scan_content_bounds())
+    }
+
+    /// [`Surface::content_bounds`] through the caller's own scan, such as one that caches per
+    /// tile. `scan` runs only while the bounds are unknown and must return the exact bounds: the
+    /// surface keeps them until its next mutation.
+    pub fn content_bounds_with(&self, scan: impl FnOnce() -> Rect) -> Rect {
+        *self.content_bounds.get_or_init(scan)
     }
 
     /// Previously computed exact bounds, if available. Translation carries them with the pixels;
-    /// any mutation clears them. External per-tile bounds caches can use this without a scan.
+    /// any mutation clears them.
     pub fn known_content_bounds(&self) -> Option<Rect> {
         self.content_bounds.get().copied()
     }
