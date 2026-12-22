@@ -70,12 +70,23 @@ impl Scene {
 
     /// Render fitting within `max_edge` on the long side (at most the scene's own size).
     pub fn render_fit(&self, max_edge: usize) -> RgbFrame {
+        let (w, h) = self.fit(max_edge);
+        self.render(w, h)
+    }
+
+    /// [`Scene::render_fit`] on the calling thread alone, without rayon: the same pixels.
+    pub fn render_fit_serial(&self, max_edge: usize) -> RgbFrame {
+        let (w, h) = self.fit(max_edge);
+        paint::render_serial(self.kind, self.seed, w, h)
+    }
+
+    fn fit(&self, max_edge: usize) -> (usize, usize) {
         // never past the scene's own size: that is a demo photo's full resolution, and a size
         // from a damaged catalog (a width of 4294967295) asked for more memory than exists
         let max_edge = max_edge.min(self.width.max(self.height).max(1) as usize);
         let a = self.aspect();
         let (w, h) = if a >= 1.0 { (max_edge, (max_edge as f32 / a).round() as usize) } else { ((max_edge as f32 * a).round() as usize, max_edge) };
-        self.render(w.max(1), h.max(1))
+        (w.max(1), h.max(1))
     }
 }
 
@@ -187,6 +198,15 @@ mod tests {
         (scene.width, scene.height) = (12, 8);
         let img = scene.render_fit(u32::MAX as usize);
         assert_eq!((img.width, img.height), (12, 8));
+    }
+
+    #[test]
+    fn the_serial_render_is_the_same_picture() {
+        let scene = &demo_library()[1];
+        // with and without supersampling
+        for edge in [40, 700] {
+            assert!(scene.render_fit_serial(edge) == scene.render_fit(edge), "at {edge}");
+        }
     }
 
     #[test]
