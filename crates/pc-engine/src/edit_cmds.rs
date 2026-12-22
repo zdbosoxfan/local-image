@@ -186,11 +186,8 @@ fn paste(s: &mut Session, p: &Value, in_place: bool) -> Result<Value> {
     };
     let canvas = d.doc.bounds();
     let fmt = d.doc.pixel_format();
-    let selection = if clip.source == Some(d.doc.id) {
-        None
-    } else {
-        d.doc.selection.as_ref().map(Surface::content_bounds).filter(|bounds| !bounds.is_empty())
-    };
+    let selection =
+        if clip.source == Some(d.doc.id) { None } else { d.doc.selection.as_ref().map(Surface::content_bounds).filter(|bounds| !bounds.is_empty()) };
     let (dx, dy) = paste_offset(&clip, canvas, p, in_place, selection);
     let target = PixelFormat::new(fmt.mode, fmt.sample, true);
     let policy = match p.get("colorPolicy") {
