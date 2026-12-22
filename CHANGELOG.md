@@ -178,6 +178,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 - Two photos of one export whose names differ only in how an accent is encoded no longer replace or
   skip each other on macOS.
+- Renaming a photo to the same name with its accent encoded the other way works, Smart Sort keeps
+  folders whose names differ only that way apart, and a batch reports such an output name as already
+  written instead of replacing the earlier result.
 - Select and Mask's Feather matches the measured edge at 0.5 to 4 px, and is wider above that.
 - Merge to HDR Pro keeps the white balance of the source photos; greys in a colourful scene no longer
   pick up a cast.

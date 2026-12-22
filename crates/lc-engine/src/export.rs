@@ -747,7 +747,7 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 /// case first: some letters are upper case already and still fold to another one, as a disk folds
 /// them (`ϴ` and `θ`, `ẞ` and `ß`). Decomposed before the case change, so canonically equivalent
 /// names give one key. Wider than a disk's own folding, which only costs a same-file question.
-fn fold_key(path: &str) -> String {
+pub(crate) fn fold_key(path: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     path.nfd().collect::<String>().to_lowercase().to_uppercase().nfd().collect()
 }

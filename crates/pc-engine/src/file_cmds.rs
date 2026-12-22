@@ -868,15 +868,22 @@ pub struct OutputClaims(std::collections::HashMap<String, String>);
 impl OutputClaims {
     /// `Err` (naming the earlier input) when `out` was already written in this run.
     pub fn check(&self, out: &str) -> std::result::Result<(), String> {
-        match self.0.get(&out.to_lowercase()) {
+        match self.0.get(&output_key(out)) {
             Some(first) => Err(format!("not written: {out} already holds the result of {first} from this run (same output name)")),
             None => Ok(()),
         }
     }
     /// Remember that `input`'s result was written to `out`.
     pub fn record(&mut self, out: &str, input: &str) {
-        self.0.insert(out.to_lowercase(), input.to_string());
+        self.0.insert(output_key(out), input.to_string());
     }
+}
+
+/// An output path in one case and one Unicode form: macOS and Windows take two cases for one file,
+/// and APFS a composed and a decomposed accent.
+fn output_key(out: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    out.nfd().collect::<String>().to_lowercase().nfd().collect()
 }
 
 mod batch_actions;

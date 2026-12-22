@@ -432,15 +432,15 @@ fn one_sidecar_name(original: &str) -> bool {
     crate::sidecar::sidecar_path(original, SidecarNaming::Stem) == crate::sidecar::sidecar_path(original, SidecarNaming::Full)
 }
 
-/// `from` → `to` differs only in letter case and `to` is that very file (a case-insensitive
-/// volume): the rename must go through a temporary name.
+/// `from` → `to` differs only in letter case or Unicode form and `to` is that very file (a volume
+/// that doesn't tell them apart): the rename must go through a temporary name.
 fn is_respelling(fs: &dyn MoveFs, from: &Path, to: &Path) -> bool {
     from != to && folded_path(&from.to_string_lossy()) == folded_path(&to.to_string_lossy()) && fs.exists(to) && fs.same_file(from, to)
 }
 
 /// Windows accepts both separators; spelling differences must not hide file identity.
 fn folded_path(path: &str) -> String {
-    if cfg!(windows) { path.replace('\\', "/").to_lowercase() } else { path.to_lowercase() }
+    if cfg!(windows) { crate::export::fold_key(&path.replace('\\', "/")) } else { crate::export::fold_key(path) }
 }
 
 /// Rename `a` to `b` without ever replacing a file; a change of letter case only goes through a
@@ -880,6 +880,21 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("private.txt"), dir.join("photo.xmp")).unwrap();
         assert!(RealFs.copy_no_replace(&dir.join("photo.xmp"), &dir.join("share/photo.xmp")).is_err());
         assert!(!dir.join("share/photo.xmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// APFS finds the file under either form of the name, so this rename needs the temporary name a
+    /// change of letter case needs.
+    #[test]
+    fn a_file_is_renamed_to_the_other_unicode_form_of_its_name() {
+        let dir = std::env::temp_dir().join(format!("lc-rename-unicode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("Caf\u{e9}.jpg"), dir.join("Cafe\u{301}.jpg"));
+        std::fs::write(&from, b"photo").unwrap();
+        move_one(&RealFs, &from, &to).unwrap();
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert_eq!(names, ["Cafe\u{301}.jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
