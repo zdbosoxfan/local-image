@@ -1136,6 +1136,34 @@ mod file_input_regressions {
         }
     }
 
+    /// One pixel in two opposite corners makes a layer's bounds span the canvas while it keeps
+    /// two tiles: the budget has to fit every kept tile and one layer's scratch, not all scratch.
+    #[test]
+    fn sparse_canvas_sized_layers_are_charged_the_tiles_they_keep() {
+        let mut doc = Document::new("sparse", Size::new(512, 512), ColorMode::Rgb, SampleType::U8);
+        for name in ["bottom", "middle", "top"] {
+            let mut surface = Surface::new(doc.pixel_format());
+            let mut mask = LayerMask::reveal_all();
+            for corner in [0, 511] {
+                surface.write_pixel(corner, corner, &[1.0, 0.0, 0.0, 1.0]);
+                mask.surface.write_pixel(corner, corner, &[0.0]);
+            }
+            let mut layer = Layer::new(name, LayerContent::Raster(surface));
+            layer.mask = Some(mask);
+            doc.layers.push(layer);
+        }
+        let file = parsed_file(&doc, false);
+        let layer_scratch = (512 + 128) * (512 + 128) * 4 * 3;
+        let kept_tiles = 3 * 2 * 256 * 256 * (4 + 1);
+        let (opened, _) = psd_to_document_with_budget(&file, &lightcraft_sysmem::jobs::Interrupt::NONE, layer_scratch + kept_tiles).unwrap();
+        assert_eq!(opened.layers.len(), 3);
+        for (loaded, layer) in opened.layers.iter().zip(&doc.layers) {
+            assert_eq!(loaded.surface().unwrap().to_interleaved(doc.bounds()), layer.surface().unwrap().to_interleaved(doc.bounds()));
+            let pixels = |l: &Layer| l.mask.as_ref().unwrap().surface.to_interleaved(doc.bounds());
+            assert_eq!(pixels(loaded), pixels(layer));
+        }
+    }
+
     #[test]
     fn psd_psb_flattened_budget_failure_is_an_error_and_exact_budget_keeps_pixels() {
         let original = layered_document();
