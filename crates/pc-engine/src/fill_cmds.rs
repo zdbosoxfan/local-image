@@ -141,6 +141,7 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
                 rotations: rotation_level(if rotate { "full" } else { "none" }),
                 scale: flag(p, "scaleAdaptation", false)?,
                 mirror: flag(p, "mirror", false)?,
+                alpha_channel: None,
                 seed: p.get("seed").and_then(Value::as_u64).unwrap_or(1),
             };
             let lid = id.ok_or_else(|| EngineError::Other("no active layer".into()))?;

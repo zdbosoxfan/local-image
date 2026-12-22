@@ -391,11 +391,12 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
         other => return Err(bad(cmd, format!("unknown sampling `{other}` (auto|rectangular|custom)"))),
     }
     .intersect(&doc.bounds());
-    let opts = FillOptions {
+    let mut opts = FillOptions {
         color_adaptation: color_level(str_or(p, "colorAdaptation", "default")),
         rotations: rotation_level(str_or(p, "rotationAdaptation", "none")),
         scale: bool_or(p, "scale", false),
         mirror: bool_or(p, "mirror", false),
+        alpha_channel: None,
         seed: p.get("seed").and_then(Value::as_u64).unwrap_or(1),
     };
     let output = if target.is_some() { str_or(p, "output", "current") } else { "new" }.to_string();
@@ -418,6 +419,7 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_bool)
         .unwrap_or_else(|| target.and_then(|id| doc.layer(id)).and_then(Layer::surface).is_none_or(|surf| surf.content_bounds().intersect(&window).is_empty()));
     let n = fmt.channels();
+    opts.alpha_channel = fmt.alpha.then(|| n - 1);
     // Refuse a window too large to read before allocating for it, whatever the sampling (#963).
     let (w, h) = crate::fill_cmds::window_size(window)?;
     let label = "Content-Aware Fill";
@@ -469,8 +471,8 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             ctx.check()?;
-            // With no pixel outside the fill area to sample from, the fill would be black (#6532).
-            if !hole.iter().zip(&source).any(|(h, s)| !*h && *s) {
+            // With no visible pixel outside the fill area to sample from, the fill would be black (#6532).
+            if !hole.iter().zip(&source).zip(img.chunks_exact(n)).any(|((h, s), px)| !*h && *s && opts.samples(px)) {
                 // With the whole canvas to fill, Auto sampling has nothing left to sample, and the
                 // fill does nothing, without an error or a history state (#14253).
                 let canvas = doc.bounds();
@@ -478,7 +480,7 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
                 if sampling == "auto" && whole_canvas {
                     return Ok(None);
                 }
-                return Err(bad(cmd, "nothing to sample from: the sampling area has no pixels outside the fill area"));
+                return Err(bad(cmd, "nothing to sample from: the sampling area has no visible pixels outside the fill area"));
             }
             let filled = ctx.stage(0.05, 1.0, label, |ctl| fill_with(w, h, n, &img, &hole, &source, &opts, ctl)).map_err(|_| EngineError::Cancelled)?;
             Ok(Some((own.unwrap_or(img), cover, hole, filled)))

@@ -31,12 +31,22 @@ pub struct FillOptions {
     pub scale: bool,
     /// Add a horizontally mirrored source copy.
     pub mirror: bool,
+    /// The coverage channel, to keep fully transparent pixels out of the fill (see [`Self::samples`]).
+    pub alpha_channel: Option<usize>,
     pub seed: u64,
 }
 
 impl Default for FillOptions {
     fn default() -> Self {
-        Self { color_adaptation: 0.35, rotations: Vec::new(), scale: false, mirror: false, seed: 1 }
+        Self { color_adaptation: 0.35, rotations: Vec::new(), scale: false, mirror: false, alpha_channel: None, seed: 1 }
+    }
+}
+
+impl FillOptions {
+    /// Whether the pixel `px` may be copied from: with an `alpha_channel`, not when it is fully
+    /// transparent.
+    pub fn samples(&self, px: &[f32]) -> bool {
+        self.alpha_channel.and_then(|c| px.get(c)).is_none_or(|a| *a > 0.0 && a.is_finite())
     }
 }
 
@@ -153,14 +163,21 @@ fn variant(src: Src, deg: f32, scale: f32, mirror: bool) -> Variant {
     out
 }
 
-/// Separable box blur of radius `r` (edge-clamped).
-fn box_blur(w: usize, h: usize, ch: usize, v: &[f32], r: usize) -> Vec<f32> {
-    let mut out = v.to_vec();
-    li_raster::blur::box_blur_n(&mut out, w, h, ch, r);
-    out
+/// Mean of the pixels of `img` that are `ok`, or `None` without any.
+fn mean_pixel(ch: usize, img: &[f32], ok: &[bool]) -> Option<Vec<f32>> {
+    let mut sum = vec![0.0f64; ch];
+    let mut n = 0usize;
+    for (px, _) in img.chunks_exact(ch).zip(ok).filter(|(_, ok)| **ok) {
+        for (s, v) in sum.iter_mut().zip(px) {
+            *s += f64::from(*v);
+        }
+        n += 1;
+    }
+    (n > 0).then(|| sum.iter().map(|s| (s / n as f64) as f32).collect())
 }
 
-/// Fill `hole` in `img`, copying only from pixels where `source` is true (and not in the hole).
+/// Fill `hole` in `img`, copying only from pixels where `source` is true (and not in the hole),
+/// and never from those [`FillOptions::samples`] rules out.
 /// Returns the full buffer (unchanged outside the hole). Falls back to the membrane fill when
 /// nothing can be sampled.
 pub fn fill(w: usize, h: usize, ch: usize, img: &[f32], hole: &[bool], source: &[bool], opts: &FillOptions) -> Vec<f32> {
@@ -188,7 +205,9 @@ pub fn fill_with(
     }
     let params = CompleteParams { seed: opts.seed, ..Default::default() };
     let gap = 2 * params.patch_radius + 2;
-    let ok: Vec<bool> = hole.iter().zip(source).map(|(h, s)| !h && *s).collect();
+    // Transparent pixels around the hole: neither copied from nor interpolated from.
+    let clear: Vec<bool> = hole.iter().zip(img.chunks_exact(ch)).map(|(h, px)| !h && !opts.samples(px)).collect();
+    let ok: Vec<bool> = hole.iter().zip(source).zip(&clear).map(|((h, s), c)| !h && *s && !c).collect();
     let src = Src { w, h, ch, img, ok: &ok };
     // Variants: the identity (which holds the hole) first, then the adaptations. Their pixels are
     // expensive, so the mosaic budget is settled on their dimensions before any variant is built;
@@ -247,17 +266,32 @@ pub fn fill_with(
                 }
             }
         }
-        None => out = membrane_fill_with(w, h, ch, img, hole, ctl)?,
+        None => {
+            // Too few samples for a patch. The membrane would mix transparent surroundings into the
+            // fill, so with any of those the mean of the samples stands in for it.
+            if clear.contains(&true)
+                && let Some(mean) = mean_pixel(ch, img, &ok)
+            {
+                for (px, _) in out.chunks_exact_mut(ch).zip(hole).filter(|(_, h)| **h) {
+                    px.copy_from_slice(&mean);
+                }
+                ctl.progress(1.0);
+                return Ok(out);
+            }
+            out = membrane_fill_with(w, h, ch, img, hole, ctl)?;
+        }
     }
     ctl.check()?;
     if opts.color_adaptation > 0.0 {
-        adapt_colors(w, h, ch, img, hole, &mut out, opts.color_adaptation, ctl)?;
+        adapt_colors(w, h, ch, img, hole, &clear, &mut out, opts, ctl)?;
     }
     ctl.progress(1.0);
     Ok(out)
 }
 
-/// Pull the fill's low frequencies towards the membrane interpolation of the hole boundary.
+/// Pull the fill's low frequencies towards the membrane interpolation of the hole boundary. The
+/// membrane spans the transparent `clear` pixels and stands in for them, so they don't tint the
+/// fill; the coverage stays as copied.
 #[allow(clippy::too_many_arguments)]
 fn adapt_colors(
     w: usize,
@@ -265,8 +299,9 @@ fn adapt_colors(
     ch: usize,
     img: &[f32],
     hole: &[bool],
+    clear: &[bool],
     out: &mut [f32],
-    k: f32,
+    opts: &FillOptions,
     ctl: &lightcraft_sysmem::jobs::Interrupt,
 ) -> Result<(), lightcraft_sysmem::jobs::Cancelled> {
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
@@ -278,15 +313,20 @@ fn adapt_colors(
         }
     }
     let r = ((x1 - x0).max(y1 - y0) / 6).clamp(1, 32);
-    let membrane = membrane_fill_with(w, h, ch, img, hole, ctl)?;
+    let unknown: Vec<bool> = hole.iter().zip(clear).map(|(h, c)| *h || *c).collect();
+    let membrane = membrane_fill_with(w, h, ch, img, &unknown, ctl)?;
     ctl.progress(0.97);
     ctl.check()?;
-    let low = box_blur(w, h, ch, out, r);
+    let mut low = out.to_vec();
+    for ((px, m), _) in low.chunks_exact_mut(ch).zip(membrane.chunks_exact(ch)).zip(clear).filter(|(_, c)| **c) {
+        px.copy_from_slice(m);
+    }
+    li_raster::blur::box_blur_n(&mut low, w, h, ch, r);
     for (i, &hl) in hole.iter().enumerate() {
         if hl {
-            for c in 0..ch {
+            for c in (0..ch).filter(|c| Some(*c) != opts.alpha_channel) {
                 let j = i * ch + c;
-                out[j] = (out[j] + k * (membrane[j] - low[j])).clamp(0.0, 1.0);
+                out[j] = (out[j] + opts.color_adaptation * (membrane[j] - low[j])).clamp(0.0, 1.0);
             }
         }
     }
@@ -367,7 +407,7 @@ mod tests {
         let (img, hole) = stripes(w, h);
         let rgb: Vec<f32> = img.iter().flat_map(|v| [*v, *v * 0.5, 1.0 - *v]).collect();
         let src = vec![true; w * h];
-        let opts = FillOptions { color_adaptation: 0.65, rotations: rotation_level("low"), scale: true, mirror: true, seed: 7 };
+        let opts = FillOptions { color_adaptation: 0.65, rotations: rotation_level("low"), scale: true, mirror: true, seed: 7, ..Default::default() };
         let a = fill(w, h, 3, &rgb, &hole, &src, &opts);
         let b = fill(w, h, 3, &rgb, &hole, &src, &opts);
         assert_eq!(a, b);
