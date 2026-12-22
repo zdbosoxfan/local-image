@@ -207,6 +207,48 @@ fn assert_view_draft_matches_readback(s: &DevelopSettings) {
     assert!(!crate::ctx::failed());
 }
 
+/// Mask shapes without a kernel match the CPU, and only the planes a shape reads are copied back
+/// for it: none for a stored segmentation.
+#[test]
+fn host_mask_shapes_copy_back_only_what_they_read() {
+    use lightcraft_develop::{Mask, MaskComponent, MaskOp, MaskShape, SegMask};
+    let gpu_device = crate::test_device().unwrap_or_else(|| panic!("real GPU required: {:?}", crate::unavailable_reason()));
+    let gpu = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(gpu);
+    let errors = crate::ctx::ErrorScopes::push(gpu);
+    let src = lightcraft_scenes::demo_library()[3].render(96, 64);
+    let info = SourceInfo::default();
+    let req = RenderRequest::fit(96, 64);
+    // the left half selected
+    let logits: Vec<f32> = (0..16).map(|i| if i % 4 < 2 { 6.0 } else { -6.0 }).collect();
+    let seg = SegMask::from_logits(4, &logits);
+    let object =
+        MaskShape::Object { hint: Vec::new(), exclude: Vec::new(), boxes: Vec::new(), seg: Some(seg.clone()), detail: Vec::new(), edge: 0.0 };
+    for (label, shape, copied) in [
+        ("subject", MaskShape::Subject { seg: Some(seg) }, (false, false)),
+        ("object", object, (false, true)),
+        ("sky estimate", MaskShape::Sky { seg: None, hint: Vec::new(), exclude: Vec::new() }, (true, true)),
+    ] {
+        let components = vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }];
+        let s = DevelopSettings { masks: vec![Mask { components, ..Default::default() }], ..Default::default() };
+        let plan = lightcraft_pipeline::plan(&src, &info, &s, &req);
+        let (w, h) = (plan.w, plan.h);
+        let img = plan.frame.sample(&src, w, h);
+        let lin = gpu.upload(rgb_words(&img));
+        let mut cx = Cx::new(gpu);
+        let prep = prepare(&mut cx, &lin, &plan, &req, &mut Planes::default(), info.sensor_scale);
+        let mut host = Host::default();
+        let (alpha, _) = masks(&mut cx, &lin, &prep, &plan, &mut host, &info);
+        assert_eq!((host.lin.is_some(), host.log_l.is_some()), copied, "{label}");
+        let got = cx.read_plane(&alpha.expect("a spatial mask"), w, h);
+        let log_l = cx.read_plane(&prep.log_l, w, h);
+        let want = lightcraft_pipeline::masks::evaluate_one(&s.masks[0], &plan.frame, w, h, &img, &log_l, s.light.exposure as f32);
+        assert!(got.data.iter().zip(&want.data).all(|(g, c)| (g - c).abs() < 1e-6), "{label} differs from the CPU");
+    }
+    assert!(errors.pop().is_none());
+    assert!(!crate::ctx::failed());
+}
+
 #[test]
 fn final_gpu_gaussian_host_taps_match_cpu_policy() {
     // Check the existing conv_h/conv_v shader's centre/pair host layout without a device run.
