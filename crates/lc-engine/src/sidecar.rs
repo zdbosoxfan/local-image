@@ -24,7 +24,8 @@
 //! the capture time: a time embedded in the file wins, and the sidecar's (`exif:DateTimeOriginal`,
 //! else `photoshop:DateCreated`, else `xmp:CreateDate`) fills in only when the file has none; develop
 //! settings are restored from `lc:settings` when present, else mapped from interoperable `crs:`
-//! fields ([`crate::crs`]). For raw/DNG files without a sidecar the file's embedded XMP is used.
+//! fields ([`crate::crs`]). Without a sidecar the file's embedded XMP is used, except the develop settings in a
+//! rendered file's: they are already in its pixels.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -877,7 +878,8 @@ fn file_path(p: &Photo) -> Option<&str> {
     }
 }
 
-/// The XMP packet that describes a photo on disk: its sidecar, else (raw/DNG) the embedded XMP.
+/// The XMP packet that describes a photo on disk: its sidecar, else the packet the import takes from the original
+/// (written from its Exif when only that states a rating).
 pub fn read_packet(original: &str, kind: MediaKind, naming: SidecarNaming) -> Option<(String, PathBuf)> {
     read_packet_in(original, kind, SidecarLookup { naming, stem_ok: true })
 }
@@ -889,12 +891,11 @@ pub fn read_packet_in(original: &str, kind: MediaKind, lookup: SidecarLookup) ->
     {
         return Some((s, sc));
     }
-    if kind == MediaKind::Raw {
-        let bytes = read_regular(Path::new(original), li_fs::read::MAX_FILE_BYTES).ok()?;
-        let x = lightcraft_meta::embedded(&bytes).xmp?;
-        return Some((x, PathBuf::from(original)));
+    if kind == MediaKind::Video {
+        return None;
     }
-    None
+    let bytes = read_regular(Path::new(original), li_fs::read::MAX_FILE_BYTES).ok()?;
+    crate::files::embedded_packet(&bytes).map(|x| (x, PathBuf::from(original)))
 }
 
 /// Photo ids touched by an op (for auto-write).
@@ -1062,10 +1063,14 @@ impl Session {
         let p = self.catalog.photo(id).ok_or(lightcraft_catalog::CatalogError::NoPhoto(id))?;
         let Some(orig) = file_path(p) else { return Ok(None) };
         let Some((packet, from)) = read_packet_in(orig, p.kind, self.sidecar_lookup(id)) else { return Ok(None) };
-        let sc = parse_sidecar(&packet, p.kind == MediaKind::Raw)
+        let mut sc = parse_sidecar(&packet, p.kind == MediaKind::Raw)
             .map_err(|e| EngineError::Other(format!("{}: {e}", from.display())))?
             .with_file_orientation(orig)
             .resolve_label(&self.catalog);
+        // a rendered file's own develop settings are baked into its pixels, as on import
+        if p.kind != MediaKind::Raw && from == Path::new(orig) {
+            sc.develop = None;
+        }
         let mut q = (**p).clone();
         let develop_changed = merge_into(&mut q, &sc, &(self.clock)());
         let mut ops = vec![

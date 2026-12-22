@@ -199,6 +199,12 @@ fn embedded_or_exif_xmp(xmp: Option<String>, m: &lightcraft_meta::Metadata) -> O
     }
 }
 
+/// The XMP packet the import takes from a whole file's bytes ([`ProbeInfo::xmp`]).
+pub(crate) fn embedded_packet(bytes: &[u8]) -> Option<String> {
+    let (m, xmp) = lightcraft_meta::extract_with_xmp(bytes);
+    embedded_or_exif_xmp(xmp, &m)
+}
+
 pub(crate) fn ext_upper(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
