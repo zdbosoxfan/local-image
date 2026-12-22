@@ -455,6 +455,17 @@ impl LightcraftApp {
         if r.is_ok() && id == "library.toggleFilters" {
             self.ui.search = self.session.filter.text.clone();
         }
+        // These answer Ok even when no sidecar could be written or read; `failed` lists the photos.
+        if let Ok(v) = &r
+            && matches!(id, "photo.saveMetadataToFile" | "photo.readMetadataFromFile")
+            && let Some(failed) = v["failed"].as_array()
+            && let Some(first) = failed.first()
+        {
+            let mut text = li_i18n::library::t(lightcraft_engine::find_command(id).map_or(id, |c| c.label)).to_string();
+            text += &li_i18n::tr_format!(" · {} failed: {}", failed.len(), first["error"].as_str().unwrap_or("error"));
+            let ctx = self.tasks.repaint.clone().unwrap_or_default();
+            self.toast_error(&ctx, text);
+        }
         if let Err(e) = &r {
             log::warn!("{id}: {e}");
             self.ui.status = e.clone();
