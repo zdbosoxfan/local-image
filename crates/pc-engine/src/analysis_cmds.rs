@@ -8,10 +8,12 @@
 //!
 //! Selection measurements follow Photoshop's definitions: the selection (coverage ≥ 50 %) is
 //! split into 8-connected features, each recorded with a summary row first. Area is the pixel
-//! count, perimeter the length of the marching-squares contour through the pixel-centre grid
-//! (exact along straight edges, √2 per diagonal step), circularity 4π·area/perimeter², gray
-//! values the composite converted to gray through the document's profile, in the document's value
-//! range (0–255 at 8 bits, 0–32768 at 16 bits, 0–1 at 32 bits), integrated density area × mean.
+//! count, perimeter the length of the feature's outer marching-squares contour through the
+//! pixel-centre grid, without the edges of enclosed holes (exact along straight edges and around
+//! corners that turn the same way as their neighbours, as a rectangle's do; √2 per one-pixel
+//! diagonal step), circularity 4π·area/perimeter², gray values the composite converted to gray
+//! through the document's profile, in the document's value range (0–255 at 8 bits, 0–32768 at
+//! 16 bits, 0–1 at 32 bits), integrated density area × mean.
 //! Lengths and areas are scaled by the measurement scale.
 
 use std::sync::Arc;
@@ -353,6 +355,34 @@ fn root(parent: &mut [u32], mut i: u32) -> u32 {
     i
 }
 
+/// Component of a pixel whose already labelled neighbours are `nbrs` (`u32::MAX` for none): the
+/// smallest of their roots, with the others joined to it, or a new component.
+fn join(parent: &mut Vec<u32>, nbrs: &[u32]) -> u32 {
+    let mut best = u32::MAX;
+    for &n in nbrs {
+        if n != u32::MAX {
+            let r = root(parent, n);
+            best = best.min(r);
+        }
+    }
+    if best == u32::MAX {
+        best = parent.len() as u32;
+        parent.push(best);
+    } else {
+        for &n in nbrs {
+            if n != u32::MAX {
+                let r = root(parent, n);
+                if r != best {
+                    let (a, b) = (r.min(best), r.max(best));
+                    parent[b as usize] = a;
+                    best = a;
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Gray value range of a depth: what a "gray value" of 1.0 reads as.
 fn gray_range(depth: SampleType) -> f64 {
     match depth {
@@ -375,7 +405,6 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
             if !mask[i] {
                 continue;
             }
-            let mut best = u32::MAX;
             let mut nbrs = [u32::MAX; 4];
             if x > 0 {
                 nbrs[0] = label[i - 1];
@@ -389,48 +418,92 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
                     nbrs[3] = label[i - w + 1];
                 }
             }
-            for &n in &nbrs {
-                if n != u32::MAX {
-                    let r = root(&mut parent, n);
-                    best = best.min(r);
-                }
-            }
-            if best == u32::MAX {
-                best = parent.len() as u32;
-                parent.push(best);
-            } else {
-                for &n in &nbrs {
-                    if n != u32::MAX {
-                        let r = root(&mut parent, n);
-                        if r != best {
-                            let (a, b) = (r.min(best), r.max(best));
-                            parent[b as usize] = a;
-                            best = a;
-                        }
-                    }
-                }
-            }
-            label[i] = best;
+            label[i] = join(&mut parent, &nbrs);
         }
     }
-    // Compact roots → feature indices in order of first appearance.
+    // Unselected pixels split into 4-connected regions, the counterpart of 8-connected features;
+    // region 0 is what lies past the image edge and every pixel joined to it.
+    let mut region = vec![u32::MAX; w * h];
+    let mut region_parent: Vec<u32> = vec![0];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if mask[i] {
+                continue;
+            }
+            let mut nbrs = [u32::MAX; 3];
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                nbrs[0] = 0;
+            }
+            if x > 0 {
+                nbrs[1] = region[i - 1];
+            }
+            if y > 0 {
+                nbrs[2] = region[i - w];
+            }
+            region[i] = join(&mut region_parent, &nbrs);
+        }
+    }
+    for r in region.iter_mut().filter(|r| **r != u32::MAX) {
+        *r = root(&mut region_parent, *r);
+    }
+    // Compact roots → feature indices in order of first appearance. A feature's surroundings are
+    // the region of the pixel above its first pixel: nothing of the feature lies in that row, so
+    // the pixel is not in one of the feature's holes.
     let mut index = vec![u32::MAX; parent.len()];
-    let mut n = 0u32;
-    for l in label.iter_mut() {
+    let mut surroundings: Vec<u32> = Vec::new();
+    for (i, l) in label.iter_mut().enumerate() {
         if *l == u32::MAX {
             continue;
         }
         let r = root(&mut parent, *l) as usize;
         if index[r] == u32::MAX {
-            index[r] = n;
-            n += 1;
+            index[r] = surroundings.len() as u32;
+            surroundings.push(if i < w { 0 } else { region[i - w] });
         }
         *l = index[r];
     }
-    let n = n as usize;
+    let n = surroundings.len();
     // Perimeter: marching squares over the pixel-centre grid (padded with unselected pixels),
     // per row band in parallel, each cell's length attributed to the feature of a pixel in it.
+    // A corner cell turns the contour by 90°. Where the corners at both ends of its straight runs
+    // turn the same way, as all four of a rectangle's do, it is a square pixel corner and counts
+    // the two half edges around it (1). Where a neighbouring corner turns back, it is a step of a
+    // slanted edge or curve and is cut diagonally (√½), so a one-pixel step adds up to √2 (#16495).
+    // Each feature's outline is measured as if its holes were filled: a pixel that is not in the
+    // feature's surroundings counts as selected, so the edges of holes add nothing and do not
+    // change the corners of the outer outline. A feature inside a hole has the hole as its
+    // surroundings and counts its own outline.
     let at = |x: isize, y: isize| -> u32 { if x < 0 || y < 0 || x >= w as isize || y >= h as isize { u32::MAX } else { label[y as usize * w + x as usize] } };
+    let region_at = |x: isize, y: isize| -> u32 { if x < 0 || y < 0 || x >= w as isize || y >= h as isize { 0 } else { region[y as usize * w + x as usize] } };
+    // Corners of cell (x, y) that are selected or in a hole of the feature whose surroundings are
+    // region `s`: bit 0 top left, 1 top right, 2 bottom right, 3 bottom left.
+    let cell = |x: isize, y: isize, s: u32| -> u8 {
+        [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+            .iter()
+            .enumerate()
+            .fold(0, |m, (i, &(px, py))| if at(px, py) != u32::MAX || region_at(px, py) != s { m | 1 << i } else { m })
+    };
+    let straight = |m: u8| matches!(m, 0b0011 | 0b0110 | 0b1100 | 0b1001);
+    // The first cell that is not straight on the contour leaving cell (x, y) by (dx, dy). Straight
+    // cells lie inside the padded grid, so the walk ends there at the latest.
+    let run_end = |mut x: isize, mut y: isize, dx: isize, dy: isize, s: u32| -> u8 {
+        loop {
+            x += dx;
+            y += dy;
+            let m = cell(x, y, s);
+            if !straight(m) {
+                return m;
+            }
+        }
+    };
+    // Both runs of corner cell (x, y) end in a corner of the same kind: 1 or 3 selected pixels.
+    let square_corner = |x: isize, y: isize, m: u8, s: u32| -> bool {
+        let crossed = |a: u8, b: u8| (m >> a & 1) != (m >> b & 1);
+        [((0, 1), (0, -1)), ((1, 2), (1, 0)), ((3, 2), (0, 1)), ((0, 3), (-1, 0))]
+            .iter()
+            .all(|&((a, b), (dx, dy))| !crossed(a, b) || run_end(x, y, dx, dy, s).count_ones() == m.count_ones())
+    };
     const HALF_DIAG: f64 = std::f64::consts::FRAC_1_SQRT_2;
     let per: Vec<f64> = (-1..h as isize)
         .into_par_iter()
@@ -439,18 +512,21 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
             |mut acc, y| {
                 for x in -1..w as isize {
                     let c = [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
-                    let inside = c.iter().filter(|v| **v != u32::MAX).count();
-                    let len = match inside {
+                    // A cell on an outline holds a pixel of its feature: a hole pixel is never
+                    // next to the surroundings, so the outline runs between them and feature pixels.
+                    let Some(&f) = c.iter().find(|v| **v != u32::MAX) else {
+                        continue;
+                    };
+                    let s = surroundings[f as usize];
+                    let m = cell(x, y, s);
+                    let len = match m.count_ones() {
+                        1 | 3 if square_corner(x, y, m, s) => 1.0,
                         1 | 3 => HALF_DIAG,
-                        2 if (c[0] != u32::MAX) == (c[2] != u32::MAX) => 2.0 * HALF_DIAG,
+                        2 if m == 0b0101 || m == 0b1010 => 2.0 * HALF_DIAG,
                         2 => 1.0,
                         _ => 0.0,
                     };
-                    if len > 0.0
-                        && let Some(f) = c.iter().find(|v| **v != u32::MAX)
-                    {
-                        acc[*f as usize] += len;
-                    }
+                    acc[f as usize] += len;
                 }
                 acc
             },
@@ -467,6 +543,8 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
         (0..n).map(|_| Feature { bounds: Rect::EMPTY, gray_min: f64::MAX, gray_max: f64::MIN, histogram: vec![0; 256], ..Default::default() }).collect();
     let mut sums = vec![0.0f64; n];
     let mut values: Vec<Vec<u16>> = vec![Vec::new(); n];
+    let mut float_values: Vec<Vec<f32>> = vec![Vec::new(); n];
+    let exact = has_exact_median(range);
     for y in 0..h {
         for x in 0..w {
             let l = label[y * w + x];
@@ -483,7 +561,11 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
             f.gray_max = f.gray_max.max(g);
             sums[l as usize] += g;
             f.histogram[(g.clamp(0.0, 1.0) * 255.0).round() as usize] += 1;
-            values[l as usize].push((g.clamp(0.0, 1.0) * 65535.0).round() as u16);
+            if exact {
+                float_values[l as usize].push(gray[y * w + x]);
+            } else {
+                values[l as usize].push((g.clamp(0.0, 1.0) * 65535.0).round() as u16);
+            }
         }
     }
     for (i, f) in feats.iter_mut().enumerate() {
@@ -491,7 +573,7 @@ pub fn measure_features(mask: &[bool], gray: &[f32], w: usize, h: usize, origin:
         f.gray_mean = sums[i] / f.area.max(1.0) * range;
         f.gray_min *= range;
         f.gray_max *= range;
-        f.gray_median = median(&mut values[i]) * range;
+        f.gray_median = if exact { median_f32(&mut float_values[i]) } else { median(&mut values[i]) * range };
     }
     feats
 }
@@ -505,6 +587,26 @@ fn median(v: &mut [u16]) -> f64 {
     let m = f64::from(*m);
     let m = if v.len().is_multiple_of(2) { (m + f64::from(*v[..mid].iter().max().unwrap_or(&0))) / 2.0 } else { m };
     m / 65535.0
+}
+
+/// Whether a document of this gray `range` takes its median from the samples themselves. A float
+/// document (`gray_range` 1.0) holds values outside 0..1 and between the steps of a 16-bit grid,
+/// so a clamped, rounded copy would report a median outside the reported minimum and maximum.
+/// The integer depths keep the 16-bit grid.
+fn has_exact_median(range: f64) -> bool {
+    range == 1.0
+}
+
+/// [`median`] of unquantised samples: the same middle sample (the mean of the two middle ones for
+/// an even count), with no clamp.
+fn median_f32(v: &mut [f32]) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let (len, mid) = (v.len(), v.len() / 2);
+    let (lower, m, _) = v.select_nth_unstable_by(mid, f32::total_cmp);
+    let m = f64::from(*m);
+    if len.is_multiple_of(2) { (m + f64::from(lower.iter().copied().max_by(f32::total_cmp).unwrap_or(0.0))) / 2.0 } else { m }
 }
 
 /// Summary over features (area-weighted mean, pooled median).
@@ -528,8 +630,8 @@ fn summary(feats: &[Feature], all_values_median: f64) -> Feature {
     }
 }
 
-/// Largest area Record Measurements handles in one pass: the gray samples, the label buffer and
-/// the mask are held for the whole area (#933).
+/// Largest area Record Measurements handles in one pass: the gray samples, the feature and region
+/// label buffers and the mask are held for the whole area (#933).
 pub const MAX_MEASURE_PIXELS: u64 = 400_000_000;
 
 /// Selection mask (coverage ≥ 0.5) over `r` (`n` pixels), or every pixel when there is no selection.
@@ -625,8 +727,12 @@ fn selection_rows(d: &Document, color: &ColorState) -> Result<(Feature, Vec<Feat
     if feats.is_empty() {
         return Err(EngineError::Other("the selection is empty".into()));
     }
-    let mut all: Vec<u16> = mask.iter().zip(&gray).filter(|(m, _)| **m).map(|(_, g)| (g.clamp(0.0, 1.0) * 65535.0).round() as u16).collect();
-    let med = median(&mut all) * range;
+    let selected = mask.iter().zip(&gray).filter(|(m, _)| **m).map(|(_, g)| *g);
+    let med = if has_exact_median(range) {
+        median_f32(&mut selected.collect::<Vec<f32>>())
+    } else {
+        median(&mut selected.map(|g| (g.clamp(0.0, 1.0) * 65535.0).round() as u16).collect::<Vec<u16>>()) * range
+    };
     Ok((summary(&feats, med), feats))
 }
 

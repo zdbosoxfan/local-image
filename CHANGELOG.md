@@ -176,6 +176,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- The Measurement Log gives a rectangle its full perimeter, corners included, no longer counts the edge
+  of a hole, and takes the gray median of a 32-bit document from its actual samples.
 - Photo > Edit In: when the other application can't be started, or the copy can't be stacked on its
   original, that is now the message, instead of one saying the copy was opened and stacked.
 - Layer styles render closer to Photoshop. A Bevel & Emboss gloss contour no longer washes a
