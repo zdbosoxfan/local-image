@@ -15,6 +15,9 @@ pub(super) struct FilmstripPreviews {
     photos: std::collections::HashMap<PathBuf, lightcraft_catalog::PhotoId>,
     catalog_keys: std::collections::HashMap<(lightcraft_catalog::PhotoId, usize), u64>,
     resolved: std::collections::HashMap<PathBuf, Option<lightcraft_catalog::PhotoId>>,
+    /// Catalog paths resolved on disk so far.
+    #[cfg(test)]
+    pub(super) catalog_paths_resolved: usize,
 }
 pub(super) type FileStamp = Option<(u64, std::time::SystemTime)>;
 pub(super) type SourceFingerprint = (FileStamp, FileStamp);
@@ -99,7 +102,26 @@ impl FilmstripPreviews {
             let photo = *self.resolved.entry(request.source.clone()).or_insert_with(|| {
                 self.photos.get(&request.source).copied().or_else(|| {
                     let source = std::fs::canonicalize(&request.source).ok()?;
-                    self.photos.iter().find(|(p, _)| std::fs::canonicalize(p).ok().as_ref() == Some(&source)).map(|(_, id)| *id)
+                    // The same file by another spelling: resolve only same-named catalog paths, not
+                    // the whole catalog on what may be a slow drive. Names outside ASCII can also
+                    // differ in case or normalization, so those are left to the file system.
+                    let names = [request.source.file_name()?, source.file_name()?];
+                    let same_name = |path: &std::path::Path| {
+                        path.file_name().is_some_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n) || !(name.is_ascii() || n.is_ascii())))
+                    };
+                    self.photos
+                        .iter()
+                        .find(|(p, _)| {
+                            if !same_name(p) {
+                                return false;
+                            }
+                            #[cfg(test)]
+                            {
+                                self.catalog_paths_resolved += 1;
+                            }
+                            std::fs::canonicalize(p).ok().as_ref() == Some(&source)
+                        })
+                        .map(|(_, id)| *id)
                 })
             });
             if let Some(id) = photo {
