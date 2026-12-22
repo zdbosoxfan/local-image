@@ -446,10 +446,10 @@ fn late_orientation(file: &mut (impl Read + Seek), head: &[u8]) -> Option<lightc
 }
 
 /// A JPEG's orientation as the import takes it: from its first Exif segment, else its first XMP segment
-/// ([`jpeg_app1`]).
+/// ([`jpeg_metadata`]).
 fn jpeg_orientation(file: &mut (impl Read + Seek)) -> Option<lightcraft_meta::Orientation> {
     let (mut exif_seen, mut xmp) = (false, None);
-    let exif = jpeg_app1(file, |segment| {
+    let exif = jpeg_metadata(file, |segment| {
         let embedded = lightcraft_meta::embedded(segment);
         if let Some(exif) = embedded.exif
             && !exif_seen
@@ -466,10 +466,10 @@ fn jpeg_orientation(file: &mut (impl Read + Seek)) -> Option<lightcraft_meta::Or
     exif.or(xmp.flatten())
 }
 
-/// The first APP1 segment (in a JPEG of its own) that `pick` finds something in, found by walking the segment headers
-/// from the start of `file` up to the image data: at most [`JPEG_HEADER_SPAN`] bytes, skipped payloads included, and
-/// [`JPEG_MARKER_STEPS`] markers. Only APP1 payloads are read (under 64 KiB each).
-fn jpeg_app1<T>(file: &mut (impl Read + Seek), mut pick: impl FnMut(&[u8]) -> Option<T>) -> Option<T> {
+/// The first APP1 (Exif, XMP) or APP13 (IPTC) segment (in a JPEG of its own) that `pick` finds something in, found by
+/// walking the segment headers from the start of `file` up to the image data: at most [`JPEG_HEADER_SPAN`] bytes,
+/// skipped payloads included, and [`JPEG_MARKER_STEPS`] markers. Only those payloads are read (under 64 KiB each).
+fn jpeg_metadata<T>(file: &mut (impl Read + Seek), mut pick: impl FnMut(&[u8]) -> Option<T>) -> Option<T> {
     let mut header = file.take(JPEG_HEADER_SPAN);
     let mut soi = [0; 2];
     header.read_exact(&mut soi).ok()?;
@@ -497,7 +497,7 @@ fn jpeg_app1<T>(file: &mut (impl Read + Seek), mut pick: impl FnMut(&[u8]) -> Op
         let mut length = [0; 2];
         header.read_exact(&mut length).ok()?;
         let payload_len = u16::from_be_bytes(length).checked_sub(2)?;
-        if marker != 0xe1 {
+        if !matches!(marker, 0xe1 | 0xed) {
             // seeking spends the same span budget as reading, before the seek is attempted
             let remaining = header.limit().checked_sub(u64::from(payload_len))?;
             header.set_limit(remaining);
@@ -506,7 +506,7 @@ fn jpeg_app1<T>(file: &mut (impl Read + Seek), mut pick: impl FnMut(&[u8]) -> Op
         }
         // the segment in a JPEG of its own, as the metadata reader takes it
         let [hi, lo] = length;
-        let mut segment = vec![0xff, 0xd8, 0xff, 0xe1, hi, lo];
+        let mut segment = vec![0xff, 0xd8, 0xff, marker, hi, lo];
         segment.resize(6 + usize::from(payload_len), 0);
         header.read_exact(segment.get_mut(6..)?).ok()?;
         if let Some(found) = pick(&segment) {
@@ -893,8 +893,25 @@ pub fn read_packet_in(original: &str, kind: MediaKind, lookup: SidecarLookup) ->
     if kind == MediaKind::Video {
         return None;
     }
-    let bytes = read_regular(Path::new(original), li_fs::read::MAX_FILE_BYTES).ok()?;
+    let bytes = packet_bytes(Path::new(original)).ok()?;
     crate::files::embedded_packet(&bytes).map(|x| (x, PathBuf::from(original)))
+}
+
+/// The bytes of the original at `path` that its packet comes from: a JPEG's metadata segments, read without its image
+/// data ([`jpeg_metadata`]); any other file whole, since it can keep the packet anywhere.
+fn packet_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = li_fs::read::open_regular(path, li_fs::read::MAX_FILE_BYTES)?;
+    let mut jpeg = Vec::new();
+    (&mut file).take(2).read_to_end(&mut jpeg)?;
+    if jpeg != [0xff, 0xd8] {
+        return read_regular(path, li_fs::read::MAX_FILE_BYTES);
+    }
+    file.rewind()?;
+    jpeg_metadata(&mut file, |segment| {
+        jpeg.extend_from_slice(segment.get(2..)?);
+        None::<()>
+    });
+    Ok(jpeg)
 }
 
 /// Photo ids touched by an op (for auto-write).
