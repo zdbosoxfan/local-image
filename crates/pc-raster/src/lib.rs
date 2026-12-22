@@ -440,8 +440,8 @@ impl Surface {
 
     /// Reads `r` as straight RGBA floats (converting from the surface's
     /// model) into `out` (`w*h` entries), without per-pixel allocation.
-    /// Fast paths for RGB(A) and gray(A) at 8/16/32 bits read tile bytes
-    /// directly; missing tiles are filled with the default pixel.
+    /// Fast paths for RGBA at 8/16/32 bits and gray with alpha at 8/16 bits
+    /// read tile bytes directly; missing tiles are filled with the default pixel.
     pub fn read_rgba_into(&self, r: Rect, out: &mut [[f32; 4]]) {
         let w = r.width() as usize;
         debug_assert_eq!(out.len(), w * r.height() as usize);
@@ -471,6 +471,35 @@ impl Surface {
                         for (d, s) in dst.iter_mut().zip(src.as_chunks::<2>().0) {
                             let g = s[0] as f32 / 255.0;
                             *d = [g, g, g, s[1] as f32 / 255.0];
+                        }
+                    }
+                    (ColorMode::Rgb, SampleType::U16, true) => {
+                        let src = &t.data[base * 2..(base + dst.len() * 4) * 2];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<8>().0) {
+                            *d = [
+                                u16::from_ne_bytes([s[0], s[1]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[2], s[3]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[4], s[5]]) as f32 / 65535.0,
+                                u16::from_ne_bytes([s[6], s[7]]) as f32 / 65535.0,
+                            ];
+                        }
+                    }
+                    (ColorMode::Grayscale, SampleType::U16, true) => {
+                        let src = &t.data[base * 2..(base + dst.len() * 2) * 2];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+                            let g = u16::from_ne_bytes([s[0], s[1]]) as f32 / 65535.0;
+                            *d = [g, g, g, u16::from_ne_bytes([s[2], s[3]]) as f32 / 65535.0];
+                        }
+                    }
+                    (ColorMode::Rgb, SampleType::F32, true) => {
+                        let src = &t.data[base * 4..(base + dst.len() * 4) * 4];
+                        for (d, s) in dst.iter_mut().zip(src.as_chunks::<16>().0) {
+                            *d = [
+                                f32::from_ne_bytes([s[0], s[1], s[2], s[3]]),
+                                f32::from_ne_bytes([s[4], s[5], s[6], s[7]]),
+                                f32::from_ne_bytes([s[8], s[9], s[10], s[11]]),
+                                f32::from_ne_bytes([s[12], s[13], s[14], s[15]]),
+                            ];
                         }
                     }
                     _ => {
