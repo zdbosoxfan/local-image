@@ -117,14 +117,15 @@ fn profile_import_reports_unusable_inputs_and_writes_no_temp_copy() {
     let _ = std::fs::remove_dir_all(&src);
 }
 
-/// Importing a LUT that is already imported (same title, group and table) returns the profile
-/// there is, with no second entry or copy; a changed table under the same title is a new profile.
+/// Importing a LUT that is already imported (same name, group and table) returns the profile
+/// there is, with no second entry or copy, also from a file without a TITLE line named like the
+/// title; a changed table under the same title is a new profile.
 #[test]
 fn cube_imported_twice_is_one_profile() {
     let src = temp_dir("cubetwice");
     let lib = temp_dir("cubetwicelib");
-    let cube = |red: f32| {
-        let mut c = String::from("TITLE \"Twice Test\"\nLUT_3D_SIZE 2\n");
+    let untitled = |red: f32| {
+        let mut c = String::from("LUT_3D_SIZE 2\n");
         for b in 0..2 {
             for g in 0..2 {
                 for r in 0..2 {
@@ -134,6 +135,7 @@ fn cube_imported_twice_is_one_profile() {
         }
         c
     };
+    let cube = |red: f32| format!("TITLE \"Twice Test\"\n{}", untitled(red));
     std::fs::create_dir_all(src.join("Twice Looks")).unwrap();
     std::fs::write(src.join("Twice Looks/look.cube"), cube(1.0)).unwrap();
     let mut s = Session::new().with_fs();
@@ -150,6 +152,12 @@ fn cube_imported_twice_is_one_profile() {
     let again = import(&mut s);
     assert_eq!(again["imported"][0]["id"], id.as_str(), "the profile there is: {again}");
     assert_eq!(again["imported"][0]["existing"], true, "{again}");
+    // the same table in a file without a TITLE line, named like the title, in a folder of the same name
+    let bare = src.join("bare/Twice Looks");
+    std::fs::create_dir_all(&bare).unwrap();
+    std::fs::write(bare.join("Twice Test.cube"), untitled(1.0)).unwrap();
+    let r = s.execute("profile.import", &json!({"paths": [bare.to_string_lossy()]})).unwrap();
+    assert_eq!(r["imported"][0]["id"], id.as_str(), "the profile there is: {r}");
     assert_eq!(s.lut_profiles.len(), 1, "one entry: {:?}", s.lut_profiles);
     assert_eq!(copies(), 1, "one copy in Profiles/");
     // a different table under the same title and group is another profile
