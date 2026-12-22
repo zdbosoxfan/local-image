@@ -320,7 +320,7 @@ pub struct Session {
     /// Photos whose GPS position was set or cleared by a command in this session (the Info panel's
     /// GPS field, Auto-Tag from Tracklog): their sidecars take LightCraft's position as it is
     /// ([`sidecar::GPS_OWNED`]), so a cleared one (or an undone geotag) is removed from the sidecar
-    /// too. Other photos' sidecar GPS is never removed (LightCraft doesn't read GPS from sidecars).
+    /// too. Other photos' sidecar GPS is never removed, only replaced by a position the library has.
     /// Cleared when another library opens: photo ids are per library.
     pub gps_edited: std::collections::HashSet<PhotoId>,
     /// Photos whose capture time was edited by a command in this session (Edit Capture Time): as

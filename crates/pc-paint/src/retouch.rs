@@ -127,9 +127,8 @@ pub fn stroke_coverage_within(stroke: &Stroke, max_pixels: u64) -> Option<(Rect,
     // Rendering is what the budget is for, so it cannot be the first thing that happens: the
     // tiles are built by `push` and held until the dense buffer is made, and a two-point stroke
     // spanning the accepted coordinate range fills 93,754 of them (1.5 GB) before the check
-    // below ever runs. The points' own box is a lower bound on where the dabs land, so a stroke
-    // already too wide at its points cannot fit however it renders, and can be refused without
-    // rendering at all. Loose on purpose: it only has to catch the absurd ones.
+    // below ever runs. The dabs land along the points' own box, so a stroke already too wide at
+    // its points is refused without rendering at all. Loose on purpose: it only has to catch the absurd ones.
     if points_extent(stroke) > max_pixels {
         return None;
     }
@@ -143,10 +142,8 @@ pub fn stroke_coverage_within(stroke: &Stroke, max_pixels: u64) -> Option<(Rect,
     Some(r.dense_coverage())
 }
 
-/// Pixels the stroke's own points span, as a lower bound on the extent its dabs will cover.
-///
-/// A dab is centred on the path through the points, and scattering and a dual brush only move
-/// dabs further out, so the rendered extent contains this box whenever anything is drawn at all.
+/// Pixels the stroke's own points span, as an estimate of the least its dabs will cover: a dab is
+/// centred on the path through the points, and only scattering can move the end dabs inside it.
 /// An empty stroke spans nothing. Saturating throughout: the points are input-derived and may be
 /// far apart, and this must answer rather than overflow.
 fn points_extent(stroke: &Stroke) -> u64 {

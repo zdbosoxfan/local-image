@@ -708,7 +708,8 @@ fn content_options(s: &mut Session, _: &Value) -> Result<Value> {
 // Export just the active layer
 
 /// The layer rendered alone (visible, its blend mode ignored) and trimmed to its pixels, as a
-/// one-layer document — what Export As does for a layer.
+/// one-layer document — what Export As does for a layer. A layer in a clipping group is rendered
+/// with its whole group ([`clipping_stack`]), where that goes for the base.
 pub fn layer_document(doc: &Document, id: LayerId) -> Result<Document> {
     let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     let mut tmp = doc.clone();
