@@ -34,6 +34,16 @@ fn hashes_match_uncached_keys_and_are_not_recomputed_for_sizes_metadata_or_befor
         assert_eq!(job.key, expected);
         assert_eq!(job.cache.unwrap().1, disk);
     }
+    let p = s.catalog.photo(PhotoId(1)).unwrap().clone();
+    let view = Hasher128::new()
+        .str(&content_key(&p))
+        .str("view")
+        .u64(p.develop.hash64())
+        .u64(1)
+        .u64(RENDER_CACHE_VERSION)
+        .u64(crate::camera_profiles::cache_key())
+        .finish();
+    assert_eq!(s.loupe_job(p.id, 2560, 2560, true).unwrap().view_cache.unwrap().1, view);
     s.catalog.apply(Op::SetRating { id: PhotoId(1), rating: 4 }).unwrap();
     s.thumb_job(PhotoId(1), 256).unwrap();
     s.render_job(PhotoId(1), 256, 256, true, true).unwrap();
