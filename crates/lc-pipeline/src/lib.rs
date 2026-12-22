@@ -664,8 +664,8 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
         [wb_t, wb_tint, info.as_shot_temp, info.as_shot_tint].map(f64::to_bits),
         format!("{:?}", s.spots),
         format!("{eyes:?}"),
-        // defringe runs in this stage
-        format!("{:?}", s.optics),
+        // defringe runs in this stage, while the section is on
+        (s.section_enabled("optics"), format!("{:?}", s.optics)),
         // the negative conversion runs in this stage (only while it is on: its sliders change
         // nothing while it is off)
         format!("{:?}", negative::params(s)),
@@ -918,9 +918,9 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
     };
     lap("wb/spots/nr", &mut t);
     let primary_key = primary::key(&plan, info);
-    // The proxy runs the linear stage at its own size, so what `lin_key` holds in output pixels
-    // (the pupils) or leaves out (the Optics switch, which defringe obeys) counts separately.
-    let proxy_key = hash_of((lin_key, plan.settings.section_enabled("optics"), format!("{:?}", plan.settings.red_eye)));
+    // The proxy runs the linear stage at its own size, so the pupils, which `lin_key` holds in
+    // output pixels, count separately.
+    let proxy_key = hash_of((lin_key, format!("{:?}", plan.settings.red_eye)));
     let mut proxy = cached.as_ref().and_then(|e| e.proxy.clone()).filter(|(k, _)| *k == proxy_key);
     let primary = if primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|(key, _)| *key == primary_key) {

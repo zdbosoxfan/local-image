@@ -213,6 +213,26 @@ fn stage_cache_matches_uncached_render_through_a_slider_session() {
 }
 
 #[test]
+fn switching_optics_off_brings_a_defringed_edge_back_in_a_cached_render() {
+    use crate::{StageCache, render_cached};
+    use std::sync::Arc;
+    // a purple fringe between a bright and a dark side
+    let src = Arc::new(RgbFrame::from_fn(40, 20, |x, _| match x {
+        0..20 => [0.9; 3],
+        20 => [0.25, 0.05, 0.45],
+        _ => [0.02; 3],
+    }));
+    let (info, req, cache) = (SourceInfo::default(), RenderRequest::fit(40, 20), StageCache::default());
+    let mut s = DevelopSettings::default();
+    s.optics.defringe_purple_amount = 10.0;
+    let on = render_cached(&src, &info, &s, &req, &cache).image;
+    s.set_section_enabled("optics", false);
+    let off = render_cached(&src, &info, &s, &req, &cache).image;
+    assert_ne!(on, off);
+    assert_eq!(off, render(&src, &info, &s, &req).image);
+}
+
+#[test]
 fn exposure_after_spatial_filters_equals_exposing_the_source() {
     // The pipeline filters the image before exposure and applies exposure per pixel; filters on
     // log luminance are shift-equivariant, so this must equal scaling the source.
