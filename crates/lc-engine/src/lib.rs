@@ -894,22 +894,6 @@ impl Session {
                 f.subfolders = b.subfolders;
             }
             let mut visible = self.catalog.query(&f, &self.sort);
-            if matches!(self.source, LibrarySource::Album(_))
-                && self.sort.key == lightcraft_catalog::SortKey::CaptureDate
-                && let LibrarySource::Album(a) = self.source
-                && let Some(al) = self.catalog.album(a)
-                && !al.is_smart()
-                && self.filter == Filter::default()
-            {
-                let mut order = std::collections::HashMap::with_capacity(al.photos.len());
-                for (i, id) in al.photos.iter().enumerate() {
-                    order.entry(*id).or_insert(i);
-                }
-                visible.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-                if !self.sort.ascending {
-                    visible.reverse();
-                }
-            }
             if self.source == LibrarySource::RecentlyAdded {
                 // newest import first, whatever the sort (the grid groups by import day)
                 let cat = &self.catalog;

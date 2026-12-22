@@ -573,6 +573,32 @@ fn random_sort_applies_to_albums_too() {
     assert_eq!(in_album, expect, "the album shows its photos in the shuffle's order, not manual order");
 }
 
+/// A regular album sorted by Capture Date lists its photos by capture date, as All Photos does,
+/// not in the order they were added to the album; descending is the reverse of ascending.
+#[test]
+fn an_album_sorted_by_capture_date_follows_capture_dates_not_the_order_added() {
+    let mut s = Session::with_demo();
+    let ids: Vec<_> = s.catalog.photos().take(4).map(|p| p.id).collect();
+    for (i, id) in ids.iter().enumerate() {
+        let captured = Some(format!("2020-0{}-01T10:00:00", i + 1));
+        s.catalog.apply(lightcraft_catalog::Op::SetCaptured { id: *id, captured }).unwrap();
+    }
+    // added neither oldest first nor newest first
+    let added = [ids[2], ids[0], ids[3], ids[1]];
+    let album = s.execute("album.create", &json!({"name": "Mixed"})).unwrap()["id"].as_u64().unwrap();
+    s.execute("album.addPhotos", &json!({"id": album, "ids": added.iter().map(|id| id.0).collect::<Vec<_>>()})).unwrap();
+
+    for ascending in [false, true] {
+        s.execute("library.sort", &json!({"key": "captureDate", "ascending": ascending})).unwrap();
+        s.execute("library.source", &json!({"kind": "all"})).unwrap();
+        let expected: Vec<_> = s.visible_cloned().into_iter().filter(|id| added.contains(id)).collect();
+        s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
+        let shown = s.visible_cloned();
+        assert_eq!(shown, expected, "ascending={ascending}: the album follows the capture dates, as All Photos does");
+        assert_ne!(shown, added, "ascending={ascending}: not the order they were added");
+    }
+}
+
 /// Choosing Random from another sort is a fresh shuffle (not the fixed seed-0 order); picking it
 /// again, or changing only the direction, keeps the shuffle on screen; an explicit seed wins.
 #[test]
