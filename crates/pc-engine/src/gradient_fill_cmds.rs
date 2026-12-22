@@ -1,7 +1,7 @@
 //! Live gradients: the Gradient tool's non-destructive mode (Photoshop 2023+). A drag makes a
-//! Gradient Fill layer above the active layer, masked by the selection, whose start and end
-//! points, colour stops, opacity stops and midpoints stay editable on canvas afterwards. The
-//! classic destructive mode is `paint.gradient`.
+//! Gradient Fill layer above the active layer (or turns an empty pixel layer into one), masked by
+//! the selection, whose start and end points, colour stops, opacity stops and midpoints stay
+//! editable on canvas afterwards. The classic destructive mode is `paint.gradient`.
 //!
 //! A live gradient is laid out on the canvas ("Align with layer" off), so its handles stay put
 //! when its mask changes. Its start/end points are stored as the fill's angle, scale and centre
@@ -13,7 +13,7 @@
 
 use photocraft_color::Color;
 use photocraft_compose::gradient_fill as gf;
-use photocraft_doc::{Document, Fill, GradientMethod, GradientStyle, Layer, LayerContent, LayerId, LayerMask};
+use photocraft_doc::{Document, Fill, GradientMethod, GradientStyle, Layer, LayerContent, LayerId, LayerMask, Locks};
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
@@ -301,13 +301,40 @@ pub fn new_layer(s: &Session, doc: &Document, p: &Value) -> Result<Layer> {
     Ok(l)
 }
 
+/// The empty pixel layer a live gradient turns into the Gradient Fill layer: Photoshop converts
+/// the active layer in place (name and place kept) instead of adding one above it when it is a
+/// visible, unlocked pixel layer with no pixels, no mask and no vector metadata. Any other layer
+/// gets a new layer above.
+pub fn convert_target(doc: &Document, active: Option<LayerId>) -> Option<LayerId> {
+    let l = doc.layer(active?)?;
+    let LayerContent::Raster(pixels) = &l.content else { return None };
+    let plain = l.visible && l.locks == Locks::default() && l.mask.is_none() && l.vector_mask.is_none() && l.vector.is_empty();
+    (plain && pixels.content_bounds().is_empty()).then_some(l.id)
+}
+
+/// `new` takes the place of the empty pixel layer `old`: the id, name, label and clipping stay, and
+/// the layer is revealed by a white mask unless the selection already masks it.
+pub fn convert_in_place(doc: &mut Document, old: LayerId, mut new: Layer) -> Result<LayerId> {
+    let slot = doc.layer_mut(old).ok_or(EngineError::NoLayer(old))?;
+    new.id = old;
+    new.name = slot.name.clone();
+    new.label = slot.label;
+    new.clipped = slot.clipped;
+    new.mask.get_or_insert_with(LayerMask::reveal_all);
+    *slot = new;
+    Ok(old)
+}
+
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let layer = {
         let d = s.active().ok_or(EngineError::NoDocument)?;
         new_layer(s, &d.doc, p)?
     };
     let id = s.edit("New Gradient Fill Layer", |doc, active| {
-        let id = doc.insert_above(*active, layer);
+        let id = match convert_target(doc, *active) {
+            Some(old) => convert_in_place(doc, old, layer)?,
+            None => doc.insert_above(*active, layer),
+        };
         *active = Some(id);
         Ok(id)
     })?;
@@ -541,7 +568,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Gradient (Live)",
             menu: &[],
             shortcut: None,
-            params: r##"{"from":[x,y],"to":[x,y],"method":"classic|perceptual"?,"style":"linear|radial|angle|reflected|diamond"="linear","gradient":preset name?,"stops":[[t,"#rrggbb"|"foreground"|"background"],…]?,"transparency":[[t,0..100],…]? (default: the current gradient),"reverse":bool=false,"dither":bool=true,"opacity":0..100=100,"mode":"normal|multiply|…"="normal"} → {"layer":id}; a Gradient Fill layer above the active layer, masked by the selection"##,
+            params: r##"{"from":[x,y],"to":[x,y],"method":"classic|perceptual"?,"style":"linear|radial|angle|reflected|diamond"="linear","gradient":preset name?,"stops":[[t,"#rrggbb"|"foreground"|"background"],…]?,"transparency":[[t,0..100],…]? (default: the current gradient),"reverse":bool=false,"dither":bool=true,"opacity":0..100=100,"mode":"normal|multiply|…"="normal"} → {"layer":id}; a Gradient Fill layer above the active layer (an empty pixel layer becomes it in place), masked by the selection"##,
             enabled: has_doc,
             run: create,
             journal: true,

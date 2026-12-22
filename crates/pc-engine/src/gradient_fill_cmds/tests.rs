@@ -67,6 +67,75 @@ fn create_masks_the_layer_with_the_selection() {
     assert_eq!(flat.px[20 * 48 + 30], [1.0, 1.0, 1.0, 1.0]);
 }
 
+fn add_layer(s: &mut Session, name: &str) -> LayerId {
+    LayerId(s.execute("layer.new.layer", json!({"name": name})).unwrap()["layer"].as_u64().unwrap())
+}
+
+fn names(s: &Session) -> Vec<String> {
+    s.active().unwrap().doc.layers.iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn an_empty_pixel_layer_becomes_the_gradient_fill_layer_in_place() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    let steps = s.active().unwrap().history.past_len();
+    let r = s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(r["layer"].as_u64(), Some(top.0));
+    assert_eq!(names(&s), ["Background", "Top"], "the layer count and names do not change");
+    let d = s.active().unwrap();
+    assert_eq!(d.active_layer, Some(top));
+    let l = d.doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)), "{}", l.content.kind_name());
+    let m = l.mask.as_ref().expect("a white mask");
+    assert_eq!((m.value(0, 0), m.value(47, 31)), (1.0, 1.0));
+    assert_eq!(d.history.past_len(), steps + 1, "one history state");
+    assert_eq!(d.history.undo_label(), Some("New Gradient Fill Layer"));
+    // Undo restores the empty pixel layer.
+    s.execute("edit.undo", json!({})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Raster(_)) && l.mask.is_none());
+}
+
+#[test]
+fn a_layer_with_pixels_or_the_background_gets_a_new_layer_above() {
+    let mut s = session(8, "white");
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Gradient Fill 1"]);
+
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Top", "Gradient Fill 1"]);
+    assert!(matches!(s.active().unwrap().doc.layer(top).unwrap().content, LayerContent::Raster(_)));
+}
+
+#[test]
+fn a_hidden_or_locked_empty_layer_keeps_getting_a_new_layer() {
+    for props in [json!({"visible": false}), json!({"locks": {"all": true}})] {
+        let mut s = session(8, "white");
+        let top = add_layer(&mut s, "Top");
+        s.execute("layer.setProps", props.clone()).unwrap();
+        s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+        assert_eq!(names(&s), ["Background", "Top", "Gradient Fill 1"], "{props}");
+        assert!(matches!(s.active().unwrap().doc.layer(top).unwrap().content, LayerContent::Raster(_)), "{props}");
+    }
+}
+
+#[test]
+fn with_a_selection_the_converted_layers_mask_is_the_selection() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.execute("select.rect", json!({"x": 4, "y": 4, "width": 10, "height": 8})).unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Top"]);
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    let m = l.mask.as_ref().unwrap();
+    assert_eq!((m.value(5, 5), m.value(30, 20)), (1.0, 0.0));
+}
+
 /// Pixel parity: a live gradient composites exactly like painting the same drag.
 fn parity(depth: u32, background: &str, extra: Value, select: bool, tol: f32) {
     for style in STYLES {
