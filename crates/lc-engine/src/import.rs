@@ -883,9 +883,11 @@ impl ImportJob {
                     local_sizes.insert(path.clone(), p.file_size);
                 }
             }
-            // (a copy that was only browsed in Local isn't in the library)
+            // (a copy that was only browsed in Local isn't in the library; a virtual copy shares its original's content
+            // like its file)
             if !p.local
                 && let Some(h) = &p.content_hash
+                && (p.copy_of.is_none() || !by_hash.contains_key(h))
             {
                 by_hash.insert(h.clone(), Some(p.id));
             }

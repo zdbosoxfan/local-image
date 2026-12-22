@@ -1088,7 +1088,8 @@ fn copying_or_moving_a_deleted_photo_restores_it_on_the_library_copy() {
             id
         };
         let (own, gone, reused) = (add(&mut s, "own.png", 1), add(&mut s, "gone.png", 2), add(&mut s, "reused.png", 3));
-        let virtual_copy = s.execute("photo.virtualCopy", &json!({"ids": [own]})).unwrap()["ids"][0].as_u64().unwrap();
+        let mut virtual_copy = |id: u64| s.execute("photo.virtualCopy", &json!({"ids": [id]})).unwrap()["ids"][0].as_u64().unwrap();
+        let (own_copy, gone_copy) = (virtual_copy(own), virtual_copy(gone));
         s.execute("photo.delete", &json!({"ids": [own, gone, reused]})).unwrap();
         std::fs::rename(card.join("gone.png"), card.join("again.png")).unwrap();
         write_png(&card.join("reused.png"), 4);
@@ -1100,7 +1101,7 @@ fn copying_or_moving_a_deleted_photo_restores_it_on_the_library_copy() {
         assert!([own, gone].iter().all(|id| s.catalog.photo(PhotoId(*id)).unwrap().rating == 4), "{mode}: back with their edits");
         // the card is formatted: every photo has its own content in the library
         std::fs::remove_dir_all(&card).unwrap();
-        for id in [own, virtual_copy, gone, r["imported"][0].as_u64().unwrap()] {
+        for id in [own, own_copy, gone, gone_copy, r["imported"][0].as_u64().unwrap()] {
             let p = s.catalog.photo(PhotoId(id)).unwrap();
             let Source::File { path } = &p.source else { panic!("{:?}", p.source) };
             assert!(!p.deleted && Path::new(path).starts_with(lib.join("Originals")), "{mode}: {path}");
