@@ -322,6 +322,7 @@ pub fn open(app: &mut PhotocraftApp, command: &str) -> Option<u64> {
     restore(app, &mut fields);
     if command == "image.rotation.arbitrary" {
         straighten_defaults(app, &mut fields);
+        fields.insert("interpolation".into(), json!(photocraft_engine::mode_cmds::preferred_rotation_interpolation(&app.session)));
     }
     if command == "edit.assignProfile" {
         assign_profile_defaults(app, &mut fields);

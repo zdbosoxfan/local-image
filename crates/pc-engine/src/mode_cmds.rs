@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::canvas_geom::Turn;
 use crate::commands::CommandSpec;
+use crate::prefs::Interpolation;
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -54,6 +55,17 @@ pub fn rotated_size(size: Size, deg: f64) -> Size {
     Size::new(nw as u32, nh as u32)
 }
 
+/// The `interpolation` Image Rotation › Arbitrary takes when it is given none, from Preferences ›
+/// General › Image Interpolation. The rotation has one bicubic, so the bicubic variants and
+/// Preserve Details all use it.
+pub fn preferred_rotation_interpolation(s: &Session) -> &'static str {
+    match s.prefs().general.image_interpolation {
+        Interpolation::Nearest => "nearest",
+        Interpolation::Bilinear => "bilinear",
+        _ => "bicubic",
+    }
+}
+
 fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "image.rotation.arbitrary";
     let angle = f64::from(num(p, "angle", 0.0));
@@ -88,7 +100,7 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"width": size.width, "height": size.height}));
     }
     let bg = s.tools.background;
-    let interp = Interp::parse(str_or(p, "interpolation", "bicubic")).map_err(|e| bad(CMD, e))?;
+    let interp = Interp::parse(str_or(p, "interpolation", preferred_rotation_interpolation(s))).map_err(|e| bad(CMD, e))?;
     let size = s.edit("Rotate Canvas", |doc, _| {
         let (size, _) = rotate_doc(doc, deg, interp, bg)?;
         // As in Photoshop, Image Rotation drops the selection; the step's one undo brings it back.
@@ -469,7 +481,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "image.rotation.arbitrary",
             "Arbitrary…",
             ["Image", "Image Rotation"],
-            r##"{"angle":-359.99..359.99=0,"direction":"cw|ccw"="cw","interpolation":"bicubic|bilinear|nearest"="bicubic"}"##,
+            r##"{"angle":-359.99..359.99=0,"direction":"cw|ccw"="cw","interpolation":"bicubic|bilinear|nearest" (absent: Preferences › General › Image Interpolation; its bicubic variants and Preserve Details resample as bicubic)}"##,
             has_doc,
             rotate_arbitrary
         ),
@@ -528,6 +540,10 @@ pub fn display_document(doc: &Document) -> Option<Document> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "mode_cmds/rotate_canvas_interpolation_pref_tests.rs"]
+mod rotate_canvas_interpolation_pref_tests;
 
 #[cfg(test)]
 #[path = "mode_cmds/rotate_canvas_right_angle_tests.rs"]
