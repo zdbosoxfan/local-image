@@ -42,12 +42,14 @@ enum Reach {
     All,
 }
 
-/// Every command that can throw away unsaved changes. A new one only needs a row here.
+/// Every command that can throw away unsaved changes. A new one needs a row here, and its callers
+/// to go through [`crate::menus::invoke`] or [`intercept`].
 const DISCARDING: &[(&str, Reach)] = &[
     ("file.close", Reach::Target),
     ("file.revert", Reach::Target),
     ("file.closeOthers", Reach::AllButTarget),
     ("file.closeAll", Reach::All),
+    ("channel.split", Reach::Target),
     (EXIT, Reach::All),
 ];
 
@@ -57,6 +59,8 @@ fn discarded(app: &PhotocraftApp, id: &str, params: &Value) -> (Option<DocId>, V
     let docs = app.session.documents();
     let target = params.get("document").and_then(Value::as_u64).map(|i| i as usize).or(app.session.active_index());
     let affected: Vec<usize> = match DISCARDING.iter().find(|(c, _)| *c == id) {
+        // Split Channels can keep the original open.
+        Some(_) if id == "channel.split" && params.get("closeOriginal").and_then(Value::as_bool) == Some(false) => Vec::new(),
         Some((_, Reach::Target)) => target.into_iter().collect(),
         Some((_, Reach::AllButTarget)) => (0..docs.len()).filter(|&i| Some(i) != target).collect(),
         Some((_, Reach::All)) => (0..docs.len()).collect(),

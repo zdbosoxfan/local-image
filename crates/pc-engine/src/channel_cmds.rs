@@ -1280,8 +1280,8 @@ fn merge_spot(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Split Channels: one grayscale document per colour and alpha channel; closes the original.
 fn split(s: &mut Session, p: &Value) -> Result<Value> {
-    let idx = s.active_index().ok_or(EngineError::NoDocument)?;
-    let doc = s.documents()[idx].doc.clone();
+    let idx = p.get("document").and_then(Value::as_u64).map(|v| v as usize).or(s.active_index()).ok_or(EngineError::NoDocument)?;
+    let doc = s.documents().get(idx).ok_or(EngineError::NoDocument)?.doc.clone();
     let area = doc.bounds();
     let (px, n) = native_pixels(&doc, None)?;
     let mode = edit_mode(&doc);
@@ -1296,7 +1296,7 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
         docs.push(gray_document(&format!("{}_{}", doc.name, ch.name), &doc, &read_plane(&ch.surface, area)));
     }
     if p.get("closeOriginal").and_then(Value::as_bool).unwrap_or(true) {
-        s.close(idx)?;
+        crate::file_cmds::close_document(s, idx, p)?;
     }
     let made: Vec<usize> = docs.into_iter().map(|d| s.add_document(d, None)).collect();
     Ok(json!({ "documents": made }))
@@ -1619,7 +1619,7 @@ pub fn specs() -> Vec<CommandSpec> {
             options
         ),
         spec!("channel.mergeSpot", "Merge Spot Channel", [], None, r##"{"channel":index|name?=targeted or first spot}"##, has_spot, merge_spot),
-        spec!("channel.split", "Split Channels", [], None, r##"{"closeOriginal":bool=true}"##, can_split, split),
+        spec!("channel.split", "Split Channels", [], None, r##"{"document":index?,"closeOriginal":bool=true}"##, can_split, split),
         spec!(
             "channel.merge",
             "Merge Channels…",
