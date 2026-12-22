@@ -193,3 +193,42 @@ fn invalid_and_oversized_map_requests_leave_document_and_history_unchanged() {
         assert_eq!(s.journal, journal);
     }
 }
+
+/// Measured in Photoshop on a 256x256 layer whose red is x and green is y, with the canvas cropped
+/// to its top-left 128x128: Displace (10 %, a stretched horizontal ramp map, no selection) moves
+/// these pixels of row 64 by (dx, 0).
+#[test]
+fn displace_frames_the_layers_pixels_past_the_canvas() {
+    let ramp = |s: &mut Session, layer: bool| {
+        s.edit("ramp", |doc, active| {
+            let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
+            for y in 0..256 {
+                for x in 0..256 {
+                    let green = if layer { y } else { 128 };
+                    surf.write_pixel(x, y, &[x as f32 / 255.0, green as f32 / 255.0, 0.0, 1.0]);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    };
+    for as_smart_object in [false, true] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width":256,"height":256})).unwrap();
+        ramp(&mut s, false);
+        s.execute("file.new", json!({"width":256,"height":256,"background":"transparent"})).unwrap();
+        ramp(&mut s, true);
+        s.execute("image.canvasSize", json!({"width":128,"height":128,"anchor":"topLeft"})).unwrap();
+        if as_smart_object {
+            s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        }
+        s.execute(DISPLACE, json!({"horizontal":10,"vertical":0,"fit":"stretch","mapDocument":0})).unwrap();
+        let state = s.active().unwrap();
+        let surf = state.doc.layer(state.active_layer.unwrap()).unwrap().surface().unwrap();
+        for (x, dx) in [(12, -12), (60, -7), (120, -1)] {
+            let px = surf.pixel(x, 64);
+            let moved = ((px[0] * 255.0).round() as i32 - x, (px[1] * 255.0).round() as i32 - 64);
+            assert!((moved.0 - dx).abs() <= 1 && moved.1 == 0, "smart object: {as_smart_object}, x {x}: {moved:?}, Photoshop ({dx}, 0)");
+        }
+    }
+}
