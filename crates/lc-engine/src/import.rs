@@ -1281,6 +1281,11 @@ fn append_completed_entries(
                         }
                         if dng {
                             info.format = "DNG".into();
+                            // Find Missing Photos looks for a file of the recorded size. The hash stays the raw's:
+                            // importing the card again is compared with it.
+                            if let Ok(meta) = std::fs::metadata(&stored) {
+                                info.file_size = meta.len();
+                            }
                         }
                         items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None, restore })));
                     }
