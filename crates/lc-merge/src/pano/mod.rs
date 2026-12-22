@@ -353,16 +353,16 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
     let mut label = vec![u16::MAX; pw * ph];
     for (i, t) in tiles.iter().enumerate() {
         let Some(t) = t else { continue };
-        for ty in 0..t.h {
-            let row = (t.y0 + ty) * pw + t.x0;
+        let rows = t.y0 * pw..(t.y0 + t.h) * pw;
+        best[rows.clone()].par_chunks_mut(pw).zip(label[rows].par_chunks_mut(pw)).enumerate().for_each(|(ty, (best, label))| {
             for tx in 0..t.w {
                 let w = t.wgt[ty * t.w + tx];
-                if w > best[row + tx] {
-                    best[row + tx] = w;
-                    label[row + tx] = i as u16;
+                if w > best[t.x0 + tx] {
+                    best[t.x0 + tx] = w;
+                    label[t.x0 + tx] = i as u16;
                 }
             }
-        }
+        });
     }
     check(progress, 0.7, "Blending")?;
     // Raw frames clip at different compensated levels; saturated values all take the highest,
@@ -379,7 +379,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         let g = gains[i] as f32;
         let mut vals = Buf::new(t.w, t.h, 3);
         let mut mask = Buf::new(t.w, t.h, 1);
-        for ty in 0..t.h {
+        let fill_row = |ty: usize, vals: &mut [f32], mask: &mut [f32], saturated: &mut [u8]| {
             for tx in 0..t.w {
                 let k = ty * t.w + tx;
                 let owned = label[(t.y0 + ty) * pw + t.x0 + tx] == i as u16;
@@ -388,19 +388,26 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
                         let v = match clip {
                             Some(clip) if t.rgb[k][c] >= frames[i].clip => {
                                 if owned {
-                                    saturated[(t.y0 + ty) * pw + t.x0 + tx] |= 1 << c;
+                                    saturated[t.x0 + tx] |= 1 << c;
                                 }
                                 clip
                             }
                             _ => t.rgb[k][c] * g,
                         };
-                        vals.data[k * 3 + c] = v.max(1e-6).ln();
+                        vals[tx * 3 + c] = v.max(1e-6).ln();
                     }
                 }
                 if owned {
-                    mask.data[k] = 1.0;
+                    mask[tx] = 1.0;
                 }
             }
+        };
+        let rows = vals.data.par_chunks_mut(t.w * 3).zip(mask.data.par_chunks_mut(t.w));
+        if clip.is_some() {
+            let saturated = saturated[t.y0 * pw..(t.y0 + t.h) * pw].par_chunks_mut(pw);
+            rows.zip(saturated).enumerate().for_each(|(ty, ((vals, mask), saturated))| fill_row(ty, vals, mask, saturated));
+        } else {
+            rows.enumerate().for_each(|(ty, (vals, mask))| fill_row(ty, vals, mask, &mut []));
         }
         push_pull(&mut vals, &t.wgt);
         blender.add(t.x0, t.y0, vals, mask);
@@ -411,16 +418,16 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
     let pin = clip.unwrap_or_default();
     let mut image = RgbFrame::new(cw, ch);
     let mut alpha = GrayFrame::new(cw, ch);
-    for y in 0..ch {
+    image.data.par_chunks_mut(cw).zip(alpha.data.par_chunks_mut(cw)).enumerate().for_each(|(y, (image, alpha))| {
         for x in 0..cw {
             let k = y * pw + x;
             if label[k] != u16::MAX {
                 let pinned = saturated.get(k).copied().unwrap_or(0);
-                image.data[y * cw + x] = [0, 1, 2].map(|c| if pinned & (1 << c) != 0 { pin } else { out.data[k * 3 + c].exp() });
-                alpha.data[y * cw + x] = 1.0;
+                image[x] = [0, 1, 2].map(|c| if pinned & (1 << c) != 0 { pin } else { out.data[k * 3 + c].exp() });
+                alpha[x] = 1.0;
             }
         }
-    }
+    });
     check(progress, 0.92, "Finishing")?;
     let (mut image, alpha) = finish::boundary_warp(&image, &alpha, opts.boundary_warp / 100.0);
     let crop = if opts.auto_crop {
