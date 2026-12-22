@@ -241,12 +241,13 @@ mod parity {
         let response = std::array::from_fn(|_| (0..256).map(|i| (srgb_to_linear(i as f32 / 255.0).max(1e-5) as f64).ln()).collect());
         let opts = MergeOptions { exposures: vec![0.5, 1.0, 2.0], remove_ghosts: false, ghost_base: Some(1), response: Some(response) };
         let actual = merge(w, h, &imgs, &opts).unwrap();
-        // Goldens captured from an independent reference implementation.
+        // Goldens captured from an independent reference implementation, each channel rescaled from
+        // its own median gain to the one gain the channels share (a few parts per million).
         let golden = [
-            [0.04999948, 0.03999894, 0.029998705, 0.7],
-            [0.100998975, 0.08079933, 0.060598865, 0.7],
-            [0.20900197, 0.16719988, 0.12540069, 0.7],
-            [0.33500087, 0.2680009, 0.20100203, 0.7],
+            [0.049999684, 0.03999895, 0.029998636, 0.7],
+            [0.10099939, 0.08079935, 0.060598727, 0.7],
+            [0.20900282, 0.16719992, 0.12540041, 0.7],
+            [0.33500224, 0.26800096, 0.20100158, 0.7],
         ];
         for (index, expected) in [0, 17, 53, 95].into_iter().zip(golden) {
             for (actual, expected) in actual.px[index].iter().zip(expected) {
@@ -320,3 +321,7 @@ mod alpha_coverage {
 #[cfg(test)]
 #[path = "hdr_ghost_clipped_tests.rs"]
 mod hdr_ghost_clipped_tests;
+
+#[cfg(test)]
+#[path = "hdr_colour_cast_tests.rs"]
+mod hdr_colour_cast_tests;

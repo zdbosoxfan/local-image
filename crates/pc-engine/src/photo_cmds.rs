@@ -1093,6 +1093,7 @@ pub fn specs() -> Vec<CommandSpec> {
 mod tests {
     use super::*;
 
+    mod hdr_white_balance;
     mod merge_hdr_defaults;
     mod photomerge_unaligned;
 

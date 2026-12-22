@@ -176,6 +176,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- Merge to HDR Pro keeps the white balance of the source photos; greys in a colourful scene no longer
+  pick up a cast.
 - A brush whose Angle follows Pen Tilt lays the tip across the pen's lean instead of along it.
 - The Measurement Log gives a rectangle its full perimeter, corners included, no longer counts the edge
   of a hole, and takes the gray median of a 32-bit document from its actual samples.
