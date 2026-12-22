@@ -711,6 +711,25 @@ fn colour_range_masks_keep_their_selection_after_global_colour_changes() {
 }
 
 #[test]
+fn colour_range_layers_select_the_picked_colour_on_a_black_and_white_background() {
+    // The pick is the photo's own blue; the finished image the layer works on has no colour left.
+    let src = RgbFrame::from_fn(64, 48, |_, y| if y < 24 { [0.05, 0.09, 0.3] } else { [0.12; 3] });
+    let info = SourceInfo { raw: true, ..Default::default() };
+    let req = RenderRequest::fit(64, 48);
+    let mut s = DevelopSettings { treatment: Treatment::Bw, ..Default::default() };
+    let sample = color_range_sample(&src, &info, &s, &req, Point::new(0.5, 0.2)).unwrap();
+    let base = render(&src, &info, &s, &req).image;
+    let light = lightcraft_develop::Light { exposure: 1.0, ..Default::default() };
+    s.masks.push(Mask {
+        tools: lightcraft_develop::LayerTools { light: Some(light), ..Default::default() },
+        ..mask_of(MaskShape::ColorRange { samples: vec![sample], refine: 30. }, Default::default())
+    });
+    let layered = render(&src, &info, &s, &req).image;
+    assert!(layered.get(32, 10)[1] >= base.get(32, 10)[1] + 20, "the picked sky was missed: {:?} {:?}", layered.get(32, 10), base.get(32, 10));
+    assert!(layered.get(32, 40)[1].abs_diff(base.get(32, 40)[1]) <= 1, "the wall was selected");
+}
+
+#[test]
 fn hidden_masks_overlay_the_selection_they_make_when_shown() {
     // A blue sky over a grey wall; Shadows runs the primary stage and Contrast, Whites and Blacks
     // shape the tone colour selection compares under.
