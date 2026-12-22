@@ -179,6 +179,31 @@ fn a_pasted_object_is_selected_again() {
     assert!(covers(pasted, 0.2, 0.2));
 }
 
+/// An Object pasted together with Geometry is found on the photo as the paste leaves it, the frame
+/// its clicks and its selection are drawn in.
+#[test]
+fn an_object_pasted_with_geometry_is_found_on_the_corrected_photo() {
+    let b = lightcraft_catalog::PhotoId(2);
+    for background in [false, true] {
+        let mut s = Session::with_test_masker();
+        let a = s.active().unwrap();
+        let mut d = (*s.develop_of(a).unwrap()).clone();
+        d.geometry.vertical = 40.0;
+        s.set_develop(a, d, "Geometry").unwrap();
+        s.execute("mask.add", &json!({"kind": "object", "points": [[0.3, 0.7]]})).unwrap();
+        s.execute("develop.copy", &json!({"groups": ["geometry", "masks"]})).unwrap();
+        s.selection = crate::Selection::single(b);
+        s.segmenter.background = background;
+        s.execute("develop.paste", &json!({})).unwrap();
+        let messages = settle(&mut s, Duration::from_secs(30));
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(s.develop_of(b).unwrap().geometry.vertical, 40.0);
+        assert!(covers(&object(&s), 0.3, 0.7));
+        let seen = s.test_masker.as_ref().unwrap().object_looks.lock().unwrap().last().copied();
+        assert_eq!(seen, s.segment_key(b).map(|(key, _)| key), "background: {background}");
+    }
+}
+
 /// Describe runs Greycard's SAM 3 people model in every build: a description names parts, and
 /// without the model (or ONNX Runtime) the command says why at once and adds no mask. A stored
 /// selection needs no model.

@@ -914,7 +914,8 @@ impl Session {
 /// third) and a building (9 %). `fail` makes the next run fail; `slow_cpu` makes every CPU
 /// estimate too slow to admit ([`Session::cpu_estimate`]); `no_sky` finds no sky and
 /// `no_landscape` no part of the landscape; `scene_runs` counts the scene model's runs: the finds,
-/// and the Sky and Landscape shapes not made from a find's labels.
+/// and the Sky and Landscape shapes not made from a find's labels; `object_looks` holds the
+/// [`Session::segment_key`] each Object selection was made for, in turn.
 #[cfg(any(test, feature = "test-masker"))]
 #[derive(Clone, Debug, Default)]
 pub struct TestMasker {
@@ -926,6 +927,7 @@ pub struct TestMasker {
     pub people: std::sync::Arc<std::sync::Mutex<Vec<TestPerson>>>,
     pub no_landscape: bool,
     pub scene_runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub object_looks: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
 }
 
 /// A person the test masker finds: their face box (normalized x0, y0, x1, y1, on a square photo)
