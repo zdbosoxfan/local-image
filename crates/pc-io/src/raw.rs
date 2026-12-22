@@ -133,6 +133,7 @@ fn render_source(
         exact_size: true,
         ..RenderRequest::fit(w.round().max(1.0) as usize, h.round().max(1.0) as usize)
     };
+    lightcraft_pipeline::check_mask_budget(src, info, settings, &req).map_err(IoError::Unsupported)?;
     // The Library's content key of an imported file is its BLAKE3 identity; a Duplicate's own
     // `:dupN` key is not known from the bytes, so its own AI results are left out here.
     let content_key = blake3::hash(bytes).to_hex();
@@ -220,6 +221,24 @@ mod tests {
         });
         let foreign = develop_with_settings("a.dng", &bytes, &settings.to_json()).unwrap();
         assert_eq!(pixels(&foreign), pixels(&plain));
+    }
+
+    /// Brush strokes past a mask's dab budget fail a Develop layer and the Camera Raw Filter, as
+    /// they fail a Library render, rather than leaving the later strokes out.
+    #[test]
+    fn an_over_budget_brush_mask_fails_the_develop() {
+        use lightcraft_develop::{BrushStroke, DevelopSettings, Mask, MaskComponent, MaskOp, MaskShape};
+        use lightcraft_geom::Point;
+        let _test = CACHE_TEST.lock().unwrap();
+        let (w, h) = (64, 40);
+        let far = BrushStroke { points: vec![Point::new(-4000.0, 0.5), Point::new(4000.0, 0.5)], size: 0.05, ..Default::default() };
+        let shape = MaskShape::Brush { strokes: vec![far; 10] };
+        let component = MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape };
+        let settings = DevelopSettings { masks: vec![Mask { components: vec![component], ..Default::default() }], ..Default::default() };
+        let e = develop_with_settings("a.dng", &dng(w, h, [0.6, 1.0, 0.8]), &settings.to_json()).unwrap_err().to_string();
+        assert!(e.contains("dabs"), "{e}");
+        let e = crate::develop_filter::render_working(vec![[0.2; 3]; w * h], w, h, &settings).unwrap_err();
+        assert!(e.contains("dabs"), "{e}");
     }
 
     /// A photo turned 90 degrees in Develop arrives at its full size, upright: not fitted into the

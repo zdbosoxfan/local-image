@@ -236,6 +236,7 @@ fn render_working_scaled(rgb: Vec<[f32; 3]>, w: usize, h: usize, s: &DevelopSett
     let src = Arc::new(li_raster::RgbFrame { width: w, height: h, data: rgb });
     let req = RenderRequest { space: OutputSpace::Rec2020, depth: OutputDepth::F32Linear, ..RenderRequest::fit(w, h) };
     let info = SourceInfo { sensor_scale: pixel_scale.recip(), ..Default::default() };
+    lightcraft_pipeline::check_mask_budget(&src, &info, s, &req)?;
     #[cfg(any(test, feature = "test-support"))]
     let gpu = !CPU_ONLY.with(std::cell::Cell::get);
     #[cfg(not(any(test, feature = "test-support")))]
