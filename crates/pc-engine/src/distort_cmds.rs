@@ -231,6 +231,21 @@ fn smart_layer(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
+/// Perspective Warp warps a pixel layer whole, whatever the selection, and a smart object only
+/// while there is no selection.
+fn perspective_selection(s: &Session, id: LayerId) -> std::result::Result<(), String> {
+    let d = s.active().ok_or("no document open")?;
+    if d.doc.selection.is_some() && matches!(d.doc.layer(id).map(|l| &l.content), Some(LayerContent::Smart(_))) {
+        return Err("Perspective Warp can't be used on a smart object while there is a selection: deselect first".into());
+    }
+    Ok(())
+}
+
+fn active_perspective_selection(s: &Session) -> std::result::Result<(), String> {
+    let id = s.active().and_then(|d| d.active_layer).ok_or("no active layer")?;
+    perspective_selection(s, id)
+}
+
 /// Unlocks a Background layer for an operation that exposes transparency (as Photoshop does).
 fn float_background(l: &mut Layer) {
     if l.locks.position && l.name == "Background" {
@@ -435,6 +450,7 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
 fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     let planes = perspective_params(cmd, p)?;
     let id = target(s, p)?;
+    perspective_selection(s, id).map_err(EngineError::Other)?;
     let smart = matches!(s.active().and_then(|d| d.doc.layer(id)).map(|l| &l.content), Some(LayerContent::Smart(_)));
     if PerspectiveMap::is_identity(&planes) && !smart {
         return Ok(json!({"layer": id.0, "changed": false, "planes": planes}));
@@ -452,7 +468,7 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         "Perspective Warp",
         p,
         true,
-        Box::new(move |surf, sel, _, _| deform_selected(surf, sel, &|x| Ok(perspective_surface(x, &warped, it))).map(Some)),
+        Box::new(move |surf, _, _, _| deform_selected(surf, None, &|x| Ok(perspective_surface(x, &warped, it))).map(Some)),
         mask_fn,
         None,
         move |mut r| {
@@ -503,7 +519,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["Edit"],
             shortcut: None,
             params: Q,
-            enabled: pixel_layer,
+            enabled: |s| pixel_layer(s).and_then(|()| active_perspective_selection(s)),
             journal: true,
             run: |s, p| perspective(s, p, PERSPECTIVE),
         },
@@ -513,7 +529,7 @@ pub fn specs() -> Vec<CommandSpec> {
             menu: &["Layer", "Smart Objects"],
             shortcut: None,
             params: Q,
-            enabled: smart_layer,
+            enabled: |s| smart_layer(s).and_then(|()| active_perspective_selection(s)),
             journal: true,
             run: |s, p| perspective(s, p, PERSPECTIVE_SMART),
         },

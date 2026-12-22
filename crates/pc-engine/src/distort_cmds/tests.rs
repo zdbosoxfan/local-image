@@ -330,6 +330,58 @@ fn puppet_with_a_selection_moves_only_the_selected_part_of_a_linked_mask() {
 }
 
 #[test]
+fn perspective_warps_the_whole_layer_and_its_mask_whatever_the_selection() {
+    // The linked mask hides a stripe inside the selection (x 12..16) and one outside it (x 40..44).
+    let warp = |selected: bool| {
+        let mut s = masked_session(8, &[(12, 16), (40, 44)]);
+        if selected {
+            s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+        }
+        let q = [[0.0, 0.0], [30.0, 0.0], [30.0, 60.0], [0.0, 60.0]];
+        let d = q.map(|p| [p[0] + 4.0, p[1]]);
+        s.execute(PERSPECTIVE, json!({"planes": [{"src": q, "dst": d}], "interpolation": "bilinear"})).unwrap();
+        s
+    };
+    let (selected, whole) = (warp(true), warp(false));
+    assert!(selected.active().unwrap().doc.selection.is_some(), "the selection stays");
+    let mask = |s: &Session| {
+        let st = s.active().unwrap();
+        st.doc.layer(st.active_layer.unwrap()).unwrap().mask.as_ref().unwrap().surface.clone()
+    };
+    let all = Rect::new(-10, -10, 100, 70);
+    assert_eq!(active_surface(&selected).read_region(all), active_surface(&whole).read_region(all), "the pixels outside the selection warp too");
+    assert_eq!(mask(&selected).read_region(all), mask(&whole).read_region(all), "the whole linked mask warps");
+    assert!(mask_at(&selected, 47, 25) < 0.01 && mask_at(&selected, 43, 25) > 0.99, "the unselected stripe moved");
+}
+
+#[test]
+fn perspective_warp_is_unavailable_on_a_smart_object_with_a_selection() {
+    let q = [[10.0, 10.0], [60.0, 10.0], [60.0, 40.0], [10.0, 40.0]];
+    let planes = json!([{"src": q, "dst": [[12.0, 10.0], [58.0, 10.0], [60.0, 40.0], [10.0, 40.0]]}]);
+    let mut s = session(8);
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+    assert!(s.is_enabled(PERSPECTIVE), "a pixel layer warps whatever the selection");
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+    let layer = s.active().unwrap().active_layer.unwrap();
+    assert!(!s.is_enabled(PERSPECTIVE) && !s.is_enabled(PERSPECTIVE_SMART));
+    let steps = s.active().unwrap().history.past_len();
+    for (cmd, p) in [
+        (PERSPECTIVE, json!({"planes": planes, "layer": layer.0})),
+        (PERSPECTIVE_SMART, json!({"planes": planes})),
+        (PERSPECTIVE_SMART, json!({"planes": planes, "layer": layer.0})),
+    ] {
+        assert!(s.execute(cmd, p.clone()).is_err(), "{cmd} {p}");
+    }
+    assert!(smart(&s).smart_filters.is_empty());
+    assert_eq!(s.active().unwrap().history.past_len(), steps, "no history step");
+    s.execute("select.deselect", json!({})).unwrap();
+    assert!(s.is_enabled(PERSPECTIVE) && s.is_enabled(PERSPECTIVE_SMART));
+    s.execute(PERSPECTIVE_SMART, json!({"planes": planes})).unwrap();
+    assert_eq!(smart(&s).smart_filters.len(), 1);
+}
+
+#[test]
 fn unreadable_stored_warps_fail_the_render_instead_of_dropping_the_filter() {
     let mut s = session(8);
     s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
