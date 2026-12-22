@@ -142,22 +142,35 @@ fn orient_map_matches_image_oriented() {
 }
 
 /// A view draft kept on the GPU shows exactly the pixels and scopes the readback path returns,
-/// for a width off the copy alignment.
+/// for a width off the copy alignment, without and with a mask layer.
 #[test]
 fn view_draft_texture_matches_readback() {
+    use lightcraft_develop::{LayerTools, Light, Mask, MaskComponent, MaskOp, MaskShape};
+    use lightcraft_geom::Point;
+    let mut s = DevelopSettings::default();
+    s.light.exposure = 0.4;
+    assert_view_draft_matches_readback(&s);
+    let shape = MaskShape::Linear { start: Point::new(0.0, 0.0), end: Point::new(0.0, 1.0) };
+    s.masks.push(Mask {
+        components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape }],
+        tools: LayerTools { light: Some(Light { exposure: -1.0, ..Default::default() }), ..Default::default() },
+        ..Default::default()
+    });
+    assert_view_draft_matches_readback(&s);
+}
+
+fn assert_view_draft_matches_readback(s: &DevelopSettings) {
     let gpu_device = crate::test_device().unwrap_or_else(|| panic!("real GPU required: {:?}", crate::unavailable_reason()));
     let gpu = &*gpu_device;
     let (w, h) = (1030, 1001);
     let src = Arc::new(lightcraft_scenes::demo_library()[3].render(w, h));
     let info = SourceInfo::default();
-    let mut s = DevelopSettings::default();
-    s.light.exposure = 0.4;
     let req = RenderRequest { quality: lightcraft_pipeline::Quality::Draft, ..RenderRequest::fit(w, h) };
     let stages = GpuStages::default();
     let _scope = crate::ctx::RenderScope::new(gpu);
     let errors = crate::ctx::ErrorScopes::push(gpu);
-    let read = render(gpu, &src, &info, &s, &req, None, None).expect("readback render");
-    let kept = render(gpu, &src, &info, &s, &RenderRequest { to_texture: true, ..req.clone() }, Some(&stages), None).expect("texture render");
+    let read = render(gpu, &src, &info, s, &req, None, None).expect("readback render");
+    let kept = render(gpu, &src, &info, s, &RenderRequest { to_texture: true, ..req.clone() }, Some(&stages), None).expect("texture render");
     assert!(kept.on_gpu() && !read.on_gpu());
     assert_eq!((kept.image.width, kept.image.height), (read.image.width, read.image.height));
     let (a, b) = (&kept.histogram, &read.histogram);
