@@ -115,6 +115,11 @@ pub fn rel_to_kelvin(r: f64) -> f64 {
     (6500.0 + r.clamp(-100.0, 100.0) * 100.0).max(2000.0)
 }
 
+/// The Temp slider's relative scale (0.8 mired per step around 6500 K) → Kelvin.
+pub(crate) fn mired_to_kelvin(r: f64) -> f64 {
+    1e6 / (1e6 / 6500.0 - r.clamp(-100.0, 100.0) * 0.8)
+}
+
 /// Parse a point curve stored as an `rdf:Seq` of `"x, y"` strings in 0..255.
 fn curve(props: &Props, k: &str) -> Option<Value> {
     let items = props.get(k)?;

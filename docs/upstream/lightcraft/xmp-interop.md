@@ -214,7 +214,7 @@ with a blend mode other than Normal or with a mask are reported, not applied. Bi
 |---|---|
 | Develop / Light / Exposure `Exposure` (±100) | `light.exposure` (±4 EV — the scale is our reading, not documented) |
 | `Contrast`, `Highlights`, `Shadows`, `Whites`, `Blacks` | `light.*` (same scale) |
-| `Temperature`, `Tint` (relative) | white balance shift as `crs:IncrementalTemperature` / `IncrementalTint`; values above 1000 as Kelvin |
+| `Temperature`, `Tint` (relative) | relative `Temperature` keeps our mired-shift scale (0.8 mired per step around 6500 K, +20 → about 7250 K), not the 100 K per step of `crs:IncrementalTemperature`; `Tint` as `IncrementalTint`; values above 1000 as Kelvin |
 | `Saturation`, `Vibrance` | `color.saturation`, `color.vibrance` |
 | Clarity `Clarity`, Structure / AI Structure `Amount` | `effects.clarity` (summed) |
 | Dehaze `Amount` | `effects.dehaze` |
