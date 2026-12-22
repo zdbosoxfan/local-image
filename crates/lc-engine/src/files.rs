@@ -199,6 +199,12 @@ fn embedded_or_exif_xmp(xmp: Option<String>, m: &lightcraft_meta::Metadata) -> O
     }
 }
 
+/// The XMP packet the import takes from a whole file's bytes ([`ProbeInfo::xmp`]).
+pub(crate) fn embedded_packet(bytes: &[u8]) -> Option<String> {
+    let (m, xmp) = lightcraft_meta::extract_with_xmp(bytes);
+    embedded_or_exif_xmp(xmp, &m)
+}
+
 pub(crate) fn ext_upper(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
@@ -629,6 +635,8 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
         let (temp, tint) = if relative { (6500.0, 0.0) } else { (temp.round(), tint.round()) };
         let normalized_color = lightcraft_raw::color::normalized_color(&raw);
         let normalization_ratio = lightcraft_raw::color::normalization_ratios(&raw);
+        // a camera preset's gains are for the mosaic: samples stored without one already hold their analog balance
+        let preset_balance = normalized_color.analog_balance.filter(|_| raw.cfa.is_none()).unwrap_or(normalization_ratio);
         let linear_raw_dng = raw.format == lightcraft_raw::RawFormat::Dng && raw.cfa.is_none() && raw.cpp == 3;
         return Ok((
             img,
@@ -644,7 +652,7 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
                     .map(|p| {
                         let mut neutral = p.multipliers.map(|v| 1.0 / v as f64);
                         for i in 0..3 {
-                            neutral[i] *= normalization_ratio[i];
+                            neutral[i] *= preset_balance[i];
                         }
                         let xy = lightcraft_raw::color::neutral_to_xy(&normalized_color, neutral);
                         let (temp, tint) = xy_to_temp_tint(xy);

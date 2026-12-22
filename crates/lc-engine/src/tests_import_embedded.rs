@@ -1,4 +1,5 @@
-//! Import: ratings, flags, labels and develop settings embedded in the file, and how a sidecar overrides them.
+//! Import: ratings, flags, labels and develop settings embedded in the file, how a sidecar overrides them, and how
+//! Read Metadata from File reads them again.
 
 use serde_json::json;
 
@@ -232,5 +233,113 @@ fn import_partial_sidecar_override_with_rendered_develop() {
     // External sidecar's develop settings apply; embedded exposure +2 stays suppressed
     assert_eq!(p.develop.light.exposure, 1.0);
 
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+/// A picture encoded as the format `name`'s extension names, carrying `meta`.
+fn encode_as(name: &str, meta: &lightcraft_codecs::EncodeMeta) -> Vec<u8> {
+    use lightcraft_codecs::{EncodeImage, Samples, TiffCompression, encode_jpeg, encode_png, encode_tiff, encode_webp_lossless};
+    let px = [128u8; 40 * 30 * 3];
+    let image = EncodeImage::new(40, 30, 3, Samples::U8(&px));
+    match name.rsplit('.').next().unwrap_or_default() {
+        "jpg" => encode_jpeg(&image, 90, Default::default(), meta),
+        "png" => encode_png(&image, meta),
+        "tif" => encode_tiff(&image, TiffCompression::None, meta),
+        "webp" => encode_webp_lossless(&image, meta),
+        other => panic!("no encoder for {other}"),
+    }
+    .unwrap()
+}
+
+/// With no sidecar, Read Metadata from File takes the XMP embedded in a rendered file as the import does: without the
+/// develop settings, which are already in the pixels.
+#[test]
+fn embedded_xmp_of_rendered_files_is_reread() {
+    let src = temp_dir("embedded-xmp-reread");
+    let mut baked = lightcraft_develop::DevelopSettings::default();
+    baked.light.exposure = 1.0;
+    let baked = baked.to_json().to_string();
+    for name in ["photo.jpg", "photo.png", "photo.tif", "photo.webp"] {
+        let file = src.join(name);
+        let write = |rating: i8, title: &str| {
+            let metadata = lightcraft_meta::Metadata { rating: Some(rating), title: Some(title.into()), ..Default::default() };
+            let packet = lightcraft_meta::write_xmp(&metadata, Some(&baked));
+            std::fs::write(&file, encode_as(name, &lightcraft_codecs::EncodeMeta { xmp: Some(&packet), ..Default::default() })).unwrap();
+        };
+        write(1, "Imported title");
+        let mut s = Session::new().with_fs();
+        s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
+        let id = s.catalog.photos().next().unwrap().id;
+        assert_eq!(s.catalog.photo(id).unwrap().kind, lightcraft_catalog::MediaKind::Image, "{name}");
+        assert_eq!(s.catalog.photo(id).unwrap().rating, 1, "{name}: the import reads the embedded packet");
+
+        write(4, "Changed title");
+        let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+        assert_eq!(read["failed"], json!([]), "{name}: {read}");
+        assert_eq!(read["read"], json!([{"id": id.0, "from": file.to_string_lossy()}]), "{name}: {read}");
+        let photo = s.catalog.photo(id).unwrap();
+        assert_eq!((photo.rating, photo.meta.title.as_str()), (4, "Changed title"), "{name}");
+        assert_eq!(photo.develop.light.exposure, 0.0, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+/// With no XMP in the file, a rating its Exif states is read again as the import reads it.
+#[test]
+fn an_exif_rating_is_reread_like_import_reads_it() {
+    let src = temp_dir("exif-rating-reread");
+    let file = src.join("photo.png");
+    let exif = lightcraft_meta::write_exif(&lightcraft_meta::Metadata { rating: Some(3), ..Default::default() });
+    let bytes = encode_as("photo.png", &lightcraft_codecs::EncodeMeta { exif: Some(&exif), ..Default::default() });
+    assert!(lightcraft_meta::embedded(&bytes).xmp.is_none(), "the file holds Exif and no XMP");
+    std::fs::write(&file, bytes).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
+    let id = s.catalog.photos().next().unwrap().id;
+    assert_eq!(s.catalog.photo(id).unwrap().rating, 3, "the import reads the Exif rating");
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.rate", &json!({"rating": 0})).unwrap();
+
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["failed"], json!([]), "{read}");
+    assert_eq!(s.catalog.photo(id).unwrap().rating, 3, "{read}");
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+/// A sidecar that is there but isn't UTF-8 text is a failed read: the photo's embedded XMP doesn't stand in for it, and
+/// the catalog and the undo steps stay as they were.
+#[test]
+fn a_non_utf8_sidecar_does_not_fall_back_to_the_embedded_xmp() {
+    let src = temp_dir("non-utf8-sidecar");
+    let file = src.join("photo.jpg");
+    let metadata = lightcraft_meta::Metadata { rating: Some(4), title: Some("Embedded title".into()), ..Default::default() };
+    let packet = lightcraft_meta::write_xmp(&metadata, None);
+    let original = encode_as("photo.jpg", &lightcraft_codecs::EncodeMeta { xmp: Some(&packet), ..Default::default() });
+    std::fs::write(&file, &original).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
+    let id = s.catalog.photos().next().unwrap().id;
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.rate", &json!({"rating": 2})).unwrap();
+    let previous_title = s.catalog.photo(id).unwrap().meta.title.clone();
+    s.execute("photo.setMeta", &json!({"title": "Catalog title"})).unwrap();
+    let before = s.catalog.photo(id).unwrap().clone();
+    let sidecar = src.join("photo.xmp");
+    let invalid = [0xffu8, 0xfe, 0x80];
+    std::fs::write(&sidecar, invalid).unwrap();
+
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["read"], json!([]), "{read}");
+    assert_eq!(read["failed"].as_array().unwrap().len(), 1, "{read}");
+    assert_eq!(read["failed"][0]["id"], id.0);
+    let photo = s.catalog.photo(id).unwrap();
+    assert_eq!((photo.rating, &photo.meta.title), (before.rating, &before.meta.title));
+    assert_eq!(photo.develop, before.develop);
+
+    s.execute("edit.undo", &json!({})).unwrap();
+    let photo = s.catalog.photo(id).unwrap();
+    assert_eq!((photo.rating, &photo.meta.title), (2, &previous_title), "a failed read adds no undo step");
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), invalid);
     let _ = std::fs::remove_dir_all(&src);
 }

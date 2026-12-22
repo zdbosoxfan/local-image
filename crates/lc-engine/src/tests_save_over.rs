@@ -161,6 +161,27 @@ fn save_over_preserves_source_profile_and_camera_metadata() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Another app's sidecar states the photo's position with fewer digits than its Exif: the new file still gets the
+/// altitude, which only the Exif has.
+#[test]
+fn save_over_keeps_the_altitude_beside_a_rounded_sidecar_position() {
+    let gps = lightcraft_meta::Gps { latitude: 42.360104, longitude: -71.05888, altitude: Some(83.0) };
+    let exif = lightcraft_meta::write_exif(&lightcraft_meta::Metadata { gps: Some(gps), ..Default::default() });
+    let meta = EncodeMeta { exif: Some(&exif), ..Default::default() };
+    let original = lightcraft_codecs::encode_jpeg(&EncodeImage::rgba8(&gradient(24, 16)), 95, ChromaSubsampling::S444, &meta).unwrap();
+    let (mut s, id, dir, src) = library_with("saveover-altitude", "Shot.jpg", &original);
+    let packet = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="42,21.6062N" exif:GPSLongitude="71,3.5328W"/></rdf:RDF>"#;
+    std::fs::write(dir.join("Shot.xmp"), packet).unwrap();
+    s.execute("photo.readMetadataFromFile", &json!({})).unwrap();
+    let (latitude, _) = s.catalog.photo(id).unwrap().meta.gps.unwrap();
+    assert!((latitude - (42.0 + 21.6062 / 60.0)).abs() < 1e-9, "the sidecar's position is read: {latitude}");
+    s.execute("photo.saveOverOriginal", &json!({"confirm": true})).unwrap();
+    let saved = lightcraft_meta::extract(&std::fs::read(&src).unwrap()).gps.unwrap();
+    assert_eq!(saved.altitude, gps.altitude, "{saved:?}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The lens maker is written past the XMP retention budget; saving over the original still carries it into the new file.
 #[test]
 fn save_over_keeps_fields_past_the_xmp_retention_budget() {

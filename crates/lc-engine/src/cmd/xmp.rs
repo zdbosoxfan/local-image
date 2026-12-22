@@ -41,7 +41,7 @@ fn read(s: &mut Session, p: &Value) -> Result<Value> {
                 ops.push(op);
                 read.push(json!({"id": id.0, "from": from.display().to_string()}));
             }
-            Ok(None) => failed.push(json!({"id": id.0, "error": "no XMP sidecar or embedded XMP"})),
+            Ok(None) => failed.push(json!({"id": id.0, "error": "no readable XMP sidecar or embedded XMP"})),
             Err(e) => failed.push(json!({"id": id.0, "error": e.to_string()})),
         }
     }
@@ -86,7 +86,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Read Metadata from File",
             ["Photo"],
             None,
-            "{ids?} — reads each photo's XMP sidecar (or a raw/DNG's embedded XMP): metadata and develop settings, one undo step → {read, failed}",
+            "{ids?} — reads each photo's XMP sidecar, else the XMP embedded in the file: metadata and develop settings (a rendered file's embedded ones are left out), one undo step → {read, failed}",
             has_selection,
             read
         ),

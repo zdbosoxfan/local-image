@@ -50,6 +50,41 @@ fn packet_roundtrip_restores_everything() {
     assert_eq!(q.edited.as_deref(), Some("now"));
 }
 
+/// Another app rejects a photo in a sidecar LightCraft wrote (Bridge writes `xmp:Rating="-1"` and keeps the
+/// `lc:` properties it doesn't know): the reject is read, not undone by the `lc:flag` LightCraft wrote before.
+#[test]
+fn a_reject_another_app_wrote_wins_over_an_older_lc_flag() {
+    let cat = lightcraft_catalog::Catalog::new();
+    for flag in [Flag::None, Flag::Pick] {
+        let mut p = photo();
+        p.flag = flag;
+        let ours = sidecar_packet(&p, &cat);
+        let rating = "<xmp:Rating>4</xmp:Rating>";
+        assert!(ours.contains(rating), "{ours}");
+        let theirs = ours.replace(rating, "<xmp:Rating>-1</xmp:Rating>");
+        let sc = parse_sidecar(&theirs, true).unwrap();
+        assert_eq!((sc.rating, sc.flag), (Some(0), Some(Flag::Reject)), "lc:flag {flag:?}");
+    }
+}
+
+#[test]
+fn deferred_crs_sidecar_keeps_existing_adjustments() {
+    let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+        crs:Exposure2012="-999999" crs:IncrementalTemperature="-999999" crs:PerspectiveUpright="-999999" crs:Blacks2012="-22"/>"#;
+    let sc = parse_sidecar(x, false).unwrap();
+    let mut p = photo();
+    let develop = Arc::make_mut(&mut p.develop);
+    develop.light.exposure = 1.25;
+    develop.wb.temp = 7000.0;
+    develop.geometry.upright = lightcraft_develop::Upright::Level;
+    assert!(merge_into(&mut p, &sc, "t"));
+    assert_eq!(p.develop.light.exposure, 1.25);
+    assert_eq!(p.develop.wb.temp, 7000.0);
+    assert_eq!(p.develop.geometry.upright, lightcraft_develop::Upright::Level);
+    assert_eq!(p.develop.light.blacks, -22.0);
+}
+
 #[test]
 fn foreign_sidecar_rating_reject_label_and_crs() {
     let x = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -384,6 +419,47 @@ fn a_png_or_psd_gives_the_orientation_the_import_gives() {
     let past = psd(1, &[(1039, &padding[..]), exif_res], 0);
     assert_eq!(lightcraft_meta::extract(&past).orientation, o6);
     assert_eq!(psd_orientation(&mut std::io::Cursor::new(&past)), None);
+}
+
+/// A JPEG's packet is read without its image data and is the one the import takes from the whole file: here written from
+/// the rating in its Exif and the title in its IPTC, each after a longer segment of another kind.
+#[test]
+fn a_jpegs_metadata_segments_give_the_packet_the_import_takes() {
+    let dir = std::env::temp_dir().join(format!("lc-jpeg-packet-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let segment = |marker: u8, payload: &[u8]| [&[0xff, marker][..], &(payload.len() as u16 + 2).to_be_bytes(), payload].concat();
+    let exif = lightcraft_meta::write_exif(&lightcraft_meta::Metadata { rating: Some(3), ..Default::default() });
+    let exif = segment(0xe1, &[&b"Exif\0\0"[..], &exif].concat());
+    // the image resource 0x0404 (no name, 10 bytes), holding the IPTC dataset 2:05
+    let iptc = segment(0xed, &[&b"Photoshop 3.0\0"[..], b"8BIM\x04\x04\0\0\0\0\0\x0a", b"\x1c\x02\x05\0\x05Title"].concat());
+    let other = segment(0xef, &[0; 0xfffd]);
+    let bytes = [&[0xffu8, 0xd8][..], &other, &exif, &other, &iptc, &segment(0xda, &[]), &[0u8; 4096], &[0xffu8, 0xd9]].concat();
+    let path = dir.join("photo.jpg");
+    std::fs::write(&path, &bytes).unwrap();
+
+    let (packet, from) = read_packet(&path.to_string_lossy(), MediaKind::Image, SidecarNaming::Stem).unwrap();
+    assert_eq!(from, path);
+    assert_eq!(Some(&packet), crate::files::embedded_packet(&bytes).as_ref());
+    let sc = parse_sidecar(&packet, false).unwrap();
+    assert_eq!((sc.rating, sc.title.as_deref()), (Some(3), Some("Title")));
+    assert_eq!(packet_bytes(&path).unwrap().len(), 2 + exif.len() + iptc.len(), "nothing else is taken from the file");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Replacing the regions replaces what describes them too: a packet with no size or orientation of its own
+/// (`mwg-rs:Rotation`, or no `AppliedToDimensions`) is not turned by the packet it replaces.
+#[test]
+fn replacing_regions_drops_the_earlier_packets_size_and_orientation() {
+    let mut base = SidecarData {
+        regions: Some(Vec::new()),
+        regions_drawn_on: Some((32.0, 24.0)),
+        orientation: Some(lightcraft_meta::Orientation::Rotate90),
+        ..Default::default()
+    };
+    base.override_with(SidecarData { regions: Some(Vec::new()), ..Default::default() });
+    assert!(base.regions_drawn_on.is_none());
+    assert!(base.orientation.is_none());
 }
 
 #[test]

@@ -169,6 +169,25 @@ fn auto_write_and_naming_preference() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// The sidecar carries the capture time, so correcting it is an edit auto-write saves.
+#[test]
+fn auto_write_saves_an_edited_capture_time() {
+    let src = temp_dir("auto-time");
+    let lib = temp_dir("auto-time-lib");
+    write_png(&src.join("a.png"), 3);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true, "naming": "full"})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setCaptureTime", &json!({"time": "2020-01-02T03:04:05", "each": true})).unwrap();
+    let sidecar = std::fs::read_to_string(src.join("a.png.xmp")).unwrap();
+    assert_eq!(crate::sidecar::parse_sidecar(&sidecar, false).unwrap().captured.as_deref(), Some("2020-01-02T03:04:05"));
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
 #[test]
 fn an_unknown_sidecar_naming_changes_no_preference() {
     let mut s = Session::new();
@@ -383,7 +402,8 @@ fn regions_drawn_on_the_photo_as_stored_land_on_the_upright_photo() {
 }
 
 /// A photo whose Exif states no orientation, but whose XMP says `tiff:Orientation=6`, is shown as stored (it turns by
-/// the Exif alone), so boxes drawn on its stored frame are right as written when it is imported.
+/// the Exif alone), so boxes drawn on its stored frame are right as written, when it is imported and when its metadata
+/// is read again.
 #[test]
 fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     let src = temp_dir("regions-xmp-orientation");
@@ -410,15 +430,22 @@ fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     std::fs::write(&file, bytes).unwrap();
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
-    let p = s.catalog.photo(only(&s)).unwrap();
-    assert_eq!((p.width, p.height), (32, 24), "shown as stored");
-    assert_eq!(p.meta.regions.len(), 1);
-    let r = p.meta.regions[0].rect;
-    let got = [r.x0, r.y0, r.x1, r.y1];
-    assert!(
-        got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
-        "the box was turned by an orientation the Exif doesn't state: {got:?}"
-    );
+    let id = only(&s);
+    let assert_as_written = |s: &Session, when: &str| {
+        let p = s.catalog.photo(id).unwrap();
+        assert_eq!((p.width, p.height), (32, 24), "{when}: shown as stored");
+        assert_eq!(p.meta.regions.len(), 1, "{when}");
+        let r = p.meta.regions[0].rect;
+        let got = [r.x0, r.y0, r.x1, r.y1];
+        assert!(
+            got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
+            "{when}: the box was turned by an orientation the Exif doesn't state: {got:?}"
+        );
+    };
+    assert_as_written(&s, "imported");
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["failed"], json!([]), "{read}");
+    assert_as_written(&s, "read again");
     let _ = std::fs::remove_dir_all(&src);
 }
 
@@ -897,6 +924,27 @@ fn gps_typed_in_is_saved_to_xmp() {
     assert!(s.execute("photo.setMeta", &json!({"gps": "north pole-ish"})).is_err());
     s.execute("photo.setMeta", &json!({"gps": null})).unwrap();
     assert!(s.catalog.photo(id).unwrap().meta.gps.is_none());
+}
+
+/// A position set in the library is written to the sidecar, and a fresh import of the folder reads it back.
+#[test]
+fn a_position_written_to_the_sidecar_comes_back_on_reimport() {
+    let src = temp_dir("gps-reimport");
+    write_png(&src.join("g.png"), 8);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setMeta", &json!({"gps": [12.3456, -45.6789]})).unwrap();
+    assert!(src.join("g.xmp").is_file());
+    drop(s);
+
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let (lat, lon) = s.catalog.photo(only(&s)).unwrap().meta.gps.expect("the position comes back from the sidecar");
+    assert!((lat - 12.3456).abs() < 1e-4 && (lon + 45.6789).abs() < 1e-4, "{lat} {lon}");
+    let _ = std::fs::remove_dir_all(&src);
 }
 
 /// DNG export compression: lossless, zip and none all decode; none is the biggest.

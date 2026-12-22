@@ -73,13 +73,22 @@ fn first<'a>(props: &'a Props, k: &str) -> Option<&'a str> {
 }
 
 fn num(props: &Props, k: &str) -> Option<f64> {
-    let s = first(props, k)?;
+    let value = parse_num(props.get(k)?.first()?)?;
+    note(k);
+    Some(value)
+}
+
+/// A CRS number, excluding Lightroom's deferred/unset sentinel before any mapping or clamping.
+pub(crate) fn parse_num(s: &str) -> Option<f64> {
+    let s = s.trim();
     let s = s.strip_prefix('+').unwrap_or(s);
-    if let Some((n, d)) = s.split_once('/') {
+    let value = if let Some((n, d)) = s.split_once('/') {
         let (n, d) = (n.trim().parse::<f64>().ok()?, d.trim().parse::<f64>().ok()?);
-        return (d != 0.0).then_some(n / d).filter(|v| v.is_finite());
-    }
-    s.parse::<f64>().ok().filter(|v| v.is_finite())
+        (d != 0.0).then_some(n / d)?
+    } else {
+        s.parse::<f64>().ok()?
+    };
+    (value.is_finite() && value != -999999.0).then_some(value)
 }
 
 fn boolean(props: &Props, k: &str) -> Option<bool> {
@@ -100,26 +109,31 @@ fn put(out: &mut Value, path: &str, v: Value) {
     }
 }
 
-/// Relative temperature (−100..100, used for rendered files) → Kelvin, matching the UI's scale
-/// (a mired shift around 6500 K).
+/// Relative temperature (−100..100, used for rendered files) → Kelvin. Lightroom's incremental unit
+/// is 100 K per step around 6500 K, not the Temp slider's mired shift: −15 is 5000 K.
 pub fn rel_to_kelvin(r: f64) -> f64 {
+    (6500.0 + r.clamp(-100.0, 100.0) * 100.0).max(2000.0)
+}
+
+/// The Temp slider's relative scale (0.8 mired per step around 6500 K) → Kelvin.
+pub(crate) fn mired_to_kelvin(r: f64) -> f64 {
     1e6 / (1e6 / 6500.0 - r.clamp(-100.0, 100.0) * 0.8)
 }
 
 /// Parse a point curve stored as an `rdf:Seq` of `"x, y"` strings in 0..255.
 fn curve(props: &Props, k: &str) -> Option<Value> {
-    note(k);
     let items = props.get(k)?;
     let mut pts = Vec::new();
     for it in items {
         let (x, y) = it.split_once(',')?;
         // (`parse` reads "NaN" and "inf" too: a curve with such a point is not a curve)
-        let (x, y) = (x.trim().parse::<f64>().ok().filter(|v| v.is_finite())?, y.trim().parse::<f64>().ok().filter(|v| v.is_finite())?);
+        let (x, y) = (parse_num(x)?, parse_num(y)?);
         pts.push(json!({"x": (x / 255.0).clamp(0.0, 1.0), "y": (y / 255.0).clamp(0.0, 1.0)}));
     }
     if pts.len() < 2 {
         return None;
     }
+    note(k);
     // A straight 0,0 → 255,255 line is the identity: store it as "no curve".
     let identity = pts.len() == 2 && items.iter().all(|it| it.split(',').map(|v| v.trim()).collect::<Vec<_>>().windows(2).all(|w| w[0] == w[1]));
     Some(if identity { json!([]) } else { Value::Array(pts) })
@@ -138,23 +152,33 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
             put(o, path, json!(v));
         }
     };
+    // Lightroom renders with the Light sliders of the photo's process version and ignores the other
+    // set, which newer versions store too (the `…2012` ones at 0 on an older-process photo, the
+    // older ones a photo had before it moved to 2012). An explicit process version decides (2012
+    // is 6.6 and later); a packet without one, such as a preset, is older when it has no `…2012`
+    // fields.
+    let pv2012 = props.keys().any(|k| k.ends_with("2012"));
+    let older = num(props, "crs:ProcessVersion").map_or(!pv2012, |v| v < 6.6);
+    // the set Lightroom ignores is still read, so it isn't reported as unmapped
+    let current = |o: &mut Value, crs: &str, path: &str| {
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && !older
+        {
+            put(o, path, json!(v));
+        }
+    };
     // Light (process version 2012+ names)
-    n(o, "Exposure2012", "light.exposure");
-    n(o, "Contrast2012", "light.contrast");
-    n(o, "Highlights2012", "light.highlights");
-    n(o, "Shadows2012", "light.shadows");
-    n(o, "Whites2012", "light.whites");
-    n(o, "Blacks2012", "light.blacks");
+    current(o, "Exposure2012", "light.exposure");
+    current(o, "Contrast2012", "light.contrast");
+    current(o, "Highlights2012", "light.highlights");
+    current(o, "Shadows2012", "light.shadows");
+    current(o, "Whites2012", "light.whites");
+    current(o, "Blacks2012", "light.blacks");
     // older process versions (most `.lrtemplate` presets): approximate the 2012 sliders from the
     // earlier ones, relative to their defaults (contrast 25, blacks 5, brightness 50)
-    let has = |o: &Value, path: &str| path.split('.').try_fold(o, |v, k| v.get(k)).is_some();
-    // presets written by newer versions keep the old fields at their defaults: ignore them there
-    let pv2012 = props.keys().any(|k| k.ends_with("2012"));
     let old = |o: &mut Value, crs: &str, path: &str, f: &dyn Fn(f64) -> f64| {
-        let v = num(props, &format!("crs:{crs}"));
-        if !pv2012
-            && !has(o, path)
-            && let Some(v) = v
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && older
         {
             put(o, path, json!(f(v).clamp(-100.0, 100.0)));
         }
@@ -167,7 +191,7 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     old(o, "Brightness", "light.whites", &|v| (v - 50.0) * 0.6);
     // Presence
     n(o, "Texture", "effects.texture");
-    n(o, "Clarity2012", "effects.clarity");
+    current(o, "Clarity2012", "effects.clarity");
     old(o, "Clarity", "effects.clarity", &|v| v);
     n(o, "Dehaze", "effects.dehaze");
     n(o, "Vibrance", "color.vibrance");
@@ -229,9 +253,14 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     n(o, "ParametricMidtoneSplit", "curve.split_mid");
     n(o, "ParametricHighlightSplit", "curve.split_highlights");
     n(o, "CurveRefineSaturation", "curve.refine_saturation");
+    // Under the older process versions an untouched photo's curve is the one named "Medium
+    // Contrast", as Contrast 25, Blacks 5 and Brightness 50 are its sliders' defaults (read
+    // relative to them above): it is no edit, and our rendering has its own base contrast, so it
+    // is not applied. A changed curve is named otherwise ("Custom", "Strong Contrast").
+    let old_default_curve = first(props, "crs:ToneCurveName").is_some_and(|n| n.eq_ignore_ascii_case("Medium Contrast"));
     if let Some(c) = curve(props, "crs:ToneCurve").filter(|c| c.as_array().is_some_and(|a| !a.is_empty())) {
         // the older single curve, used when no 2012 curve is present
-        if !props.contains_key("crs:ToneCurvePV2012") {
+        if !props.contains_key("crs:ToneCurvePV2012") && !old_default_curve {
             put(o, "curve.master", c);
         }
     }
@@ -260,6 +289,11 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     n(o, "SplitToningBalance", "grading.balance");
 
     // Detail (Lightroom's native units and ranges)
+    // An older process version's raw sharpening default (25) is an untouched photo's, like its
+    // tone sliders' defaults above: the photo keeps our own raw default. (Rendered files defaulted
+    // to 0 there, and 25 under the 2012 process is a choice: both are read as written.)
+    // The process version decides as for the Light sliders above.
+    let old_default_sharpness = raw == Some(true) && older && num(props, "crs:Sharpness") == Some(25.0);
     for (crs, path, lo, hi) in [
         ("Sharpness", "sharpen_amount", 0.0, 150.0),
         ("SharpenRadius", "sharpen_radius", 0.5, 3.0),
@@ -272,7 +306,9 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
         ("ColorNoiseReductionDetail", "nr_color_detail", 0.0, 100.0),
         ("ColorNoiseReductionSmoothness", "nr_color_smoothness", 0.0, 100.0),
     ] {
-        if let Some(v) = num(props, &format!("crs:{crs}")) {
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && !(crs == "Sharpness" && old_default_sharpness)
+        {
             put(o, &format!("detail.{path}"), json!(v.clamp(lo, hi)));
         }
     }
@@ -342,20 +378,29 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     }
 
     // Crop (normalized edges of the unrotated image + straighten angle)
+    const CROP: [&str; 5] = ["crs:CropLeft", "crs:CropTop", "crs:CropRight", "crs:CropBottom", "crs:CropAngle"];
+    // Validate before marking fields read or applying defaults. A supplied invalid value (including
+    // Lightroom's deferred sentinel) must not replace an existing crop, even with HasCrop=True.
+    let crop = CROP.map(|k| props.get(k).and_then(|v| v.first()).and_then(|s| parse_num(s)));
+    let valid_crop = CROP.iter().zip(crop).all(|(k, v)| !props.contains_key(*k) || v.is_some());
     match boolean(props, "crs:HasCrop") {
-        Some(true) => {
-            let e = |k: &str, d: f64| num(props, &format!("crs:Crop{k}")).unwrap_or(d).clamp(0.0, 1.0);
-            let (l, t, r, b) = (e("Left", 0.0), e("Top", 0.0), e("Right", 1.0), e("Bottom", 1.0));
+        Some(true) if valid_crop => {
+            let [l, t, r, b, angle] = crop;
+            let (l, t, r, b) = (
+                l.unwrap_or(0.0).clamp(0.0, 1.0),
+                t.unwrap_or(0.0).clamp(0.0, 1.0),
+                r.unwrap_or(1.0).clamp(0.0, 1.0),
+                b.unwrap_or(1.0).clamp(0.0, 1.0),
+            );
             if r > l && b > t {
-                put(
-                    o,
-                    "crop.geometry",
-                    json!({"rect": {"x0": l, "y0": t, "x1": r, "y1": b}, "angle": num(props, "crs:CropAngle").unwrap_or(0.0).clamp(-45.0, 45.0)}),
-                );
+                for k in CROP {
+                    note(k);
+                }
+                put(o, "crop.geometry", json!({"rect": {"x0": l, "y0": t, "x1": r, "y1": b}, "angle": angle.unwrap_or(0.0).clamp(-45.0, 45.0)}));
             }
         }
         Some(false) => put(o, "crop.geometry", json!({"rect": {"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 1.0}, "angle": 0.0})),
-        None => {}
+        _ => {}
     }
     out
 }
@@ -459,6 +504,78 @@ mod tests {
     }
 
     #[test]
+    fn deferred_numbers_are_dropped_before_mapping() {
+        // Synthetic values: direct sliders, legacy arithmetic, enum conversion, relative white
+        // balance and curve normalization.
+        for sentinel in ["-999999", "-999999.0", "-9.99999e5", "-999999/1"] {
+            let x = format!(
+                r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                crs:Exposure="{sentinel}" crs:Contrast="{sentinel}" crs:IncrementalTemperature="{sentinel}"
+                crs:PerspectiveUpright="{sentinel}" crs:PostCropVignetteStyle="{sentinel}" crs:Sharpness="{sentinel}"
+                crs:Vibrance="-20">
+                <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, {sentinel}</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
+            </rdf:Description>"#
+            );
+            let (partial, skipped) = to_partial_report(&props(&x), None, Some(false), 1.5);
+            assert_eq!(partial, json!({"color": {"vibrance": -20.0}}), "{sentinel}");
+            assert_eq!(
+                skipped,
+                ["Contrast", "Exposure", "IncrementalTemperature", "PerspectiveUpright", "PostCropVignetteStyle", "Sharpness", "ToneCurvePV2012"]
+            );
+        }
+        // Modern fields and absolute white balance must also preserve existing settings.
+        let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="-999999" crs:Temperature="-999999" crs:Tint="-999999"/>"#;
+        assert_eq!(to_partial(&props(x), Some(true)), json!({}));
+        let legacy = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Contrast="-999999" crs:HighlightRecovery="-999999" crs:Saturation="-10"/>"#;
+        assert_eq!(to_partial(&props(legacy), None), json!({"color": {"saturation": -10.0}}));
+    }
+
+    #[test]
+    fn empty_crop_field_preserves_existing_crop() {
+        for value in ["", "NaN", "inf", "invalid"] {
+            for has_crop in [false, true] {
+                assert_invalid_crop_preserves_existing("CropLeft", value, has_crop);
+            }
+        }
+    }
+
+    #[test]
+    fn deferred_crop_angle_without_has_crop_preserves_existing_crop() {
+        assert_invalid_crop_preserves_existing("CropAngle", "-999999", false);
+    }
+
+    #[test]
+    fn deferred_crop_angle_with_has_crop_preserves_existing_crop() {
+        assert_invalid_crop_preserves_existing("CropAngle", "-999999", true);
+    }
+
+    fn assert_invalid_crop_preserves_existing(field: &str, value: &str, has_crop: bool) {
+        let x = format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:{field}="{value}" {}/>"#,
+            if has_crop { r#"crs:HasCrop="True""# } else { "" }
+        );
+        let existing = apply_partial(&DevelopSettings::default(), &to_partial(&props(SIDECAR), Some(true)), 1.0);
+        // A valid companion field must not make an invalid crop safe to apply either.
+        for extra in ["", r#"crs:CropBottom="0.9""#] {
+            let p = props(&x.replace("/>", &format!("{extra}/>")));
+            let (partial, skipped) = to_partial_report(&p, None, Some(true), 1.5);
+            let merged = apply_partial(&existing, &partial, 1.0);
+            assert_eq!(merged.crop.geometry, existing.crop.geometry, "{partial}");
+            assert!(partial.get("crop").is_none(), "{partial}");
+            let mut expected = vec![field];
+            if !extra.is_empty() {
+                expected.push("CropBottom");
+            }
+            expected.sort_unstable();
+            assert_eq!(skipped, expected);
+        }
+    }
+
+    #[test]
     fn maps_common_fields() {
         let p = props(SIDECAR);
         assert!(has_adjustments(&p));
@@ -542,6 +659,14 @@ mod tests {
     }
 
     #[test]
+    fn incremental_temperature_minus_15_gives_5000k() {
+        let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:IncrementalTemperature="-15"/>"#;
+        let rendered = apply_partial(&DevelopSettings::default(), &to_partial(&props(x), Some(false)), 1.0);
+        assert!((rendered.wb.temp - 5000.0).abs() < 50.0, "{}", rendered.wb.temp);
+    }
+
+    #[test]
     fn lightroom_auto_wb_keeps_its_measured_white() {
         use lightcraft_pipeline::{SourceInfo, local::effective_wb};
         let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
@@ -572,6 +697,80 @@ mod tests {
         let bookkeeping = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
              xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Version="1" crs:HasSettings="True"/>"#;
         assert!(!has_adjustments(&props(bookkeeping)));
+    }
+
+    /// An older-process packet (written for this test, as old DNGs, sidecars and catalogs carry it) of
+    /// a photo nobody edited: its sliders and raw sharpening at their old defaults and its curve named
+    /// as the old default one. `extra`: more attributes.
+    fn old_process_packet(curve_name: &str, sharpness: &str, extra: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:Exposure="0.00" crs:HighlightRecovery="0" crs:FillLight="0" crs:Shadows="5" crs:Brightness="+50"
+             crs:Contrast="+25" crs:Sharpness="{sharpness}" crs:ToneCurveName="{curve_name}" {extra}>
+            <crs:ToneCurve><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>70, 58</rdf:li><rdf:li>180, 190</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurve>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    /// An untouched raw from an older process version keeps the look it is imported with (so it isn't
+    /// taken for an edited one, whose thumbnails need the whole raw decoded); what was changed there
+    /// still comes in, and so does a sharpening of 25 where it isn't that version's raw default.
+    #[test]
+    fn the_older_process_defaults_are_no_edit() {
+        let raw = DevelopSettings::for_raw(5000.0, 0.0);
+        let read = |base: &DevelopSettings, packet: String, is_raw: bool| apply_partial(base, &to_partial(&props(&packet), Some(is_raw)), 1.0);
+        let untouched = old_process_packet("Medium Contrast", "25", "");
+        assert_eq!(read(&raw, untouched, true), raw, "an untouched older-process raw is unchanged");
+        for changed in ["Custom", "Strong Contrast"] {
+            assert!(!read(&raw, old_process_packet(changed, "25", ""), true).curve.master.is_empty(), "{changed}: the curve is read");
+        }
+        let sharpening = |packet: String, base: &DevelopSettings, is_raw: bool| read(base, packet, is_raw).detail.sharpen_amount;
+        assert_eq!(sharpening(old_process_packet("Medium Contrast", "50", ""), &raw, true), 50.0, "a changed amount is read");
+        let current = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="11.0" crs:Contrast2012="0""#);
+        assert_eq!(sharpening(current, &raw, true), 25.0, "25 under the 2012 process is a choice");
+        let sparse = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="11.0""#);
+        assert_eq!(sharpening(sparse, &raw, true), 25.0, "an explicit 2012 process version decides");
+        let older = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="5.7""#);
+        assert_eq!(sharpening(older, &raw, true), raw.detail.sharpen_amount, "and so does an older one");
+        let rendered = DevelopSettings::default();
+        assert_eq!(sharpening(old_process_packet("Medium Contrast", "25", ""), &rendered, false), 25.0, "a rendered file's old default was 0");
+    }
+
+    /// A packet with both Light slider sets, as newer Lightroom versions store them on every photo.
+    fn both_slider_sets(process: &str, older: &str, current: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" {process} {older} {current}/>
+          </rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    /// Lightroom renders a photo with the Light sliders of its process version and ignores the other
+    /// set, which newer versions store too: on an older-process photo the `…2012` ones at 0, on a
+    /// photo moved to the 2012 process the older ones it had before. Without a process version, the
+    /// `…2012` fields' presence decides.
+    #[test]
+    fn the_process_version_decides_which_light_sliders_are_read() {
+        let older = r#"crs:Exposure="+0.45" crs:Contrast="+28" crs:HighlightRecovery="58" crs:FillLight="49" crs:Shadows="7" crs:Brightness="+60" crs:Clarity="+20""#;
+        let zeros = r#"crs:Exposure2012="0" crs:Contrast2012="0" crs:Highlights2012="0" crs:Shadows2012="0" crs:Whites2012="0" crs:Blacks2012="0" crs:Clarity2012="0""#;
+        let current = r#"crs:Exposure2012="-0.60" crs:Contrast2012="+25" crs:Highlights2012="0" crs:Shadows2012="0" crs:Whites2012="-26" crs:Blacks2012="-1" crs:Clarity2012="0""#;
+        let light = |packet: String| {
+            let p = to_partial(&props(&packet), Some(true));
+            let at = |path: &str| p.pointer(path).and_then(Value::as_f64);
+            (at("/light/exposure"), at("/light/shadows"), at("/light/whites"), at("/effects/clarity"))
+        };
+        let edited_older = light(both_slider_sets(r#"crs:ProcessVersion="5.7""#, older, zeros));
+        assert_eq!(edited_older.0, Some(0.45), "an older process reads its own sliders, not the 2012 zeros: {edited_older:?}");
+        assert_eq!(edited_older.1, Some(49.0), "Fill Light");
+        assert!(edited_older.2.is_some_and(|w| w > 0.0), "Brightness");
+        assert_eq!(edited_older.3, Some(20.0), "Clarity");
+        let ignored = to_partial_report(&props(&both_slider_sets(r#"crs:ProcessVersion="5.7""#, older, zeros)), None, None, 1.5).1;
+        assert!(ignored.is_empty(), "the set Lightroom ignores is no gap: {ignored:?}");
+        let moved = light(both_slider_sets(r#"crs:ProcessVersion="15.4""#, older, current));
+        assert_eq!(moved, (Some(-0.6), Some(0.0), Some(-26.0), Some(0.0)), "a 2012 photo ignores the older sliders it kept");
+        assert_eq!(light(both_slider_sets("", older, "")).0, Some(0.45), "no process version and no 2012 fields: older");
+        assert_eq!(light(both_slider_sets("", older, current)).0, Some(-0.6), "no process version, 2012 fields: 2012");
     }
 
     #[test]
