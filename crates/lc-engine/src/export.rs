@@ -28,6 +28,9 @@ pub use watermark::*;
 /// Gaussian). Only luma is sharpened, as Lightroom and Capture One do: sharpening each channel
 /// pushes the channels of a coloured edge apart and leaves coloured fringes on neutral surfaces.
 pub fn output_sharpen(img: &mut Rgba8, space: OutputSpace, target: SharpenFor, amount: SharpenAmount) {
+    if !sharpens(img.width, img.height, target) {
+        return;
+    }
     let src: Vec<[f32; 3]> = img.data.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
     if let Some(dy) = unsharp_luma(img.width, img.height, &src, space.luma(), target, amount) {
         for ((p, s), d) in img.data.iter_mut().zip(&src).zip(dy) {
@@ -43,6 +46,9 @@ pub fn output_sharpen(img: &mut Rgba8, space: OutputSpace, target: SharpenFor, a
 /// sharpened by scaling each pixel, which keeps its chromaticity exactly.
 pub fn output_sharpen_deep(img: &mut DeepImage, target: SharpenFor, amount: SharpenAmount) {
     let (w, h, luma) = (img.width, img.height, img.space.luma());
+    if !sharpens(w, h, target) {
+        return;
+    }
     match &mut img.samples {
         DeepSamples::U16(v) => {
             let src: Vec<[f32; 3]> = v.as_chunks::<3>().0.iter().map(|c| c.map(f32::from)).collect();
@@ -66,6 +72,11 @@ pub fn output_sharpen_deep(img: &mut DeepImage, target: SharpenFor, amount: Shar
     }
 }
 
+/// Whether output sharpening for `target` changes a `w × h` image.
+fn sharpens(w: usize, h: usize, target: SharpenFor) -> bool {
+    target != SharpenFor::None && w >= 3 && h >= 3
+}
+
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -78,7 +89,7 @@ fn shift_within(rgb: [f32; 3], delta: f32, max: f32) -> f32 {
 }
 
 /// The unsharp mask's change to the luma (weights `luma`) of each pixel of `src` (`w × h`), or
-/// `None` when nothing is to be done.
+/// `None` without a target.
 fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: SharpenFor, amount: SharpenAmount) -> Option<Vec<f32>> {
     let (radius, base) = match target {
         SharpenFor::None => return None,
@@ -92,14 +103,12 @@ fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: Sh
             SharpenAmount::Standard => 1.0,
             SharpenAmount::High => 1.5,
         };
-    if w < 3 || h < 3 {
-        return None;
-    }
     let r = radius as isize;
     let box_pass = |inp: &[f32], horizontal: bool| -> Vec<f32> {
         let mut out = vec![0.0; inp.len()];
-        for y in 0..h {
-            for x in 0..w {
+        // each output pixel is computed on its own, so the bits don't depend on how rows are split
+        li_raster::par_rows(&mut out, w, |y, row| {
+            for (x, o) in row.iter_mut().enumerate() {
                 let mut acc = 0.0f32;
                 for d in -r..=r {
                     let (sx, sy) = if horizontal {
@@ -109,9 +118,9 @@ fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: Sh
                     };
                     acc += inp[sy * w + sx];
                 }
-                out[y * w + x] = acc / (2 * r + 1) as f32;
+                *o = acc / (2 * r + 1) as f32;
             }
-        }
+        });
         out
     };
     let y: Vec<f32> = src.iter().map(|p| dot(luma, *p)).collect();
@@ -283,11 +292,13 @@ fn encode_in_source_space(
 
 /// Encode a high-bit-depth image (see [`encode_rendered`]).
 pub fn encode_deep(img: &DeepImage, o: &ExportOptions, meta: Option<&Metadata>) -> Result<Vec<u8>, String> {
-    let mut img = img.clone();
-    output_sharpen_deep(&mut img, o.sharpen, o.sharpen_amount);
+    let mut img = std::borrow::Cow::Borrowed(img);
+    if sharpens(img.width, img.height, o.sharpen) {
+        output_sharpen_deep(img.to_mut(), o.sharpen, o.sharpen_amount);
+    }
     if let Some(wm) = &o.watermark {
         let wm = Watermark { color: srgb8_in(img.space, wm.color), target: Some(img.space), ..wm.clone() };
-        draw_watermark_deep(&mut img, &wm);
+        draw_watermark_deep(img.to_mut(), &wm);
     }
     let profile = match img.samples {
         DeepSamples::F32(_) => icc::write_matrix_trc(&img.space.rgb_space(), &lightcraft_codecs::Trc::Linear),
