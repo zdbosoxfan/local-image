@@ -40,6 +40,8 @@ pub struct CustomShape {
 /// the search it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindCursor {
+    /// The document the match was found in: open documents can share layer ids.
+    pub doc: DocId,
     pub layer: LayerId,
     pub start: usize,
     pub end: usize,
@@ -815,11 +817,21 @@ fn find_replace(s: &mut Session, p: &Value) -> Result<Value> {
         }
         "find" | "change" | "changeFind" => {
             let doc = st.doc.clone();
-            let remember =
-                |layer, start, end| FindCursor { layer, start, end, find: find.clone(), case_sensitive: case, whole_word: whole, forward, all_layers };
-            // A remembered match belongs to its search: another text or option starts over.
-            let same_search =
-                |c: &FindCursor| c.find == find && c.case_sensitive == case && c.whole_word == whole && c.forward == forward && c.all_layers == all_layers;
+            let remember = |layer, start, end| FindCursor {
+                doc: doc.id,
+                layer,
+                start,
+                end,
+                find: find.clone(),
+                case_sensitive: case,
+                whole_word: whole,
+                forward,
+                all_layers,
+            };
+            // A remembered match belongs to its document and search: another one starts over.
+            let same_search = |c: &FindCursor| {
+                c.doc == doc.id && c.find == find && c.case_sensitive == case && c.whole_word == whole && c.forward == forward && c.all_layers == all_layers
+            };
             if !s.edit_state.find_cursor.as_ref().is_some_and(same_search) {
                 s.edit_state.find_cursor = None;
             }
