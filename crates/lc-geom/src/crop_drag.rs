@@ -157,16 +157,28 @@ pub fn drag_crop(start: CropGeometry, handle: CropHandle, grab: Point, pointer: 
             };
             let target_w = target_w.min(2.0 * w.max(h * a));
             let slides = matches!(hd, CropHandle::Top | CropHandle::Bottom | CropHandle::Left | CropHandle::Right);
-            let extent = if matches!(hd, CropHandle::Top | CropHandle::Bottom) { w } else { h };
+            let slide_x = matches!(hd, CropHandle::Top | CropHandle::Bottom);
+            let extent = if slide_x { w } else { h };
             // Frame of width `n`, centred on the anchored edge if it fits, else slid the least distance.
             let place = |n: f64| -> Option<Rect> {
-                let at = |o: f64| build(n, o);
-                if feasible(at(0.0)) {
-                    return Some(at(0.0));
+                let r = build(n, 0.0);
+                if feasible(r) {
+                    return Some(r);
                 }
                 if !slides {
                     return None;
                 }
+                if base.angle == 0.0 {
+                    // The two image edges on the slide axis bound the allowed offset.
+                    let (lo, hi) = if slide_x { (-r.x0, w - r.x1) } else { (-r.y0, h - r.y1) };
+                    if lo <= hi {
+                        let o = 0.0_f64.clamp(lo, hi);
+                        let shifted = r.translate(if slide_x { Vec2::new(o, 0.0) } else { Vec2::new(0.0, o) });
+                        return feasible(shifted).then_some(shifted);
+                    }
+                    return None;
+                }
+                let at = |o: f64| build(n, o);
                 const STEPS: u32 = 128;
                 let step = extent / STEPS as f64;
                 for k in 1..=STEPS {
@@ -677,5 +689,14 @@ mod tests {
         let g = drag(start, BottomRight, p(start.rect.x1, 0.6), p(start.rect.x1 + 2.0 / W, 0.62), None);
         assert!(g.rect.width() * W >= MIN_CROP_FRACTION * H - EPS, "{:?}", g.rect);
         assert!(g.is_within_image(W, H) && near(g.rect.x0, 0.3) && near(g.rect.y0, 0.3), "{:?}", g.rect);
+    }
+
+    #[test]
+    fn given_off_center_locked_crop_when_bottom_dragged_to_image_edge_then_it_fills_the_image() {
+        let size = 1024.0;
+        let start = geo(132.0 / size, 0.0, 644.0 / size, 0.5);
+        let x = start.rect.center().x;
+        let r = drag_crop(start, Bottom, p(x, 0.5), p(x, 1.0), size, size, Some(1.0)).rect;
+        assert!(near(r.x0, 0.0) && near(r.y0, 0.0) && near(r.x1, 1.0) && near(r.y1, 1.0), "expected the crop to fill the image: {r:?}");
     }
 }
