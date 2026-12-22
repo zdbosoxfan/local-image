@@ -88,6 +88,10 @@ pub struct NewParams {
     /// white | black | transparent | #rrggbb
     #[serde(default)]
     pub background: Option<String>,
+    /// Pixels per inch, 1 to 30000 (default 72). Sets the print size and the ppi written to
+    /// exported files; the pixel dimensions stay as given.
+    #[serde(default)]
+    pub resolution: Option<f64>,
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -491,7 +495,7 @@ impl PhotocraftMcp {
     }
 
     #[tool(
-        description = "Create a new document (defaults: 1920x1080 RGB 8-bit white).",
+        description = "Create a new document (defaults: 1920x1080 RGB 8-bit white, 72 ppi).",
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     async fn doc_new(&self, Parameters(p): Parameters<NewParams>) -> Result<CallToolResult, McpError> {
@@ -510,6 +514,9 @@ impl PhotocraftMcp {
         }
         if let Some(v) = p.background {
             params.insert("background".into(), v.into());
+        }
+        if let Some(v) = p.resolution {
+            params.insert("resolution".into(), v.into());
         }
         if let Some(v) = p.name {
             params.insert("name".into(), v.into());
