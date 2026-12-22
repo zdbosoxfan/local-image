@@ -58,7 +58,7 @@ fn composite_surface(doc: &Document, layers: Vec<Layer>, bounds: Rect) -> Result
     let fmt = doc.pixel_format();
     let n = fmt.channels();
     let mut cache = Surface::new(fmt);
-    photocraft_compose::render_bands(&projected, bounds, 256, |band| -> Result<()> {
+    photocraft_compose::try_render_bands(&projected, bounds, 256, |band| -> Result<()> {
         let mut pixels = vec![0.; band.px.len() * n];
         for (p, out) in band.px.iter().zip(pixels.chunks_exact_mut(n)) {
             photocraft_raster::from_rgba_into(&fmt, *p, out);

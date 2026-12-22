@@ -567,15 +567,15 @@ fn effect_maps_are_cached_and_invalidated_by_pixel_changes() {
     doc.layers.push(l);
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(&doc, &patterns);
-    let a = effect_maps(&doc.layers[1], &cx);
-    let b = effect_maps(&doc.layers[1], &cx);
+    let Ok(a) = effect_maps(&doc.layers[1], &cx);
+    let Ok(b) = effect_maps(&doc.layers[1], &cx);
     assert!(std::sync::Arc::ptr_eq(&a, &b), "second request hits the cache");
     let first = flatten(&doc);
     // Editing the layer's pixels changes its tiles, so the maps are rebuilt.
     doc.layers[1].surface_mut().unwrap().fill_rect(Rect::new(8, 8, 20, 20), &[0.0, 0.0, 1.0, 1.0]);
     let patterns = pattern::PreparedPatterns::new(&doc.patterns, pattern::PREPARED_PATTERN_BYTES);
     let cx = Ctx::for_doc(&doc, &patterns);
-    let c = effect_maps(&doc.layers[1], &cx);
+    let Ok(c) = effect_maps(&doc.layers[1], &cx);
     assert!(!std::sync::Arc::ptr_eq(&a, &c), "pixel edit invalidates");
     // Cached rendering equals a fresh build (tiled and full renders agree too).
     let again = flatten(&doc);
@@ -1456,6 +1456,7 @@ fn effect_cache_keeps_no_pixels_of_a_dropped_layer() {
 }
 
 mod effect_tests;
+mod fallible_bands;
 mod hdr_adjustments;
 mod layer_rendering;
 mod tone_curves;

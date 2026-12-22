@@ -49,7 +49,7 @@ impl Clip {
         }
         let mut surface = Surface::new(target);
         let mut data = Vec::new();
-        photocraft_compose::render_bands(doc, doc.bounds(), 128, |band| -> Result<()> {
+        photocraft_compose::try_render_bands(doc, doc.bounds(), 128, |band| -> Result<()> {
             check()?;
             data.resize(band.px.len() * target.channels(), 0.0);
             transform.convert_f32(band.px.as_flattened(), 4, &mut data, target.channels(), true).map_err(cms_error)?;

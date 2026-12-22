@@ -29,6 +29,7 @@ use photocraft_doc::{
 };
 use photocraft_geom::Rect;
 
+use crate::fallible::BufferAlloc;
 use crate::pattern::{Placement, PreparedPatterns};
 use crate::{Buffer, psblend};
 
@@ -1444,7 +1445,7 @@ pub fn shadow_see_through(layer: &Layer) -> f32 {
 
 /// Composites `content` (the layer's own pixels over `big`, alpha already
 /// masked, clipped layers applied) plus its effects into `backdrop`.
-pub(crate) fn composite_with_effects_prepared(
+pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     layer: &Layer,
     content: &Buffer,
     backdrop: &mut Buffer,
@@ -1452,7 +1453,8 @@ pub(crate) fn composite_with_effects_prepared(
     layer_bounds: Rect,
     patterns: &PreparedPatterns<'_>,
     vstroke: Option<VectorStroke<'_>>,
-) {
+    alloc: &A,
+) -> Result<(), A::Error> {
     let big = content.rect;
     let (w, h) = (big.width() as usize, big.height() as usize);
     // The effect shape: the content's alpha (with a split-off vector stroke, `content` is the
@@ -1473,9 +1475,9 @@ pub(crate) fn composite_with_effects_prepared(
     // Linked patterns tile from the effects reference point (else the layer's top-left).
     let anchor = layer.effects.reference.unwrap_or((f64::from(sb.x0), f64::from(sb.y0)));
     let rect = backdrop.rect;
-    let before = backdrop.clone();
+    let before = alloc.copy(backdrop)?;
     // Exterior effects are painted on a backdrop copy extended to `big`.
-    let mut work = Buffer::transparent(big);
+    let mut work = alloc.transparent(big)?;
     for y in rect.y0.max(big.y0)..rect.y1.min(big.y1) {
         for x in rect.x0.max(big.x0)..rect.x1.min(big.x1) {
             work.px[((y - big.y0) as usize) * w + (x - big.x0) as usize] = before.get(x, y);
@@ -1524,7 +1526,10 @@ pub(crate) fn composite_with_effects_prepared(
             fill
         }
     };
-    let mut lay = Buffer { rect: big, px: content.px.iter().zip(&shape.v).enumerate().map(|(i, (p, a))| [p[0], p[1], p[2], lay_alpha(i, p, *a)]).collect() };
+    let mut lay = alloc.copy(content)?;
+    for (i, (p, a)) in lay.px.iter_mut().zip(&shape.v).enumerate() {
+        p[3] = lay_alpha(i, p, *a);
+    }
     let rel = |m: Map| -> Map {
         let v = m.v.iter().zip(&shape.v).map(|(m, a)| if inside(*a) { (m / a).min(1.0) } else { 0.0 }).collect();
         Map { w: m.w, h: m.h, v }
@@ -1613,8 +1618,8 @@ pub(crate) fn composite_with_effects_prepared(
     // coverage × opacity not yet taken by strokes above; for Normal strokes this equals stacking
     // them top over bottom.
     if strokes.iter().any(|st| widths(st).1 > 0.0) {
-        let base = work.clone();
-        let mut acc = vec![[0.0f32; 4]; w * h]; // premultiplied Σ share·blended
+        let base = alloc.copy(&work)?;
+        let mut acc = alloc.transparent(big)?.px; // premultiplied Σ share·blended
         let mut cover = vec![0.0f32; w * h];
         for st in strokes.iter().copied() {
             let (_, out_w) = widths(st);
@@ -1641,7 +1646,7 @@ pub(crate) fn composite_with_effects_prepared(
                 cover[i] += *sh;
             }
             // The stroke blended over the backdrop at full coverage.
-            let mut blended = base.clone();
+            let mut blended = alloc.copy(&base)?;
             let ones = Map { w, h, v: share.iter().map(|&s| if s > 0.0 { 1.0 } else { 0.0 }).collect() };
             paint_fx(&mut blended, &ones, &st.paint, frame(st), anchor, big, st.common.blend, 1.0, patterns);
             for ((a, b), s) in acc.iter_mut().zip(&blended.px).zip(&share) {
@@ -1704,6 +1709,7 @@ pub(crate) fn composite_with_effects_prepared(
             backdrop.px[i] = if layer.blend == BlendMode::Dissolve { if crate::dissolve_noise(x, y) < op { b } else { a } } else { mix_premul(a, b, op) };
         }
     }
+    Ok(())
 }
 
 /// Coverage of an outside stroke beneath a filled shape's edge pixel, for a pixel the outline
