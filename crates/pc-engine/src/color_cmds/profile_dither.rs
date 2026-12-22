@@ -1,10 +1,12 @@
 //! Opt-in 8-bit profile quantization. The ordinary CMS buffer paths stay unchanged.
 
+use std::sync::Arc;
+
 use photocraft_geom::{Rect, TILE_SIZE, TileCoord};
 
 use super::{
     ColorMode, Document, EngineError, Intent, Layer, PixelFormat, Profile, Result, SampleType, Surface, Transform, cms_err, conversion_source,
-    convert_document, convert_layer_colors, convert_surface, space_mode,
+    convert_document_from, convert_layer_colors, convert_surface, space_mode,
 };
 
 const TILE_PIXELS: u128 = (TILE_SIZE * TILE_SIZE) as u128;
@@ -141,13 +143,14 @@ fn layer_trees(doc: &mut Document) -> impl Iterator<Item = &mut Vec<Layer>> {
 }
 
 /// Preserve ordinary conversion outside opt-in U8, admitting the whole dither edit first.
-pub(super) fn convert(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
+/// `untagged` is the profile an untagged document is taken in, as for `convert_document_from`.
+pub(super) fn convert(doc: &mut Document, untagged: &Arc<Profile>, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
     if doc.depth != SampleType::U8 || doc.mode == ColorMode::Duotone {
-        return convert_document(doc, dst, intent, bpc);
+        return convert_document_from(doc, untagged, dst, intent, bpc);
     }
-    let src = conversion_source(doc)?;
+    let src = conversion_source(doc, untagged)?;
     if src.to_bytes() == dst.to_bytes() {
-        return convert_document(doc, dst, intent, bpc);
+        return convert_document_from(doc, untagged, dst, intent, bpc);
     }
     let to_mode = space_mode(dst.color_space).ok_or_else(|| EngineError::Other(format!("cannot convert to a {:?} profile", dst.color_space)))?;
     let from = doc.pixel_format().mode;
