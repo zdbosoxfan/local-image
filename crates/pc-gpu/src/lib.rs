@@ -1855,6 +1855,8 @@ impl Compositor {
         let mut damage = Rect::EMPTY;
         let prev = self.fx.get(&key).filter(|e| e.shape_key == shape_key).map(|e| e.region);
         let mut rebuild = true;
+        // The kept maps moved with the layer.
+        let mut moved = false;
         if prev == Some(region)
             && let Some(e) = self.fx.get(&key)
         {
@@ -1882,6 +1884,7 @@ impl Compositor {
             {
                 e.region = region;
                 rebuild = false;
+                moved = true;
             }
         }
         if rebuild {
@@ -2002,7 +2005,9 @@ impl Compositor {
             }
             let Some(e) = self.fx.get_mut(&key) else { return };
             let same = e.progs[i].key == prog.key && e.progs[i].maps.len() == prog.maps;
-            let d = if same { damage } else { region };
+            // An unlinked bevel texture is placed in document space: moved maps slide over it.
+            let anchored = moved && prog.stages.iter().any(|s| s.pattern.is_some());
+            let d = if same && !anchored { damage } else { region };
             if d.is_empty() {
                 continue;
             }
