@@ -56,17 +56,84 @@ fn resize_with_budget(s: &Surface, sx: f64, sy: f64, filter: Resample, edge: Opt
     }
     let dst = scaled_rect(s.content_bounds(), sx, sy);
     if filter == Resample::PreserveDetails && (sx > 1.0 || sy > 1.0) && !dst.is_empty() {
-        out = preserve_details_sharpen(&out, sx, sy, dst);
+        out = preserve_details_sharpen(out, s, sx, sy, edge, dst);
     }
     out.prune();
     out
 }
-/// Preserve Details' light sharpening of an enlargement by `(sx, sy)` within `dst` (the Image
-/// Size rule; Library export calls it too so both export dialogs give the same result).
-pub fn preserve_details_sharpen(out: &Surface, sx: f64, sy: f64, dst: Rect) -> Surface {
-    let p = crate::FilterParams::UnsharpMask { amount: 30.0, radius: 0.6 * sx.max(sy) as f32, threshold: 0.0 };
+/// Preserve Details' sharpening of `out`, the Lanczos resize of `src` by `(sx, sy)` onto `dst` (the
+/// Image Size rule; Library export calls it too so both export dialogs give the same result).
+/// `edge` is the source area that repeats outwards, if any. An enlargement gets an Unsharp Mask
+/// that steepens its edges, with every sample held to the source pixels around it before and
+/// after, so a hard edge gets no halo. When one axis shrinks, its samples average more pixels than
+/// that, so the image only gets a light mask.
+pub fn preserve_details_sharpen(mut out: Surface, src: &Surface, sx: f64, sy: f64, edge: Option<Rect>, dst: Rect) -> Surface {
+    let enlarges = sx >= 1.0 && sy >= 1.0;
+    if enlarges {
+        dering(&mut out, src, sx, sy, edge, dst);
+    }
+    let amount = if enlarges { ENLARGEMENT_AMOUNT } else { 30.0 };
+    let p = crate::FilterParams::UnsharpMask { amount, radius: 0.6 * sx.max(sy) as f32, threshold: 0.0 };
     let area = crate::output_area(&p, out.content_bounds(), dst, None);
-    crate::apply(out, &p, area, dst, None)
+    out = crate::apply(&out, &p, area, dst, None);
+    if enlarges {
+        dering(&mut out, src, sx, sy, edge, dst);
+    }
+    out
+}
+/// The Unsharp Mask amount (%) that gives Photoshop's edge when it enlarges a hard edge 2x with
+/// Preserve Details.
+const ENLARGEMENT_AMOUNT: f32 = 127.0;
+/// Output rows [`dering`] computes together, and how many such bands it holds before writing them.
+const DERING_BAND: i32 = 64;
+const DERING_BANDS_HELD: usize = 16;
+/// Holds each sample of `out` in `dst` (an enlargement of `src` by `(sx, sy)`) within the range of
+/// the two by two source pixels around its source position, channel by channel. Transparent source
+/// pixels only count for alpha. Beyond `edge` the source repeats it; without one, what lies beyond
+/// the content is the default pixel.
+fn dering(out: &mut Surface, src: &Surface, sx: f64, sy: f64, edge: Option<Rect>, dst: Rect) {
+    let area = edge.unwrap_or_else(|| src.content_bounds().inflate(1));
+    if area.is_empty() {
+        return;
+    }
+    let (n, alpha) = (src.channels(), src.format().alpha);
+    let around = |o: i32, scale: f64, lo: i32, hi: i32| {
+        let i = ((f64::from(o) + 0.5) / scale - 0.5).floor() as i32;
+        [i, i.saturating_add(1)].map(|i| i.clamp(lo, hi - 1))
+    };
+    let xs: Vec<[i32; 2]> = (dst.x0..dst.x1).map(|x| around(x, sx, area.x0, area.x1)).collect();
+    let band = |out: &Surface, r: Rect| -> Vec<f32> {
+        let ys: Vec<[i32; 2]> = (r.y0..r.y1).map(|y| around(y, sy, area.y0, area.y1)).collect();
+        let (Some([x0, _]), Some([_, x1]), Some([y0, _]), Some([_, y1])) = (xs.first(), xs.last(), ys.first(), ys.last()) else { return Vec::new() };
+        let read = Rect::new(*x0, *y0, x1 + 1, y1 + 1);
+        let source = src.read_region(read);
+        let at = |x: i32, y: i32| {
+            let i = ((y - read.y0) as usize * read.width() as usize + (x - read.x0) as usize) * n;
+            &source[i..i + n]
+        };
+        let mut data = out.read_region(r);
+        for (row, &[ya, yb]) in data.chunks_exact_mut(xs.len() * n).zip(&ys) {
+            for (px, &[xa, xb]) in row.chunks_exact_mut(n).zip(&xs) {
+                let near = [at(xa, ya), at(xb, ya), at(xa, yb), at(xb, yb)];
+                for (c, v) in px.iter_mut().enumerate() {
+                    let counts = |p: &&&[f32]| !alpha || c == n - 1 || p[n - 1] > 0.0;
+                    let (lo, hi) = near.iter().filter(counts).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p[c]), hi.max(p[c])));
+                    if lo <= hi {
+                        *v = v.clamp(lo, hi);
+                    }
+                }
+            }
+        }
+        data
+    };
+    let bands: Vec<Rect> =
+        (dst.y0..dst.y1).step_by(DERING_BAND as usize).map(|y| Rect::new(dst.x0, y, dst.x1, y.saturating_add(DERING_BAND).min(dst.y1))).collect();
+    for group in bands.chunks(DERING_BANDS_HELD) {
+        let done = li_raster::par_map(group.len(), |i| band(out, group[i]));
+        for (r, data) in group.iter().zip(done) {
+            out.write_region(*r, &data);
+        }
+    }
 }
 /// Moves a surface by whole pixels (default pixel kept).
 pub fn translate_surface(s: &Surface, dx: i32, dy: i32) -> Surface {
@@ -176,6 +243,73 @@ mod tests {
             let r = Rect::new(0, 0, 60, 40);
             let a = resize_surface_in_canvas(&inner, 1.7, 1.7, Resample::Lanczos, canvas);
             assert_eq!(a.read_region(r), resize_surface(&inner, 1.7, 1.7, Resample::Lanczos).read_region(r), "{sample:?}");
+        }
+    }
+
+    const CANVAS: Rect = Rect::new(0, 0, 400, 300);
+
+    /// White, with a red square at (0,0), a blue one at (300,200) and a green one at (175,125).
+    fn hard_edges(sample: SampleType, alpha: bool) -> Surface {
+        let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, sample, alpha));
+        for (r, rgb) in [
+            (CANVAS, [1.0, 1.0, 1.0]),
+            (Rect::new(0, 0, 100, 100), [1.0, 0.0, 0.0]),
+            (Rect::new(300, 200, 400, 300), [0.0, 0.0, 1.0]),
+            (Rect::new(175, 125, 225, 175), [0.0, 1.0, 0.0]),
+        ] {
+            let px = [rgb[0], rgb[1], rgb[2], 1.0];
+            s.fill_rect(r, &px[..if alpha { 4 } else { 3 }]);
+        }
+        s
+    }
+
+    /// Photoshop enlarges the red/white edge 2x to these green levels with Preserve Details: no
+    /// overshoot on either side, a steep edge. Measured at 8 bits; it holds at every depth.
+    #[test]
+    fn preserve_details_enlarges_a_hard_edge_without_ringing() {
+        let photoshop = [0.0, 0.0, 0.0, 8.0, 247.0, 255.0, 255.0, 255.0, 255.0];
+        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+            for alpha in [false, true] {
+                let o = resize_surface_in_canvas(&hard_edges(sample, alpha), 2.0, 2.0, Resample::PreserveDetails, CANVAS);
+                let row: Vec<f32> = (196..205).map(|x| o.pixel(x, 20)[1] * 255.0).collect();
+                assert!(row.iter().zip(photoshop).all(|(a, e)| (a - e).abs() <= 2.0), "{sample:?} alpha={alpha}: {row:?}");
+            }
+        }
+    }
+
+    /// At any scale and depth an enlargement stays within the source's levels, and flat areas stay
+    /// flat.
+    #[test]
+    fn preserve_details_enlargements_never_overshoot() {
+        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+            let s = hard_edges(sample, true);
+            for k in [1.37, 2.0, 3.0] {
+                let o = resize_surface_in_canvas(&s, k, k, Resample::PreserveDetails, CANVAS);
+                let dst = scaled_rect(CANVAS, k, k);
+                assert_eq!(o.content_bounds(), dst, "{sample:?} {k}");
+                for v in o.read_region(dst) {
+                    assert!((0.0..=1.0).contains(&v), "{sample:?} {k}: {v}");
+                }
+                let inside_red = (50.0 * k) as i32;
+                assert_eq!(o.pixel(inside_red, inside_red), vec![1.0, 0.0, 0.0, 1.0], "{sample:?} {k}");
+            }
+        }
+    }
+
+    /// A layer on transparency keeps its colour and its partly transparent fringe: the pixels
+    /// around it don't pull its colour, and the same square in a transparent canvas matches.
+    #[test]
+    fn preserve_details_keeps_a_layers_transparent_fringe() {
+        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+            let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, sample, true));
+            s.fill_rect(Rect::new(10, 10, 30, 30), &[0.2, 0.6, 1.0, 1.0]);
+            let o = resize_surface(&s, 2.0, 2.0, Resample::PreserveDetails);
+            let edge = o.pixel(20, 40);
+            assert!(edge[3] > 0.0 && edge[3] < 1.0, "{sample:?} {edge:?}");
+            assert!(edge.iter().zip([0.2, 0.6, 1.0]).all(|(a, b)| (a - b).abs() < 0.01), "{sample:?} {edge:?}");
+            let framed = resize_surface_in_canvas(&s, 2.0, 2.0, Resample::PreserveDetails, CANVAS);
+            let r = o.content_bounds().union(&framed.content_bounds());
+            assert_eq!(o.read_region(r), framed.read_region(r), "{sample:?}");
         }
     }
 
