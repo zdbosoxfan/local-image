@@ -39,7 +39,7 @@ pub mod faces;
 mod installed;
 mod kept;
 use installed::{bundle_bytes, forget_group};
-pub use installed::{file_installed, installed_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
+pub use installed::{file_installed, file_present, installed_bytes, present_bytes, remove, remove_bundle_with, remove_with, shared_models, verified_bytes};
 pub mod lama;
 pub mod landscape;
 mod ort;

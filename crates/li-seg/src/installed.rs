@@ -30,8 +30,14 @@ fn verified_file(stamp: FileStamp) -> bool {
     valid
 }
 
+/// Whether `file` is there at its listed size. Its hash is not checked, so paint and the status
+/// commands never wait for one.
+pub fn file_present(models_dir: &Path, file: Companion) -> bool {
+    std::fs::metadata(companion_path(models_dir, file.file)).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
+}
+
 /// Verified files from an interrupted bundle download can be retained on retry. Metadata
-/// invalidates the checksum cache when a file changes, so Settings need not hash weights per frame.
+/// invalidates the checksum cache when a file changes.
 pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
     let path = companion_path(models_dir, file.file);
     let Ok(m) = std::fs::metadata(&path) else {
@@ -40,9 +46,13 @@ pub fn file_installed(models_dir: &Path, file: Companion) -> bool {
     m.is_file() && m.len() == file.bytes && verified_file((path, m.len(), m.modified().ok(), file.sha256))
 }
 
-/// Size of the installed copy of `spec`, when it is installed. Settings paints with it, so the
-/// large bundles (restoration, LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash
-/// them with [`verified_bytes`].
+/// Size of the copy of `spec` that is there, going by its files' sizes. No hash is checked, so
+/// paint and the status commands never wait for one; the loaders refuse a damaged copy.
+pub fn present_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
+    bundle_bytes(models_dir, spec, false)
+}
+/// Size of the installed copy of `spec`, when it is installed. The large bundles (restoration,
+/// LaMa, SAM 2.1, SAM 3) are only measured here; their loaders hash them with [`verified_bytes`].
 pub fn installed_bytes(models_dir: &Path, spec: &ModelSpec) -> Option<u64> {
     bundle_bytes(models_dir, spec, !matches!(spec.task, Task::Denoise { .. } | Task::MosaicDenoise | Task::Inpaint | Task::Objects | Task::Phrase))
 }

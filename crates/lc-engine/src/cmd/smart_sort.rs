@@ -49,7 +49,7 @@ fn status(s: &mut Session, _: &Value) -> Result<Value> {
     let missing: Vec<_> = if injected {
         Vec::new()
     } else {
-        spec.files().filter(|f| s.quick_seg_dir.as_ref().is_none_or(|d| !li_seg::file_installed(d, *f))).map(|f| f.file).collect()
+        spec.files().filter(|f| s.quick_seg_dir.as_ref().is_none_or(|d| !li_seg::file_present(d, *f))).map(|f| f.file).collect()
     };
     let installed = injected || missing.is_empty();
     let faces = super::smart_sort_people::status_value(s)?;

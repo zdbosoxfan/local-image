@@ -644,9 +644,10 @@ fn model_function_row(
 ) {
     let key = format!("seg:{}", spec.id);
     let dl = dls.get(&key);
-    let installed = li_seg::installed_bytes(dir, spec);
+    let installed = li_seg::present_bytes(dir, spec);
     let custom = li_seg::custom(dir, group);
-    let official_in_use = matches!(group.in_use(dir), Some(li_seg::InUse::Official(active)) if active.id == spec.id);
+    // AI Remove's row can be for Greycard Remove, while the group's official model is LaMa.
+    let official_in_use = custom.is_none() && installed.is_some() && (group != li_seg::Group::Remove || spec.id == group.official().id);
     let frame = egui::Frame::NONE.fill(t.field).corner_radius(t.radius).inner_margin(egui::Margin::symmetric(10, 8));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());

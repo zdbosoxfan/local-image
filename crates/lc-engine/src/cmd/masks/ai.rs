@@ -166,12 +166,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     .filter(|m| want.is_none_or(|id| id == m.id))
                     .map(|m| {
                         let group = m.group.map(li_seg::Group::key);
-                        let custom = m.group.zip(dir.as_deref()).and_then(|(g, dir)| g.in_use(dir)).is_some_and(|u| matches!(u, li_seg::InUse::Custom(_)));
+                        let custom = m.group.zip(dir.as_deref()).is_some_and(|(g, dir)| li_seg::custom(dir, g).is_some());
                         json!({
                             "id": m.id,
                             "label": m.label,
                             "group": group,
-                            "installed": dir.as_deref().is_some_and(|dir| li_seg::installed_bytes(dir, m).is_some()),
+                            "installed": dir.as_deref().is_some_and(|dir| li_seg::present_bytes(dir, m).is_some()),
                             "custom": custom,
                             "bytes": m.download_bytes(),
                             "url": m.url,
