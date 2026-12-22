@@ -122,6 +122,8 @@ pub struct UndoEntry {
     pub people: Option<smart_sort::people::PeopleData>,
     /// How the step's file moves treated each stem sidecar, reused by its undo and redo.
     pub(crate) stem_shares: rename::StemShares,
+    /// The selection that photos leaving the album on screen displaced (this session only).
+    album_selection: Option<Box<(lightcraft_catalog::AlbumId, Selection)>>,
 }
 
 impl UndoEntry {
@@ -136,6 +138,7 @@ impl UndoEntry {
             folder: None,
             people: None,
             stem_shares: self.stem_shares.clone(),
+            album_selection: None,
         })
     }
 }
@@ -566,12 +569,17 @@ impl Session {
         if scope == (true, true) {
             return Err(EngineError::Other("Camera Raw and Library edits must be separate operations".into()));
         }
+        let album_order = self.album_removal_order(&op);
+        if album_order.is_some() {
+            self.end_interaction()?;
+        }
         let fwd = op.clone();
         let (inv, failure) = match self.catalog.apply(op) {
             Ok(inv) => (inv, None),
             Err(CatalogError::PartlyApplied { cause, remaining }) => ((*remaining).clone(), Some(CatalogError::PartlyApplied { cause, remaining })),
             Err(e) => return Err(e.into()),
         };
+        let album_selection = if failure.is_none() { self.follow_album_change(album_order, None) } else { None };
         self.pending_log.push(fwd);
         self.commits = self.commits.wrapping_add(1);
         self.undo.push(UndoEntry {
@@ -581,6 +589,7 @@ impl Session {
             folder: None,
             people: None,
             stem_shares: rename::StemShares::new(),
+            album_selection,
         });
         let same_scope = |e: &UndoEntry| filter.is_none_or(|photo| ephemeral::only_photo(&e.op, photo) == scope.0);
         if self.undo.len() > 1000
@@ -665,7 +674,15 @@ impl Session {
         let tail = self.undo.split_off(self.undo.len() - n);
         let stem_shares = self.merged_stem_shares(&tail);
         let ops = tail.into_iter().rev().map(|e| e.op).collect();
-        self.undo.push(UndoEntry { group, label: label.to_string(), op: Op::Batch { ops }, folder: None, people: None, stem_shares });
+        self.undo.push(UndoEntry {
+            group,
+            label: label.to_string(),
+            op: Op::Batch { ops },
+            folder: None,
+            people: None,
+            stem_shares,
+            album_selection: None,
+        });
     }
 
     /// Remove the photos that have been in Recently Deleted for `days` days or more (default
@@ -747,6 +764,7 @@ impl Session {
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.undo).ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let e = self.undo.remove(index);
+        let album_order = self.album_removal_order(&e.op);
         let (redo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
@@ -757,6 +775,7 @@ impl Session {
                 return Err(err);
             }
         };
+        let album_selection = self.follow_album_change(album_order, e.album_selection);
         self.pending_log.push(e.op);
         self.redo.push(UndoEntry {
             group: e.group,
@@ -765,6 +784,7 @@ impl Session {
             folder: e.folder.as_ref().map(FolderMove::reversed),
             people,
             stem_shares: e.stem_shares,
+            album_selection,
         });
         self.resolve_active_mask();
         Ok(e.label)
@@ -778,6 +798,7 @@ impl Session {
     pub(crate) fn redo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.redo).ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         let e = self.redo.remove(index);
+        let album_order = self.album_removal_order(&e.op);
         let (undo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
@@ -788,6 +809,7 @@ impl Session {
                 return Err(err);
             }
         };
+        let album_selection = self.follow_album_change(album_order, e.album_selection);
         self.pending_log.push(e.op);
         self.undo.push(UndoEntry {
             group: e.group,
@@ -796,6 +818,7 @@ impl Session {
             folder: e.folder.as_ref().map(FolderMove::reversed),
             people,
             stem_shares: e.stem_shares,
+            album_selection,
         });
         self.resolve_active_mask();
         Ok(e.label)
@@ -1136,6 +1159,8 @@ pub fn json_delta(old: &Value, new: &Value) -> Option<Value> {
 mod test_log;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_album_remove;
 #[cfg(test)]
 mod tests_camera_noise;
 #[cfg(test)]

@@ -36,7 +36,15 @@ fn plan(id: u64, from: &str, to: &str, from_path: &str, to_path: &str) -> Rename
 /// Make `ops` followed by one that fails the next step to undo (or `redo`).
 fn push_failing_step(s: &mut Session, redo: bool, mut ops: Vec<Op>) {
     ops.push(Op::SetRating { id: PhotoId(9_999), rating: 1 });
-    let step = UndoEntry { group: None, label: "Broken".into(), op: Op::Batch { ops }, folder: None, people: None, stem_shares: Default::default() };
+    let step = UndoEntry {
+        group: None,
+        label: "Broken".into(),
+        op: Op::Batch { ops },
+        folder: None,
+        people: None,
+        stem_shares: Default::default(),
+        album_selection: None,
+    };
     let steps = if redo { &mut s.redo } else { &mut s.undo };
     steps.push(step);
 }
