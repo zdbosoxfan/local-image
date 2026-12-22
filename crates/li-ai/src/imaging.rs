@@ -211,7 +211,8 @@ pub fn klein_highlight(crop: &RgbImage, region_in_crop: Rect) -> RgbImage {
 /// Seamless cloning: keeps the generated patch's gradients inside the selection while matching
 /// the original at the selection's edge, so the repair has no visible seam or colour shift.
 /// Solves Laplace's equation for the correction `c = blended − generated` (membrane
-/// interpolation) with a coarse-to-fine Gauss–Seidel solver. Pixels outside the selection are
+/// interpolation) with a coarse-to-fine Gauss–Seidel solver. Where the selection meets the image
+/// border there is nothing to match, so that side is free. Pixels outside the selection are
 /// returned untouched. Works on normalized frames: the boundary is matched against the
 /// unquantized original (a 16-bit or float document), and the result is not rounded.
 pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &GrayImage) -> RgbFrame {
@@ -234,8 +235,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
         for x in 0..rw {
             let (gx, gy) = (r.x0 + x as u32, r.y0 + y as u32);
             let i = y * rw + x;
-            let on_edge = gx == 0 || gy == 0 || gx == w - 1 || gy == h - 1;
-            if inside(gx, gy) && !on_edge {
+            if inside(gx, gy) {
                 unknown[i] = true;
             } else {
                 let o = original.get(gx as usize, gy as usize);
@@ -254,7 +254,7 @@ pub fn poisson_blend_frame(original: &RgbFrame, generated: &RgbFrame, mask: &Gra
                 continue;
             }
             let g = generated.get(gx, gy);
-            let c = if unknown[i] { field[i] } else { boundary[i] };
+            let c = field[i];
             out.set(gx, gy, [0, 1, 2].map(|k| (g[k] + c[k]).clamp(0.0, 1.0)));
         }
     }
