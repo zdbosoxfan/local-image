@@ -543,7 +543,8 @@ pub fn quick_export_png(app: &mut PhotocraftApp) -> Result<Value, String> {
             return quick_export(app, json!({}));
         }
         let st = app.session.active().ok_or("no document")?;
-        let stem = st.doc.name.rsplit_once('.').map_or(st.doc.name.as_str(), |(a, _)| a);
+        let name = crate::file_open::document_name(st);
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a);
         let (suggested, doc) = (format!("{stem}.{fmt}"), st.doc.id);
         return app.pick_export(&suggested, move |app, path| {
             app.refocus(doc)?;

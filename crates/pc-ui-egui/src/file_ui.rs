@@ -33,7 +33,9 @@ fn default_dir(app: &PhotocraftApp) -> String {
 }
 
 fn doc_stem(app: &PhotocraftApp) -> String {
-    app.session.active().map(|d| d.doc.name.rsplit_once('.').map_or(d.doc.name.clone(), |(a, _)| a.to_string())).unwrap_or_else(|| tl!("Untitled").into())
+    let Some(st) = app.session.active() else { return tl!("Untitled").into() };
+    let name = crate::file_open::document_name(st);
+    name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a).to_string()
 }
 
 /// A generic form dialog for `command` (rendered by `view_cmds::form_body`).

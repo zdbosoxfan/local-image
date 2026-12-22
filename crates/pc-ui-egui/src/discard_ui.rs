@@ -234,7 +234,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let Some(p) = &app.discard else { return };
     let Some(&doc) = p.docs.first() else { return };
     let (exits, reverts) = (p.id == EXIT, p.id == "file.revert");
-    let Some(name) = index_of(app, doc).map(|i| app.session.documents()[i].doc.name.clone()) else {
+    let Some(name) = index_of(app, doc).map(|i| crate::file_open::document_name(&app.session.documents()[i])) else {
         // Closed by something else while the prompt was up: nothing left to ask about.
         advance(app, ctx);
         return;

@@ -75,13 +75,14 @@ pub(super) fn tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, st) in app.session.documents().iter().enumerate() {
                 let sel = Some(i) == active && !focused_open;
-                let name = format!("{}{}", st.doc.name, if st.is_dirty() { " *" } else { "" });
+                let doc_name = crate::file_open::document_name(st);
+                let name = format!("{doc_name}{}", if st.is_dirty() { " *" } else { "" });
                 let meta = format!("{}/{}", mode_label(&st.doc), st.doc.depth.bits());
                 let name_g = ui.painter().layout_no_wrap(name, crate::theme::medium(12.5), t.text);
                 let meta_g = ui.painter().layout_no_wrap(meta, egui::FontId::proportional(10.5), t.text_secondary_on_fill);
                 let w = name_g.size().x + meta_g.size().x + 44.0;
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, sel, &st.doc.name));
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, sel, &doc_name));
                 doc_tabs.push(r);
                 if sel {
                     ui.painter().rect_filled(r, t.radius_sm, t.card);
@@ -229,7 +230,13 @@ pub(super) fn pro_tabs(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> TabStrip {
         let mask = is_active_doc && app.ui.mask_target && active_layer.is_some_and(|l| l.mask.is_some());
         let model = if mask { tl!("Layer Mask").to_string() } else { mode_label(&st.doc).to_string() };
         let layer = active_layer.map(|l| format!("{}, ", l.name)).unwrap_or_default();
-        let title = format!("{} @ {}% ({layer}{model}/{}){}", st.doc.name, fmt_zoom(zoom), st.doc.depth.bits(), if st.is_dirty() { "*" } else { "" });
+        let title = format!(
+            "{} @ {}% ({layer}{model}/{}){}",
+            crate::file_open::document_name(st),
+            fmt_zoom(zoom),
+            st.doc.depth.bits(),
+            if st.is_dirty() { "*" } else { "" }
+        );
         let g = ui.painter().layout_no_wrap(title, egui::FontId::proportional(11.5), t.text);
         let r = Rect::from_min_size(egui::pos2(x, strip.top()), egui::vec2(g.size().x + 42.0, strip.height()));
         doc_tabs.push(r);

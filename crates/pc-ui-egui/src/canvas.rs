@@ -1216,7 +1216,7 @@ pub fn extra_windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let wins = app.ui.windows.clone();
     for w in wins.into_iter().filter(|w| w.open) {
         let Some(st) = app.session.documents().get(w.document) else { continue };
-        let title = format!("{} — window {}", st.doc.name, w.id);
+        let title = format!("{} — window {}", crate::file_open::document_name(st), w.id);
         let vid = egui::ViewportId::from_hash_of(("docwin", w.id));
         let builder = egui::ViewportBuilder::default().with_title(title).with_inner_size([800.0, 600.0]);
         let mut view = w.view.clone();
