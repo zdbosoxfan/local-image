@@ -1,6 +1,7 @@
 //! Select menu and selection tools: Magic Wand, Color Range, Modify
 //! (expand/contract/border/smooth/feather), Grow, Similar, Lasso.
-//! Selections are grayscale coverage surfaces clipped to the canvas.
+//! Selections are grayscale coverage surfaces clipped to the canvas; an unfeathered lasso also keeps
+//! the part of its polygon past the canvas edge.
 
 use photocraft_algo::selection::{self as sel, SelectionMode};
 use photocraft_doc::Document;
@@ -342,12 +343,61 @@ pub(crate) fn polygon_selection(s: &mut Session, cmd: &str, label: &str, pts: &[
     if !(0.0..=1000.0).contains(&feather) {
         return Err(EngineError::BadParams { cmd: cmd.into(), msg: "feather must be a number in 0..1000".into() });
     }
-    let area = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
-    let mut mask = sel::polygon(pts, area, b(p, "antiAlias", true));
+    let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
+    let anti_alias = b(p, "antiAlias", true);
     if feather > 0.0 {
-        mask = sel::feather(&mask, area.width() as usize, area.height() as usize, feather);
+        let mask = sel::feather(&sel::polygon(pts, canvas, anti_alias), canvas.width() as usize, canvas.height() as usize, feather);
+        return set_selection(s, label, canvas, mask, mode(p));
     }
-    set_selection(s, label, area, mask, mode(p))
+    let band = polygon_rows(pts, lasso_area(pts, canvas));
+    let mask = sel::polygon(pts, band, anti_alias);
+    let m = mode(p);
+    let selected = s.edit(label, |doc, _| {
+        doc.selection = sel::combine_band(doc.selection.as_ref(), &mask, band, m);
+        Ok(doc.selection.is_some())
+    })?;
+    Ok(json!({ "selected": selected }))
+}
+
+/// How far past each canvas edge a lasso selection reaches, at least: the pasteboard around a small
+/// canvas at 100 % zoom.
+const LASSO_REACH_MIN: i32 = 1024;
+/// How far past each canvas edge a lasso selection reaches, at most, so a polygon far off the
+/// canvas keeps its mask bounded.
+const LASSO_REACH_MAX: i32 = 8192;
+
+/// The area a lasso polygon `pts` is rasterised over: `canvas` widened to the polygon's points, up
+/// to the canvas's own width and height past each edge (within
+/// [`LASSO_REACH_MIN`]..=[`LASSO_REACH_MAX`]). A polygon inside the canvas gets the canvas itself.
+fn lasso_area(pts: &[(f32, f32)], canvas: Rect) -> Rect {
+    let reach = |side: u32| i32::try_from(side).unwrap_or(i32::MAX).clamp(LASSO_REACH_MIN, LASSO_REACH_MAX);
+    let (rx, ry) = (reach(canvas.width()), reach(canvas.height()));
+    let limit = Rect::new(canvas.x0.saturating_sub(rx), canvas.y0.saturating_sub(ry), canvas.x1.saturating_add(rx), canvas.y1.saturating_add(ry));
+    let finite = pts.iter().filter(|q| q.0.is_finite() && q.1.is_finite());
+    let (lo, hi) = finite.fold(((f32::INFINITY, f32::INFINITY), (f32::NEG_INFINITY, f32::NEG_INFINITY)), |(lo, hi), &(x, y)| {
+        ((lo.0.min(x), lo.1.min(y)), (hi.0.max(x), hi.1.max(y)))
+    });
+    if lo.0 > hi.0 {
+        return canvas;
+    }
+    // Clamped before the cast, so a point far past the limit can't wrap.
+    let clamp = |v: f32, a: i32, b: i32| v.clamp(a as f32, b as f32) as i32;
+    let x = |v: f32| clamp(v, limit.x0, limit.x1);
+    let y = |v: f32| clamp(v, limit.y0, limit.y1);
+    canvas.union(&Rect::new(x(lo.0.floor()), y(lo.1.floor()), x(hi.0.ceil()), y(hi.1.ceil())))
+}
+
+/// The full-width rows of `area` that the points `pts` span (empty when none are finite). Whole
+/// rows keep the coverage [`sel::polygon`] gives over all of `area`.
+fn polygon_rows(pts: &[(f32, f32)], area: Rect) -> Rect {
+    let ys = pts.iter().map(|p| p.1).filter(|y| y.is_finite());
+    let (lo, hi) = ys.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
+    if lo > hi {
+        return Rect::EMPTY;
+    }
+    let clamp = |v: f32| v.clamp(area.y0 as f32, area.y1 as f32) as i32;
+    let (y0, y1) = (clamp(lo.floor()), clamp(hi.ceil() + 1.0));
+    if y0 >= y1 { Rect::EMPTY } else { Rect::new(area.x0, y0, area.x1, y1) }
 }
 
 macro_rules! spec {
@@ -745,5 +795,98 @@ mod tests {
         assert!(s.active().unwrap().doc.selection.is_none());
         s.execute("edit.undo", json!({})).unwrap();
         assert_eq!(coverage(&s, 2, 2), 1.0);
+    }
+
+    fn blank(width: u32, height: u32) -> Session {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": width, "height": height})).unwrap();
+        s
+    }
+
+    fn selection(s: &Session) -> photocraft_raster::Surface {
+        s.active().unwrap().doc.selection.clone().expect("a selection")
+    }
+
+    #[test]
+    fn a_polygon_with_points_on_the_pasteboard_keeps_its_part_outside_the_canvas() {
+        let mut s = blank(400, 300);
+        s.execute("select.lasso", json!({"points": [[200, 200], [-150, 200], [200, -150]]})).unwrap();
+        let b = selection(&s).content_bounds();
+        assert!(b.x0 <= -150 && b.y0 <= -150, "reaches left of and above the canvas: {b:?}");
+        assert!(b.x1 >= 200 && b.y1 >= 200, "{b:?}");
+
+        // The first point may be on the pasteboard too.
+        let mut s = blank(400, 400);
+        s.execute("select.lasso", json!({"points": [[-150, -150], [300, 100], [200, 300]]})).unwrap();
+        let b = selection(&s).content_bounds();
+        assert!(b.x0 <= -150 && b.y0 <= -150 && b.x1 >= 300 && b.y1 >= 300, "{b:?}");
+    }
+
+    /// Moved back over the canvas, the part that was outside comes in: the selection equals the
+    /// same triangle drawn there.
+    #[test]
+    fn moving_the_selection_onto_the_canvas_brings_the_outside_part_in() {
+        let mut s = blank(500, 450);
+        s.execute("select.lasso", json!({"points": [[200, 200], [-150, 200], [200, -150]]})).unwrap();
+        s.execute("select.transformSelection", json!({"dx": 200, "dy": 200})).unwrap();
+        let moved = selection(&s);
+
+        let mut s = blank(500, 450);
+        s.execute("select.lasso", json!({"points": [[400, 400], [50, 400], [400, 50]]})).unwrap();
+        let there = selection(&s);
+        let b = there.content_bounds();
+        assert!(b.x0 >= 0 && b.y0 >= 0, "the whole triangle is on the canvas: {b:?}");
+        assert_eq!(moved.content_bounds(), b);
+        // Up to one 8-bit level on anti-aliased edges: the two are rasterised from different
+        // origins, so their float edge coverage rounds apart now and then.
+        let (a, e) = (moved.read_region(b), there.read_region(b));
+        let worst = a.iter().zip(&e).map(|(a, e)| (a - e).abs()).fold(0.0f32, f32::max);
+        assert!(worst <= 1.0 / 255.0 + 1e-6, "worst difference {worst}");
+    }
+
+    #[test]
+    fn a_polygon_inside_the_canvas_covers_what_the_rasteriser_gives_over_the_canvas() {
+        let pts = [(20.25f32, 30.5f32), (350.75, 60.0), (180.5, 270.25)];
+        let canvas = Rect::new(0, 0, 400, 300);
+        let mut s = blank(400, 300);
+        s.execute("select.lasso", json!({"points": pts.map(|(x, y)| [x, y])})).unwrap();
+        let expected = sel::polygon(&pts, canvas, true);
+        let got = selection(&s).read_region(canvas);
+        assert_eq!(got.len(), expected.len());
+        for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
+            assert!((g - e).abs() <= 0.5 / 255.0 + 1e-6, "pixel {i}: {g} vs {e}");
+        }
+    }
+
+    /// Delete paints the background colour into the same canvas pixels of the Background as with
+    /// the selection cut at the canvas edge.
+    #[test]
+    fn delete_changes_the_canvas_as_the_clipped_selection_does() {
+        let run = |clip: bool| {
+            let mut s = blank(300, 200);
+            s.tools.background = [0.0, 0.0, 0.0, 1.0];
+            s.execute("select.lasso", json!({"points": [[150, 150], [-200, 150], [150, -200]]})).unwrap();
+            if clip {
+                s.execute("select.rect", json!({"x": 0, "y": 0, "width": 300, "height": 200, "mode": "intersect"})).unwrap();
+                let b = selection(&s).content_bounds();
+                assert!(b.x0 >= 0 && b.y0 >= 0, "the clipped selection stays on the canvas: {b:?}");
+            }
+            let before = photocraft_compose::flatten(&s.active().unwrap().doc).px;
+            s.execute("edit.clear", json!({})).unwrap();
+            let after = photocraft_compose::flatten(&s.active().unwrap().doc).px;
+            assert_ne!(before, after, "Delete changed the canvas");
+            after
+        };
+        assert_eq!(run(false), run(true));
+    }
+
+    #[test]
+    fn a_huge_polygon_far_past_the_canvas_stays_bounded() {
+        let mut s = blank(200, 100);
+        s.execute("select.lasso", json!({"points": [[-1.0e9, -1.0e9], [1.0e9, -1.0e9], [1.0e9, 1.0e9], [-1.0e9, 1.0e9]]})).unwrap();
+        let b = selection(&s).content_bounds();
+        assert!(b.x0 < 0 && b.y0 < 0 && b.x1 > 200 && b.y1 > 100, "past every edge: {b:?}");
+        let limit = Rect::new(0, 0, 200, 100).inflate(LASSO_REACH_MAX);
+        assert!(limit.contains_rect(&b), "{b:?} inside {limit:?}");
     }
 }

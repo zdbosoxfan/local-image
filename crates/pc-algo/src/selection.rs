@@ -512,6 +512,12 @@ pub fn combine_region(old: Option<&Surface>, new: Option<&Region>, mode: Selecti
     }
 }
 
+/// [`combine`] of a mask covering only `band` (zero elsewhere): Add and Subtract keep the old
+/// selection outside the band, also past the canvas.
+pub fn combine_band(old: Option<&Surface>, new: &[f32], band: Rect, mode: SelectionMode) -> Option<Surface> {
+    combine_region(old, Some(&Region { bbox: band, mask: to_coverage8(new, band, |_, v| v) }), mode)
+}
+
 /// Colour Range: coverage falls off linearly with the per-channel colour
 /// distance; `fuzziness` in levels (0–200).
 pub fn color_range(px: &[[f32; 4]], color: [f32; 3], fuzziness: f32) -> Vec<f32> {
