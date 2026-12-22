@@ -126,6 +126,12 @@ impl CanvasMap {
         let q = self.from_norm.apply(n);
         pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k)
     }
+    /// Screen points per unit of the uncropped photo's long edge, the unit of brush, spot and eye
+    /// sizes ([`Frame::px_per_long`]). `rect` is the cropped photo.
+    fn per_long(&self) -> f32 {
+        let o = self.screen(Point::new(0.0, 0.0));
+        self.screen(Point::new(1.0, 0.0)).distance(o).max(self.screen(Point::new(0.0, 1.0)).distance(o))
+    }
 }
 
 /// Pixels of `frame`'s output at the source's own resolution (the crop, after the user's
@@ -1294,7 +1300,7 @@ fn spot_outline(p: &egui::Painter, s: &lightcraft_develop::Spot, map: &CanvasMap
 /// add one. In AI mode strokes gather in a draft that Remove (Enter) runs and Cancel (Esc) drops.
 fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
     use crate::state::SpotOverlay;
-    let long = (map.rect.width().max(map.rect.height())) as f64;
+    let long = map.per_long() as f64;
     let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
     let active = app.session.active_spot.filter(|i| *i < d.spots.len());
     let ai = app.ui.tool == "ai";
@@ -1674,10 +1680,7 @@ fn spot_anchor(s: &lightcraft_develop::Spot) -> Option<Point> {
 
 /// Red Eye tool: drag an ellipse over an eye (a new correction), click one to select it.
 fn eye_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
-    // screen points per long-edge unit
-    let o = map.screen(Point::new(0.0, 0.0));
-    let (sx, sy) = (map.screen(Point::new(1.0, 0.0)).distance(o), map.screen(Point::new(0.0, 1.0)).distance(o));
-    let per_long = sx.max(sy);
+    let per_long = map.per_long();
     let p = ui.painter();
     for (i, e) in d.red_eye.iter().enumerate() {
         let c = map.screen(e.center);

@@ -578,7 +578,6 @@ fn box_due(app: &LightcraftApp, d: &DevelopSettings, map: &CanvasMap, b: [Point;
 fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
     let t = Tokens::get(ui.ctx());
     let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
-    let long = (map.rect.width().max(map.rect.height())) as f64;
     // holding ⌥ (Alt) paints with the other mode: Erase while adding or subtracting, Add while erasing
     let (alt, shift) = ui.input(|i| (i.modifiers.alt, i.modifiers.shift));
     let mode = match (app.ui.mask.brush_mode, alt) {
@@ -592,7 +591,7 @@ fn brush(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map:
             app.ui.brush_size = (app.ui.brush_size * WHEEL_STEP.powi(steps)).clamp(0.002, 0.5);
         }
     }
-    let r = (app.ui.brush_size as f64 * long) as f32;
+    let r = app.ui.brush_size * map.per_long();
     if let Some(h) = resp.hover_pos() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         let colour = match mode {

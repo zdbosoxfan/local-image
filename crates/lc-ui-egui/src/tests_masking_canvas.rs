@@ -173,6 +173,28 @@ fn the_wheel_sizes_the_brush_in_hand_and_nothing_else() {
     assert_eq!((h.app.ui.brush_size, h.app.ui.zoom, h.app.ui.pan), before);
 }
 
+/// Brush and spot sizes are in units of the uncropped photo's long edge, so on a cropped photo the
+/// rings are as large as what the render paints, not sized from the crop on screen.
+#[test]
+fn brush_rings_on_a_cropped_photo_are_the_size_the_render_paints() {
+    for panel in [RightPanel::Masking, RightPanel::Remove] {
+        let mut h = canvas(panel);
+        if panel == RightPanel::Masking {
+            key(&mut h, "k", false);
+        }
+        exec(&mut h, "crop.set", json!({"rect": [0.25, 0.25, 0.75, 0.75]}));
+        assert!(h.settle(T));
+        let photo = h.app.image_rect.expect("the photo on screen");
+        h.request("ui.move", json!({"x": photo.center().x, "y": photo.center().y}), T);
+        let size = if panel == RightPanel::Masking { h.app.ui.brush_size } else { h.app.ui.remove_size };
+        // the crop shows half of each edge
+        let want = size * 2.0 * photo.width().max(photo.height());
+        let radii: Vec<f32> =
+            h.view.shapes().iter().filter_map(|s| if let egui::Shape::Circle(c) = &s.shape { Some(c.radius) } else { None }).collect();
+        assert!(radii.iter().any(|r| (r - want).abs() < 0.5), "{panel:?}: no ring of radius {want} in {radii:?}");
+    }
+}
+
 #[test]
 fn brush_modes_paint_add_subtract_and_erase() {
     let mut h = canvas(RightPanel::Masking);
