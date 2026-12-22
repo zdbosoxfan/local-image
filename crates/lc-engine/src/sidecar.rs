@@ -864,6 +864,11 @@ fn stem_key(original: &str) -> String {
     sidecar_path(original, SidecarNaming::Stem).to_string_lossy().to_lowercase()
 }
 
+/// Whether files `a` and `b` map to the same stem sidecar.
+pub(crate) fn same_stem(a: &str, b: &str) -> bool {
+    stem_key(a) == stem_key(b)
+}
+
 fn file_path(p: &Photo) -> Option<&str> {
     match &p.source {
         Source::File { path } => Some(path),

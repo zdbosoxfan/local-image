@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use lightcraft_catalog::{PhotoId, Source};
+use lightcraft_catalog::{MediaKind, PhotoId, Source};
 
 use super::file_sources;
-use crate::sidecar::StemOwners;
+use crate::sidecar::{ImportStems, SidecarNaming, StemOwners, same_stem};
 use crate::{Session, UndoEntry};
 
 /// How a moving file stands to the stem-named sidecar of its stem, as the library decides it ([`StemOwners`]: a raw
@@ -22,16 +22,49 @@ pub(crate) enum StemShare {
     /// Another catalogued file has this stem and owns the stem sidecar: it stays, and no copy of it goes along under
     /// the new name.
     Sibling,
+    /// This file owns the stem sidecar of its stem, and at the new name another catalogued file (a raw of that name)
+    /// owns the stem sidecar there: the packet goes along under this file's own `<file>.xmp` name, so it neither lands
+    /// in that file's sidecar nor loses its file the next time this one moves.
+    Demoted,
+    /// The move back of a [`StemShare::Demoted`] one: the stem sidecar at the old name is another file's and stays, and
+    /// the file's own `<file>.xmp` becomes the stem sidecar again.
+    Promoted,
 }
 
-/// [`StemShare`] of each move, by the pair of its paths in either direction ([`share_key`]): the move back after a
-/// failure, and the undo or redo of the move, treat the stem sidecar as the move did. Keyed by both paths, so a move
-/// whose destination is another move's source keeps its own share. A move that isn't listed is [`StemShare::Alone`].
+impl StemShare {
+    /// The share of the move from `b` to `a`, given the share of the move from `a` to `b`.
+    fn reversed(self) -> StemShare {
+        match self {
+            StemShare::Demoted => StemShare::Promoted,
+            StemShare::Promoted => StemShare::Demoted,
+            StemShare::Alone | StemShare::Owner | StemShare::Sibling => self,
+        }
+    }
+}
+
+/// [`StemShare`] of each move, by its paths in the direction it was decided ([`share_key`]); the move back after a
+/// failure, and the undo or redo of the move, treat the stem sidecar as the move did ([`share_of`]). Keyed by both paths,
+/// so a move whose destination is another move's source keeps its own share. A move that isn't listed is
+/// [`StemShare::Alone`].
 pub(crate) type StemShares = HashMap<(String, String), StemShare>;
 
-/// The key of the move between `a` and `b` (either way round) in [`StemShares`].
+/// The key of the move from `a` to `b` in [`StemShares`].
 pub(super) fn share_key(a: &str, b: &str) -> (String, String) {
-    if a <= b { (a.to_string(), b.to_string()) } else { (b.to_string(), a.to_string()) }
+    (a.to_string(), b.to_string())
+}
+
+/// The share of the move from `a` to `b`: the one decided for it, else the reverse of the one decided for the move from
+/// `b` to `a`.
+pub(super) fn share_of(shares: &StemShares, a: &str, b: &str) -> Option<StemShare> {
+    shares.get(&share_key(a, b)).copied().or_else(|| shares.get(&share_key(b, a)).map(|share| share.reversed()))
+}
+
+/// Put the decisions `decided` into `shares`, replacing what `shares` has for those moves in either direction.
+pub(crate) fn overlay_shares(shares: &mut StemShares, decided: &StemShares) {
+    for ((a, b), share) in decided {
+        shares.remove(&share_key(b, a));
+        shares.insert(share_key(a, b), *share);
+    }
 }
 
 impl Session {
@@ -43,7 +76,7 @@ impl Session {
         }
         let from: HashSet<&str> = moves.iter().map(|(a, _)| a.as_str()).collect();
         let owners = StemOwners::of(&self.catalog);
-        let mut by_path: HashMap<&str, StemShare> = HashMap::new();
+        let mut by_path: HashMap<&str, (StemShare, MediaKind)> = HashMap::new();
         for p in self.catalog.photos().filter(|p| p.copy_of.is_none()) {
             let Source::File { path } = &p.source else { continue };
             if !from.contains(path.as_str()) {
@@ -55,12 +88,26 @@ impl Session {
                 Some(false) => StemShare::Sibling,
             };
             // two records of one file rank as two files of the stem: the file owns the stem sidecar when either does
-            let entry = by_path.entry(path).or_insert(share);
+            let entry = by_path.entry(path).or_insert((share, p.kind));
             if share == StemShare::Owner {
-                *entry = share;
+                entry.0 = share;
             }
         }
-        moves.iter().filter_map(|(a, b)| Some((share_key(a, b), *by_path.get(a.as_str())?))).collect()
+        // where sidecars are named after the stem: the moving files that own the stem sidecar at their new name, ranked
+        // against each other and the library as it is now
+        let at_destination = (self.xmp.naming == SidecarNaming::Stem).then(|| {
+            let arriving = moves.iter().filter_map(|(a, b)| by_path.get(a.as_str()).map(|(_, kind)| (b.as_str(), *kind)));
+            ImportStems::for_import(&ImportStems::library_files(&self.catalog), arriving)
+        });
+        let mut shares = StemShares::new();
+        for (a, b) in moves {
+            let Some((mut share, _)) = by_path.get(a.as_str()).copied() else { continue };
+            if share == StemShare::Owner && !same_stem(a, b) && at_destination.as_ref().is_some_and(|stems| !stems.owns(b)) {
+                share = StemShare::Demoted;
+            }
+            shares.insert(share_key(a, b), share);
+        }
+        shares
     }
 
     /// Keep `shares` with the undo step committed since `commits` commits, if one was, so its undo and redo move each stem
@@ -75,7 +122,7 @@ impl Session {
     }
 
     /// The stem shares of the undo steps `steps` (oldest first) merged into one. The merged step moves each photo once,
-    /// between its path now and its path before the first of the steps that moved it, and that move takes the decision
+    /// from its path before the first of the steps that moved it to its path now, and that move takes the decision
     /// that first step took for that photo, read from that step alone: another photo's step can have moved between the
     /// same two paths.
     pub(crate) fn merged_stem_shares(&self, steps: &[UndoEntry]) -> StemShares {
@@ -99,9 +146,9 @@ impl Session {
                 .iter()
                 .zip(afters)
                 .find(|((_, before), after)| before != *after)
-                .and_then(|((step, before), after)| step.stem_shares.get(&share_key(before, after)));
+                .and_then(|((step, before), after)| share_of(&step.stem_shares, before, after));
             if let Some(share) = decided {
-                shares.insert(share_key(start, now), *share);
+                shares.insert(share_key(start, now), share);
             }
         }
         shares

@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use lightcraft_catalog::{MediaKind, Op, Photo, PhotoId, Source};
 use serde_json::json;
 
+use super::stem_shares::share_key;
 use super::tests::FakeFs;
-use super::{StemShare, StemShares, move_all, move_file_shared, move_file_with, share_key};
+use super::{StemShare, StemShares, move_all, move_file_shared, move_file_with};
 use crate::Session;
 use crate::sidecar::SidecarNaming;
 
@@ -126,22 +127,44 @@ fn a_shared_stem_sidecar_follows_only_its_owner() {
 }
 
 /// Undo and redo move a stem sidecar as the rename did, even when the library ranks the new name's stem differently.
-/// `a.jpg` owns `a.xmp` beside `a.tif` and is renamed to `b.jpg` beside the raw `b.dng`, which would own `b.xmp`: undo
-/// still takes the packet back to `a.xmp`.
+/// `a.jpg` owns `a.xmp` beside `a.tif` and is renamed to `b.jpg` beside the raw `b.dng`, which would own `b.xmp`: the
+/// packet goes to `b.jpg.xmp`, and undo takes it back to `a.xmp`.
 #[test]
 fn undo_moves_the_stem_sidecar_as_the_rename_did() {
     let (dir, mut s) = library("stem-share-undo", &[&PAIR[..], &[("b.dng", "raw")]].concat(), &["a.jpg", "a.tif", "b.dng"]);
     let before = listing(&dir);
     rename(&mut s, &[1], "b");
     let after = listing(&dir);
-    assert!(has(&dir, "b.xmp", "jpeg edits"), "{after:?}");
-    assert!(!after.iter().any(|(name, _)| name == "a.xmp"), "{after:?}");
+    assert!(has(&dir, "b.jpg.xmp", "jpeg edits"), "{after:?}");
+    assert!(!after.iter().any(|(name, _)| name == "a.xmp" || name == "b.xmp"), "{after:?}");
     for _ in 0..2 {
         undo(&mut s);
         assert_eq!(listing(&dir), before);
         redo(&mut s);
         assert_eq!(listing(&dir), after);
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A packet that went under its photo's own name when the photo was renamed beside a raw stays with the photo when it is
+/// renamed again (`a.jpg` → `b.jpg` beside `b.dng` → `c.jpg`), and undo takes it back step by step.
+#[test]
+fn a_demoted_packet_stays_with_its_photo_on_the_next_rename() {
+    let (dir, mut s) = library("stem-share-demoted-twice", &[&PAIR[..], &[("b.dng", "raw")]].concat(), &["a.jpg", "a.tif", "b.dng"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1], "b");
+    let middle = listing(&dir);
+    rename(&mut s, &[1], "c");
+    assert_eq!(
+        listing(&dir),
+        files(&[("a.tif", "tiff"), ("a.tif.xmp", "tiff edits"), ("b.dng", "raw"), ("c.jpg", "jpeg"), ("c.jpg.xmp", "jpeg edits")])
+    );
+    undo(&mut s);
+    assert_eq!(listing(&dir), middle);
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    redo(&mut s);
+    assert_eq!(listing(&dir), middle);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -222,7 +245,8 @@ fn a_round_trip_merged_step_does_not_hide_the_later_decision() {
     assert_eq!(listing(&dir), before);
     rename(&mut s, &[1], "c");
     s.merge_undo(2, "Rename Photo");
-    assert!(has(&dir, "c.xmp", "jpeg edits"));
+    // c.dng owns the stem sidecar of c: the packet goes under the JPEG's own name
+    assert!(has(&dir, "c.jpg.xmp", "jpeg edits"));
     undo(&mut s);
     assert_eq!(listing(&dir), before);
     std::fs::remove_dir_all(&dir).unwrap();

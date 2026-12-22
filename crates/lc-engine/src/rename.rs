@@ -19,7 +19,8 @@
 //! - the moves happen before the catalog changes; if one fails, the ones already done are moved
 //!   back and nothing is committed;
 //! - a stem sidecar (`IMG_1.xmp`) that several catalogued files share moves only with the file that owns it (see
-//!   [`crate::Session::sidecar_naming`]); undo and redo treat it as the rename did;
+//!   [`crate::Session::sidecar_naming`]), under that file's own `<file>.xmp` name where another file owns the stem
+//!   sidecar of the new name; undo and redo treat it as the rename did;
 //! - the catalog op ([`Op::SetFile`]) is undoable: undo/redo move the files back and forth (see
 //!   [`crate::Session::undo_step`]);
 //! - virtual copies follow their master's file.
@@ -34,8 +35,8 @@ use crate::sidecar::SidecarNaming;
 use crate::{EngineError, Result, Session};
 
 mod stem_shares;
-pub(crate) use stem_shares::StemShares;
-use stem_shares::{StemShare, share_key};
+use stem_shares::{StemShare, share_of};
+pub(crate) use stem_shares::{StemShares, overlay_shares};
 
 /// One planned rename.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -493,7 +494,7 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
     let mut done: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
     for (sc, naming, upper) in sidecars(from) {
         // a stem sidecar another catalogued file owns isn't this file's
-        if naming == SidecarNaming::Stem && share == StemShare::Sibling {
+        if naming == SidecarNaming::Stem && matches!(share, StemShare::Sibling | StemShare::Promoted) {
             continue;
         }
         // an upper-case `.XMP` that only answers through a case-insensitive volume is the lower-case sidecar: it moves
@@ -501,13 +502,19 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
         if !fs.is_file(&sc) || (upper && !fs.listed(&sc)) {
             continue;
         }
-        let mut dst = crate::sidecar::sidecar_path(to, naming);
+        // a demoted file's stem packet is named for the file, and a promoted file's own packet for the stem
+        let dst_naming = match (share, naming) {
+            (StemShare::Demoted, SidecarNaming::Stem) => SidecarNaming::Full,
+            (StemShare::Promoted, SidecarNaming::Full) => SidecarNaming::Stem,
+            _ => naming,
+        };
+        let mut dst = crate::sidecar::sidecar_path(to, dst_naming);
         if upper {
             dst = dst.with_extension("XMP");
         }
         // a stem sidecar another file still uses (`IMG_1.xmp` of `IMG_1.CR3` and `IMG_1.JPG`)
         // is copied, not taken away from it (issue #92), unless the library says it is this file's
-        let shared = naming == SidecarNaming::Stem && share != StemShare::Owner && fs.stem_sibling(&sc).is_some();
+        let shared = naming == SidecarNaming::Stem && !matches!(share, StemShare::Owner | StemShare::Demoted) && fs.stem_sibling(&sc).is_some();
         if fs.exists(&dst) && (shared || !is_respelling(fs, &sc, &dst)) {
             continue; // never overwrite: the old sidecar stays where it was
         }
@@ -551,7 +558,7 @@ pub(crate) struct BatchMoveError {
 /// Moves that can't be undone (e.g. the network share went away) are reported, not ignored. Each
 /// file stands to the sidecar of its stem as `shares` says.
 pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)], shares: &StemShares) -> std::result::Result<(), BatchMoveError> {
-    let share = |a: &str, b: &str| shares.get(&share_key(a, b)).copied().unwrap_or_default();
+    let share = |a: &str, b: &str| share_of(shares, a, b).unwrap_or_default();
     let mut done: Vec<&(String, String)> = Vec::new();
     for m in moves {
         let Err(e) = move_file_shared(fs, &m.0, &m.1, share(&m.0, &m.1)) else {
