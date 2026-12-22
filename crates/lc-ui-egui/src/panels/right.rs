@@ -129,7 +129,7 @@ fn crop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             Some("Straighten"),
             crate::widgets::numeric_owner(app, ("photo-tools", app.session.active_spot, app.ui.eye)),
         );
-        super::edit::apply_slider_out(app, &spec, out, |app, v| app.run("crop.straighten", json!({"angle": v})));
+        super::edit::apply_slider_out(app, &spec, out, LightcraftApp::straighten);
     }
     padded(ui, |ui| {
         ui.horizontal(|ui| {
