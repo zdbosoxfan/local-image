@@ -130,6 +130,25 @@ fn a_plain_background_needs_no_layer_data() {
     assert_docs_eq(&d, &back);
 }
 
+/// A lone Background is stored flat, but not at the silent cost of what else the document holds:
+/// saved selections are named in a warning and paths are written.
+#[test]
+fn a_background_does_not_lose_saved_selections_or_paths_silently() {
+    use photocraft_doc::{AlphaChannel, Color, NamedPath, Path, PixelFormat, Subpath, Surface};
+    let photo = Document::with_background("photo", photocraft_geom::Size::new(8, 8), ColorMode::Rgb, SampleType::U8, Color::rgb(0.2, 0.4, 0.6));
+    let mut selected = photo.clone();
+    selected.channels.push(AlphaChannel::new("Alpha 1", Surface::new(PixelFormat::GRAY8)));
+    let warnings = tiff(&selected, true).warnings;
+    assert!(warnings.iter().any(|w| w.contains("1 alpha channel(s) are not written")), "{warnings:?}");
+
+    let mut outlined = photo;
+    let path = Path::new(vec![Subpath::polygon(&[(2.0, 2.0), (6.0, 2.0), (6.0, 6.0)])]);
+    outlined.paths.push(NamedPath { name: "Outline".into(), path: path.clone(), psd_raw: None });
+    let back = import("x.tif", &tiff(&outlined, true).bytes).unwrap().document;
+    assert_eq!(back.paths.iter().map(|p| (p.name.as_str(), &p.path)).collect::<Vec<_>>(), [("Outline", &path)]);
+    assert_eq!(back.layers.len(), 1);
+}
+
 #[test]
 fn lab_documents_are_saved_flat_with_a_warning() {
     let d = gen_doc(ColorMode::Lab, SampleType::U8, Features::PIXELS);
