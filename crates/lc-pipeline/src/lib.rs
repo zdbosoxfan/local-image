@@ -894,6 +894,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         Some(e) => e.sampled.clone(),
         None => Arc::new(frame.sample(src_img, w, h)),
     };
+    let cache_target = shared.map(|(a, c)| (a, c, sampled.clone()));
     lap("sample", &mut t);
 
     let mut denoised = cached.as_ref().and_then(|e| e.denoised.clone()).filter(|(k, _)| Some(*k) == plan.nr_key);
@@ -904,7 +905,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
                 Some((_, img)) => (**img).clone(),
                 None => {
                     // Without a cache the resampled buffer is ours: work on it in place.
-                    let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
+                    let mut img = Arc::unwrap_or_clone(sampled);
                     let found = source_stage(&mut img, info, &plan);
                     denoised = plan.nr_key.filter(|_| found && shared.is_some()).map(|k| (k, Arc::new(img.clone())));
                     img
@@ -975,7 +976,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         stack_cache.outputs.clear();
         finish_prepared(&prep, &plan, info, req)
     };
-    if let Some((a, c)) = shared {
+    if let Some((a, c, sampled)) = cache_target {
         c.put(CacheEntry { src: a.clone(), geo, sampled, denoised, lin: Some((lin_key, lin)), planes, proxy, primary, stack: stack_cache });
     }
     result
