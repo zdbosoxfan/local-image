@@ -522,6 +522,26 @@ fn write_with(path: &str, bytes: &[u8], durable: bool) -> Result<(), String> {
     if durable { write_atomic(p, bytes) } else { write_atomic_nosync(p, bytes) }.map_err(|e| format!("{path}: {e}"))
 }
 
+/// Whether the folder `dir` no longer exists (renamed, or on a drive that isn't mounted). An export
+/// there would create it again ([`write_file`]). A file in its place or a folder that can't be read
+/// is an error. Never missing on the web, whose exports are downloads.
+pub fn folder_is_missing(dir: &str) -> Result<bool, String> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(false);
+    }
+    is_missing(std::fs::metadata(dir).map(|m| m.is_dir())).map_err(|e| format!("{dir}: {e}"))
+}
+
+fn is_missing(is_dir: std::io::Result<bool>) -> std::io::Result<bool> {
+    use std::io::ErrorKind;
+    match is_dir {
+        Ok(true) => Ok(false),
+        Ok(false) => Err(ErrorKind::NotADirectory.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
 /// Resize a full-size export render to `size` with `kernel` — the editor's Image Size engine
 /// (`li-raster` f64 taps, edges repeated; Preserve Details' enlargement sharpening from
 /// `photocraft-algo`). Enlargements resize the render's own encoding (display-encoded for
