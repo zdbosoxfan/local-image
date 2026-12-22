@@ -1221,13 +1221,34 @@ pub struct Caches {
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     filter_values: Option<(u64, std::sync::Arc<FilterValues>)>,
-    album_counts: Option<(u64, std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>>)>,
+    album_counts: Option<AlbumCounts>,
+    /// A count running off the UI thread; the counts above are shown until it is done.
+    album_recount: Option<AlbumRecount>,
     /// How often the album counts were recomputed (tests check that unchanged frames don't).
     pub album_count_scans: usize,
     /// The grid's date runs, layout and indexes (by the visible list's generation).
     pub grid: panels::grid::GridCache,
     /// What the grid did on its frames (benchmarks and tests check unchanged frames stay cheap).
     pub grid_stats: panels::grid::GridStats,
+}
+
+type AlbumCountMap = std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>>;
+
+/// The albums' counts as the sidebar shows them ([`Caches::album_counts`]).
+struct AlbumCounts {
+    /// The library they are of ([`lightcraft_engine::Session::library_generation`]).
+    library: u64,
+    /// [`key_of`] what they were counted from.
+    key: u64,
+    counts: AlbumCountMap,
+}
+
+/// A count on a worker thread ([`Caches::album_counts`]).
+struct AlbumRecount {
+    library: u64,
+    key: u64,
+    /// Set once the count ends: `None` when it failed.
+    counted: std::sync::Arc<std::sync::OnceLock<Option<AlbumCountMap>>>,
 }
 
 /// The left panel's counts.
@@ -1366,33 +1387,72 @@ impl Caches {
             }
         }
     }
-    /// Every album's photo count for the sidebar (a smart album evaluates its rules, which
-    /// scans the catalog). Recomputed when the catalog changes (photos, metadata, album rules
-    /// all bump its revision) and — only while some smart album has an "in the last…" rule —
-    /// when `now` (the session clock, ISO) enters a new minute, so such counts follow the clock
-    /// within a minute without rescanning every frame.
-    pub fn album_counts(
-        &mut self,
-        cat: &lightcraft_catalog::Catalog,
-        now: &str,
-    ) -> std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>> {
+    /// Every album's photo count for the sidebar, in the library `library`
+    /// ([`lightcraft_engine::Session::library_generation`]). Recounted when the catalog changes (photos, metadata,
+    /// album rules all bump its revision) and — only while some smart album has an "in the last…" rule — when `now`
+    /// (the session clock, ISO) enters a new minute, so such counts follow the clock without rescanning every frame.
+    ///
+    /// A smart album evaluates its rules on every photo, seconds in a large library, so the count runs on a worker
+    /// thread. Until it is done (`ctx` then repaints) the counts shown before stay: none the first time, and none of
+    /// another library.
+    pub fn album_counts(&mut self, cat: &lightcraft_catalog::Catalog, library: u64, now: &str, ctx: &egui::Context) -> AlbumCountMap {
         let relative = cat.albums().any(|a| a.smart.as_ref().is_some_and(|f| f.depends_on_now()));
         let minute = if relative { now.get(..16).unwrap_or(now) } else { "" };
-        let k = key_of((cat.revision, minute));
-        match &self.album_counts {
-            Some((h, v)) if *h == k => v.clone(),
-            _ => {
-                if relative {
-                    // "in the last N days" counts back from the session clock, as in the grid
-                    lightcraft_catalog::rules::set_now(Some(now.to_string()));
-                }
-                let v: std::sync::Arc<std::collections::HashMap<_, _>> =
-                    std::sync::Arc::new(cat.albums().map(|a| (a.id, cat.album_count(a.id))).collect());
-                self.album_count_scans += 1;
-                self.album_counts = Some((k, v.clone()));
-                v
-            }
+        let key = key_of((library, cat.revision, minute));
+        self.collect_album_recount(library);
+        // album ids start again in every library: another one's counts would show on this one's albums
+        if self.album_counts.as_ref().is_some_and(|c| c.library != library) {
+            self.album_counts = None;
         }
+        if self.album_recount.is_none() && self.album_counts.as_ref().is_none_or(|c| c.key != key) {
+            if relative {
+                // "in the last N days" counts back from the session clock, as in the grid
+                lightcraft_catalog::rules::set_now(Some(now.to_string()));
+            }
+            self.recount_albums(cat, library, key, now, ctx);
+        }
+        self.album_counts.as_ref().map(|c| c.counts.clone()).unwrap_or_default()
+    }
+
+    /// Whether a count for [`Self::album_counts`] is running.
+    pub(crate) fn album_recount_running(&self) -> bool {
+        self.album_recount.as_ref().is_some_and(|job| job.counted.get().is_none())
+    }
+
+    fn recount_albums(&mut self, cat: &lightcraft_catalog::Catalog, library: u64, key: u64, now: &str, ctx: &egui::Context) {
+        self.album_count_scans += 1;
+        let counted = std::sync::Arc::new(std::sync::OnceLock::new());
+        self.album_recount = Some(AlbumRecount { library, key, counted: counted.clone() });
+        // (cheap: the copy shares the photos)
+        let (cat, now, ctx, out) = (cat.clone(), now.to_string(), ctx.clone(), counted.clone());
+        let work = move || {
+            let counts = lightcraft_engine::guard::catch("Counting the albums' photos", || -> AlbumCountMap {
+                // the rules' clock is per thread
+                lightcraft_catalog::rules::set_now(Some(now));
+                std::sync::Arc::new(cat.albums().map(|a| (a.id, cat.album_count(a.id))).collect())
+            });
+            out.get_or_init(|| counts.ok());
+            ctx.request_repaint();
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new().name("lc-album-counts".into()).spawn(work) {
+            log::error!("album counts: could not start a thread ({e})");
+            counted.get_or_init(|| None);
+        }
+        #[cfg(target_arch = "wasm32")]
+        work();
+    }
+
+    /// Show the worker's count once it is done; a count of another library is let go. One that failed (logged) leaves
+    /// the counts shown before, and isn't tried again until something changes.
+    fn collect_album_recount(&mut self, library: u64) {
+        let Some(job) = self.album_recount.take_if(|job| job.library != library || job.counted.get().is_some()) else { return };
+        if job.library != library {
+            return;
+        }
+        let before = self.album_counts.take().filter(|c| c.library == library).map(|c| c.counts);
+        let counts = job.counted.get().and_then(Option::clone).or(before).unwrap_or_default();
+        self.album_counts = Some(AlbumCounts { library, key: job.key, counts });
     }
 }
 
@@ -1414,6 +1474,29 @@ mod cache_tests {
         Op::AddAlbum { album: a }
     }
 
+    /// [`super::Caches::album_counts`] of library `library` once the counts it started are done and taken.
+    fn counted_in(c: &mut super::Caches, cat: &Catalog, library: u64, now: &str) -> super::AlbumCountMap {
+        let ctx = egui::Context::default();
+        let t0 = std::time::Instant::now();
+        loop {
+            let shown = c.album_counts(cat, library, now, &ctx);
+            if c.album_recount.is_none() {
+                return shown;
+            }
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30), "the count is done");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn counted(c: &mut super::Caches, cat: &Catalog, now: &str) -> super::AlbumCountMap {
+        counted_in(c, cat, 0, now)
+    }
+
+    fn rated_at_least(rating: u8) -> Box<Filter> {
+        let rules = serde_json::from_value(serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": rating}]})).unwrap();
+        Box::new(Filter { rule_set: Some(rules), ..Default::default() })
+    }
+
     /// Smart-album counts: unchanged frames reuse them; metadata and rule changes and (for
     /// "in the last…" rules) the clock crossing into a new minute recompute them.
     #[test]
@@ -1426,22 +1509,22 @@ mod cache_tests {
         cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
         cat.apply(smart(11, serde_json::json!({"rules": [{"field": "captureDate", "op": "inLast", "value": {"n": 1, "unit": "hours"}}]}))).unwrap();
         let now = "2026-09-30T12:00:00";
-        let n = c.album_counts(&cat, now);
+        let n = counted(&mut c, &cat, now);
         assert_eq!((n[&AlbumId(10)], n[&AlbumId(11)]), (1, 1));
         assert_eq!(c.album_count_scans, 1);
         for _ in 0..10 {
-            c.album_counts(&cat, "2026-09-30T12:00:40");
+            counted(&mut c, &cat, "2026-09-30T12:00:40");
         }
         assert_eq!(c.album_count_scans, 1, "unchanged frames in the same minute don't rescan");
         // metadata change
         cat.apply(Op::SetRating { id: PhotoId(2), rating: 4 }).unwrap();
-        assert_eq!(c.album_counts(&cat, now)[&AlbumId(10)], 2);
+        assert_eq!(counted(&mut c, &cat, now)[&AlbumId(10)], 2);
         // rule change
         let rs: RuleSet = serde_json::from_value(serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 5}]})).unwrap();
         cat.apply(Op::SetAlbumRules { id: AlbumId(10), rules: Box::new(Filter { rule_set: Some(rs), ..Default::default() }) }).unwrap();
-        assert_eq!(c.album_counts(&cat, now)[&AlbumId(10)], 1);
+        assert_eq!(counted(&mut c, &cat, now)[&AlbumId(10)], 1);
         // an hour later the 11:59:30 photo has left "in the last hour", with no catalog change
-        assert_eq!(c.album_counts(&cat, "2026-09-30T13:00:10")[&AlbumId(11)], 0);
+        assert_eq!(counted(&mut c, &cat, "2026-09-30T13:00:10")[&AlbumId(11)], 0);
         assert_eq!(c.album_count_scans, 4);
         lightcraft_catalog::rules::set_now(None);
     }
@@ -1453,9 +1536,67 @@ mod cache_tests {
         let mut c = super::Caches::default();
         cat.apply(photo(1, "2026-09-30T11:59:30", 5)).unwrap();
         cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
-        c.album_counts(&cat, "2026-09-30T12:00:00");
-        c.album_counts(&cat, "2027-01-01T00:00:00");
+        counted(&mut c, &cat, "2026-09-30T12:00:00");
+        counted(&mut c, &cat, "2027-01-01T00:00:00");
         assert_eq!(c.album_count_scans, 1);
+    }
+
+    /// Counting takes seconds in a large library: it runs off the UI thread, and the sidebar keeps the counts it
+    /// showed until the new ones are ready.
+    #[test]
+    fn albums_are_counted_in_the_background_and_the_counts_shown_stay_meanwhile() {
+        let mut cat = Catalog::default();
+        let mut c = super::Caches::default();
+        for i in 0..3u64 {
+            cat.apply(photo(i + 1, "2026-09-30T11:00:00", if i == 0 { 5 } else { 1 })).unwrap();
+        }
+        cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
+        let now = "2026-09-30T12:00:00";
+        assert_eq!(counted(&mut c, &cat, now)[&AlbumId(10)], 1);
+        cat.apply(Op::SetAlbumRules { id: AlbumId(10), rules: rated_at_least(1) }).unwrap();
+        let ctx = egui::Context::default();
+        assert_eq!(c.album_counts(&cat, 0, now, &ctx)[&AlbumId(10)], 1, "the frame after the change shows the counts it had");
+        assert!(c.album_recount.is_some(), "and the albums are counted elsewhere");
+        // done counting is said whether or not a frame has taken the count yet (a folded Albums section takes none)
+        let t0 = std::time::Instant::now();
+        while c.album_recount_running() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30), "the count ends");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // a photo rated meanwhile: that count is shown while the albums are counted again
+        cat.apply(Op::SetRating { id: PhotoId(3), rating: 0 }).unwrap();
+        assert_eq!(c.album_counts(&cat, 0, now, &ctx)[&AlbumId(10)], 3, "three photos rated at least 1");
+        assert_eq!(counted(&mut c, &cat, now)[&AlbumId(10)], 2, "then one not");
+        // the first time there is nothing to show yet: no count, rather than a wrong one
+        let mut fresh = super::Caches::default();
+        assert!(fresh.album_counts(&cat, 0, now, &ctx).get(&AlbumId(10)).is_none());
+        assert_eq!(counted(&mut fresh, &cat, now)[&AlbumId(10)], 2);
+    }
+
+    /// Album ids start again in every library: once another library is open, the albums of the one before never lend
+    /// it their counts, nor does a count of that library still running when it closed.
+    #[test]
+    fn another_library_never_shows_the_counts_of_the_one_before() {
+        let library = |rated: &[u8]| {
+            let mut cat = Catalog::default();
+            for (i, r) in rated.iter().enumerate() {
+                cat.apply(photo(i as u64 + 1, "2026-09-30T11:00:00", *r)).unwrap();
+            }
+            cat.apply(smart(10, serde_json::json!({"rules": [{"field": "rating", "op": "gte", "value": 3}]}))).unwrap();
+            cat
+        };
+        let (mut first, second) = (library(&[5, 1, 1]), library(&[5, 5, 1]));
+        let (mut c, ctx, now) = (super::Caches::default(), egui::Context::default(), "2026-09-30T12:00:00");
+        assert_eq!(counted_in(&mut c, &first, 1, now)[&AlbumId(10)], 1);
+        assert!(c.album_counts(&second, 2, now, &ctx).get(&AlbumId(10)).is_none(), "nothing until its own are counted");
+        assert_eq!(counted_in(&mut c, &second, 2, now)[&AlbumId(10)], 2);
+        // a count of the first library under way when the second opens is let go
+        let mut c = super::Caches::default();
+        assert_eq!(counted_in(&mut c, &first, 1, now)[&AlbumId(10)], 1);
+        first.apply(Op::SetAlbumRules { id: AlbumId(10), rules: rated_at_least(1) }).unwrap();
+        assert_eq!(c.album_counts(&first, 1, now, &ctx)[&AlbumId(10)], 1);
+        assert!(c.album_recount.is_some(), "the first library is being counted");
+        assert_eq!(counted_in(&mut c, &second, 2, now)[&AlbumId(10)], 2, "the second library's own count");
     }
 }
 
