@@ -873,9 +873,10 @@ impl ImportJob {
             if let Source::File { path } = &p.source {
                 // a virtual copy shares its original's file: the path is the original's
                 if p.copy_of.is_none() || !by_path.contains_key(path.as_str()) {
-                    by_path.insert(path.clone(), (p.id, p.local, p.content_hash.clone()));
+                    // (one browsed in Local and deleted since is restored like the library's, not promoted)
+                    by_path.insert(path.clone(), (p.id, p.local && !p.deleted, p.content_hash.clone()));
                 }
-                if restores_copies && p.deleted && !p.local {
+                if restores_copies && p.deleted {
                     trashed.insert(p.id, (path.clone(), crate::cmd::missing::stored_hash(p)));
                 }
                 if p.local {
@@ -1548,6 +1549,14 @@ fn trashed_file_is_gone(cat: &lightcraft_catalog::Catalog, id: PhotoId) -> bool 
         }
 }
 
+/// The ops that bring a photo back from Recently Deleted into the library, which one only browsed in Local joins.
+fn restore_ops(cat: &lightcraft_catalog::Catalog, id: PhotoId, ops: &mut Vec<Op>) {
+    ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+    if cat.photo(id).is_some_and(|p| p.local) {
+        ops.push(Op::SetLocal { id, local: false });
+    }
+}
+
 /// Whether a deleted photo's `file` is gone, or is `source` spelled another way.
 fn gone_or_same_file(file: &str, source: &str) -> bool {
     match std::fs::canonicalize(file) {
@@ -1595,7 +1604,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     // (browsing a folder in Local only looks: it never restores)
                     Some(id) if opts.on_deleted == OnDeleted::Restore && !opts.local => {
                         if !report.restored.contains(&id.0) {
-                            ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+                            restore_ops(&s.catalog, id, &mut ops);
                             // matched by content from another path, and the file the record points
                             // at is gone (moved, renamed): the photo follows the file (not onto a
                             // path another record holds, a file only browsed in Local)
@@ -1623,7 +1632,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     if let Some(h) = &info.content_hash {
                         new_hash.insert(h.clone(), id);
                     }
-                    ops.push(Op::SetDeleted { id, deleted: false, deleted_at: None });
+                    restore_ops(&s.catalog, id, &mut ops);
                     for member in crate::cmd::missing::family_ids(s, id) {
                         let source = Source::File { path: stored.clone() };
                         ops.push(Op::Relink { id: member, file_name: name.clone(), source, format: Some(info.format.clone()) });
