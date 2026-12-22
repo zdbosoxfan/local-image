@@ -172,6 +172,19 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), CodecError> {
     scan_metadata(bytes).frame.map(|(w, h, _)| (w, h)).ok_or_else(|| err("no frame header"))
 }
 
+/// Stored width, height and channel layout of a JPEG, read from its headers; `bytes` may stop
+/// anywhere after the frame header.
+pub fn jpeg_frame(bytes: &[u8]) -> Option<(u32, u32, ChannelLayout)> {
+    let (w, h, components) = scan_metadata(bytes).frame?;
+    let layout = match components {
+        1 => ChannelLayout::Gray,
+        3 => ChannelLayout::Rgb,
+        4 => ChannelLayout::Cmyk,
+        _ => return None,
+    };
+    Some((w, h, layout))
+}
+
 pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     decode_jpeg_scaled(bytes, limits, None).map(|(image, _)| image)
 }

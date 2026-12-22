@@ -118,9 +118,26 @@ impl Sources {
     }
 }
 
+/// A lower bound on the bytes an all-RGB JPEG set keeps once flattened, read from the files'
+/// headers. `None` leaves any other set to the checks made while it loads.
+fn jpeg_set_bytes(paths: &[String]) -> Option<u64> {
+    use std::io::Read as _;
+    const MAX_HEADER_BYTES: u64 = 64 << 10;
+    let mut header = Vec::new();
+    paths.iter().try_fold(0u64, |total, path| {
+        header.clear();
+        let file = li_fs::read::open_regular(std::path::Path::new(path), li_fs::read::MAX_FILE_BYTES).ok()?;
+        file.take(MAX_HEADER_BYTES).read_to_end(&mut header).ok()?;
+        let (w, h, layout) = photocraft_codecs::jpeg_frame(&header)?;
+        // RGB plus alpha, at least a byte each.
+        (layout == photocraft_codecs::ChannelLayout::Rgb).then(|| total.saturating_add(u64::from(w) * u64::from(h) * 4))
+    })
+}
+
 /// Flattens the open documents and files named by `p` into common-format sources. With a
 /// `budget` (bytes) each source is admitted before it is flattened, so an oversized set is refused
-/// while the earlier sources are all that is held.
+/// while the earlier sources are all that is held; an RGB JPEG set whose headers already pass it is
+/// refused before any file is decoded.
 fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
     let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
     // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
@@ -136,6 +153,22 @@ fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Resul
         Some(Value::String(dir)) => list_images(dir)?,
         _ => Vec::new(),
     };
+    if src.out.is_empty()
+        && paths.len() >= 2
+        && let Some(budget) = budget
+        && let Some(minimum) = jpeg_set_bytes(&paths)
+        && minimum > budget
+    {
+        return Err(crate::allocation::error(
+            cmd,
+            &format!(
+                "{} JPEG sources need at least {} MiB of retained pixels, which exceeds the {} MiB budget before decoding; use fewer or smaller images, or raise \"memoryBudget\"",
+                paths.len(),
+                minimum.div_ceil(1 << 20),
+                budget >> 20
+            ),
+        ));
+    }
     for path in &paths {
         let bytes = read_file(path)?;
         let name = file_name(path);
@@ -1122,6 +1155,36 @@ mod tests {
         assert_eq!(s.documents().len(), 3);
         s.execute("file.automate.photomerge", p(1 << 30)).unwrap();
         assert_eq!(s.documents().len(), 4);
+    }
+
+    #[test]
+    fn photomerge_rejects_an_over_budget_jpeg_sweep_before_decoding() {
+        use photocraft_codecs::{ChannelLayout, EncodeOptions, Format, Image};
+
+        let dir = std::env::temp_dir().join(format!("pc-photomerge-jpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (width, height) = (640u32, 480u32);
+        let rgb = [128, 91, 63].repeat(width as usize * height as usize);
+        let image = Image::from_u8(width, height, ChannelLayout::Rgb, rgb).unwrap();
+        let jpeg = photocraft_codecs::encode(&image, Format::Jpeg, &EncodeOptions::default()).unwrap();
+        let paths = ["left.jpg", "right.jpg"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, &jpeg).unwrap();
+            path.to_string_lossy().into_owned()
+        });
+        let minimum = 2 * u64::from(width) * u64::from(height) * 4;
+        let budget = minimum - 1;
+        assert_eq!(jpeg_set_bytes(&paths), Some(minimum));
+        let mut s = Session::new();
+        let error = s.execute("file.automate.photomerge", json!({"paths": &paths, "memoryBudget": budget})).unwrap_err().to_string();
+        assert!(error.contains("2 JPEG sources") && error.contains("before decoding"), "{error}");
+        assert!(s.documents().is_empty());
+
+        let (sources, _, _) = load_sources(&s, &json!({"paths": &paths}), "file.automate.photomerge", Some(16 << 20)).unwrap();
+        assert_eq!(sources.len(), 2, "a sufficiently funded JPEG sweep still loads");
+        std::fs::write(&paths[1], b"not a JPEG").unwrap();
+        assert_eq!(jpeg_set_bytes(&paths), None, "inconclusive headers defer to the ordinary importer");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// With "Use open documents" the dialog's prefilled folder is not scanned: a folder that
