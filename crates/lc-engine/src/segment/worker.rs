@@ -320,6 +320,7 @@ mod tests {
             exclude: vec![],
             boxes: vec![],
             live: false,
+            geometry: String::new(),
         };
         for n in 1..=3 {
             jtx.send(job(clicks(n), &tx)).unwrap();

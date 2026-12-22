@@ -296,7 +296,7 @@ fn object_picks(s: &Session, p: &Value, c: &str) -> Result<crate::segment::Pendi
         return Err(bad(c, "not an Object component"));
     };
     let mut o = crate::segment::PendingClicks { photo: id, mask: mid, comp: k, hint: hint.clone(), exclude: exclude.clone(), boxes: boxes.clone() };
-    if let Some(pending) = s.segmenter.pending_clicks().filter(|q| (q.photo, q.mask, q.comp) == (id, mid, k)) {
+    if let Some(pending) = s.picks_to_build_on((id, mid, k)) {
         o = pending.clone();
     }
     Ok(o)

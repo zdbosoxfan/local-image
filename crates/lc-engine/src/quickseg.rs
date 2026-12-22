@@ -163,9 +163,9 @@ impl Kind {
     }
 }
 
-/// The uncropped coordinate system of a quick-model mask. A stored automatic Upright solve
+/// The uncropped coordinate system of a model's mask. A stored automatic Upright solve
 /// completes the same mapping; crop and tone edits do not move these mask coordinates.
-fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
+pub(crate) fn mask_geometry(s: &lightcraft_develop::DevelopSettings) -> String {
     let mut geometry = s.geometry.clone();
     if matches!(
         geometry.upright,

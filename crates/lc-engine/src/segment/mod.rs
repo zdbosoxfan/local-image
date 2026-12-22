@@ -21,7 +21,7 @@ use lightcraft_develop::{DevelopSettings, MaskShape, SegMask};
 use lightcraft_geom::Point;
 
 use crate::Session;
-use crate::quickseg::Model;
+use crate::quickseg::{Model, mask_geometry};
 
 /// Long edge of the image the model sees.
 pub const INPUT_EDGE: usize = 1024;
@@ -64,8 +64,9 @@ pub(crate) enum Tag {
     /// Load the model and embed the photo ahead of the first click.
     Prepare,
     /// Object clicks and boxes on component `comp` of mask `mask`. `live`: a box still being
-    /// dragged; the last result of a drag ends its one undo step.
-    Clicks { photo: PhotoId, mask: u32, comp: usize, hint: Vec<Point>, exclude: Vec<Point>, boxes: Vec<[Point; 2]>, live: bool },
+    /// dragged; the last result of a drag ends its one undo step. `geometry`: the photo's
+    /// [`mask_geometry`] the points were picked in.
+    Clicks { photo: PhotoId, mask: u32, comp: usize, hint: Vec<Point>, exclude: Vec<Point>, boxes: Vec<[Point; 2]>, live: bool, geometry: String },
     /// An Object's clicks and boxes pasted, synced or applied from a preset onto their photo:
     /// filled in while the component still holds them and nothing selected.
     Transferred(PendingClicks),
@@ -97,7 +98,8 @@ pub struct Segmenter {
     /// Run requests in the background and apply them in [`Session::segment_poll`] (the
     /// desktop app); otherwise commands wait for their result (CLI, MCP, tests).
     pub background: bool,
-    pending: Option<PendingClicks>,
+    /// The clicks on their way, and the photo's [`mask_geometry`] they were picked in.
+    pending: Option<(PendingClicks, String)>,
     /// The component whose last box is still being dragged (`mask.objectBox {live: true}`).
     live_box: Option<(PhotoId, u32, usize)>,
     messages: Vec<String>,
@@ -131,7 +133,7 @@ impl Segmenter {
 
     /// Clicks waiting for their segmentation.
     pub fn pending_clicks(&self) -> Option<&PendingClicks> {
-        self.pending.as_ref()
+        self.pending.as_ref().map(|(picks, _)| picks)
     }
 
     /// Whether a box for `at` takes the place of the last of `boxes`: the box still being dragged.
@@ -276,6 +278,19 @@ impl Session {
         self.segment_wait(id, settings, worker::Kind::Prompts(prompts(clicks, boxes)))?.ok_or_else(|| "nothing was selected".to_string())
     }
 
+    /// Whether the points of photo `id`'s masks are still in `geometry` ([`mask_geometry`]): it was
+    /// not turned and its geometry and lens corrections are the same.
+    fn in_geometry(&self, id: PhotoId, geometry: &str) -> bool {
+        self.develop_of(id).is_some_and(|d| mask_geometry(&d) == geometry)
+    }
+
+    /// The clicks and boxes on their way for component `at` (photo, mask, component) that a
+    /// further one builds on: none once the photo's geometry changed, as they will be dropped.
+    pub(crate) fn picks_to_build_on(&self, at: (PhotoId, u32, usize)) -> Option<&PendingClicks> {
+        let (picks, geometry) = self.segmenter.pending.as_ref()?;
+        ((picks.photo, picks.mask, picks.comp) == at && self.in_geometry(picks.photo, geometry)).then_some(picks)
+    }
+
     /// Background mode: queue Object clicks and boxes for component `comp` of mask `mask`; the
     /// result (clicks, boxes and segmentation, one undo step) is applied by
     /// [`Session::segment_poll`]. `live`: a box still being dragged.
@@ -293,10 +308,20 @@ impl Session {
             return Err("click the object to include it first".into());
         }
         let (mask, comp) = at;
+        let geometry = mask_geometry(&self.develop_of(id).ok_or("no such photo")?);
         let kind = worker::Kind::Prompts(prompts(&clicks_of(&hint, &exclude), &boxes));
-        let tag = Tag::Clicks { photo: id, mask, comp, hint: hint.clone(), exclude: exclude.clone(), boxes: boxes.clone(), live };
+        let tag = Tag::Clicks {
+            photo: id,
+            mask,
+            comp,
+            hint: hint.clone(),
+            exclude: exclude.clone(),
+            boxes: boxes.clone(),
+            live,
+            geometry: geometry.clone(),
+        };
         self.segment_queue(id, None, kind, tag)?;
-        self.segmenter.pending = Some(PendingClicks { photo: id, mask, comp, hint, exclude, boxes });
+        self.segmenter.pending = Some((PendingClicks { photo: id, mask, comp, hint, exclude, boxes }, geometry));
         Ok(())
     }
 
@@ -337,14 +362,17 @@ impl Session {
                     polled.messages.push(e);
                 }
             }
-            Tag::Clicks { photo, mask, comp, hint, exclude, boxes, live } => {
-                let latest = PendingClicks { photo, mask, comp, hint, exclude, boxes };
+            Tag::Clicks { photo, mask, comp, hint, exclude, boxes, live, geometry } => {
+                let latest = (PendingClicks { photo, mask, comp, hint, exclude, boxes }, geometry);
                 if self.segmenter.pending.as_ref() != Some(&latest) {
                     return; // newer clicks are on their way
                 }
                 self.segmenter.pending = None;
+                let (picks, geometry) = latest;
                 let applied = match o.result {
-                    Ok(Some(seg)) => self.set_object(photo, (mask, comp), latest, seg).map(|()| polled.changed = true).map_err(|e| e.to_string()),
+                    // the points name other places on the photo as it is now
+                    Ok(Some(_)) if !self.in_geometry(photo, &geometry) => Ok(()),
+                    Ok(Some(seg)) => self.set_object(photo, (mask, comp), picks, seg).map(|()| polled.changed = true).map_err(|e| e.to_string()),
                     Ok(None) => Ok(()),
                     Err(e) => Err(e),
                 };
