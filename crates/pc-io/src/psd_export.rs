@@ -450,9 +450,11 @@ impl Ex {
             channels.retain(|c| c.id != -1);
         }
         // As Photoshop writes them: bit 4 is meaningful, and set for layers whose pixels do not
-        // show (adjustment layers).
+        // show (adjustment layers and shapes). A shape with its own vector mask is written as
+        // plain pixels (see `content_blocks`), which do show.
         let mut flags = LayerFlags(LayerFlags::BIT4_USEFUL);
-        if matches!(l.content, LayerContent::Adjustment(_)) {
+        let vector_shape = matches!(l.content, LayerContent::Shape(_)) && l.vector_mask.is_none();
+        if vector_shape || matches!(l.content, LayerContent::Adjustment(_)) {
             flags.0 |= LayerFlags::PIXEL_DATA_IRRELEVANT;
         }
         flags.set_hidden(!l.visible);

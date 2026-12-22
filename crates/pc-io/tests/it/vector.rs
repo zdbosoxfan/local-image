@@ -177,6 +177,31 @@ fn rectangle_appearance_alphas_survive_psd_and_redraw() {
 }
 
 #[test]
+fn shape_layers_write_pixel_data_irrelevance_flag() {
+    let mut d = doc();
+    let solid = ShapeLayer {
+        path: photocraft_vector::shapes::rect(16.0, 16.0, 96.0, 96.0),
+        fill: Some(Fill::Solid(Color::rgb(1.0, 0.0, 0.0))),
+        ..ShapeLayer::default()
+    };
+    let gradient = ShapeLayer {
+        path: photocraft_vector::shapes::rect(128.0, 128.0, 96.0, 96.0),
+        fill: Some(Fill::gradient(vec![(0.0, Color::rgb(1.0, 0.0, 0.0)), (1.0, Color::rgb(0.0, 0.0, 1.0))], 90.0, 1.0, Default::default(), false)),
+        ..ShapeLayer::default()
+    };
+    d.layers.push(shape_layer(solid.clone()));
+    d.layers.push(shape_layer(gradient));
+    let mut masked = shape_layer(solid);
+    masked.vector_mask = Some(VectorMask::new(path()));
+    d.layers.push(masked);
+
+    let bytes = export(&d, "x.psd", &ExportOptions::default()).unwrap().bytes;
+    let file = photocraft_psd::PsdFile::from_bytes(&bytes).unwrap();
+    let flags: Vec<bool> = file.layers().iter().map(|record| record.flags.pixel_data_irrelevant()).collect();
+    assert_eq!(flags, [false, true, true, false], "Background, solid shape, gradient shape, masked shape written as pixels");
+}
+
+#[test]
 fn vector_mask_roundtrip_and_removal() {
     let mut d = doc();
     let mut l = Layer::raster("pix", d.pixel_format());
