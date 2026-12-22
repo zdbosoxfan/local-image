@@ -54,8 +54,8 @@ pub fn check(app: &mut PhotocraftApp, ctx: &egui::Context) {
 /// with shapes panics creating its staging buffers, and one without leaves a frozen window
 /// whose close button opens an unsaved-changes prompt nobody can see. So this frame and every later
 /// one draw nothing; the first writes every unsaved document to crash recovery, waits for the
-/// writes, and closes the app without asking once all of them are saved. The next launch reopens
-/// the documents. If a write fails (a full disk, say) the app stays open with the documents in
+/// writes, and closes the app without asking once all of them are saved. The desktop app then starts
+/// again by itself and reopens the documents. If a write fails (a full disk, say) the app stays open with the documents in
 /// memory and tries again every [`RECOVERY_RETRY_SECS`]: closing would lose them.
 pub fn check_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let Some((device, health)) = app.window_device.as_ref() else { return };
