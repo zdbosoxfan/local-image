@@ -54,8 +54,10 @@ pub fn always(_: &Session) -> std::result::Result<(), String> {
 pub fn has_active(s: &Session) -> std::result::Result<(), String> {
     s.active().map(|_| ()).ok_or_else(|| "no photo selected".into())
 }
+/// A selected photo the catalog doesn't have (an undo took it away) doesn't count: [`Session::targets`] leaves it out.
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
-    if s.selection.ids.is_empty() && s.selection.active.is_none() { Err("no photos selected".into()) } else { Ok(()) }
+    let there = |id: &lightcraft_catalog::PhotoId| s.catalog.photo(*id).is_some();
+    if s.selection.ids.iter().chain(&s.selection.active).any(there) { Ok(()) } else { Err("no photos selected".into()) }
 }
 pub fn can_undo(s: &Session) -> std::result::Result<(), String> {
     let changed_interaction = s.interaction.as_ref().is_some_and(|i| s.develop_of(i.photo).is_some_and(|current| current != i.original));

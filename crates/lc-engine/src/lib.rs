@@ -532,6 +532,8 @@ impl Session {
             if r.is_ok() && !skip && self.xmp.auto_write && self.pending_log.len() > log_start {
                 self.auto_write_sidecars_since(log_start);
             }
+            // failed or not: a command can leave part of its work behind
+            self.reconcile_view();
         }
         if self.depth == 0 && self.library.is_some() {
             // Make the command durable before reporting success. When the command's own records
@@ -789,6 +791,7 @@ impl Session {
             album_selection,
         });
         self.resolve_active_mask();
+        self.reconcile_view();
         Ok(e.label)
     }
 
@@ -823,6 +826,7 @@ impl Session {
             album_selection,
         });
         self.resolve_active_mask();
+        self.reconcile_view();
         Ok(e.label)
     }
 
@@ -1023,8 +1027,27 @@ impl Session {
 
     // library view
 
+    /// Makes the view name only albums the library holds: a source album that is gone gives way to
+    /// All Photos, and the filter lets go of one. The one place this is checked: commands, undo and
+    /// redo, opening a library and every look at the grid run it, so nothing that removes an album
+    /// or names one has to. An album that comes back is not shown again by itself.
+    ///
+    /// The target album and the selection are looked up where they are used instead, and so come
+    /// back with an undo.
+    pub fn reconcile_view(&mut self) {
+        let cat = &self.catalog;
+        let gone = |a: &lightcraft_catalog::AlbumId| cat.album(*a).is_none();
+        if matches!(&self.source, LibrarySource::Album(a) if gone(a)) {
+            self.source = LibrarySource::All;
+        }
+        if self.filter.album.as_ref().is_some_and(gone) {
+            self.filter.album = None;
+        }
+    }
+
     /// Photos shown in the grid/filmstrip for the current source, filter and sort.
     pub fn visible(&mut self) -> &[PhotoId] {
+        self.reconcile_view();
         let mut key = (self.catalog.revision, format!("{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.sort, self.browse));
         if self.source == LibrarySource::Missing && self.media.availability.is_background() {
             // the view fills in as the background checks find files gone
@@ -1090,6 +1113,7 @@ impl Session {
     /// Photos in the current source (folder, album, …) before the filter bar and search narrow
     /// them; `None` where that is not a separate number (Missing Photos).
     pub fn source_total(&mut self) -> Option<usize> {
+        self.reconcile_view();
         if self.source == LibrarySource::Missing {
             return None;
         }
@@ -1144,8 +1168,14 @@ impl Session {
     }
 
     /// The photos commands act on when a call names none: the selection, else the active photo.
+    /// One taken away by undo stays selected for the redo, and is left out here meanwhile.
     pub fn selected(&self) -> Vec<PhotoId> {
-        if self.selection.ids.is_empty() { self.selection.active.into_iter().collect() } else { self.selection.ids.clone() }
+        let there = |id: &PhotoId| self.catalog.photo(*id).is_some();
+        if self.selection.ids.is_empty() {
+            self.selection.active.into_iter().filter(there).collect()
+        } else {
+            self.selection.ids.iter().copied().filter(there).collect()
+        }
     }
 }
 
@@ -1228,3 +1258,5 @@ pub mod dcp_profiles;
 
 #[cfg(test)]
 mod tests_view_follow;
+#[cfg(test)]
+mod tests_view_reconcile;

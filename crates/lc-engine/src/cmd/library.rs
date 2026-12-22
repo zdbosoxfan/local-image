@@ -327,7 +327,12 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, p| {
                 let mut v = serde_json::to_value(&s.filter).unwrap_or_default();
                 lightcraft_develop::presets::deep_merge(&mut v, p);
-                s.filter = serde_json::from_value(v).map_err(|e| bad("library.filter", e.to_string()))?;
+                let f: Filter = serde_json::from_value(v).map_err(|e| bad("library.filter", e.to_string()))?;
+                // only an album this call names: one named before and deleted since is let go of
+                if p.get("album").is_some_and(|a| !a.is_null()) && f.album.is_some_and(|a| s.catalog.album(a).is_none()) {
+                    return Err(bad("library.filter", "no such album"));
+                }
+                s.filter = f;
                 s.shelved_filter = None;
                 Ok(json!({"count": s.visible().len()}))
             }
@@ -819,8 +824,16 @@ pub fn specs() -> Vec<CommandSpec> {
                 let rules = if bool_or(p, "fromView", false) {
                     view_rules(s)
                 } else {
-                    let base = if bool_or(p, "replace", false) { Default::default() } else { cur };
-                    merge_rules(&base, p.get("rules").unwrap_or(&Value::Null), "album.setRules")?
+                    let replace = bool_or(p, "replace", false);
+                    let album = cur.album;
+                    let base = if replace { Default::default() } else { cur };
+                    let mut rules = merge_rules(&base, p.get("rules").unwrap_or(&Value::Null), "album.setRules")?;
+                    // the rules dialog has no field for the album a saved view is limited to:
+                    // replacing its rules keeps that album while it exists (`album: null` drops it)
+                    if replace && p.get("rules").and_then(|r| r.get("album")).is_none() {
+                        rules.album = album.filter(|a| s.catalog.album(*a).is_some());
+                    }
+                    rules
                 };
                 s.commit("Edit Smart Album", Op::SetAlbumRules { id, rules: Box::new(rules) })?;
                 Ok(json!({"count": s.catalog.album_count(id)}))
@@ -835,9 +848,6 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("album.delete", "Delete Album", [], None, "{id}", always, |s, p| {
             let id = album_param(p, "id", "album.delete")?;
             s.commit("Delete Album", Op::RemoveAlbum { id })?;
-            if s.source == LibrarySource::Album(id) {
-                s.source = LibrarySource::All;
-            }
             ok()
         }),
         cmd!("album.move", "Move Album", [], None, "{id, parent?: folderId|null}", always, |s, p| {
@@ -1200,6 +1210,8 @@ fn view_rules(s: &Session) -> lightcraft_catalog::Filter {
         }
     };
     crate::smart_sort::people::resolve_filter_ids(&mut filter, &s.smart.people.data);
+    // a view limited to an album that is gone is saved without that limit
+    filter.album = filter.album.filter(|a| s.catalog.album(*a).is_some());
     filter
 }
 

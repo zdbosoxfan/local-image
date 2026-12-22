@@ -445,6 +445,16 @@ impl Session {
         self.pending_log.clear();
         self.selection = Selection::default();
         self.source = LibrarySource::All;
+        // album ids are per library too, and masks and spots belong to a photo
+        self.target_album = None;
+        self.previous_active = None;
+        self.active_mask = None;
+        self.active_spot = None;
+        self.before.clear();
+        // presets.json is per library too, and two libraries' presets can share an id
+        self.presets = crate::presets::builtin();
+        self.profile_favorites.clear();
+        self.profile_recent.clear();
         if report.created && seed_demo {
             crate::demo::load(self);
             journal.snapshot(&self.catalog)?;
@@ -503,6 +513,8 @@ impl Session {
             self.selection.ids.retain(|id| self.catalog.photo(*id).is_some());
             self.selection.active = self.selection.active.filter(|id| self.catalog.photo(*id).is_some());
         }
+        // the saved view can name an album the library no longer has
+        self.reconcile_view();
         if self.selection.active.is_none()
             && let Some(first) = self.visible_cloned().first()
         {
