@@ -374,10 +374,11 @@ pub fn display_doc(app: &mut PhotocraftApp, idx: usize) -> Option<(Arc<Document>
     let mut shown = (*doc).clone();
     if cmd == cmds::CREATE {
         let mut l = cmds::new_layer(&app.session, &doc, &p).ok()?;
-        // Where the committed layer will go (an empty active layer is converted in place), so the
-        // preview doesn't jump on release.
+        // Where the committed layer will go (a lone selected empty layer is converted in place), so
+        // the preview doesn't jump on release.
         let active = app.session.active().and_then(|s| s.active_layer);
-        if let Some(old) = cmds::convert_target(&shown, active) {
+        let several = app.session.active().is_some_and(|s| s.selected_layers().len() > 1);
+        if let Some(old) = cmds::convert_target(&shown, active).filter(|_| !several) {
             cmds::convert_in_place(&mut shown, old, l).ok()?;
             shown.layer_mut(old)?.id = PREVIEW_LAYER;
         } else {

@@ -124,6 +124,25 @@ fn a_hidden_or_locked_empty_layer_keeps_getting_a_new_layer() {
 }
 
 #[test]
+fn several_selected_layers_keep_getting_a_new_layer_above_the_active_one() {
+    let mut s = session(8, "white");
+    let lower = add_layer(&mut s, "Lower");
+    let upper = add_layer(&mut s, "Upper");
+    s.execute("layer.setProps", json!({"locks": {"all": true}})).unwrap();
+    add_layer(&mut s, "Top");
+    s.execute("layer.select", json!({"layer": upper.0})).unwrap();
+    s.execute("layer.select", json!({"layer": lower.0, "mode": "add"})).unwrap();
+    let d = s.active().unwrap();
+    assert_eq!((d.active_layer, d.selected_layers()), (Some(lower), vec![lower, upper]));
+    let r = s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Lower", "Gradient Fill 1", "Upper", "Top"]);
+    let fill = LayerId(r["layer"].as_u64().unwrap());
+    let d = s.active().unwrap();
+    assert_eq!((d.active_layer, d.selected_layers()), (Some(fill), vec![fill]), "the new layer is the only selected one");
+    assert!(matches!(d.doc.layer(lower).unwrap().content, LayerContent::Raster(_)));
+}
+
+#[test]
 fn the_converted_layer_keeps_its_link_effects_and_fill_opacity() {
     let mut s = session(8, "white");
     let top = add_layer(&mut s, "Top");

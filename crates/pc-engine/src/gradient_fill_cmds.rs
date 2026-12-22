@@ -345,12 +345,13 @@ fn content_block(key: &[u8; 4]) -> bool {
 }
 
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
-    let layer = {
+    let (layer, several) = {
         let d = s.active().ok_or(EngineError::NoDocument)?;
-        new_layer(s, &d.doc, p)?
+        (new_layer(s, &d.doc, p)?, d.selected_layers().len() > 1)
     };
     let id = s.edit("New Gradient Fill Layer", |doc, active| {
-        let id = match convert_target(doc, *active) {
+        // Only a lone selected layer is converted in place.
+        let id = match convert_target(doc, *active).filter(|_| !several) {
             Some(old) => convert_in_place(doc, old, layer)?,
             None => doc.insert_above(*active, layer),
         };
