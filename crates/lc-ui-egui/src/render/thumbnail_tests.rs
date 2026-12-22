@@ -168,12 +168,11 @@ fn unchanged_queued_frames_build_no_jobs() {
     assert_eq!(app.renderer.queue.len(), 1);
 }
 
-/// Browsing a shoot in the loupe never shows the grid, so the filmstrip itself lets go of the
-/// thumbnails it scrolled past.
-#[test]
-fn a_loupe_frame_drops_thumbnails_the_filmstrip_scrolled_past() {
+/// One frame of `show`, with photo 1 active and the thumbnails of 600 more photos left behind.
+fn frame_with_601_thumbs(filmstrip: bool, show: fn(&mut crate::LightcraftApp, &mut egui::Ui)) -> crate::LightcraftApp {
     use crate::headless::HeadlessView;
     let (mut app, _, _) = fixture();
+    app.ui.filmstrip = filmstrip;
     app.session.execute("library.select", &serde_json::json!({"ids": [1], "active": 1})).unwrap();
     let mut view = HeadlessView::new();
     let texture = view.ctx.load_texture("thumb", egui::ColorImage::filled([1, 1], egui::Color32::GRAY), Default::default());
@@ -181,8 +180,24 @@ fn a_loupe_frame_drops_thumbnails_the_filmstrip_scrolled_past() {
         app.renderer.textures.insert(Slot::Thumb(id), Tex::uploaded(0, id, texture.clone(), [1, 1], None));
     }
     let raw = HeadlessView::raw_input(egui::vec2(1200.0, 800.0), 1.0, 0.0, vec![]);
-    view.run(raw, |ui| crate::panels::detail::show(&mut app, ui));
+    view.run(raw, |ui| show(&mut app, ui));
+    app
+}
+
+/// Browsing a shoot in the loupe never shows the grid, so the filmstrip itself lets go of the
+/// thumbnails it scrolled past.
+#[test]
+fn a_loupe_frame_drops_thumbnails_the_filmstrip_scrolled_past() {
+    let app = frame_with_601_thumbs(true, crate::panels::detail::show);
     assert!(app.renderer.thumb(PhotoId(1)).is_some(), "the photo on screen keeps its thumbnail");
+    assert_eq!(app.renderer.thumb_textures(), 1, "the 600 photos off screen give theirs up");
+}
+
+/// Compare requests thumbnails for its tiles, so it trims them with the filmstrip hidden too.
+#[test]
+fn a_compare_frame_without_the_filmstrip_drops_thumbnails_it_stepped_past() {
+    let app = frame_with_601_thumbs(false, crate::panels::compare::show_compare);
+    assert!(app.renderer.thumb(PhotoId(1)).is_some(), "the active photo keeps its thumbnail");
     assert_eq!(app.renderer.thumb_textures(), 1, "the 600 photos off screen give theirs up");
 }
 

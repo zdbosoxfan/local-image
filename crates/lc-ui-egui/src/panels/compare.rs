@@ -142,6 +142,9 @@ fn area_and_filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui) -> Rect {
     app.canvas_rect = Some(canvas);
     if app.ui.filmstrip {
         super::detail::filmstrip(app, ui, Rect::from_min_max(pos2(full.left(), canvas.bottom()), full.max));
+    } else {
+        // the tiles request thumbnails of their own
+        super::detail::trim_thumbs(app, Default::default());
     }
     canvas
 }

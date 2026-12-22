@@ -1823,13 +1823,20 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             resp.context_menu(|ui| super::grid::context_menu(app, ui, *id));
         }
     });
-    if app.renderer.thumb_textures() > super::grid::MAX_THUMBS {
-        // the photos above the strip stand in with their thumbnails until they have rendered
-        let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
-        keep.extend(active.into_iter().chain(compared));
-        keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
-        app.renderer.evict_thumbs(&keep, super::grid::MAX_THUMBS);
+    trim_thumbs(app, keep);
+}
+
+/// Once too many thumbnail textures have piled up, drop all but those of the photos on screen:
+/// `keep` (the filmstrip's cells) and the ones the loupe and the culling views show.
+pub(super) fn trim_thumbs(app: &mut LightcraftApp, mut keep: std::collections::HashSet<PhotoId>) {
+    if app.renderer.thumb_textures() <= super::grid::MAX_THUMBS {
+        return;
     }
+    // these stand in with their thumbnails until they have rendered
+    let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
+    keep.extend(app.session.selection.active.into_iter().chain(compared));
+    keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
+    app.renderer.evict_thumbs(&keep, super::grid::MAX_THUMBS);
 }
 
 /// Rating, flag and edited badges along a filmstrip thumbnail's bottom edge (Settings → Interface).
