@@ -594,3 +594,13 @@ fn a_channel_that_cannot_be_encoded_is_an_error_not_a_wrong_raw_plane() {
     assert_eq!(whole.decode(4, 4, 8, Version::Psd).unwrap(), vec![7u8; 16]);
     assert_eq!(ex.empty_channels().len(), 4, "transparency and three colours, each empty");
 }
+
+/// A value PSD stores as a byte survives the extremes. A broken opacity counts as full, since
+/// `as u8` turns NaN into 0, which would save the layer invisible.
+#[test]
+fn a_byte_value_holds_at_its_extremes() {
+    assert_eq!((q255(0.0), q255(0.5), q255(1.0)), (0, 128, 255));
+    assert_eq!(q255(f32::NAN), 255, "not a number is full, never invisible");
+    assert_eq!((q255(f32::INFINITY), q255(f32::NEG_INFINITY)), (255, 0));
+    assert_eq!((q255(-1.0), q255(2.0)), (0, 255), "out of range clamps");
+}
