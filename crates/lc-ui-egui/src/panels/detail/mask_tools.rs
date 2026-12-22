@@ -794,7 +794,8 @@ mod tests {
         let ctx = egui::Context::default();
         let frame = |events: Vec<Event>| {
             let mut seen = None;
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| seen = last_press(ui, egui::Id::new("canvas")));
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| seen = last_press(ui, egui::Id::new("canvas")));
+            out.textures_delta.clear();
             seen
         };
         let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
