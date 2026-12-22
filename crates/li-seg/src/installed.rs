@@ -10,20 +10,29 @@ use crate::{Companion, DEPTH, Group, MODELS, ModelSpec, SKY, SUBJECT, Task, clip
 type FileStamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>, &'static str);
 pub(crate) static VERIFIED_FILES: std::sync::Mutex<Vec<(FileStamp, bool)>> = std::sync::Mutex::new(Vec::new());
 
+/// Lowercase hex SHA-256 of the file at `path`, read in parts: model files run to gigabytes.
+pub(crate) fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::Digest;
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Ok(digest.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn verified_file(stamp: FileStamp) -> bool {
-    use sha2::{Digest, Sha256};
     let mut cache = VERIFIED_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, valid)) = cache.iter().find(|(s, _)| *s == stamp) {
         return *valid;
     }
-    let valid = if stamp.3.is_empty() {
-        true
-    } else {
-        std::fs::File::open(&stamp.0).is_ok_and(|mut f| {
-            let mut digest = Sha256::new();
-            std::io::copy(&mut f, &mut digest).is_ok() && format!("{:x}", digest.finalize()) == stamp.3
-        })
-    };
+    let valid = stamp.3.is_empty() || file_sha256(&stamp.0).is_ok_and(|sha256| sha256 == stamp.3);
     // Only keep the current metadata of each file, avoiding growth after repeated reinstalls.
     cache.retain(|(s, _)| s.0 != stamp.0);
     cache.push((stamp, valid));
