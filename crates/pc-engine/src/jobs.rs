@@ -865,7 +865,10 @@ impl Session {
             }
             (Ok(v), None) => {
                 let kept = before.zip(self.active()).is_some_and(|(w, st)| still_is(&w, st));
-                self.after_command(id, params, spec.journal, kept);
+                // The command's edit is committed. A panic in the bookkeeping after it is logged, but
+                // the command still succeeds: reporting it as failed would invite a caller to apply
+                // the edit again.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.after_command(id, params, spec.journal, kept)));
                 Ok(Started::Done(v))
             }
         }
@@ -874,6 +877,8 @@ impl Session {
     /// Bookkeeping after a command (or a job's apply) succeeded. `kept`: the command left its
     /// document as it was.
     pub(crate) fn after_command(&mut self, id: &str, params: Value, journal: bool, kept: bool) {
+        #[cfg(test)]
+        tests::panic_after_command(id);
         // A layer-mask view ends when another layer becomes active (#196).
         if let Some(st) = self.active_mut() {
             crate::mask_view_cmds::fix(st);
