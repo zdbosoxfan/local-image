@@ -627,3 +627,128 @@ fn stored_strokes_render_as_they_always_have() {
         }
     }
 }
+
+/// What `strokes` cover of a flat 400 × 100 photo.
+fn painted(strokes: Vec<BrushStroke>) -> GrayFrame {
+    let (w, h) = (400, 100);
+    shape_alpha(&MaskShape::Brush { strokes }, &frame(w, h), w, h, &RgbFrame::new(w, h), &GrayFrame::new(w, h), 0.0)
+}
+
+/// A stroke through `points`, 20 px in radius on [`painted`]'s photo, painted as strokes are now.
+fn new_stroke(points: Vec<Point>, flow: f64, feather: f64) -> BrushStroke {
+    BrushStroke { points, size: 0.05, feather, flow, by_stroke: true, ..Default::default() }
+}
+
+/// A straight line along row 50.
+fn line() -> Vec<Point> {
+    vec![Point::new(0.1, 0.5), Point::new(0.9, 0.5)]
+}
+
+/// Flow is what a stroke adds per brush radius it travels: Lightroom Classic's hard strokes cover
+/// 41 % along their centre at Flow 25 and 76 % at Flow 50 on a grey card (lightcraft #4045), and a
+/// point off the centre line, under the brush for less of its way, is covered less. A stored
+/// stroke's dabs each add the Flow.
+#[test]
+fn flow_builds_up_per_radius_travelled_as_in_lightroom() {
+    for (flow, lightroom) in [(25.0, 0.41), (50.0, 0.76), (100.0, 1.0)] {
+        let a = painted(vec![new_stroke(line(), flow, 0.0)]);
+        let centre = a.get(200, 50);
+        assert!((centre - lightroom).abs() < 0.05, "Flow {flow}: {centre}, Lightroom {lightroom}");
+        // 12.5 px off the line the brush passes over for 2·√(1 − 0.625²) = 1.56 radii
+        let off = a.get(200, 62);
+        let want = 1.0 - (1.0 - flow as f32 / 100.0).powf(1.56);
+        assert!((off - want).abs() < 0.05 && off <= centre, "Flow {flow}: {off} off the line, {want} expected");
+    }
+    let stored = painted(vec![BrushStroke { by_stroke: false, ..new_stroke(line(), 25.0, 0.0) }]).get(200, 50);
+    assert!(stored > 0.85, "{stored}");
+}
+
+/// A slow drag samples every pixel, a fast one only its ends, and a pause repeats a sample: the
+/// strokes cover the same. A click paints its Flow.
+#[test]
+fn coverage_does_not_depend_on_the_drag_speed() {
+    let slow: Vec<Point> = (40..=360).map(|x| Point::new(f64::from(x) / 400.0, 0.5)).collect();
+    let paused = slow.iter().flat_map(|p| [*p; 3]).collect();
+    for feather in [0.0, 100.0] {
+        let centre = |points| painted(vec![new_stroke(points, 25.0, feather)]).get(200, 50);
+        let (fast, slow, paused) = (centre(line()), centre(slow.clone()), centre(Vec::clone(&paused)));
+        assert!((fast - slow).abs() < 0.03 && slow == paused, "fast {fast}, slow {slow}, paused {paused}");
+    }
+    let click = painted(vec![new_stroke(vec![Point::new(0.5, 0.5)], 40.0, 0.0)]).get(200, 50);
+    assert!((click - 0.4).abs() < 1e-6, "{click}");
+}
+
+/// A stroke's edge falls off as the edge of one click does, where a stored stroke's overlapping
+/// dabs pile their soft edges up; below full Flow the centre of a soft stroke builds up as a hard
+/// one's and only the edge is softer.
+#[test]
+fn a_stroke_is_feathered_as_one_dab_is() {
+    for feather in [100.0, 50.0] {
+        let click = painted(vec![new_stroke(vec![Point::new(0.5, 0.5)], 100.0, feather)]);
+        let stroke = painted(vec![new_stroke(line(), 100.0, feather)]);
+        for y in 50..75 {
+            let (one, all) = (click.get(200, y), stroke.get(200, y));
+            assert!((one - all).abs() < 0.02, "Feather {feather}, row {y}: the stroke covers {all}, a click {one}");
+        }
+    }
+    let stored = painted(vec![BrushStroke { by_stroke: false, ..new_stroke(line(), 100.0, 100.0) }]);
+    assert!(stored.get(200, 60) > 0.85, "halfway out: {}", stored.get(200, 60));
+    for flow in [25.0, 50.0] {
+        let (soft, hard) = (painted(vec![new_stroke(line(), flow, 100.0)]), painted(vec![new_stroke(line(), flow, 0.0)]));
+        assert!((soft.get(200, 50) - hard.get(200, 50)).abs() < 0.01, "Flow {flow}: {} vs {}", soft.get(200, 50), hard.get(200, 50));
+        for y in 51..75 {
+            assert!(soft.get(200, y) <= soft.get(200, y - 1) && soft.get(200, y) <= hard.get(200, y), "Flow {flow}, row {y}");
+        }
+    }
+}
+
+/// A dab without Flow neither builds up nor sets the edge; Density bounds the two together.
+#[test]
+fn a_dab_without_flow_shapes_nothing() {
+    let (mut build, mut edge) = (0.2, 0.3);
+    feather_dab(&mut build, &mut edge, 1.0, 0.0);
+    assert_eq!((build, edge), (0.2, 0.3));
+    feather_dab(&mut build, &mut edge, 0.6, 0.5);
+    assert!((build - 0.6).abs() < 1e-6 && edge == 0.6, "{build} {edge}");
+    assert_eq!((stroke_coverage(1.0, 0.5, 1.0), stroke_coverage(1.0, 0.5, 0.25)), (0.5, 0.25));
+}
+
+/// An Auto Mask stroke's edge follows the photo, so its dabs keep accumulating: at full Flow it
+/// covers exactly what a stored one does, and below it Flow counts per radius travelled.
+#[test]
+fn auto_mask_strokes_keep_accumulating_their_dabs() {
+    let auto = |by_stroke, flow| painted(vec![BrushStroke { auto_mask: true, by_stroke, ..new_stroke(line(), flow, 100.0) }]);
+    assert_eq!(auto(true, 100.0).data, auto(false, 100.0).data);
+    let (new, stored) = (auto(true, 25.0).get(200, 50), auto(false, 25.0).get(200, 50));
+    assert!(new < 0.3 && stored > 0.6, "{new} vs {stored}");
+}
+
+/// A stroke across the frame's corner paints what it paints inside the frame, moved; one that
+/// never reaches the frame paints nothing.
+#[test]
+fn a_stroke_is_the_same_at_the_edge_of_the_frame() {
+    let at = |dx: f64, dy: f64| painted(vec![new_stroke(vec![Point::new(-0.05 + dx, -0.1 + dy), Point::new(0.1 + dx, 0.2 + dy)], 60.0, 100.0)]);
+    let (corner, inside) = (at(0.0, 0.0), at(0.25, 0.5));
+    for y in 0..50 {
+        for x in 0..300 {
+            assert!((corner.get(x, y) - inside.get(x + 100, y + 50)).abs() < 1e-5, "({x}, {y})");
+        }
+    }
+    assert!(corner.get(0, 0) > 0.5, "{}", corner.get(0, 0));
+    assert!(at(-0.5, 0.0).data.iter().all(|v| *v == 0.0));
+}
+
+/// Stored and new strokes in one mask each keep their own look: a new one adds to the stored ones
+/// under it, a new erase takes its own coverage off them.
+#[test]
+fn stored_and_new_strokes_mix_in_one_mask() {
+    let stored = BrushStroke { by_stroke: false, ..new_stroke(line(), 25.0, 100.0) };
+    let across = new_stroke(vec![Point::new(0.5, 0.0), Point::new(0.5, 1.0)], 50.0, 100.0);
+    let erase = BrushStroke { erase: true, ..across.clone() };
+    let (old, new) = (painted(vec![stored.clone()]), painted(vec![across.clone()]));
+    let (added, erased) = (painted(vec![stored.clone(), across]), painted(vec![stored, erase]));
+    for i in 0..old.data.len() {
+        assert_eq!(added.data[i], old.data[i].max(new.data[i]));
+        assert_eq!(erased.data[i], old.data[i] * (1.0 - new.data[i]));
+    }
+}

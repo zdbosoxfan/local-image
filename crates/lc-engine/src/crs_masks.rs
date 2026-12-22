@@ -398,6 +398,7 @@ mod tests {
         assert_eq!(brush.components.len(), 1, "the brush's dab runs are one component");
         let MaskShape::Brush { strokes } = &brush.components[0].shape else { panic!() };
         assert_eq!((strokes.len(), strokes[0].points.len(), strokes[0].flow, strokes[0].feather), (2, 2, 80.0, 30.0));
+        assert!(strokes.iter().all(|s| !s.by_stroke), "a sidecar read again keeps the look its strokes have had here");
         assert_eq!(unmapped, vec!["Mask: AI mask (9)".to_string()]);
     }
 

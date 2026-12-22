@@ -4,10 +4,11 @@
 //! Components combine with Add (max), Subtract (a·(1−c)) and Intersect (a·c).
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use li_raster::{GrayFrame, RgbFrame};
 use lightcraft_develop::{BrushStroke, DevelopSettings, LocalAdjustments, Mask, MaskOp, MaskShape, SegMask};
-use lightcraft_geom::Point;
+use lightcraft_geom::{Affine, Point};
 
 use crate::for_rows;
 use crate::geometry::Frame;
@@ -597,6 +598,90 @@ pub struct BrushDabs {
     pub erase: bool,
     /// Auto Mask: paint only pixels like the one under each dab, then snap to edges.
     pub auto: bool,
+    /// Flow by distance travelled and one feathered edge ([`BrushStroke::by_stroke`]).
+    pub by_stroke: bool,
+}
+
+impl BrushDabs {
+    /// What dab `i` adds: the stroke's flow, or under `by_stroke` [`travel_flow`] for the distance
+    /// from the dab before it. The first dab counts one radius, so a click paints its flow.
+    pub fn dab_flow(&self, i: usize) -> f32 {
+        if !self.by_stroke || i == 0 { self.flow } else { travel_flow(self.flow, self.dabs[i - 1].dist(self.dabs[i]), self.r) }
+    }
+
+    /// Whether the stroke's edge falls off as one dab's does ([`feather_dab`]). An Auto Mask
+    /// stroke's follows the photo instead, so its dabs accumulate: in a Flow build-up of its own a
+    /// dab whose colour doesn't match would still count.
+    pub fn one_edge(&self) -> bool {
+        self.by_stroke && !self.auto
+    }
+}
+
+/// What a dab `dist` past the previous one adds when Flow is coverage per brush radius `r`
+/// travelled: `1 - (1 - flow)^(dist / r)`. However densely its dabs lie, a stroke then covers a
+/// point it passes over for a length `L` by `1 - (1 - flow)^(L / r)`: its centre (`L` = 2 r) by 44 %
+/// at Flow 25 and 75 % at Flow 50, where Lightroom Classic measures 41 % and 76 %. A dab past a gap
+/// (a segment too long to fill) counts one radius, as a click does.
+fn travel_flow(flow: f32, dist: f64, r: f64) -> f32 {
+    1.0 - (1.0 - flow).powf((dist / r).min(1.0) as f32)
+}
+
+/// How much of its flow a dab of radius `r` and hard core `hard` lays `dist` from its centre.
+#[inline]
+fn dab_falloff(dist: f64, r: f64, hard: f64) -> f32 {
+    if dist <= hard { 1.0 } else { 1.0 - smooth(hard as f32, r as f32, dist as f32) }
+}
+
+/// `v` after a dab of falloff `a`: flow accumulates within a stroke up to its density.
+#[inline]
+pub fn accumulate(v: f32, a: f32, flow: f32, density: f32) -> f32 {
+    (v + a * flow * (1.0 - v)).min(density)
+}
+
+/// A dab at a pixel of a [`BrushDabs::one_edge`] stroke: the build-up grows by the flow wherever
+/// the dab reaches, and the edge keeps the highest falloff. A dab without flow shapes nothing.
+#[inline]
+pub fn feather_dab(build: &mut f32, edge: &mut f32, falloff: f32, flow: f32) {
+    if flow > 0.0 {
+        *build = accumulate(*build, 1.0, flow, 1.0);
+        *edge = edge.max(falloff);
+    }
+}
+
+/// What a [`BrushDabs::one_edge`] stroke covers, from its build-up and edge ([`feather_dab`]).
+#[inline]
+pub fn stroke_coverage(build: f32, edge: f32, density: f32) -> f32 {
+    (build * edge).min(density)
+}
+
+/// The pixels a dab of radius `r` at `d` can reach in a `w × h` image, as column and row ranges.
+fn dab_pixels(d: Point, r: f64, w: usize, h: usize) -> (Range<usize>, Range<usize>) {
+    let span = |c: f64, n: usize| (c - r).floor().max(0.0) as usize..((c + r).ceil().max(0.0) as usize).min(n);
+    (span(d.x, w), span(d.y, h))
+}
+
+/// The pixels the given dabs of radius `r` can reach in a `w × h` image, as column and row ranges
+/// (empty when they reach none).
+pub fn dabs_pixels(dabs: &[Point], r: f64, w: usize, h: usize) -> (Range<usize>, Range<usize>) {
+    dabs.iter()
+        .map(|d| dab_pixels(*d, r, w, h))
+        .filter(|(x, y)| !x.is_empty() && !y.is_empty())
+        .reduce(|(ax, ay), (bx, by)| (ax.start.min(bx.start)..ax.end.max(bx.end), ay.start.min(by.start)..ay.end.max(by.end)))
+        .unwrap_or((0..0, 0..0))
+}
+
+/// Call `paint(x, y, falloff)` for every pixel of a `w × h` image under a dab of radius `r` and hard
+/// core `hard` at `d`.
+pub fn stamp_dab(d: Point, r: f64, hard: f64, w: usize, h: usize, mut paint: impl FnMut(usize, usize, f32)) {
+    let (xs, ys) = dab_pixels(d, r, w, h);
+    for y in ys {
+        for x in xs.clone() {
+            let dd = Point::new(x as f64 + 0.5, y as f64 + 0.5).dist(d);
+            if dd <= r {
+                paint(x, y, dab_falloff(dd, r, hard));
+            }
+        }
+    }
 }
 
 /// Most dabs one stroke holds (32 MiB of centres). A crafted XMP, catalog or automation call can
@@ -613,10 +698,14 @@ pub fn brush_dabs(s: &BrushStroke, frame: &Frame, w: usize, h: usize) -> BrushDa
 /// nothing. Ask for one more than the threshold to tell "at it" from "past it": a result shorter
 /// than `max` is the whole stroke.
 pub fn brush_dabs_within(s: &BrushStroke, frame: &Frame, w: usize, h: usize, max: usize) -> BrushDabs {
+    stroke_dabs(s, &frame.norm_to_out(w, h), frame.px_per_long(w), max)
+}
+
+/// [`brush_dabs_within`] for any image `to_out` maps normalized coordinates to, `px_per_long` of its
+/// pixels to the photo's long edge.
+pub fn stroke_dabs(s: &BrushStroke, to_out: &Affine, px_per_long: f64, max: usize) -> BrushDabs {
     let max = max.min(MAX_STROKE_DABS);
-    let to_out = frame.norm_to_out(w, h);
-    let ppl = frame.px_per_long(w);
-    let r = (s.size * ppl).max(0.5);
+    let r = (s.size * px_per_long).max(0.5);
     let hard = r * (1.0 - (s.feather / 100.0).clamp(0.0, 1.0));
     // Densify the path so dabs overlap (spacing r/4).
     let mut dabs: Vec<Point> = Vec::new();
@@ -645,6 +734,7 @@ pub fn brush_dabs_within(s: &BrushStroke, frame: &Frame, w: usize, h: usize, max
         density: (s.density / 100.0).clamp(0.0, 1.0) as f32,
         erase: s.erase,
         auto: s.auto_mask,
+        by_stroke: s.by_stroke,
     }
 }
 
@@ -793,31 +883,34 @@ fn rasterize_brush(strokes: &[BrushStroke], frame: &Frame, w: usize, h: usize, i
         if room == 0 {
             break;
         }
-        let BrushDabs { dabs, r, hard, flow, density: dens, erase, auto } = brush_dabs_within(s, frame, w, h, room);
+        let bd = brush_dabs_within(s, frame, w, h, room);
+        let BrushDabs { ref dabs, r, hard, density: dens, erase, auto, .. } = bd;
         room = room.saturating_sub(dabs.len());
+        // a `one_edge` stroke's build-up goes in `stroke_alpha` until its edge is put on; the edge
+        // plane holds only the pixels the stroke reaches
         let mut stroke_alpha = GrayFrame::new(w, h);
-        for d in &dabs {
+        let (xs, ys) = if bd.one_edge() { dabs_pixels(dabs, r, w, h) } else { (0..0, 0..0) };
+        let mut edge = GrayFrame::new(xs.len(), ys.len());
+        for (k, d) in dabs.iter().enumerate() {
+            let flow = bd.dab_flow(k);
             let refc = auto.then(|| {
                 let j = dab_pixel(*d, w, h);
                 (log_l.data[j], chromaticity(img.data[j]))
             });
-            let (x0, x1) = (((d.x - r).floor().max(0.0)) as usize, ((d.x + r).ceil().max(0.0) as usize).min(w));
-            let (y0, y1) = (((d.y - r).floor().max(0.0)) as usize, ((d.y + r).ceil().max(0.0) as usize).min(h));
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let dd = Point::new(x as f64 + 0.5, y as f64 + 0.5).dist(*d);
-                    if dd > r {
-                        continue;
-                    }
-                    let mut a = if dd <= hard { 1.0 } else { 1.0 - smooth(hard as f32, r as f32, dd as f32) };
-                    let i = y * w + x;
-                    if let Some((rl, rch)) = refc {
-                        a *= auto_similarity(log_l.data[i], chromaticity(img.data[i]), rl, rch);
-                    }
-                    let v = &mut stroke_alpha.data[i];
-                    // flow accumulates within a stroke up to density
-                    *v = (*v + a * flow * (1.0 - *v)).min(dens);
+            stamp_dab(*d, r, hard, w, h, |x, y, falloff| {
+                let i = y * w + x;
+                let v = &mut stroke_alpha.data[i];
+                if bd.one_edge() {
+                    feather_dab(v, &mut edge.data[(y - ys.start) * xs.len() + x - xs.start], falloff, flow);
+                } else {
+                    let similar = refc.map_or(1.0, |(rl, rch)| auto_similarity(log_l.data[i], chromaticity(img.data[i]), rl, rch));
+                    *v = accumulate(*v, falloff * similar, flow, dens);
                 }
+            });
+        }
+        for (y, row) in ys.clone().zip(edge.data.chunks_exact(xs.len().max(1))) {
+            for (v, e) in stroke_alpha.data[y * w + xs.start..].iter_mut().zip(row) {
+                *v = stroke_coverage(*v, *e, dens);
             }
         }
         if auto {

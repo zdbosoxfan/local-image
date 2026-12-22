@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::Session;
 
+mod brush_strokes;
 mod capture_time;
 mod creators;
 mod external_edit;
