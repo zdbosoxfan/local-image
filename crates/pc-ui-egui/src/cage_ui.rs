@@ -186,14 +186,19 @@ pub fn begin(app: &mut PhotocraftApp) -> Result<(), String> {
     Ok(())
 }
 
-pub fn commit(app: &mut PhotocraftApp) {
-    let Some(s) = app.distort.cage.take() else { return };
+/// Runs the cage and ends the mode. A refused cage leaves the mode open with its points.
+pub fn commit(app: &mut PhotocraftApp) -> Result<(), String> {
+    let Some(s) = app.distort.cage.as_ref() else { return Ok(()) };
     if !s.closed || s.cage == s.target {
-        return;
+        app.distort.cage = None;
+        return Ok(());
     }
-    if let Err(e) = app.run("edit.transform.cage", s.params()) {
-        crate::command_feedback::report(app, e);
+    let params = s.params();
+    let started = app.run("edit.transform.cage", params)?;
+    if let Some(s) = app.distort.cage.take() {
+        crate::distort_ui::keep_committed(app, &started, s.layer, |distort| distort.cage = Some(s));
     }
+    Ok(())
 }
 
 /// Control channel: `edit.transform.cage {"ui": {...}}` while the mode is active:
@@ -201,7 +206,7 @@ pub fn commit(app: &mut PhotocraftApp) {
 /// `{"coordinates": "green|meanValue"}`, `{"reset": true}`, `{"commit": true}`, `{"cancel": true}`.
 pub fn control(app: &mut PhotocraftApp, ctx: &egui::Context, ui: &Value) -> Result<Value, String> {
     if ui.get("commit").and_then(Value::as_bool) == Some(true) {
-        commit(app);
+        commit(app)?;
         return Ok(json!({"committed": true}));
     }
     if ui.get("cancel").and_then(Value::as_bool) == Some(true) {
@@ -292,9 +297,8 @@ pub fn keys(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
     let Some(s) = app.distort.cage.as_mut() else { return };
     if pressed(Key::Enter) {
-        if s.closed {
-            commit(app);
-        } else if let Err(e) = s.close(Some(ctx)) {
+        let done = if s.closed { commit(app) } else { s.close(Some(ctx)) };
+        if let Err(e) = done {
             crate::command_feedback::report(app, e);
         }
     } else if !s.closed && pressed(Key::Backspace) {
@@ -408,7 +412,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             .on_hover_text(li_i18n::fmt(tl!("Commit Cage ({key})"), &[("key", &crate::shortcuts::pretty("Enter"))]))
             .clicked()
         {
-            commit(app);
+            if let Err(e) = commit(app) {
+                crate::command_feedback::report(app, e);
+            }
         } else if crate::widgets::secondary_button(ui, "⊘", 32.0).on_hover_text(tl!("Cancel (Esc)")).clicked() {
             app.distort.cage = None;
         }
@@ -470,6 +476,21 @@ mod tests {
         assert!(app.distort.cage.is_none());
         assert_eq!(app.session.active().unwrap().history.past_len(), before + 1);
         assert!(alpha(&app, 65, 35) > 0.9 && alpha(&app, 45, 35) < 0.1);
+    }
+
+    #[test]
+    fn a_refused_commit_fails_and_keeps_the_points() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        crate::distort_ui::menu(&mut app, &ctx, "edit.transform.cage", &json!({})).unwrap().unwrap();
+        for p in [[30, 20], [60, 20], [60, 50]] {
+            control(&mut app, &ctx, &json!({"point": p})).unwrap();
+        }
+        let edited = control(&mut app, &ctx, &json!({"close": true, "move": {"index": 0, "to": [25, 15]}})).unwrap();
+        // The caged layer is gone, so the engine refuses the command.
+        app.session.execute("layer.delete", json!({})).unwrap();
+        assert!(control(&mut app, &ctx, &json!({"commit": true})).is_err());
+        assert_eq!(app.distort.cage.as_ref().expect("the session stays open").describe(), edited);
     }
 
     #[test]

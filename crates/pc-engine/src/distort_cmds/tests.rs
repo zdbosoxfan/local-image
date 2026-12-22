@@ -330,6 +330,62 @@ fn puppet_with_a_selection_moves_only_the_selected_part_of_a_linked_mask() {
 }
 
 #[test]
+fn perspective_warps_the_whole_layer_and_its_mask_whatever_the_selection() {
+    // The linked mask hides a stripe inside the selection (x 12..16) and one outside it (x 40..44).
+    let warp = |selected: bool| {
+        let mut s = masked_session(8, &[(12, 16), (40, 44)]);
+        if selected {
+            s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+        }
+        let q = [[0.0, 0.0], [30.0, 0.0], [30.0, 60.0], [0.0, 60.0]];
+        let d = q.map(|p| [p[0] + 4.0, p[1]]);
+        s.execute(PERSPECTIVE, json!({"planes": [{"src": q, "dst": d}], "interpolation": "bilinear"})).unwrap();
+        s
+    };
+    let (selected, whole) = (warp(true), warp(false));
+    assert!(selected.active().unwrap().doc.selection.is_some(), "the selection stays");
+    let mask = |s: &Session| {
+        let st = s.active().unwrap();
+        st.doc.layer(st.active_layer.unwrap()).unwrap().mask.as_ref().unwrap().surface.clone()
+    };
+    let all = Rect::new(-10, -10, 100, 70);
+    assert_eq!(active_surface(&selected).read_region(all), active_surface(&whole).read_region(all), "the pixels outside the selection warp too");
+    assert_eq!(mask(&selected).read_region(all), mask(&whole).read_region(all), "the whole linked mask warps");
+    assert!(mask_at(&selected, 47, 25) < 0.01 && mask_at(&selected, 43, 25) > 0.99, "the unselected stripe moved");
+}
+
+#[test]
+fn perspective_warp_is_unavailable_on_a_smart_object_with_a_selection() {
+    let q = [[10.0, 10.0], [60.0, 10.0], [60.0, 40.0], [10.0, 40.0]];
+    let planes = json!([{"src": q, "dst": [[12.0, 10.0], [58.0, 10.0], [60.0, 40.0], [10.0, 40.0]]}]);
+    let mut s = session(8);
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+    assert!(s.is_enabled(PERSPECTIVE), "a pixel layer warps whatever the selection");
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 30, "height": 60})).unwrap();
+    let layer = s.active().unwrap().active_layer.unwrap();
+    assert!(!s.is_enabled(PERSPECTIVE) && !s.is_enabled(PERSPECTIVE_SMART));
+    let steps = s.active().unwrap().history.past_len();
+    for (cmd, p) in [
+        (PERSPECTIVE, json!({"planes": planes, "layer": layer.0})),
+        (PERSPECTIVE_SMART, json!({"planes": planes})),
+        (PERSPECTIVE_SMART, json!({"planes": planes, "layer": layer.0})),
+    ] {
+        assert!(s.execute(cmd, p.clone()).is_err(), "{cmd} {p}");
+    }
+    assert!(smart(&s).smart_filters.is_empty());
+    assert_eq!(s.active().unwrap().history.past_len(), steps, "no history step");
+    let background = s.active().unwrap().doc.layers[0].id;
+    s.execute(PERSPECTIVE, json!({"planes": planes, "layer": background.0})).unwrap();
+    assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "a named pixel layer warps");
+    assert_eq!(s.active().unwrap().active_layer, Some(layer), "the smart object stays active");
+    s.execute("select.deselect", json!({})).unwrap();
+    assert!(s.is_enabled(PERSPECTIVE) && s.is_enabled(PERSPECTIVE_SMART));
+    s.execute(PERSPECTIVE_SMART, json!({"planes": planes})).unwrap();
+    assert_eq!(smart(&s).smart_filters.len(), 1);
+}
+
+#[test]
 fn unreadable_stored_warps_fail_the_render_instead_of_dropping_the_filter() {
     let mut s = session(8);
     s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
@@ -356,5 +412,151 @@ fn unreadable_stored_warps_fail_the_render_instead_of_dropping_the_filter() {
     ] {
         let r = render(command, params);
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "{command}: {r:?}");
+    }
+}
+
+/// An opaque red square amid clear pixels, stored white in one surface and black in the other.
+fn white_and_black_clear_squares() -> [Surface; 2] {
+    [1.0, 0.0].map(|v| {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        s.fill_rect(Rect::new(0, 0, 32, 32), &[v, v, v, 0.0]);
+        s.fill_rect(Rect::new(12, 12, 20, 20), &[1.0, 0.0, 0.0, 1.0]);
+        s
+    })
+}
+
+fn assert_alike(a: &Surface, b: &Surface, what: &str) {
+    for y in -16..48 {
+        for x in -16..48 {
+            let [pa, pb] = [a, b].map(|s| {
+                let p = s.pixel(x, y);
+                [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]]
+            });
+            assert!(worst_px(&pa, &pb) <= 1e-4, "{what} ({x}, {y}): {pa:?} vs {pb:?}");
+        }
+    }
+}
+
+#[test]
+fn perspective_warps_white_and_black_clear_pixels_alike() {
+    let [white, black] = white_and_black_clear_squares();
+    assert_eq!(white.content_bounds(), Rect::new(0, 0, 32, 32));
+    let planes = [Plane { src: [[0.0, 0.0], [32.0, 0.0], [32.0, 32.0], [0.0, 32.0]], dst: [[4.0, 2.0], [28.0, 6.0], [34.0, 30.0], [-2.0, 26.0]] }];
+    for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+        assert_alike(&perspective_surface(&white, &planes, interp), &perspective_surface(&black, &planes, interp), &format!("{interp:?}"));
+    }
+}
+
+#[test]
+fn puppet_warps_white_and_black_clear_pixels_alike() {
+    let [white, black] = white_and_black_clear_squares();
+    let w = puppet_params(PUPPET, &json!({"pins": [{"src": [16, 16], "dst": [20, 12]}, {"src": [12, 12], "dst": [12, 12]}], "density": "more"})).unwrap();
+    for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+        let [a, b] = [&white, &black].map(|s| puppet_surface(s, &w, interp).expect("within the size limit"));
+        assert_alike(&a, &b, &format!("{interp:?}"));
+    }
+}
+
+#[test]
+fn puppet_command_warps_white_and_black_clear_pixels_alike() {
+    let pins = json!({"pins": [{"src": [16, 16], "dst": [20, 12]}, {"src": [12, 12], "dst": [12, 12]}], "density": "more"});
+    let run = |clear: f32| {
+        let mut s = session(8);
+        s.edit("paint", |doc, active| {
+            let l = doc.layer_mut(active.unwrap()).unwrap();
+            let surf = l.surface_mut().unwrap();
+            surf.fill_rect(Rect::new(0, 0, 32, 32), &[clear, clear, clear, 0.0]);
+            surf.fill_rect(Rect::new(12, 12, 20, 20), &[1.0, 0.0, 0.0, 1.0]);
+            Ok(())
+        })
+        .unwrap();
+        let r = s.execute(PUPPET, pins.clone()).unwrap();
+        assert_eq!(r["changed"], true);
+        active_surface(&s)
+    };
+    assert_alike(&run(1.0), &run(0.0), "puppet command");
+}
+
+/// Starts `cmd` as the UI does (`Session::start`) and waits for its background job; returns the
+/// command's result.
+fn run_as_job(s: &mut Session, cmd: &str, p: Value) -> Value {
+    let crate::jobs::Started::Job(id) = s.start(cmd, p).unwrap() else { panic!("{cmd} ran inline") };
+    s.wait_job(id).unwrap()
+}
+
+#[test]
+fn puppet_warp_job_moves_a_linked_mask_with_the_pixels() {
+    // The layer's warp hands the moved mask to the mask step on the worker too.
+    for depth in [8u64, 16, 32] {
+        let mut s = masked_session(depth, &[(20, 24)]);
+        let before = s.active().unwrap().doc.clone();
+        let steps = s.active().unwrap().history.past_len();
+        run_as_job(&mut s, PUPPET, json!({"pins": [{"src": [30, 25], "dst": [36, 29]}], "mode": "rigid", "interpolation": "bilinear"}));
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{depth}: one undo step");
+        for y in [16, 30, 42] {
+            assert!(mask_at(&s, 27, y) < 0.01, "{depth}: the stripe moved to x 26..30 (y {y})");
+            assert!(mask_at(&s, 21, y) > 0.99, "{depth}: and left x 20..24 (y {y})");
+        }
+        let was = before.layer(s.active().unwrap().active_layer.unwrap()).unwrap().surface().unwrap().pixel(21, 26);
+        assert!(worst_px(&active_surface(&s).pixel(27, 30), &was) <= 1.0 / 255.0, "{depth}");
+        s.undo();
+        assert!(mask_at(&s, 21, 30) < 0.01 && mask_at(&s, 27, 30) > 0.99, "{depth}: undo puts the mask back");
+    }
+}
+
+#[test]
+fn liquify_job_on_a_smart_object_adds_its_smart_filter() {
+    let mut s = session(8);
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    let original = active_surface(&s);
+    let steps = s.active().unwrap().history.past_len();
+    let p = json!({"strokes": [{"tool": "twirlCw", "size": 40, "points": [[35, 25], [35, 25], [35, 25]]}]});
+    let r = run_as_job(&mut s, LIQUIFY, p.clone());
+    assert_eq!(r["changed"], true, "{r}");
+    let sm = smart(&s);
+    assert_eq!(sm.smart_filters.len(), 1);
+    assert_eq!(sm.smart_filters[0].command, LIQUIFY);
+    assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "one undo step");
+    // The same render as the synchronous command.
+    let mut inline = session(8);
+    inline.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    let inline_r = inline.execute(LIQUIFY, p).unwrap();
+    assert_eq!(active_surface(&s), active_surface(&inline));
+    assert_ne!(active_surface(&s), original);
+    // The field's largest displacement comes back on a smart object too, measured on the worker.
+    assert!(r["maxDisplacement"].as_f64().is_some_and(|m| m > 0.0), "{r}");
+    assert_eq!(r["maxDisplacement"], inline_r["maxDisplacement"], "{r} vs {inline_r}");
+}
+
+#[test]
+fn liquify_that_displaces_nothing_leaves_no_history_step() {
+    // Zero pressure moves nothing: no undo step, inline or as a background job, and the layer
+    // and document stay as they were.
+    let p = json!({"strokes": [{"tool": "forwardWarp", "size": 30, "pressure": 0, "points": [[30, 25], [45, 25]]}]});
+    for threaded in [false, true] {
+        let mut s = session(8);
+        let doc = s.active().unwrap().doc.clone();
+        let steps = s.active().unwrap().history.past_len();
+        let r = if threaded { run_as_job(&mut s, LIQUIFY, p.clone()) } else { s.execute(LIQUIFY, p.clone()).unwrap() };
+        assert_eq!(r["changed"], false, "threaded {threaded}: {r}");
+        assert_eq!(r["maxDisplacement"], 0.0, "threaded {threaded}: {r}");
+        assert_eq!(s.active().unwrap().history.past_len(), steps, "threaded {threaded}: no history step");
+        assert!(Arc::ptr_eq(&s.active().unwrap().doc, &doc), "threaded {threaded}: the document was not replaced");
+    }
+}
+
+#[test]
+fn a_target_that_cannot_be_warped_is_refused_before_a_job_starts() {
+    let mut s = session(8);
+    let pixels = s.active().unwrap().active_layer.unwrap();
+    s.execute("layer.newAdjustmentLayer.invert", json!({})).unwrap();
+    let invert = s.active().unwrap().active_layer.unwrap();
+    s.execute("layer.select", json!({"layer": pixels.0})).unwrap();
+    s.execute("layer.setProps", json!({"layer": pixels.0, "locked": true})).unwrap();
+    let pins = json!([{"src": [30, 25], "dst": [36, 29]}]);
+    for (layer, reason) in [(pixels.0, "is locked"), (invert.0, "needs a pixel layer"), (999_999, "no such layer")] {
+        let e = s.start(PUPPET, json!({"pins": pins, "layer": layer})).unwrap_err().to_string();
+        assert!(e.contains(reason), "{layer}: {e}");
+        assert!(!s.has_jobs(), "{layer}: no job");
     }
 }

@@ -551,23 +551,24 @@ pub(crate) fn resample_rendered(r: &mut lightcraft_pipeline::Rendered, kernel: R
     let filter = kernel.resolve(enlarging);
     let space = r.deep.as_ref().map(|d| d.space);
     let linear = matches!(r.deep.as_ref().map(|d| &d.samples), Some(DeepSamples::F32(_)));
-    let mut out = match r.deep.as_mut().map(|d| (&mut d.samples, d.space)) {
+    let out = match r.deep.as_mut().map(|d| (&mut d.samples, d.space)) {
         Some((DeepSamples::U16(v), space)) if !enlarging => reduce_linear(std::mem::take(v), (sw, sh), (w, h), filter, space),
-        Some((DeepSamples::U16(v), _)) => li_raster::resample::resize_interleaved(v, sw, sh, 3, false, w, h, filter),
+        Some((DeepSamples::U16(v), _)) => enlarge(v, (sw, sh), (w, h), filter),
         Some((DeepSamples::F32(v), _)) if !enlarging => {
             let mut out = li_raster::resample::resize_interleaved(v, sw, sh, 3, false, w, h, filter);
             hold_to_footprint(&mut out, |i| v[i], (sw, sh), (w, h));
             out
         }
-        Some((DeepSamples::F32(v), _)) => li_raster::resample::resize_interleaved(v, sw, sh, 3, false, w, h, filter),
+        Some((DeepSamples::F32(v), _)) => enlarge(v, (sw, sh), (w, h), filter),
         None => {
             let rgb: Vec<u8> = r.image.data.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-            li_raster::resample::resize_interleaved(&rgb, sw, sh, 3, false, w, h, filter)
+            if enlarging {
+                enlarge(&rgb, (sw, sh), (w, h), filter)
+            } else {
+                li_raster::resample::resize_interleaved(&rgb, sw, sh, 3, false, w, h, filter)
+            }
         }
     };
-    if filter == li_raster::resample::Resample::PreserveDetails && enlarging {
-        out = preserve_details(out, (sw, sh), (w, h));
-    }
     let deep = space.map(|space| DeepImage {
         width: w,
         height: h,
@@ -670,14 +671,24 @@ fn hold_to_footprint(out: &mut [f32], at: impl Fn(usize) -> f32 + Sync, from: (u
     });
 }
 
-/// Preserve Details' light sharpening of an enlargement (`photocraft-algo`, as Image Size does).
-fn preserve_details(rgb: Vec<f32>, from: (usize, usize), to: (usize, usize)) -> Vec<f32> {
+/// An enlargement of RGB samples `v` (`from`) to `to`, with Preserve Details' sharpening when that
+/// is the `filter` (`photocraft-algo`, as Image Size does).
+fn enlarge<S: li_raster::resample::Sample>(v: &[S], from: (usize, usize), to: (usize, usize), filter: li_raster::resample::Resample) -> Vec<f32> {
     use photocraft_doc::{ColorMode, PixelFormat, SampleType, Surface};
-    let rect = photocraft_geom::Rect::new(0, 0, to.0 as i32, to.1 as i32);
-    let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, false));
-    s.write_region(rect, &rgb);
+    let rgb = li_raster::resample::resize_interleaved(v, from.0, from.1, 3, false, to.0, to.1, filter);
+    if filter != li_raster::resample::Resample::PreserveDetails {
+        return rgb;
+    }
+    let rect = |size: (usize, usize)| photocraft_geom::Rect::new(0, 0, size.0 as i32, size.1 as i32);
+    let surface = |r: photocraft_geom::Rect, rgb: Vec<f32>| {
+        let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, false));
+        s.write_region(r, &rgb);
+        s
+    };
+    let (src_rect, dst) = (rect(from), rect(to));
+    let src = surface(src_rect, v.iter().map(|v| v.to_f32()).collect());
     let (sx, sy) = (to.0 as f64 / from.0 as f64, to.1 as f64 / from.1 as f64);
-    photocraft_algo::resample::preserve_details_sharpen(&s, sx, sy, rect).read_region(rect)
+    photocraft_algo::resample::preserve_details_sharpen(surface(dst, rgb), &src, sx, sy, Some(src_rect), dst).read_region(dst)
 }
 
 /// The model's sRGB8 output in the export's primaries, curve and container depth (restoration has

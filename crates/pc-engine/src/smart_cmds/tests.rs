@@ -397,6 +397,28 @@ fn transforms_re_render_from_source_losslessly() {
     assert!(active_smart(&smart).perspective.is_some());
 }
 
+/// An opaque placed image scaled down so its edges land on pixel boundaries keeps its border
+/// pixels as opaque as its interior, at every depth.
+#[test]
+fn a_scaled_down_opaque_source_keeps_its_border_opaque() {
+    let image = photocraft_codecs::Image::from_u8(32, 32, photocraft_codecs::ChannelLayout::Rgb, [200, 90, 40].repeat(32 * 32)).unwrap();
+    let png = photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    for depth in DEPTHS {
+        for scale in [0.25, 0.5, 0.75] {
+            let mut s = session(depth);
+            let placed = crate::file_cmds::place_bytes(&mut s, "tile.png", png.clone(), None, &json!({"scale": 100, "center": [32, 24]})).unwrap();
+            s.execute("edit.transform", json!({"layer": placed["layer"], "matrix": [scale, 0, 0, scale, 0, 0], "interpolation": "bicubic"})).unwrap();
+            let surface = active_smart(&s).cache.unwrap();
+            let alpha = |x: i32, y: i32| surface.rgba(x, y)[3];
+            let b = surface.content_bounds();
+            let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            let inside = alpha(cx, cy);
+            let border = [(b.x0, cy), (b.x1 - 1, cy), (cx, b.y0), (cx, b.y1 - 1), (b.x0, b.y0), (b.x1 - 1, b.y1 - 1)].map(|(x, y)| alpha(x, y));
+            assert!(border.iter().all(|&a| a >= inside - 1e-6), "depth {depth}, scale {scale}: border {border:?} fainter than interior {inside} in {b:?}");
+        }
+    }
+}
+
 /// The contents' box centre in document pixels under `sm`'s placement: what Reset Transform keeps.
 fn placed_centre(s: &Session, sm: &SmartObject) -> (f64, f64) {
     let b = source_box(&s.active().unwrap().doc, sm).unwrap().unwrap();
@@ -882,6 +904,28 @@ fn convert_to_layers_round_trips_a_layer_at_every_depth() {
         assert!(matches!(active_layer(&s).content, LayerContent::Smart(_)), "one undoable step");
         assert_eq!(flat(&s), smart);
     }
+}
+
+#[test]
+fn convert_to_layers_brings_the_contents_patterns_into_the_document() {
+    let mut s = session(8);
+    s.execute("layer.newFillLayer.pattern", json!({"pattern": "Bricks"})).unwrap();
+    let before = flat(&s);
+    let patterns = s.active().unwrap().doc.patterns.clone();
+    assert_eq!(patterns.len(), 1);
+    convert(&mut s);
+    // As if the smart object had been placed from another file: only its contents own the pattern.
+    s.edit("drop patterns", |doc, _| {
+        doc.patterns.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert!(max_diff(&flat(&s), &before) < 1e-6, "the smart object renders from its own contents");
+    convert_to_layers(&mut s);
+    assert_eq!(s.active().unwrap().doc.patterns, patterns, "the pattern resource reaches the document");
+    assert!(max_diff(&flat(&s), &before) < 1e-6, "the unpacked fill keeps its pattern");
+    s.undo();
+    assert!(s.active().unwrap().doc.patterns.is_empty(), "undo removes the imported pattern");
 }
 
 #[test]

@@ -24,7 +24,9 @@ const MAX_CELLS: usize = 512;
 /// Places a smart object's source image (`src`, its pixels in `src_rect`) in the document:
 /// through `warp` (source space) and then the affine `t` (source → document) in one resampling
 /// pass, an exact shift for whole-pixel translations (so conversions and re-renders are
-/// lossless), bicubic otherwise. Shared by the engine's re-render and PSD export's filter cache.
+/// lossless), bicubic otherwise. `src_rect` is the source's canvas: where content fills it to an
+/// edge, the placed edge stays as opaque as the source's when it lands on a pixel boundary. Shared
+/// by the engine's re-render and PSD export's filter cache.
 pub fn place_source(src: &Surface, src_rect: Rect, t: &photocraft_geom::Affine, warp: Option<&photocraft_geom::warp::Warp>) -> Surface {
     let [a, b, c, d, e, f] = t.m;
     if let Some(w) = warp.filter(|w| !w.is_identity()) {
@@ -38,7 +40,8 @@ pub fn place_source(src: &Surface, src_rect: Rect, t: &photocraft_geom::Affine, 
     if near(a, 1.0) && near(b, 0.0) && near(c, 0.0) && near(d, 1.0) && near(e, e.round()) && near(f, f.round()) {
         return crate::resample::translate_surface(src, e.round() as i32, f.round() as i32);
     }
-    crate::transform::warp_surface(src, src_rect, &crate::transform::Homography([a, c, e, b, d, f, 0.0, 0.0, 1.0]), Interp::Bicubic)
+    let h = crate::transform::Homography([a, c, e, b, d, f, 0.0, 0.0, 1.0]);
+    crate::transform::warp_surface_in_canvas(src, src_rect, &h, Interp::Bicubic, src_rect)
 }
 
 /// [`place_source`] through a projective map `h` (source → document; Distort, Perspective): the
@@ -51,7 +54,7 @@ pub fn place_source_projective(src: &Surface, src_rect: Rect, h: &crate::transfo
         };
         return warp_mesh_surface(src, src_rect, &map, Interp::Bicubic);
     }
-    crate::transform::warp_surface(src, src_rect, h, Interp::Bicubic)
+    crate::transform::warp_surface_in_canvas(src, src_rect, h, Interp::Bicubic, src_rect)
 }
 
 /// Warps the content of `src` inside `src_rect` through the forward map `f` (source document
@@ -308,7 +311,7 @@ pub fn warp_triangles(src: &Surface, src_rect: Rect, verts: &[([f64; 2], [f64; 2
                         *s = at(ix, iy, c);
                     }
                 }
-                Interp::Bilinear => {
+                Interp::Bilinear | Interp::BilinearAveraged => {
                     let (ix, iy) = (u.floor() as i32, v.floor() as i32);
                     let (fx, fy) = (u - f64::from(ix), v - f64::from(iy));
                     for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
@@ -319,7 +322,7 @@ pub fn warp_triangles(src: &Surface, src_rect: Rect, verts: &[([f64; 2], [f64; 2
                         }
                     }
                 }
-                Interp::Bicubic => {
+                Interp::Bicubic | Interp::BicubicSmoother => {
                     // Snap to the pixel grid when within float noise, so identity is exact.
                     let snap = |t: f64| if (t - t.round()).abs() < 1e-7 { t.round() } else { t };
                     let (u, v) = (snap(u), snap(v));

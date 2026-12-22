@@ -1,6 +1,6 @@
 //! Edit › Free Transform / Transform: projective transforms of layers (and the selection).
 
-use photocraft_algo::transform::{Homography, Interp, QuadMap, warp_surface, warp_surface_map};
+use photocraft_algo::transform::{Homography, Interp, QuadMap, warp_surface, warp_surface_in_canvas, warp_surface_map};
 use photocraft_color::PixelFormat;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks};
 use photocraft_geom::{Affine, Rect};
@@ -263,13 +263,31 @@ fn check_layer_budget(selection: Option<&Surface>, layer: &Layer, h: &QuadMap) -
 pub(crate) fn transform_layer(doc_sel: Option<&Surface>, group: Locks, l: &mut Layer, h: &Homography, affine: Option<Affine>, interp: Interp) -> Result<()> {
     let m = QuadMap::Projective(*h);
     check_layer_budget(doc_sel, l, &m)?;
-    transform_layer_map(doc_sel, group, l, &m, affine, interp)
+    transform_layer_map(doc_sel, group, l, &m, affine, interp, None)
+}
+
+/// [`transform_layer`] of a whole layer from a document whose canvas is `canvas` (the one a
+/// Perspective Crop cuts, or a smart object's unpacked contents): its pixels keep their colour and
+/// opacity up to that canvas's edges ([`warp_surface_in_canvas`]).
+pub(crate) fn transform_layer_in_canvas(l: &mut Layer, h: &Homography, affine: Option<Affine>, interp: Interp, canvas: Rect) -> Result<()> {
+    let m = QuadMap::Projective(*h);
+    check_layer_budget(None, l, &m)?;
+    transform_layer_map(None, Locks::default(), l, &m, affine, interp, Some(canvas))
 }
 
 /// local-image: [`transform_layer`] through a [`QuadMap`]: a folded (concave or self-crossing)
 /// Distort / Perspective quad draws as two affine triangles. Smart objects take folded quads as
-/// a warp (see [`transform`]); here they need a projective map.
-pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &mut Layer, m: &QuadMap, affine: Option<Affine>, interp: Interp) -> Result<()> {
+/// a warp (see [`transform`]); here they need a projective map. With `canvas`, pixels moved whole
+/// through a projective map warp as [`warp_surface_in_canvas`] does.
+pub(crate) fn transform_layer_map(
+    doc_sel: Option<&Surface>,
+    group: Locks,
+    l: &mut Layer,
+    m: &QuadMap,
+    affine: Option<Affine>,
+    interp: Interp,
+    canvas: Option<Rect>,
+) -> Result<()> {
     // Photoshop turns the Background into a normal layer before transforming it.
     if l.locks.position && l.name == "Background" {
         l.locks.position = false;
@@ -286,7 +304,7 @@ pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &m
     match &mut l.content {
         LayerContent::Group(g) => {
             for c in g.children.iter_mut() {
-                transform_layer_map(None, locks, c, m, affine, interp)?;
+                transform_layer_map(None, locks, c, m, affine, interp, canvas)?;
             }
         }
         LayerContent::Text(t) => {
@@ -350,7 +368,10 @@ pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &m
                         rest.prune();
                         rest
                     }
-                    None => warp_surface_map(surf, src, m, interp),
+                    None => match (canvas, m.homography()) {
+                        (Some(canvas), Some(h)) => warp_surface_in_canvas(surf, src, h, interp, canvas),
+                        _ => warp_surface_map(surf, src, m, interp),
+                    },
                 };
             }
         }
@@ -765,7 +786,7 @@ fn transform_folded(s: &mut Session, p: &Value, id: Option<LayerId>, rect: [f64;
             let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
             let sel = if is_group { None } else { sel.as_ref() };
             check_layer_budget(sel, l, &m)?;
-            transform_layer_map(sel, group, l, &m, None, interp)?;
+            transform_layer_map(sel, group, l, &m, None, interp, None)?;
         }
         if let Some(sel) = &doc.selection {
             doc.selection = Some(warp_gray_map(sel, &m, Interp::Bilinear)).filter(|s| !s.content_bounds().is_empty());

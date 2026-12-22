@@ -270,7 +270,7 @@ impl Surface {
 
     /// Exact bounds of pixels that differ from the default pixel.
     pub fn content_bounds(&self) -> Rect {
-        self.content_bounds_with(|| self.scan_content_bounds())
+        self.content_bounds_with(|| self.scan_bounds(|px| px != &*self.default_pixel))
     }
 
     /// [`Surface::content_bounds`] through the caller's own scan, such as one that caches per
@@ -286,7 +286,26 @@ impl Surface {
         self.content_bounds.get().copied()
     }
 
-    fn scan_content_bounds(&self) -> Rect {
+    /// Bounds of the pixels that are not clear. A clear pixel over a clear default is empty whatever
+    /// colour it stores, so this can be tighter than [`Surface::content_bounds`]; with any other
+    /// default the two are the same.
+    pub fn covered_bounds(&self) -> Rect {
+        if self.default_is_clear() { self.scan_bounds(|px| !self.is_clear(px)) } else { self.content_bounds() }
+    }
+
+    /// Whether the default pixel has alpha 0. Otherwise the default is content everywhere, also
+    /// where no tile is stored.
+    pub fn default_is_clear(&self) -> bool {
+        self.is_clear(&self.default_pixel)
+    }
+
+    /// Whether the encoded pixel `px` has alpha 0.
+    fn is_clear(&self, px: &[u8]) -> bool {
+        self.format.alpha && px.iter().rev().take(self.format.sample.bytes()).all(|&b| b == 0)
+    }
+
+    /// Exact bounds of the encoded pixels `counts` picks. It must not pick the default pixel.
+    fn scan_bounds(&self, counts: impl Fn(&[u8]) -> bool) -> Rect {
         let bpp = self.format.bytes_per_pixel();
         if self.tiles.is_empty() {
             return Rect::EMPTY;
@@ -300,7 +319,6 @@ impl Surface {
         }
         let mut order: Vec<(&TileCoord, &Arc<Tile>)> = self.tiles.iter().collect();
         order.sort_by_key(|(c, _)| (c.tx - gx0).min(gx1 - c.tx).min(c.ty - gy0).min(gy1 - c.ty));
-        let dp = &*self.default_pixel;
         let ts = TILE_SIZE as usize;
         let mut out = Rect::EMPTY;
         for (c, t) in order {
@@ -310,8 +328,8 @@ impl Surface {
             }
             let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0usize, 0usize);
             for (y, row) in t.data.chunks_exact(ts * bpp).enumerate() {
-                let Some(first) = row.chunks_exact(bpp).position(|px| px != dp) else { continue };
-                let last = ts - 1 - row.chunks_exact(bpp).rev().position(|px| px != dp).unwrap_or(0);
+                let Some(first) = row.chunks_exact(bpp).position(&counts) else { continue };
+                let last = ts - 1 - row.chunks_exact(bpp).rev().position(&counts).unwrap_or(0);
                 x0 = x0.min(first);
                 x1 = x1.max(last + 1);
                 y0 = y0.min(y);
@@ -1268,6 +1286,30 @@ mod tests {
         s.fill_rect(Rect::new(0, 0, 2000, 1500), &[1.0]);
         s.fill_rect(Rect::new(-700, 4000, -699, 4001), &[0.5]);
         assert_eq!(s.content_bounds(), Rect::new(-700, 0, 2000, 4001));
+    }
+
+    #[test]
+    fn covered_bounds_ignores_the_colour_of_clear_pixels() {
+        for fmt in [PixelFormat::RGBA8, PixelFormat::RGBA16, PixelFormat::RGBA32F] {
+            // Clear white over 3x3 tiles, with an opaque square in the middle tile.
+            let mut s = Surface::new(fmt);
+            let filled = Rect::new(0, 0, 3 * TILE_SIZE, 3 * TILE_SIZE);
+            s.fill_rect(filled, &[1.0, 1.0, 1.0, 0.0]);
+            let square = Rect::new(TILE_SIZE + 10, TILE_SIZE + 20, TILE_SIZE + 14, TILE_SIZE + 24);
+            s.fill_rect(square, &[0.0, 0.0, 0.0, 1.0]);
+            assert_eq!(s.covered_bounds(), square, "{fmt:?}");
+            assert_eq!(s.content_bounds(), filled, "{fmt:?}");
+        }
+    }
+
+    #[test]
+    fn covered_bounds_equals_content_bounds_without_a_clear_default() {
+        let mut rgb = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::U8, false));
+        rgb.fill_rect(Rect::new(5, 6, 300, 400), &[1.0, 0.5, 0.0]);
+        assert_eq!(rgb.covered_bounds(), Rect::new(5, 6, 300, 400));
+        let mut opaque = Surface::with_default(PixelFormat::RGBA8, &[0.0, 0.0, 0.0, 1.0]);
+        opaque.fill_rect(Rect::new(-40, 3, 70, 90), &[1.0, 1.0, 1.0, 0.0]);
+        assert_eq!(opaque.covered_bounds(), Rect::new(-40, 3, 70, 90));
     }
 }
 

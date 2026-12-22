@@ -13,7 +13,7 @@ use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use serde::{Deserialize, Serialize};
 
-use crate::resample::resize_surface;
+use crate::resample::{resize_surface, resize_surface_in_canvas};
 
 /// 3×3 projective matrix, row-major: `[x', y', w'] = H · [x, y, 1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,55 +135,39 @@ fn turn_signs(q: &[[f64; 2]; 4]) -> [f64; 4] {
 }
 
 /// How much the depth must change across the quad, as a fraction, for a pair of sides to count as
-/// converging. Below this the recovered proportions are dominated by a pixel of click error.
-const MIN_FORESHORTENING: f64 = 0.005;
+/// converging. Below this they are treated as parallel, so a pixel of click error on an almost
+/// rectangular quad keeps it near its edge lengths.
+const MIN_FORESHORTENING: f64 = 0.002;
 /// How many times larger or smaller than the quad's longest edge an estimated side may be.
 const MAX_ESTIMATE_RATIO: f64 = 4.0;
-/// How far, as a fraction, one pixel of error on one corner may move the recovered proportions.
-/// Quads from a camera model move about 1 %; the skewed quad of the engine's free-crop test moves
-/// 5.3 %.
-const MAX_ASPECT_SWING: f64 = 0.1;
 
 /// The free output size of a Perspective Crop of `q` (TL, TR, BR, BL) in an image centred on
 /// `center`: the rectangle the quad shows in perspective, or the quad's longest edges when its
-/// sides are too close to parallel to recover that, the estimate would not survive a pixel of
-/// click error, or it is implausible.
+/// sides are effectively parallel or the estimate has no real, plausible solution. Plausibility is
+/// judged on the horizontal-only width; a size past [`MAX_ESTIMATE_RATIO`] times the longest edges
+/// is scaled down to that limit with its proportions kept, so a strongly foreshortened quad still
+/// grows instead of dropping back to its edges.
 pub fn quad_free_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> (f64, f64) {
     let len = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
     let [tl, tr, br, bl] = *q;
     let (edge_w, edge_h) = (len(tl, tr).max(len(bl, br)), len(tl, bl).max(len(tr, br)));
     let near = |v: f64, edge: f64| (edge / MAX_ESTIMATE_RATIO..=edge * MAX_ESTIMATE_RATIO).contains(&v);
-    match perspective_size(q, center) {
-        Some((w, h)) if near(w, edge_w) && near(h, edge_h) => (w, h),
+    match perspective_estimate(q, center) {
+        Some((width, horizontal, aspect)) if near(horizontal, edge_w) && near(horizontal / aspect, edge_h) => {
+            let width = width.min(edge_w * MAX_ESTIMATE_RATIO).min(edge_h * MAX_ESTIMATE_RATIO * aspect);
+            (width, width / aspect)
+        }
         _ => (edge_w, edge_h),
     }
 }
 
-/// The size [`perspective_estimate`] gives `q`, or `None` when moving any corner one pixel along
-/// either axis loses the estimate or swings its proportions by more than [`MAX_ASPECT_SWING`].
-fn perspective_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> Option<(f64, f64)> {
-    let (width, aspect) = perspective_estimate(q, center)?;
-    for corner in 0..4 {
-        for axis in 0..2 {
-            for step in [-1.0, 1.0] {
-                let mut nudged = *q;
-                nudged[corner][axis] += step;
-                let (_, other) = perspective_estimate(&nudged, center)?;
-                if (other / aspect - 1.0).abs() > MAX_ASPECT_SWING {
-                    return None;
-                }
-            }
-        }
-    }
-    Some((width, width / aspect))
-}
-
-/// The width and the aspect ratio of the rectangle `q` shows. The width is the largest horizontal
-/// scale at a corner of the unit-square-to-quad map, so the nearest part of the quad keeps its
-/// detail. The aspect ratio is recovered with the principal point at `center` (Zhang and He,
-/// "Whiteboard scanning and image enhancement", 2007). `None` when two sides are nearly parallel,
-/// which leaves the focal length undefined.
-fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f64)> {
+/// The width, the horizontal-only width and the aspect ratio of the rectangle `q` shows. The width
+/// keeps enough samples at every corner for both axes of the unit-square-to-quad map, so the
+/// nearest part of the quad keeps its detail; the horizontal-only width looks at that axis alone.
+/// The aspect ratio is recovered with the principal point at `center` (Zhang and He, "Whiteboard
+/// scanning and image enhancement", 2007). `None` when two sides are nearly parallel, which leaves
+/// the focal length undefined.
+fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f64, f64)> {
     let Homography([a, b, _, d, e, _, g, h, _]) = Homography::rect_to_quad([0.0, 0.0, 1.0, 1.0], *q)?;
     if g.abs().min(h.abs()) < MIN_FORESHORTENING {
         return None;
@@ -195,10 +179,16 @@ fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f
     }
     let focal = focal2.sqrt();
     let aspect = ux.hypot(uy).hypot(g * focal) / vx.hypot(vy).hypot(h * focal);
-    let scale_at = |[s, t]: [f64; 2], [x, y]: [f64; 2]| (a - x * g).hypot(d - y * g) / (1.0 + g * s + h * t);
+    let widths_at = |[s, t]: [f64; 2], [x, y]: [f64; 2]| {
+        let depth = 1.0 + g * s + h * t;
+        let horizontal = (a - x * g).hypot(d - y * g) / depth;
+        let vertical = (b - x * h).hypot(e - y * h) / depth;
+        (horizontal.max(vertical * aspect), horizontal)
+    };
     let [tl, tr, br, bl] = *q;
-    let width = [scale_at([0.0, 0.0], tl), scale_at([1.0, 0.0], tr), scale_at([1.0, 1.0], br), scale_at([0.0, 1.0], bl)].into_iter().fold(0.0, f64::max);
-    Some((width, aspect))
+    let corners = [widths_at([0.0, 0.0], tl), widths_at([1.0, 0.0], tr), widths_at([1.0, 1.0], br), widths_at([0.0, 1.0], bl)];
+    let (width, horizontal) = corners.into_iter().fold((0.0, 0.0), |(w, hw), (cw, chw)| (f64::max(w, cw), f64::max(hw, chw)));
+    Some((width, horizontal, aspect))
 }
 
 /// Where a Free Transform frame goes: a projective map for convex quads, or — when Distort or
@@ -415,8 +405,17 @@ fn folded_triangles(src_rect: Rect, m: &QuadMap) -> (Vec<([f64; 2], [f64; 2])>, 
 pub enum Interp {
     Nearest,
     Bilinear,
+    /// Bilinear that averages the source pixels an output pixel covers where it reduces below half
+    /// size, as Image Size does. Perspective Crop uses it; commands can't name it, and Free
+    /// Transform's Bilinear always samples directly.
+    #[serde(skip)]
+    BilinearAveraged,
     #[default]
     Bicubic,
+    /// Image Size's Bicubic Smoother. Perspective Crop uses it; commands parsed by
+    /// [`Interp::parse`] can't name it.
+    #[serde(skip)]
+    BicubicSmoother,
 }
 
 impl Interp {
@@ -439,6 +438,67 @@ pub(crate) fn bicubic(t: f64) -> [f64; 4] {
     let near = |x: f64| (A + 2.0) * x * x * x - (A + 3.0) * x * x + 1.0;
     let far = |x: f64| A * (x * x * x - 5.0 * x * x + 8.0 * x - 4.0);
     [far(1.0 + t), near(t), near(1.0 - t), far(2.0 - t)]
+}
+
+/// [`bicubic`]'s four weights for [`Interp::BicubicSmoother`].
+fn bicubic_smoother(t: f64) -> [f64; 4] {
+    [1.0 + t, t, 1.0 - t, 2.0 - t].map(|x| Resample::BicubicSmoother.weight(x))
+}
+
+/// Source pixels averaged per axis at most: a wider footprint reads this many, spread evenly over it.
+const MAX_AVERAGED: i64 = 64;
+
+/// The source pixels an output pixel of [`Interp::BilinearAveraged`] reads along one axis.
+#[derive(Clone, Copy)]
+struct AveragedAxis {
+    first: i64,
+    span: i64,
+    /// Bilinear's weight of the second pixel where the output pixel covers at most two; where it
+    /// covers more they all count the same.
+    second: Option<f64>,
+    /// How much of the output pixel lies inside the source, where it covers more than two pixels.
+    inside: Option<f64>,
+}
+
+impl AveragedAxis {
+    /// For an output pixel with these source positions of its `corners` and its `centre`, in a
+    /// source that spans `edge`.
+    fn new(corners: [f64; 4], centre: f64, edge: (i32, i32)) -> Self {
+        // Near the horizon the corners map without bound; source pixels lie within `i32`.
+        let limit = |t: f64| t.clamp(f64::from(i32::MIN), f64::from(i32::MAX));
+        let lo = limit(corners.into_iter().fold(f64::MAX, f64::min));
+        let hi = limit(corners.into_iter().fold(f64::MIN, f64::max));
+        if hi - lo <= 2.0 + 1e-9 {
+            let sample = limit(centre - 0.5);
+            return Self { first: sample.floor() as i64, span: 2, second: Some(sample - sample.floor()), inside: None };
+        }
+        let first = (lo + 1e-9).floor() as i64;
+        let inside = ((hi.min(f64::from(edge.1)) - lo.max(f64::from(edge.0))) / (hi - lo)).clamp(0.0, 1.0);
+        Self { first, span: (hi + 1e-9).floor() as i64 - first, second: None, inside: Some(inside) }
+    }
+
+    /// Each pixel read, with its weight.
+    fn samples(self) -> impl Iterator<Item = (i32, f64)> {
+        let count = self.span.min(MAX_AVERAGED);
+        (0..count).map(move |i| {
+            let weight = match self.second {
+                Some(w) if i == 1 => w,
+                Some(w) => 1.0 - w,
+                None => 1.0 / count as f64,
+            };
+            ((self.first + (2 * i + 1) * self.span / (2 * count)) as i32, weight)
+        })
+    }
+}
+
+/// The horizontal and vertical samples of output pixel `(x, y)` under the inverse map `inv`, or
+/// `None` where it covers at most two pixels of `src_rect` each way and plain Bilinear reads them.
+fn averaged_axes(inv: &Homography, x: i32, y: i32, src_rect: Rect) -> Option<[AveragedAxis; 2]> {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let corners = [(x, y), (x + 1.0, y), (x + 1.0, y + 1.0), (x, y + 1.0)].map(|(x, y)| inv.apply(x, y));
+    let (u, v) = inv.apply(x + 0.5, y + 0.5);
+    let axes = [AveragedAxis::new(corners.map(|c| c.0), u, (src_rect.x0, src_rect.x1)), AveragedAxis::new(corners.map(|c| c.1), v, (src_rect.y0, src_rect.y1))];
+    axes.iter().any(|a| a.inside.is_some()).then_some(axes)
 }
 
 /// Destination bounds of a projective warp, including filter support.
@@ -469,17 +529,33 @@ fn corner_bounds(src_rect: Rect, h: &Homography, support: i32) -> Option<Rect> {
 /// The result has the same format as `src`, with alpha added if `src` had none; pixels outside
 /// the warped quad are transparent.
 pub fn warp_surface(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp) -> Surface {
-    warp(src, src_rect, h, interp, None)
+    warp(src, src_rect, h, interp, None, None)
+}
+
+/// [`warp_surface`] for a layer of a document whose canvas is `canvas`: where a layer inside it
+/// touches the canvas edge, a Bicubic reduction repeats that edge, as Image Size does
+/// ([`resize_surface_in_canvas`]), instead of fading into transparency.
+pub fn warp_surface_in_canvas(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, canvas: Rect) -> Surface {
+    warp(src, src_rect, h, interp, None, Some(canvas))
 }
 
 /// [`warp_surface`] drawn only inside `clip` (destination space), as a crop to a new canvas
 /// needs: the clip, not the source, says which side of the horizon is drawn when it lies wholly
-/// on one side.
-pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Rect) -> Surface {
-    warp(src, src_rect, h, interp, Some(clip))
+/// on one side. `canvas` is the document's, as in [`warp_surface_in_canvas`].
+pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Rect, canvas: Option<Rect>) -> Surface {
+    warp(src, src_rect, h, interp, Some(clip), canvas)
 }
 
-fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Option<Rect>) -> Surface {
+/// The part of `src_rect` to warp. Over a clear default only the pixels that are not clear are
+/// content, whatever colour the clear ones store; any other default is content everywhere in the
+/// rect, stored or not, so the rect stays whole. The homography warps do this themselves;
+/// [`crate::warp::warp_mesh_surface`] warps the rect it is given, so callers that take it from the
+/// content bounds narrow it first.
+pub fn warp_source_rect(src: &Surface, src_rect: Rect) -> Rect {
+    if src.default_is_clear() { src_rect.intersect(&src.covered_bounds()) } else { src_rect }
+}
+
+fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Option<Rect>, canvas: Option<Rect>) -> Surface {
     let mut fmt = src.format();
     let converted;
     let mut src = if fmt.alpha {
@@ -490,6 +566,7 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
         &converted
     };
     let mut out = Surface::new(fmt);
+    let mut src_rect = warp_source_rect(src, src_rect);
     if src_rect.is_empty() || clip.is_some_and(|c| c.is_empty()) {
         return out;
     }
@@ -500,23 +577,35 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
     let enlarges = [1, 3, 6, 7].iter().all(|&i| h.0[i] == 0.0) && sx >= 1.0 && sy >= 1.0 && (sx > 1.0 || sy > 1.0);
     let support = i32::from(!enlarges || interp == Interp::Nearest);
     let mut h = *h;
-    let mut src_rect = src_rect;
+    let mut interp = interp;
     // A Bicubic reduction first resizes the source by the whole local scale with the same Keys
     // cubic widened by 1 / scale (`BicubicSharper` is a = −0.75), so the warp samples it at about
-    // 1:1; a plain 4×4 kernel aliases at 50 %. Bilinear samples the source directly. With a clip,
-    // the scale that matters is the one at the source point landing in the clip's centre.
+    // 1:1; a plain 4×4 kernel aliases at 50 %. Bicubic Smoother does the same with its own kernel.
+    // The others sample the source directly. With a clip, the scale that matters is the one at the
+    // source point landing in the clip's centre.
     let (cx, cy) = match clip.and_then(|c| Some((c, h.inverse()?))) {
         Some((c, inv)) => inv.apply((f64::from(c.x0) + f64::from(c.x1)) / 2.0, (f64::from(c.y0) + f64::from(c.y1)) / 2.0),
         None => ((f64::from(src_rect.x0) + f64::from(src_rect.x1)) / 2.0, (f64::from(src_rect.y0) + f64::from(src_rect.y1)) / 2.0),
     };
     let scale = h.local_scale(cx, cy);
     let reduced;
-    if interp == Interp::Bicubic && scale < 0.999 && scale > 0.0 {
+    let reducer = match interp {
+        Interp::Bicubic => Some(Resample::BicubicSharper),
+        Interp::BicubicSmoother => Some(Resample::BicubicSmoother),
+        Interp::Nearest | Interp::Bilinear | Interp::BilinearAveraged => None,
+    };
+    if let Some(filter) = reducer.filter(|_| scale < 0.999 && scale > 0.0) {
         let f = scale.max(1.0 / 64.0);
-        reduced = resize_surface(src, f, f, Resample::BicubicSharper);
+        // A layer that reaches past the canvas has its own edge there, which fades as any other.
+        reduced = match canvas.filter(|c| c.contains_rect(&src.content_bounds())) {
+            Some(c) => resize_surface_in_canvas(src, f, f, filter, c),
+            None => resize_surface(src, f, f, filter),
+        };
         src = &reduced;
         h = h.mul(&Homography([1.0 / f, 0.0, 0.0, 0.0, 1.0 / f, 0.0, 0.0, 0.0, 1.0]));
         src_rect = crate::resample::scaled_rect(src_rect, f, f);
+        // The reduced pixels are smoothed already.
+        interp = Interp::Bicubic;
     }
     let Some(inv) = h.inverse() else { return out };
     // A clip wholly on one side of the inverse horizon only samples that side, so that side is drawn
@@ -589,7 +678,8 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                 }
                 let (u, v) = inv.apply(x as f64 + 0.5, y as f64 + 0.5);
                 let (u, v) = (u - 0.5, v - 0.5);
-                if u < src_rect.x0 as f64 - 1.0 || v < src_rect.y0 as f64 - 1.0 || u > src_rect.x1 as f64 || v > src_rect.y1 as f64 {
+                let averaged = if interp == Interp::BilinearAveraged { averaged_axes(&inv, x, y, src_rect) } else { None };
+                if averaged.is_none() && (u < src_rect.x0 as f64 - 1.0 || v < src_rect.y0 as f64 - 1.0 || u > src_rect.x1 as f64 || v > src_rect.y1 as f64) {
                     continue;
                 }
                 acc[..n].fill(0.0);
@@ -600,20 +690,31 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                             *s = at(ix, iy, c);
                         }
                     }
-                    Interp::Bilinear => {
-                        let (ix, iy) = (u.floor() as i32, v.floor() as i32);
-                        let (fx, fy) = (u - ix as f64, v - iy as f64);
-                        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
-                            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
-                                for (c, s) in acc.iter_mut().enumerate().take(n) {
-                                    *s += clamped(ix + dx, iy + dy, c) * wx * wy;
+                    Interp::Bilinear | Interp::BilinearAveraged => {
+                        if let Some([across, down]) = averaged {
+                            for (sy, wy) in down.samples() {
+                                for (sx, wx) in across.samples() {
+                                    for (c, s) in acc.iter_mut().enumerate().take(n) {
+                                        *s += clamped(sx, sy, c) * wx * wy;
+                                    }
+                                }
+                            }
+                        } else {
+                            let (ix, iy) = (u.floor() as i32, v.floor() as i32);
+                            let (fx, fy) = (u - ix as f64, v - iy as f64);
+                            for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+                                for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                                    for (c, s) in acc.iter_mut().enumerate().take(n) {
+                                        *s += clamped(ix + dx, iy + dy, c) * wx * wy;
+                                    }
                                 }
                             }
                         }
                     }
-                    Interp::Bicubic => {
+                    Interp::Bicubic | Interp::BicubicSmoother => {
                         let (ix, iy) = (u.floor() as i32, v.floor() as i32);
-                        let (wx, wy) = (bicubic(u - ix as f64), bicubic(v - iy as f64));
+                        let weights = |t: f64| if interp == Interp::BicubicSmoother { bicubic_smoother(t) } else { bicubic(t) };
+                        let (wx, wy) = (weights(u - ix as f64), weights(v - iy as f64));
                         for (j, wyj) in wy.iter().enumerate() {
                             for (i, wxi) in wx.iter().enumerate() {
                                 let k = wxi * wyj;
@@ -627,8 +728,9 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                 if interp != Interp::Nearest {
                     // How much of this pixel the warped source rect covers, per axis.
                     let (uc, vc) = (u + 0.5, v + 0.5);
-                    let cu = ((uc - src_rect.x0 as f64).min(src_rect.x1 as f64 - uc) / foot_u + 0.5).clamp(0.0, 1.0);
-                    let cv = ((vc - src_rect.y0 as f64).min(src_rect.y1 as f64 - vc) / foot_v + 0.5).clamp(0.0, 1.0);
+                    let [inside_u, inside_v] = averaged.map_or([None; 2], |axes| axes.map(|a| a.inside));
+                    let cu = inside_u.unwrap_or_else(|| ((uc - src_rect.x0 as f64).min(src_rect.x1 as f64 - uc) / foot_u + 0.5).clamp(0.0, 1.0));
+                    let cv = inside_v.unwrap_or_else(|| ((vc - src_rect.y0 as f64).min(src_rect.y1 as f64 - vc) / foot_v + 0.5).clamp(0.0, 1.0));
                     for s in acc.iter_mut().take(n) {
                         *s *= cu * cv;
                     }
@@ -674,16 +776,115 @@ mod tests {
         assert!(Interp::parse("lanczos").is_err());
     }
 
-    /// One pixel on one corner carried this quad across the parallel-sides limit and swung its
-    /// free crop size from 602 x 400 to 719 x 289. Both sides of the limit keep the longest edges.
+    /// The centre of the 800 x 500 document the free crop sizes below were measured in.
+    const CENTER: [f64; 2] = [400.0, 250.0];
+    const SKEWED: [[f64; 2]; 4] = [[100.0, 50.0], [700.0, 80.0], [760.0, 450.0], [40.0, 420.0]];
+
+    /// Mild convergence still gives the size the perspective shows: the width that keeps both
+    /// projected axes' detail (the horizontal-only width, 719 and 721, is smaller).
     #[test]
-    fn a_pixel_of_click_error_cannot_swing_a_free_crop_size() {
-        for x in [697.0, 698.0] {
+    fn mildly_foreshortened_quads_use_their_recovered_proportions() {
+        for (x, width, height) in [(697.0, 1002.6, 402.4), (698.0, 1124.9, 401.6)] {
             let q = [[100.0, 50.0], [700.0, 50.0], [x, 384.0], [100.0, 450.0]];
-            let (w, h) = quad_free_size(&q, [400.0, 250.0]);
-            let bottom = (x - 100.0_f64).hypot(66.0);
-            assert!((w - bottom).abs() < 1e-9 && (h - 400.0).abs() < 1e-9, "bottom right at x = {x}: {w} x {h}");
+            let (w, h) = quad_free_size(&q, CENTER);
+            assert!((w - width).abs() <= 1.0 && (h - height).abs() <= 1.0, "bottom right at x = {x}: {w} x {h}");
         }
+    }
+
+    #[test]
+    fn measured_foreshortened_quads_recover_size_instead_of_using_longest_edges() {
+        for (quad, (width, height), height_tolerance) in [
+            ([[250.0, 150.0], [550.0, 165.0], [580.0, 350.0], [220.0, 335.0]], (366.0, 294.0), 294.0 * 0.05),
+            ([[200.0, 60.0], [650.0, 120.0], [620.0, 440.0], [160.0, 380.0]], (466.0, 352.0), 352.0 * 0.05),
+            ([[50.0, 200.0], [750.0, 220.0], [740.0, 260.0], [60.0, 250.0]], (853.0, 55.0), 1.0),
+        ] {
+            let (w, h) = quad_free_size(&quad, CENTER);
+            let (w, h) = (w.round(), h.round());
+            assert!(((w / h) / (width / height) - 1.0).abs() <= 0.01, "{quad:?}: {w} x {h}");
+            assert!((w / width - 1.0).abs() <= 0.05, "{quad:?}: width {w}, want {width}");
+            assert!((h - height).abs() <= height_tolerance, "{quad:?}: height {h}, want {height}");
+        }
+    }
+
+    #[test]
+    fn parallel_sides_or_no_real_focal_length_keep_the_longest_edges() {
+        for (quad, (width, height)) in [
+            ([[100.0, 100.0], [500.0, 100.0], [600.0, 400.0], [200.0, 400.0]], (400.0, 316.0)),
+            ([[300.0, 100.0], [500.0, 100.0], [700.0, 400.0], [100.0, 400.0]], (600.0, 361.0)),
+            ([[100.0, 50.0], [872.0, 50.0], [872.0, 550.0], [100.0, 450.0]], (778.0, 500.0)),
+            ([[150.0, 100.0], [600.0, 60.0], [700.0, 420.0], [120.0, 380.0]], (581.0, 374.0)),
+            ([[50.0, 200.0], [750.0, 220.0], [740.0, 262.0], [60.0, 250.0]], (700.0, 51.0)),
+        ] {
+            let (w, h) = quad_free_size(&quad, CENTER);
+            assert!((w - width).abs() <= 1.0 && (h - height).abs() <= 1.0, "{quad:?}: {w} x {h}, want {width} x {height}");
+        }
+    }
+
+    #[test]
+    fn an_almost_rectangular_quad_with_click_error_keeps_the_longest_edges() {
+        let quad = [[99.0, 49.0], [699.0, 50.0], [701.0, 449.0], [101.0, 450.5]];
+        let (w, h) = quad_free_size(&quad, CENTER);
+        assert_eq!((w.round(), h.round()), (600.0, 402.0), "{w} x {h}");
+    }
+
+    /// A 600 x 400 rectangle turned by `yaw` and `pitch` degrees, as a camera of focal length
+    /// `focal` centred on the image sees it.
+    fn photographed(focal: f64, yaw: f64, pitch: f64) -> [[f64; 2]; 4] {
+        let ((sy, cy), (sp, cp)) = (yaw.to_radians().sin_cos(), pitch.to_radians().sin_cos());
+        [[-300.0, -200.0], [300.0, -200.0], [300.0, 200.0], [-300.0, 200.0]].map(|[x, y]: [f64; 2]| {
+            let (px, py, pz) = (cy * x, sy * sp * x + cp * y, -sy * cp * x + sp * y);
+            let k = focal / (pz + focal * 1.2);
+            [CENTER[0] + px * k, CENTER[1] + py * k]
+        })
+    }
+
+    /// A known rectangle's proportions come back with pronounced and mild convergence.
+    #[test]
+    fn a_photographed_rectangle_keeps_its_proportions() {
+        for focal in [600.0, 1000.0, 1600.0] {
+            for (yaw, pitch) in [(20.0, 15.0), (30.0, 10.0), (-25.0, 20.0), (15.0, -30.0), (3.0, 2.0), (1.0, 1.0)] {
+                let (w, h) = quad_free_size(&photographed(focal, yaw, pitch), CENTER);
+                assert!((w / h - 1.5).abs() < 1e-3, "focal {focal}, {yaw} / {pitch} degrees: {w} x {h}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_larger_vertical_scale_keeps_detail_in_a_foreshortened_crop() {
+        let quad = [[100.0, 150.0], [750.0, 50.0], [700.0, 450.0], [50.0, 350.0]];
+        let (width, height) = quad_free_size(&quad, CENTER);
+        assert!(((width / height) / 3.347 - 1.0).abs() <= 0.01, "{width} x {height}");
+        assert!((width.round() / 1446.0 - 1.0).abs() <= 0.05, "width: {width}");
+        assert!((height.round() / 432.0 - 1.0).abs() <= 0.05, "height: {height}");
+    }
+
+    #[test]
+    fn horizontal_scale_controls_stay_in_the_measured_ranges() {
+        let (width, height) = quad_free_size(&SKEWED, CENTER);
+        assert!((width.round() - 731.0).abs() <= 1.0 && (height.round() - 588.0).abs() <= 1.0, "{width} x {height}");
+
+        let (width, height) = quad_free_size(&[[20.0, 100.0], [320.0, 160.0], [300.0, 360.0], [40.0, 440.0]], CENTER);
+        assert!((width.round() / 522.0 - 1.0).abs() <= 0.05, "width: {width}");
+        assert!((height.round() / 586.0 - 1.0).abs() <= 0.05, "height: {height}");
+    }
+
+    #[test]
+    fn winding_and_start_corner_swap_the_axes_without_shrinking_the_crop() {
+        let [tl, tr, br, bl] = SKEWED;
+        for quad in [[tl, bl, br, tr], [tr, br, bl, tl]] {
+            let (width, height) = quad_free_size(&quad, CENTER);
+            assert!((width.round() - 588.0).abs() <= 1.0 && (height.round() - 732.0).abs() <= 1.0, "{width} x {height}");
+        }
+    }
+
+    /// Measured on a 4000 by 4000 document: Photoshop keeps the aspect 1.0575 and grows the crop far
+    /// past the longest edges (1237 x 1473) and the horizontal-only 3711 x 3510.
+    #[test]
+    fn a_very_strong_perspective_keeps_its_proportions_and_does_not_shrink() {
+        let quad = [[2000.0, 2000.0], [2256.0, 2000.0], [3716.0, 2192.0], [2540.0, 2576.0]];
+        let (width, height) = quad_free_size(&quad, [2000.0, 2000.0]);
+        assert!(((width / height) / 1.0575 - 1.0).abs() <= 0.01, "{width} x {height}");
+        assert!(width > 3711.0 && height > 3510.0, "{width} x {height}");
     }
 
     #[test]
@@ -795,7 +996,7 @@ mod tests {
         let h = Homography::rect_to_quad([0.0, 0.0, 50.0, 39.0], q).unwrap().inverse().unwrap();
         assert!(h.front_side([0.0, 0.0, 100.0, 100.0]) * h.w(50.0, 80.0) < 0.0, "the source's majority is behind the quad's side");
         for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
-            let w = warp_surface_clipped(&s, s.content_bounds(), &h, interp, Rect::new(0, 0, 50, 39));
+            let w = warp_surface_clipped(&s, s.content_bounds(), &h, interp, Rect::new(0, 0, 50, 39), None);
             assert_eq!(w.rgba(25, 20), [1.0, 0.0, 0.0, 1.0], "{interp:?}");
         }
     }
@@ -849,6 +1050,112 @@ mod tests {
         let o = warp_surface(&s, s.content_bounds(), &h, Interp::Bicubic);
         let p = o.pixel(4, 4);
         assert!((p[0] - 0.5).abs() < 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn averaged_bilinear_evens_out_stripes_under_a_projective_skew() {
+        let mut s = Surface::new(PixelFormat::RGBA32F);
+        s.fill_rect(Rect::new(0, 0, 64, 64), &[0.25, 0.25, 0.25, 1.0]);
+        for x in (0..64).step_by(2) {
+            s.fill_rect(Rect::new(x, 0, x + 1, 64), &[1.0; 4]);
+        }
+        let h = Homography([4.0, 0.8, 0.0, 0.2, 4.0, 0.0, 0.002, 0.0, 1.0]).inverse().unwrap();
+        let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(1, 1, 8, 8), None);
+        for y in 1..8 {
+            for x in 1..8 {
+                let p = out.pixel(x, y);
+                assert!((0.5..0.8).contains(&p[0]) && (p[3] - 1.0).abs() < 1e-6, "({x}, {y}): {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn averaged_bilinear_gives_a_thin_line_its_coverage_wherever_it_lies() {
+        let h = Homography([0.25, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0]);
+        for line in 0..4 {
+            let mut s = Surface::new(PixelFormat::RGBA32F);
+            s.fill_rect(Rect::new(line, 0, line + 1, 16), &[1.0, 0.0, 0.0, 1.0]);
+            let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(0, 0, 4, 4), None);
+            assert_eq!(out.pixel(0, 1), vec![1.0, 0.0, 0.0, 0.25], "line {line}");
+        }
+    }
+
+    /// Down to half size there is nothing to average; below it only the averaged kind does.
+    #[test]
+    fn averaged_bilinear_is_plain_bilinear_from_half_size_up() {
+        let mut s = Surface::new(PixelFormat::RGBA32F);
+        let r = Rect::new(0, 0, 16, 16);
+        s.fill_rect(r, &[0.25, 0.5, 0.75, 1.0]);
+        s.fill_rect(Rect::new(3, 0, 4, 16), &[1.0, 0.0, 0.0, 0.5]);
+        for scale in [0.5, 1.0, 2.0] {
+            let h = Homography([scale, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 1.0]);
+            assert!(warp_surface(&s, r, &h, Interp::BilinearAveraged) == warp_surface(&s, r, &h, Interp::Bilinear), "scale {scale}");
+        }
+        let quarter = Homography([0.25, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(warp_surface(&s, r, &quarter, Interp::Bilinear).pixel(0, 1), vec![0.25, 0.5, 0.75, 1.0], "direct sampling misses the line");
+    }
+
+    /// A rotation by 15 degrees about (`c`, `c`), scaled by `k`.
+    fn turned(c: f64, k: f64) -> Homography {
+        let (sin, cos) = 15.0_f64.to_radians().sin_cos();
+        let (a, b) = (k * cos, k * sin);
+        Homography([a, -b, c - a * c + b * c, b, a, c - b * c - a * c, 0.0, 0.0, 1.0])
+    }
+
+    #[test]
+    fn white_and_black_clear_pixels_transform_alike() {
+        let [white, black] = [1.0, 0.0].map(|v| {
+            let mut s = rgba();
+            s.fill_rect(Rect::new(0, 0, 96, 96), &[v, v, v, 0.0]);
+            s.fill_rect(Rect::new(32, 32, 64, 64), &[0.2, 0.4, 0.6, 1.0]);
+            s
+        });
+        assert_eq!((white.content_bounds(), black.content_bounds()), (Rect::new(0, 0, 96, 96), Rect::new(32, 32, 64, 64)));
+        for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+            let [a, b] = [&white, &black].map(|s| warp_surface(s, s.content_bounds(), &turned(48.0, 0.6), interp));
+            for y in -8..104 {
+                for x in -8..104 {
+                    let (aa, ba) = (a.sample_channel(x, y, 3), b.sample_channel(x, y, 3));
+                    assert!((aa - ba).abs() <= 1e-4, "{interp:?} ({x}, {y}): white {aa}, black {ba}");
+                }
+            }
+        }
+    }
+
+    /// A source rect that cuts opaque pixels, as a selection does, lets none of the rest in.
+    #[test]
+    fn a_source_rect_inside_the_content_keeps_its_edge() {
+        let mut s = rgba();
+        s.fill_rect(Rect::new(0, 0, 64, 64), &[1.0, 0.0, 0.0, 1.0]);
+        let h = turned(32.0, 1.0);
+        let inv = h.inverse().unwrap();
+        for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+            let out = warp_surface(&s, Rect::new(16, 16, 48, 48), &h, interp);
+            for y in -10..80 {
+                for x in -10..80 {
+                    let (u, v) = inv.apply(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let outside = (16.0 - u).max(u - 48.0).max(16.0 - v).max(v - 48.0);
+                    let alpha = out.sample_channel(x, y, 3);
+                    assert!(outside < 1.5 || alpha < 1e-4, "{interp:?} ({x}, {y}): alpha {alpha}, {outside:.2} px outside the rect");
+                }
+            }
+        }
+    }
+
+    /// Untouched pixels are content unless the default is clear: opaque, translucent, or in a
+    /// surface without alpha.
+    #[test]
+    fn a_default_that_is_not_clear_survives_a_warp() {
+        let rgb = PixelFormat::new(PixelFormat::RGBA8.mode, PixelFormat::RGBA8.sample, false);
+        for (fmt, default, alpha) in [(PixelFormat::RGBA8, [0.0, 0.0, 0.0, 1.0], 1.0), (PixelFormat::RGBA8, [0.0, 0.0, 0.0, 0.5], 0.5), (rgb, [0.0; 4], 1.0)] {
+            let mut s = Surface::with_default(fmt, &default);
+            s.fill_rect(Rect::new(8, 8, 16, 16), &[1.0, 0.0, 0.0, 1.0]);
+            for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+                let out = warp_surface(&s, Rect::new(0, 0, 32, 32), &Homography::IDENTITY, interp);
+                assert!((out.sample_channel(2, 2, 3) - alpha).abs() < 0.01, "{interp:?}, default {default:?}: {:?}", out.pixel(2, 2));
+                assert!((out.sample_channel(12, 12, 0) - 1.0).abs() < 1e-4, "{interp:?}, default {default:?}: {:?}", out.pixel(12, 12));
+            }
+        }
     }
 
     fn poly_contains(q: &[[f64; 2]; 4], p: [f64; 2]) -> bool {
