@@ -220,7 +220,7 @@ fn blend_if_channel_names_follow_the_mode() {
 /// `write_region`'s length check on the renderer's empty buffer (or allocating without a bound).
 #[test]
 fn create_layer_on_a_huge_document_is_refused_not_a_panic() {
-    let mut s = crate::session();
+    let mut s = Session::new();
     s.execute("file.new", json!({"width": 40000, "height": 30000, "background": "transparent"})).unwrap();
     s.execute("layer.new.layer", json!({})).unwrap();
     s.execute("layer.layerStyle.dropShadow", json!({"distance": 4, "size": 2})).unwrap();

@@ -737,7 +737,7 @@ mod tests {
         // Spot 1 copies bright columns onto the left side. Spot 2 is a Remove spot
         // whose automatic source must be chosen from the pre-spot snapshot, so its
         // result (and the preserved earlier correction) must not depend on order.
-        let mut base = Rgb32f::from_fn(100, 100, |_, _| [0.1; 3]);
+        let mut base = RgbFrame::from_fn(100, 100, |_, _| [0.1; 3]);
         for x in 68..72 {
             for y in 0..100 {
                 base.set(x, y, [0.9; 3]);
@@ -752,6 +752,7 @@ mod tests {
             feather: 0.0,
             opacity: 100.0,
             source_offset: Some(Point::new(0.40, 0.0)),
+            ..Default::default()
         };
         let spot2 = Spot {
             mode: SpotMode::Remove,
@@ -760,6 +761,7 @@ mod tests {
             feather: 0.0,
             opacity: 100.0,
             source_offset: None,
+            ..Default::default()
         };
         let mut first = base.clone();
         apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);

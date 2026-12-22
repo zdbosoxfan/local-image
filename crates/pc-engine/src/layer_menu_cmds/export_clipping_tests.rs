@@ -1,4 +1,4 @@
-//! #14813: Layer › Export As and Quick Export as PNG of a clipping base include the layers
+//! Layer › Export As and Quick Export as PNG of a clipping base include the layers
 //! clipped to it, at the base's bounds; a clipped layer exports its whole clipping group.
 
 use super::*;
@@ -35,7 +35,7 @@ fn id(doc: &Document, name: &str) -> LayerId {
 
 fn pixel(doc: &Document, x: usize, y: usize) -> [u8; 4] {
     let w = doc.size.width as usize;
-    photocraft_compose::flatten(doc).into_px()[y * w + x].map(|v| (v * 255.0).round() as u8)
+    photocraft_compose::flatten(doc).px[y * w + x].map(|v| (v * 255.0).round() as u8)
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn a_clipped_layer_exports_the_same_image_as_its_base() {
     let base = layer_document(&doc, id(&doc, "Base")).unwrap();
     let clip = layer_document(&doc, id(&doc, "Clip")).unwrap();
     assert_eq!((clip.size.width, clip.size.height), (60, 60));
-    assert_eq!(photocraft_compose::flatten(&clip).into_px(), photocraft_compose::flatten(&base).into_px());
+    assert_eq!(photocraft_compose::flatten(&clip).px, photocraft_compose::flatten(&base).px);
     assert_eq!(clip.name, "Clip", "named after the exported layer");
 }
 

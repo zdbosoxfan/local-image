@@ -583,7 +583,7 @@ fn contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
                 let convert = |from: &photocraft_cms::Profile| -> Result<Vec<f32>> {
                     let t = photocraft_cms::cached(from, &to, opts).map_err(|e| EngineError::Other(format!("colour management: {e}")))?;
                     let mut data = vec![0.0f32; buf.px.len() * n];
-                    t.convert_f32(buf.px.as_flattened(), 4, &mut data, n, true);
+                    t.convert_f32(buf.px.as_flattened(), 4, &mut data, n, true).map_err(|e| EngineError::Other(format!("colour management: {e}")))?;
                     Ok(data)
                 };
                 let data = convert(&crate::color_cmds::composite_profile(d)).or_else(|_| convert(&builtin))?;

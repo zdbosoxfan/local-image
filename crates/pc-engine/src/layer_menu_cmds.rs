@@ -874,7 +874,6 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 #[cfg(test)]
-#[path = "layer_menu_cmds/export_clipping_tests.rs"]
 mod export_clipping_tests;
 #[cfg(test)]
 mod tests;
