@@ -275,6 +275,35 @@ fn content_aware_heal_needs_no_ai_engine() {
 }
 
 #[test]
+fn a_heal_takes_its_texture_from_the_ai_denoised_photo() {
+    use crate::enhance::denoise::{result_key, source_options};
+    use crate::enhance::store::{self, Kind};
+    use lightcraft_develop::{AiKey, DenoiseModel, DenoiseRef};
+    // a noisy photo whose AI Denoise result is an even grey
+    let (w, h) = (400, 300);
+    let (mut s, id) = synthetic(li_raster::RgbFrame::from_fn(w, h, |x, y| [texture(x, y); 3]));
+    let source = crate::enhance::source_hash(s.catalog.photo(id).unwrap());
+    let key = result_key(&source, "heal-test");
+    store::put_rgb(Kind::Denoise, &key, &li_raster::RgbFrame::from_fn(w, h, |_, _| [0.3; 3]), None).unwrap();
+    let mut d = (*s.develop_of(id).unwrap()).clone();
+    d.enhance.denoise = 100.0;
+    d.enhance.ai = Some(DenoiseRef {
+        key: AiKey::parse(&key).unwrap(),
+        source: AiKey::parse(&source).unwrap(),
+        model: DenoiseModel::Rgb,
+        preview: false,
+        raw: source_options(&d, false),
+        region: None,
+    });
+    s.set_develop(id, d, "AI Denoise").unwrap();
+    s.execute("spot.add", &json!({"mode": "heal", "points": [[0.5, 0.5]], "size": 0.03, "feather": 20, "wait": true})).unwrap();
+    let patch = lightcraft_pipeline::patches::lookup(&spots(&s)[0].patch.as_ref().expect("a patch").key).unwrap();
+    let noise = patch.data.iter().filter(|p| p[3] > 0.0).map(|p| (p[1] - 0.3).abs()).fold(0.0f32, f32::max);
+    assert!(noise < 0.005, "the patch is as even as the photo around it: {noise}");
+    store::delete(Kind::Denoise, &key);
+}
+
+#[test]
 fn final_review_remove_rejects_replaced_photo_and_library_jobs_are_discarded() {
     use crate::enhance::{AiStroke, JobKind, Outcome, RemoveDone};
     use lightcraft_catalog::{Op, Source};
