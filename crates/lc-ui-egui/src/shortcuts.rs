@@ -105,6 +105,15 @@ fn take_keys_on_entry(app: &LightcraftApp, ctx: &egui::Context, blocked: bool) {
     }
 }
 
+/// The right panel whose tool is on screen and so owns the keys it shares with the library. `ui.right` itself
+/// is saved and outlives its view, so outside the single-photo view there is none; except Edit while its
+/// layer list, which shows beside every view, has the focus.
+fn tool_panel(app: &LightcraftApp) -> crate::state::RightPanel {
+    use crate::state::RightPanel as R;
+    let layer_list = app.ui.right == R::Edit && app.ui.layer_bar_focus;
+    if !app.ui.fullscreen && (app.ui.view == crate::state::ViewMode::Detail || layer_list) { app.ui.right } else { R::None }
+}
+
 pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     // Space held over a tool ends when the key is up, whoever has the keyboard by then
     crate::space_hand::tick(app, ctx);
@@ -220,6 +229,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
             continue;
         }
+        let right = tool_panel(app);
         if let Some(rest) = f.strip_prefix("rate:") {
             let (n, adv) = rest.split_once(':').unwrap_or(("0", "0"));
             let changed = cull(app, "photo.rate", json!({"rating": n.parse::<u8>().unwrap_or(0)}), adv == "1");
@@ -235,7 +245,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
         } else if compare::culling(app) && (f == "library.next" || f == "library.previous") {
             let d = if f == "library.next" { 1 } else { -1 };
             let _ = if app.ui.view == crate::state::ViewMode::Compare { compare::compare_step(app, d) } else { compare::survey_step(app, d) };
-        } else if matches!(f.as_str(), "photo.pick" | "photo.reject" | "photo.unflag") && app.ui.right != crate::state::RightPanel::Crop {
+        } else if matches!(f.as_str(), "photo.pick" | "photo.reject" | "photo.unflag") && right != crate::state::RightPanel::Crop {
             if !cull(app, &f, json!({}), false) {
                 continue;
             }
@@ -258,10 +268,11 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                 continue;
             }
             // Delete acts on what's being edited: the active mask in the Masking panel; never the
-            // photo while retouching (spots are removed from their own panel).
+            // photo while retouching (spots are removed from their own panel). Only a tool that is on
+            // screen takes it: otherwise it is the photo's, in the grids and the full-screen preview too.
             if f == "photo.delete" {
                 use crate::state::RightPanel as R;
-                match app.ui.right {
+                match right {
                     R::Crop if app.ui.tool == "guidedUpright" => {
                         if let Some((photo, index)) = app.ui.selected_guide.take()
                             && let Some(active) = app.session.active().filter(|id| id.0 == photo)
@@ -306,25 +317,25 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                 }
             }
             // X is both reject (library) and swap crop aspect (crop tool)
-            if f == "photo.reject" && app.ui.right == crate::state::RightPanel::Crop {
+            if f == "photo.reject" && right == crate::state::RightPanel::Crop {
                 let _ = app.run("crop.rotateAspect", json!({}));
                 continue;
             }
-            if f == "crop.rotateAspect" && app.ui.right != crate::state::RightPanel::Crop {
+            if f == "crop.rotateAspect" && right != crate::state::RightPanel::Crop {
                 continue;
             }
             // / refreshes the selected spot's source in the Remove tool (the filmstrip elsewhere)
-            if f == "view.filmstrip" && app.ui.right == crate::state::RightPanel::Remove && app.session.active_spot.is_some() {
+            if f == "view.filmstrip" && right == crate::state::RightPanel::Remove && app.session.active_spot.is_some() {
                 let _ = app.run("spot.refreshSource", json!({}));
                 continue;
             }
             // Shift+O cycles the mask overlay colour while masking (the crop overlay elsewhere)
-            if f == "view.cropOverlay" && matches!(app.ui.right, crate::state::RightPanel::Masking | crate::state::RightPanel::Edit) {
+            if f == "view.cropOverlay" && matches!(right, crate::state::RightPanel::Masking | crate::state::RightPanel::Edit) {
                 let _ = app.run("view.maskOverlayColor", json!({}));
                 continue;
             }
             // while cropping: O cycles the guides, Shift+O their orientation, A locks the aspect
-            if app.ui.right == crate::state::RightPanel::Crop {
+            if right == crate::state::RightPanel::Crop {
                 let crop_key = match f.as_str() {
                     "view.maskOverlay" => Some(("view.cropOverlay", json!({}))),
                     "view.cropOverlay" => Some(("view.cropOverlayOrientation", json!({}))),
@@ -509,6 +520,57 @@ mod catalog_tests {
     fn press(key: Key, modifiers: Modifiers) -> egui::Event {
         egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
     }
+
+    /// The demo library with its first photo active, shown in `view` with `right` as the saved right panel.
+    fn library_in(view: crate::state::ViewMode, right: crate::state::RightPanel) -> LightcraftApp {
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        app.ui.view = view;
+        app.ui.right = right;
+        app
+    }
+
+    /// With no tool on screen, Delete (and ⌫) is still the photo's: in the grids, in a comparison and in
+    /// the full-screen preview.
+    #[test]
+    fn delete_asks_to_delete_the_photo_when_no_tool_is_on_screen() {
+        use crate::state::{Dialog, RightPanel as R, ViewMode as V};
+        for view in [V::PhotoGrid, V::SquareGrid, V::Compare, V::Survey] {
+            for right in [R::Edit, R::Masking, R::Remove, R::RedEye, R::Crop] {
+                for key in [Key::Delete, Key::Backspace] {
+                    let mut app = library_in(view, right);
+                    frame(&mut app, vec![press(key, Modifiers::NONE)]);
+                    let ids = vec![app.session.active().unwrap().0];
+                    assert_eq!(app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, ids, disk: false }), "{view:?} with {right:?}, {key:?}");
+                }
+            }
+        }
+        let mut app = library_in(V::Detail, R::Masking);
+        app.ui.fullscreen = true;
+        frame(&mut app, vec![press(Key::Delete, Modifiers::NONE)]);
+        assert!(matches!(app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, .. })), "the full-screen preview shows no tool");
+    }
+
+    /// With the tool on screen Delete still belongs to it: no mask, spot or guide is selected, so nothing happens.
+    #[test]
+    fn delete_stays_with_the_tool_in_the_single_photo_view() {
+        use crate::state::{RightPanel as R, ViewMode as V};
+        for right in [R::Masking, R::Remove, R::RedEye] {
+            let mut app = library_in(V::Detail, right);
+            frame(&mut app, vec![press(Key::Delete, Modifiers::NONE)]);
+            assert_eq!(app.ui.dialog, None, "{right:?}");
+            assert!(!app.session.catalog.photo(app.session.active().unwrap()).unwrap().deleted, "{right:?}");
+        }
+    }
+
+    /// X rejects in the grid even though the saved panel is Crop (where it swaps the crop's aspect).
+    #[test]
+    fn x_rejects_in_the_grid_whatever_the_saved_right_panel() {
+        let mut app = library_in(crate::state::ViewMode::PhotoGrid, crate::state::RightPanel::Crop);
+        app.run("photo.unflag", json!({})).unwrap();
+        frame(&mut app, vec![press(Key::X, Modifiers::NONE)]);
+        assert_eq!(app.session.catalog.photo(app.session.active().unwrap()).unwrap().flag, lightcraft_catalog::Flag::Reject);
+    }
+
     #[test]
     fn library_aliases_order_conflicts_and_modal_ownership() {
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
