@@ -17,7 +17,7 @@ use crate::headless::Headless;
 use crate::panels::detail::before_view::stand_in_shows;
 use crate::panels::detail::{fit_rect, native_px, pixel_rect};
 use crate::render::Slot;
-use crate::state::{BeforeAfter, Zoom};
+use crate::state::{BeforeAfter, ViewMode, Zoom};
 
 const T: Duration = Duration::from_secs(40);
 
@@ -376,6 +376,54 @@ fn an_edited_photo_shows_no_edited_stand_in_for_before() {
     assert!(!stand_in_shows(&h.app, id, Slot::Before), "edited: the stand-in would show the edits");
     assert!(stand_in_shows(&h.app, id, Slot::Main), "the After view still uses the stand-in");
     assert!(stand_in_shows(&h.app, id, Slot::Preview));
+}
+
+/// What stands in for the Before view is a thumbnail rendered from the photo as it is, never one
+/// kept from an older state of the photo, even once its settings match the before settings again.
+/// Each case is edited in the grid, which asks for the new thumbnail at once, and in the loupe, where
+/// nothing does and only the photo it was rendered from tells that its pixels are older. The After
+/// view keeps its stand-in.
+#[test]
+fn the_before_view_stands_in_only_pixels_of_its_settings() {
+    let id = PhotoId(1);
+    let set_exposure = |h: &mut Headless, value: f32| {
+        h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": value})).unwrap();
+    };
+    for case in ["unedited", "edited", "Before set to the edited state", "edit taken back"] {
+        for view in [ViewMode::PhotoGrid, ViewMode::Detail] {
+            let at = format!("{case}, in {view:?}");
+            let settings = if case == "edit taken back" { brighter() } else { DevelopSettings::default() };
+            let (mut h, work) = loupe_of([600, 400], [600, 400], settings, Zoom::Fit, 1.0);
+            // the grid gets the thumbnail of the photo as it is; no later render finishes
+            h.app.ui.view = ViewMode::PhotoGrid;
+            assert!(h.step_until(T, |_| work.last(Slot::Thumb(id)).is_some()), "{at}: the grid asks for the thumbnail");
+            work.finish(&mut h, Slot::Thumb(id), false);
+            h.app.ui.view = view;
+            h.step();
+            match case {
+                "edited" => set_exposure(&mut h, 1.5),
+                "Before set to the edited state" => {
+                    set_exposure(&mut h, 1.5);
+                    h.app.session.execute("beforeAfter.setBefore", &json!({"source": "current"})).unwrap();
+                }
+                "edit taken back" => set_exposure(&mut h, 0.0),
+                _ => {}
+            }
+            h.step();
+            let photo = h.app.session.catalog.photo(id).unwrap();
+            assert_eq!(*photo.develop == h.app.session.before_settings(photo), case != "edited", "{at}: settings against the before settings");
+            assert!(h.app.renderer.thumb(id).is_some(), "{at}: a thumbnail is there that could stand in");
+
+            h.app.ui.view = ViewMode::Detail;
+            h.app.ui.before_after = BeforeAfter::Original;
+            h.step();
+            let shown = if case == "unedited" { "thumb" } else { "none" };
+            assert_eq!(h.app.loupe_shown, Some((id, shown)), "{at}: what shows for Before");
+            h.app.ui.before_after = BeforeAfter::Off;
+            h.step();
+            assert_ne!(h.app.loupe_shown, Some((id, "none")), "{at}: the After view keeps its stand-in");
+        }
+    }
 }
 
 /// With no stand-in for an edited photo's Before view, the view says why it is empty while its

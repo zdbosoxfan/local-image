@@ -19,13 +19,18 @@ pub(super) fn slot_view(app: &LightcraftApp, id: PhotoId, slot: Slot) -> Option<
     if !stand_in_shows(app, id, slot) {
         return None;
     }
+    if slot == Slot::Before {
+        // (the preview and a quick thumbnail can't be traced to the settings they show)
+        let thumb = app.session.catalog.photo(id).and_then(|ph| app.renderer.thumb_of_current(ph));
+        return thumb.map(|t| (t, "thumb"));
+    }
     let preview = mine(Slot::Preview).map(|t| (t, t.quick.map(super::quick_name).unwrap_or("preview")));
     preview.or_else(|| app.renderer.thumb(id).map(|t| (t, "thumb")))
 }
 
-/// Whether the preview or thumbnail may stand in for `slot` until its own render arrives. They
-/// show the photo's current settings, so for the Before view only while those are its before
-/// settings: an edited photo would otherwise flash its edits before the Before render replaces them.
+/// Whether pixels of the photo's current settings may stand in for `slot` until its own render
+/// arrives: for the Before view only while those are its before settings, as an edited photo would
+/// otherwise flash its edits before the Before render replaces them.
 pub(crate) fn stand_in_shows(app: &LightcraftApp, id: PhotoId, slot: Slot) -> bool {
     slot != Slot::Before || app.session.catalog.photo(id).is_some_and(|ph| *ph.develop == app.session.before_settings(ph))
 }
