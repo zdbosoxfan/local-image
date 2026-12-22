@@ -41,12 +41,12 @@ const INFO_TARGETS: &[&str] = &["local_image", "photocraft", "lightcraft", "li_"
 
 /// The log directory for a data directory chosen as `mode` (see the module docs).
 pub fn log_dir(env: &impl Fn(&str) -> Option<OsString>, data: &lightcraft_sysmem::app_dirs::DataDir) -> Option<PathBuf> {
-    use lightcraft_sysmem::app_dirs::Mode;
+    use lightcraft_sysmem::app_dirs::{Mode, user_folder};
     let in_data = || data.dir.as_ref().map(|d| d.join("logs"));
     if data.mode != Mode::Platform {
         return in_data();
     }
-    let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |k: &str| user_folder(env, k);
     let platform = if cfg!(target_os = "macos") {
         var("HOME").map(|h| h.join("Library/Logs/Local Image"))
     } else if cfg!(windows) {
@@ -227,6 +227,13 @@ mod tests {
         }
         // No home at all: beside the settings.
         assert_eq!(log_dir(&|_: &str| None, &platform), Some(PathBuf::from("/home/u/.config/local-image/logs")));
+    }
+
+    #[test]
+    fn a_relative_user_folder_never_holds_the_log() {
+        let relative = |_: &str| Some(OsString::from("relative"));
+        let nowhere = DataDir { dir: None, mode: Mode::Platform, warning: None };
+        assert_eq!(log_dir(&relative, &nowhere), None);
     }
 
     #[test]
