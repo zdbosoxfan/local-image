@@ -349,14 +349,34 @@ pub(crate) fn polygon_selection(s: &mut Session, cmd: &str, label: &str, pts: &[
         let mask = sel::feather(&sel::polygon(pts, canvas, anti_alias), canvas.width() as usize, canvas.height() as usize, feather);
         return set_selection(s, label, canvas, mask, mode(p));
     }
-    let band = polygon_rows(pts, lasso_area(pts, canvas));
-    let mask = sel::polygon(pts, band, anti_alias);
+    let (band, mask) = lasso_mask(pts, canvas, anti_alias);
     let m = mode(p);
     let selected = s.edit(label, |doc, _| {
         doc.selection = sel::combine_band(doc.selection.as_ref(), &mask, band, m);
         Ok(doc.selection.is_some())
     })?;
     Ok(json!({ "selected": selected }))
+}
+
+/// The coverage of the polygon `pts` over the rows it spans, within [`lasso_area`].
+fn lasso_mask(pts: &[(f32, f32)], canvas: Rect, anti_alias: bool) -> (Rect, Vec<f32>) {
+    let band = polygon_rows(pts, lasso_area(pts, canvas));
+    let mut mask = sel::polygon(pts, band, anti_alias);
+    // The rasteriser works relative to its area's left and top edges, so over an area starting
+    // past the canvas an anti-aliased edge pixel can land one level off. The canvas part keeps
+    // the coverage it has over the canvas alone.
+    if band.x0 < canvas.x0 || band.y0 < canvas.y0 {
+        let inner = polygon_rows(pts, canvas);
+        if !inner.is_empty() {
+            let (w, iw) = (band.width() as usize, inner.width() as usize);
+            let (dx, dy) = ((inner.x0 - band.x0) as usize, (inner.y0 - band.y0) as usize);
+            for (r, row) in sel::polygon(pts, inner, anti_alias).chunks_exact(iw).enumerate() {
+                let at = (dy + r) * w + dx;
+                mask[at..at + iw].copy_from_slice(row);
+            }
+        }
+    }
+    (band, mask)
 }
 
 /// How far past each canvas edge a lasso selection reaches, at least: the pasteboard around a small
@@ -855,6 +875,25 @@ mod tests {
         assert_eq!(got.len(), expected.len());
         for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
             assert!((g - e).abs() <= 0.5 / 255.0 + 1e-6, "pixel {i}: {g} vs {e}");
+        }
+    }
+
+    /// Past the left or top edge, the part of the selection on the canvas is exactly the one a
+    /// canvas-only rasterisation gives.
+    #[test]
+    fn past_the_left_and_top_edges_the_canvas_part_is_unchanged() {
+        let canvas = Rect::new(0, 0, 400, 300);
+        for pts in [
+            [(250.3f32, 220.7f32), (-140.6, 180.2), (190.9, -130.4)],
+            [(-60.35, 40.15), (330.65, 90.45), (120.25, 280.85)],
+            [(30.45, -70.55), (370.15, 140.35), (10.75, 260.65)],
+        ] {
+            let mut s = blank(400, 300);
+            s.execute("select.lasso", json!({"points": pts.map(|(x, y)| [x, y])})).unwrap();
+            let got = selection(&s);
+            assert!(!canvas.contains_rect(&got.content_bounds()), "{pts:?} reaches past the canvas");
+            let alone = sel::combine(None, &sel::polygon(&pts, canvas, true), canvas, SelectionMode::Replace).expect("a selection");
+            assert!(got.read_region(canvas) == alone.read_region(canvas), "{pts:?}: the canvas part changed");
         }
     }
 
