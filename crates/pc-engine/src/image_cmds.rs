@@ -268,7 +268,7 @@ fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
 /// Fails, before moving anything, when some pixels would land outside the i32 coordinate
 /// range: the surface copy saturates its target rectangle there, which no longer matches
 /// the pixel data and panics (upstream 0c2c268c, #959).
-fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> Result<()> {
+pub(crate) fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> Result<()> {
     if dx == 0 && dy == 0 {
         return Ok(());
     }
@@ -361,6 +361,16 @@ fn anchor_factors(a: &str) -> (f64, f64) {
     (x, y)
 }
 
+/// Fills the Background's `canvas` with `px`, keeping the pixels it holds inside the `old` canvas.
+pub(crate) fn fill_background_extension(surf: &mut Surface, canvas: Rect, old: Rect, px: &[f32]) {
+    let keep = surf.content_bounds().intersect(&old);
+    let saved = surf.to_interleaved(keep);
+    surf.fill_rect(canvas, px);
+    if !keep.is_empty() {
+        surf.write_interleaved(keep, &saved);
+    }
+}
+
 /// The Canvas Size extension colour: a keyword or a colour (see [`crate::commands::color_param`]).
 fn extension_color(s: &Session, p: &Value) -> Result<[f32; 4]> {
     Ok(match p.get("extensionColor").map_or(Some("background"), Value::as_str) {
@@ -415,14 +425,8 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
             && bg.locks.transparency
             && let LayerContent::Raster(surf) = &mut bg.content
         {
-            let fmt = surf.format();
-            let px = photocraft_raster::from_rgba(&fmt, ext);
-            let keep = surf.content_bounds().intersect(&old);
-            let saved = surf.to_interleaved(keep);
-            surf.fill_rect(canvas, &px);
-            if !keep.is_empty() {
-                surf.write_interleaved(keep, &saved);
-            }
+            let px = photocraft_raster::from_rgba(&surf.format(), ext);
+            fill_background_extension(surf, canvas, old, &px);
         }
         Ok(())
     })?;
