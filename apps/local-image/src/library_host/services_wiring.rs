@@ -66,14 +66,7 @@ pub(super) fn services(opens: Opens) -> Services {
                 opens.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(path.to_owned());
                 return Ok(());
             }
-            let mut c = if cfg!(target_os = "macos") {
-                let mut c = std::process::Command::new("open");
-                c.args(["-a", app]);
-                c
-            } else {
-                std::process::Command::new(app)
-            };
-            c.arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+            open_in(app, path)
         })),
         open_url: Some(Box::new(|url: &str| {
             if !url.starts_with("https://") {
@@ -98,5 +91,28 @@ pub(super) fn services(opens: Opens) -> Services {
         keep_awake: Some(crate::keep_awake::service()),
         #[cfg(not(target_os = "macos"))]
         keep_awake: None,
+    }
+}
+
+/// Opens the file at `path` in the application `app`: a name or a path on macOS, a program elsewhere.
+fn open_in(app: &str, path: &str) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        // `open` starts even when there is no such application: its exit status says so. It doesn't
+        // wait for the application to quit.
+        let out = std::process::Command::new("open").args(["-a", app, path]).output().map_err(|e| e.to_string())?;
+        return if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) };
+    }
+    std::process::Command::new(app).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_application_that_does_not_exist_is_an_error() {
+        let file = std::env::temp_dir().join(format!("li-open-in-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let opened = super::open_in("No Such Application 7731", &file.to_string_lossy());
+        let _ = std::fs::remove_file(&file);
+        assert!(opened.as_ref().is_err_and(|e| !e.is_empty()), "{opened:?}");
     }
 }
