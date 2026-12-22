@@ -716,3 +716,103 @@ fn png24_embeds_the_profile_only_with_embed_color_profile_on() {
     assert!(!png_chunks(&std::fs::read(&quick).unwrap()).iter().any(|c| c == "iCCP"));
     s.execute("prefs.reset", json!({"path": "export"})).unwrap();
 }
+
+/// A Quick Export PNG carries the document's resolution whatever the metadata choice, and that
+/// choice still decides its descriptive metadata.
+#[test]
+fn quick_png_keeps_resolution_with_each_metadata_choice() {
+    let dir = tmp("quick_png_dpi");
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 8, "height": 4, "resolution": 300, "background": "transparent"})).unwrap();
+    s.execute("file.fileInfo", json!({"copyright": "Example copyright", "description": "Private notes"})).unwrap();
+    for (choice, copyright, description) in [("none", false, false), ("copyright", true, false), ("all", true, true)] {
+        s.execute("file.export.exportPreferences", json!({"quickExportFormat": "png", "metadata": choice})).unwrap();
+        let path = format!("{dir}/{choice}.png");
+        s.execute("file.export.quickExport", json!({"path": path})).unwrap();
+        let meta = decode(&path).meta;
+        let (x, y) = meta.dpi.unwrap_or_else(|| panic!("{choice}: missing PNG resolution"));
+        assert!((x - 300.0).abs() < 0.02 && (y - 300.0).abs() < 0.02, "{choice}: {x} x {y} ppi");
+        let xmp = meta.xmp.unwrap_or_default();
+        assert_eq!(xmp.contains("Example copyright"), copyright, "{choice}");
+        assert_eq!(xmp.contains("Private notes"), description, "{choice}");
+        if choice == "none" {
+            let chunks = png_chunks(&std::fs::read(&path).unwrap());
+            assert!(!chunks.iter().any(|c| ["tEXt", "zTXt", "iTXt", "eXIf"].contains(&c.as_str())), "{chunks:?}");
+        }
+    }
+    s.execute("prefs.reset", json!({"path": "export"})).unwrap();
+}
+
+/// Refuses to read the ICC file the working-space tests store in Color Settings.
+fn deny_profile_path(id: &str, params: &Value) -> crate::Result<()> {
+    if id == "edit.profileInfo" && params.get("profile").and_then(Value::as_str).is_some_and(|p| p.ends_with("blocked-working.icc")) {
+        return Err(EngineError::Other("denied working ICC read".into()));
+    }
+    Ok(())
+}
+
+/// Keeping an untagged document's colours embeds the working space that interprets them;
+/// converting for the web still names sRGB, and Embed Color Profile off still omits the profile.
+#[test]
+fn save_for_web_embeds_the_working_rgb_only_when_preserving_document_colours() {
+    let mut s = session(8);
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    let expected = s.color.working(photocraft_color::ColorMode::Rgb).to_bytes();
+    assert_ne!(expected, photocraft_cms::Builtin::Srgb.profile().to_bytes());
+    let original = s.active().unwrap().doc.clone();
+    assert!(original.icc_profile.is_none());
+    let dir = tmp("working-profile");
+    let preserved = format!("{dir}/preserved.png");
+    s.execute("file.export.saveForWebLegacy", json!({"format": "png24", "convertToSrgb": false, "embedIcc": true, "path": preserved})).unwrap();
+    let preserved = decode(&preserved);
+    assert_eq!(preserved.icc.as_deref(), Some(expected.as_slice()));
+    let off = format!("{dir}/off.png");
+    s.execute("file.export.saveForWebLegacy", json!({"format": "png24", "convertToSrgb": false, "embedIcc": false, "path": off})).unwrap();
+    let off = decode(&off);
+    assert!(off.icc.is_none());
+    assert_eq!(off.data(), preserved.data(), "embedding describes the same samples");
+    let converted = format!("{dir}/srgb.png");
+    s.execute("file.export.saveForWebLegacy", json!({"format": "png24", "convertToSrgb": true, "embedIcc": true, "path": converted})).unwrap();
+    assert_eq!(decode(&converted).icc.as_deref(), Some(photocraft_cms::Builtin::Srgb.profile().to_bytes().as_slice()));
+    assert_eq!(s.active().unwrap().doc, original, "only the exported copy is tagged");
+
+    let profile_path = format!("{dir}/blocked-working.icc");
+    std::fs::write(&profile_path, expected.as_slice()).unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": profile_path})).unwrap();
+    let _authorization = crate::jobs::AuthorizationScope::enter(Some(deny_profile_path));
+    let blocked = format!("{dir}/blocked.png");
+    let error = s.execute("file.export.saveForWebLegacy", json!({"format": "png24", "convertToSrgb": false, "embedIcc": true, "path": blocked})).unwrap_err();
+    assert!(error.to_string().contains("denied working ICC read"), "{error}");
+    assert!(!std::path::Path::new(&blocked).exists());
+}
+
+/// Quick Export's WebP always embeds a profile, so without the sRGB conversion it has to be the
+/// working space too.
+#[test]
+fn quick_webp_without_conversion_embeds_the_untagged_working_rgb() {
+    let mut s = session(8);
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    let expected = s.color.working(photocraft_color::ColorMode::Rgb).to_bytes();
+    assert_ne!(expected, photocraft_cms::Builtin::Srgb.profile().to_bytes());
+    let original = s.active().unwrap().doc.clone();
+    assert!(original.icc_profile.is_none());
+    s.execute("file.export.exportPreferences", json!({"quickExportFormat": "png", "convertToSrgb": false, "metadata": "none"})).unwrap();
+    let dir = tmp("quick-working-profile");
+    let path = format!("{dir}/working.webp");
+    s.execute("file.export.quickExport", json!({"path": path})).unwrap();
+    assert_eq!(decode(&path).icc.as_deref(), Some(expected.as_slice()));
+    assert_eq!(s.active().unwrap().doc, original, "only the exported copy is tagged");
+
+    let profile_path = format!("{dir}/blocked-working.icc");
+    std::fs::write(&profile_path, expected.as_slice()).unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": profile_path})).unwrap();
+    let _authorization = crate::jobs::AuthorizationScope::enter(Some(deny_profile_path));
+    let blocked = format!("{dir}/blocked.webp");
+    let error = s.execute("file.export.quickExport", json!({"path": blocked})).unwrap_err();
+    assert!(error.to_string().contains("denied working ICC read"), "{error}");
+    assert!(!std::path::Path::new(&blocked).exists());
+    s.execute("prefs.reset", json!({"path": "export"})).unwrap();
+}
+
+#[path = "srgb_composite_convert_tests.rs"]
+mod srgb_composite_convert_tests;

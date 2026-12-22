@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use li_raster::resample::ResampleChoice;
-use photocraft_doc::Document;
+use photocraft_doc::{ColorMode, Document};
 use serde_json::{Map, Value, json};
 
 use crate::state::DialogKind;
@@ -517,7 +517,12 @@ pub fn confirm(app: &mut PhotocraftApp, f: &Map<String, Value>) -> Result<Value,
     let f = f.clone();
     app.pick_export(&suggested, move |app, path| {
         capture_current(app, &f)?;
-        let out = export_document(&doc, &f, None)?;
+        let mut out = export_document(&doc, &f, None)?;
+        if out.icc_profile.is_none() && matches!(out.mode, ColorMode::Rgb | ColorMode::Grayscale) {
+            // The encoder takes untagged pixels for sRGB or the default gray, whatever Color Settings says.
+            let profile = photocraft_engine::color_cmds::export_working_profile(&app.session, out.mode).map_err(|e| e.to_string())?;
+            out.icc_profile = Some(profile.to_bytes());
+        }
         let export = app.services.export.as_ref().ok_or("no exporter configured")?;
         let (bytes, warnings) = export(&out, &path, &settings(&f)).map_err(|error| format!("Could not export {path}: {error}"))?;
         let write = app.services.write.as_mut().ok_or("no writer configured")?;
@@ -751,3 +756,7 @@ mod tests {
 #[cfg(test)]
 #[path = "export_dialog/unified_tests.rs"]
 mod unified_tests;
+
+#[cfg(test)]
+#[path = "export_dialog/working_profile_tests.rs"]
+mod working_profile_tests;

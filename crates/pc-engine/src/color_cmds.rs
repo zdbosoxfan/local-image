@@ -509,6 +509,16 @@ pub fn working_profile(mode: ColorMode) -> Arc<Profile> {
     Arc::new(photocraft_cms::builtin::default_for(mode_space(mode)).unwrap_or(Builtin::Srgb.profile()).clone())
 }
 
+/// The Color Settings working profile an export embeds for an untagged document. A working space
+/// can be an ICC file, so the session's gate has to allow reading it.
+pub fn export_working_profile(s: &Session, mode: ColorMode) -> Result<Arc<Profile>> {
+    let _authorization = crate::jobs::AuthorizationScope::enter(s.authorize);
+    if let Some(spec) = s.color.settings.working_spec(mode_space(mode)) {
+        crate::jobs::authorize_render_command("edit.profileInfo", &json!({"profile": spec}))?;
+    }
+    Ok(s.color.working(mode))
+}
+
 /// Parses ICC bytes, caching by allocation so repeated lookups for the same document are free.
 pub fn profile_from_bytes(bytes: &Arc<Vec<u8>>) -> std::result::Result<Arc<Profile>, photocraft_cms::CmsError> {
     type Cache = Mutex<Vec<(Weak<Vec<u8>>, Arc<Profile>)>>;

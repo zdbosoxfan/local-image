@@ -15,7 +15,7 @@
 //! - `methods`: this list.
 
 use std::io::{BufRead, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -315,11 +315,14 @@ fn serve_tcp_connection(h: &Mutex<Headless>, stream: std::net::TcpStream, token:
 /// Serve authenticated JSON lines on a loopback TCP address with one shared session.
 /// Refuses non-loopback addresses and caps active connections and request bytes.
 pub fn serve_tcp(addr: &str, h: Arc<Mutex<Headless>>, token: String, ready: impl FnOnce(std::net::SocketAddr)) -> Result<(), AutomationError> {
-    let listener = TcpListener::bind(addr).map_err(|e| AutomationError::Io(format!("bind {addr}: {e}")))?;
-    let local = listener.local_addr().map_err(|e| AutomationError::Io(e.to_string()))?;
-    if !local.ip().is_loopback() {
+    // Checked before the bind, so no socket ever listens on another interface. Binding the checked
+    // addresses keeps a name from resolving differently the second time.
+    let resolved: Vec<std::net::SocketAddr> = addr.to_socket_addrs().map_err(|e| AutomationError::Io(format!("resolve {addr}: {e}")))?.collect();
+    if !resolved.iter().all(|a| a.ip().is_loopback()) {
         return Err(bad(format!("{addr} is not a loopback address")));
     }
+    let listener = TcpListener::bind(&resolved[..]).map_err(|e| AutomationError::Io(format!("bind {addr}: {e}")))?;
+    let local = listener.local_addr().map_err(|e| AutomationError::Io(e.to_string()))?;
     ready(local);
     let limiter = ConnectionLimiter::new(MAX_CONNECTIONS);
     let token = Arc::new(token);
@@ -691,6 +694,17 @@ mod tests {
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["id"], "a");
         assert!(v["result"].as_array().unwrap().iter().any(|m| m == "batch"));
+    }
+
+    /// 192.0.2.54 (RFC 5737 TEST-NET-1) is never assigned to an interface, so binding it first would
+    /// report a bind failure instead of the refusal.
+    #[test]
+    fn tcp_refuses_non_loopback_before_binding() {
+        let h = Arc::new(Mutex::new(Headless::new()));
+        match serve_tcp("192.0.2.54:1", h, "unused".into(), |_| {}).unwrap_err() {
+            AutomationError::BadRequest(m) => assert!(m.contains("not a loopback"), "{m}"),
+            other => panic!("expected the loopback refusal before any bind, got: {other}"),
+        }
     }
 
     #[test]

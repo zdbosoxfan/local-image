@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use li_raster::resample::Resample;
 use photocraft_algo::resample::{resize_surface, translate_surface};
-use photocraft_color::{ColorMode, PixelFormat};
+use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Affine, Document, Layer, LayerContent, LayerId, SmartObject, SmartSource};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into};
@@ -925,23 +925,29 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(dir)) => list_images(dir)?,
         _ => return Err(EngineError::BadParams { cmd: cmd.into(), msg: "missing \"paths\"".into() }),
     };
-    if paths.is_empty() {
-        return Err(EngineError::BadParams { cmd: cmd.into(), msg: "no files to load".into() });
-    }
     let mut docs = Vec::new();
     for path in &paths {
         let bytes = read_file(path)?;
         docs.push((file_name(path), import(&file_name(path), &bytes)?));
     }
-    let first = &docs[0].1;
+    // The last file is the bottom layer and gives the stack its mode, depth, resolution and
+    // profile, as Photoshop's Load Layers does.
+    let Some((_, base)) = docs.last() else { return Err(EngineError::BadParams { cmd: cmd.into(), msg: "no files to load".into() }) };
     let w = docs.iter().map(|(_, d)| d.size.width).max().unwrap_or(1);
     let h = docs.iter().map(|(_, d)| d.size.height).max().unwrap_or(1);
-    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), first.mode, first.depth);
-    stack.resolution_dpi = first.resolution_dpi;
-    stack.icc_profile = first.icc_profile.clone();
+    // A 16-bit file raises an 8-bit stack to 16 bits/channel, so its layer keeps its values; a
+    // 32-bit file doesn't, and a 16- or 32-bit base keeps its depth.
+    let raise = base.depth == SampleType::U8 && docs.iter().any(|(_, d)| d.depth == SampleType::U16);
+    let depth = if raise { SampleType::U16 } else { base.depth };
+    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), base.mode, depth);
+    stack.resolution_dpi = base.resolution_dpi;
+    stack.icc_profile = base.icc_profile.clone();
+    // The base's camera and photo details too, but not its PSD resources: they describe its own layers.
+    stack.metadata.exif = base.metadata.exif.clone();
+    stack.metadata.xmp = base.metadata.xmp.clone();
     let fmt = stack.pixel_format();
-    // First file at the bottom, like Photoshop's script.
-    for (name, d) in &docs {
+    // Layers are stored bottom first, so the first file goes in last.
+    for (name, d) in docs.iter().rev() {
         stack.layers.push(Layer::new(name.clone(), LayerContent::Raster(flattened_checked(d, fmt, cmd)?)));
     }
     let n = stack.layers.len();
@@ -1064,7 +1070,16 @@ pub(crate) fn extension_param(p: &Value, cmd: &str) -> Result<String> {
 
 fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export.layersToFiles";
-    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+    // Checked before the first write: with no folder the files would land in the working folder,
+    // and writing into a missing one would create it.
+    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd)).unwrap_or_default().to_string();
+    if dir.trim().is_empty() {
+        return Err(EngineError::Other("Please specify destination.".into()));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(std::path::Path::new(&dir).try_exists(), Ok(false)) {
+        return Err(EngineError::Other(format!("Destination does not exist: {dir}")));
+    }
     let format = extension_param(p, cmd)?;
     let visible_only = p.get("visibleOnly").and_then(Value::as_bool).unwrap_or(true);
     let d = s.active().ok_or(EngineError::NoDocument)?;
@@ -1370,7 +1385,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Files into Stack…",
             &["File", "Scripts"],
             None,
-            r##"{"paths":[str]|folder,"createSmartObject":bool=false} → new document with one layer per file (inside one smart object with createSmartObject)"##,
+            r##"{"paths":[str]|folder,"createSmartObject":bool=false} → new document with one layer per file (inside one smart object with createSmartObject). Photographic metadata comes from the bottom layer's source file"##,
             native,
             load_files_into_stack
         ),
@@ -1431,6 +1446,10 @@ mod place_resolution_tests;
 #[cfg(test)]
 #[path = "file_cmds/layers_to_files_groups_tests.rs"]
 mod layers_to_files_groups_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/layers_to_files_destination_tests.rs"]
+mod layers_to_files_destination_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
