@@ -422,12 +422,7 @@ fn high_contour_outer_glow_stays_within_its_reach() {
 /// default Range.
 fn precise_outer_glow(size: f32, spread: f32) -> impl Fn(usize) -> f32 {
     let n = 60;
-    let mut shape = Map::new(n, n, 0.0);
-    for y in 20..40 {
-        for x in 20..40 {
-            shape.v[y * n + x] = 1.0;
-        }
-    }
+    let shape = square(n, 20, 40);
     let g = Glow {
         common: photocraft_doc::FxCommon::new(BlendMode::Normal, 1.0),
         paint: FxPaint::Color(photocraft_color::Color::BLACK),
