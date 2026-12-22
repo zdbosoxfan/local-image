@@ -106,6 +106,12 @@ pub fn has_feather(layer: &Layer) -> bool {
         || layer.vector_mask.as_ref().is_some_and(|v| v.enabled && feather_sigma(v.feather) > 0.0)
 }
 
+/// `r` grown by how far a feather of Gaussian `sigma` carries a mask's edge: three sigmas and two
+/// pixels. An empty `r` stays empty.
+pub fn grow(r: Rect, sigma: f32) -> Rect {
+    if r.is_empty() { r } else { r.inflate((sigma * 3.0).ceil() as i32 + 2) }
+}
+
 /// Shared Gaussian feather (replicated borders).
 fn gaussian(v: &mut [f32], w: usize, h: usize, sigma: f32) {
     li_raster::blur::gaussian_n(v, w, h, 1, sigma, false);
@@ -141,10 +147,6 @@ pub fn combined_mask(layer: &Layer, canvas: Rect) -> Option<Surface> {
         let d = m.surface.default_pixel().first().copied().unwrap_or(1.0);
         1.0 - m.density * (1.0 - d)
     });
-    let grow = |r: Rect, sigma: f32| {
-        let m = (sigma * 3.0).ceil() as i32 + 2;
-        if r.is_empty() { r } else { Rect::new(r.x0.saturating_sub(m), r.y0.saturating_sub(m), r.x1.saturating_add(m), r.y1.saturating_add(m)) }
-    };
     // Where the product can differ from `p_def × v_out`: the path's bounds, plus the pixel
     // mask's painted tiles when the vector mask lets them through outside the path, each grown
     // by its feather.
