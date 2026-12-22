@@ -46,7 +46,9 @@ pub fn export_over_original(doc: &Document, original: &[u8], jpeg_quality: u8) -
         codecs::decode(original)?
     };
     if !source.warnings.is_empty() {
-        return Err(IoError::Unsupported("Animated, multi-page or damaged originals can't be overwritten; save a copy instead".into()));
+        return Err(IoError::Unsupported(
+            "Originals that are animated, multi-page, damaged or hold extra channels can't be overwritten; save a copy instead".into(),
+        ));
     }
     // The replacement is converted through ICC profiles, which have no Lab model here.
     if source.layout().is_lab() {

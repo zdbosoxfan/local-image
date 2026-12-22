@@ -120,7 +120,8 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
 
 /// Decodes page `page` of [`ifd::tiff_info`]'s list (`None`: the default page). The image
 /// carries the page's metadata, a [`DecodeWarning::MorePages`] when the file holds more
-/// full-resolution pages, and a [`DecodeWarning::Truncated`] when image data is cut off.
+/// full-resolution pages, a [`DecodeWarning::ExtraChannels`] when it has samples the image
+/// leaves out, and a [`DecodeWarning::Truncated`] when image data is cut off.
 pub(crate) fn decode_page(bytes: &[u8], page: Option<usize>, limits: &Limits) -> Result<Image, CodecError> {
     decode_page_with(bytes, page, limits, false)
 }
@@ -183,7 +184,8 @@ pub struct TiffBands<'a> {
     cap: u64,
     pub icc: Option<Vec<u8>>,
     pub meta: Metadata,
-    /// What the decoder noticed: more pages, and after [`TiffBands::decode`] data cut off.
+    /// What the decoder noticed: more pages, channels left out, and after
+    /// [`TiffBands::decode`] data cut off.
     pub warnings: Vec<DecodeWarning>,
 }
 
@@ -206,7 +208,8 @@ impl<'a> TiffBands<'a> {
             let mut icc = None;
             let meta = metadata(&file, &dir, &mut icc);
             let stored = ifd::orientation_of(&file, &dir);
-            Ok(TiffBands { b: bytes, p, stored, turn: 1, cap: limits.max_alloc, icc, meta, warnings: more.into_iter().collect() })
+            let warnings = p.extra_channels.into_iter().chain(more).collect();
+            Ok(TiffBands { b: bytes, p, stored, turn: 1, cap: limits.max_alloc, icc, meta, warnings })
         })
     }
 
@@ -580,6 +583,8 @@ struct Prepared {
     bits: u64,
     float: bool,
     associated: bool,
+    /// The [`DecodeWarning::ExtraChannels`] for the samples the output leaves out.
+    extra_channels: Option<DecodeWarning>,
 }
 
 impl Prepared {
@@ -618,6 +623,7 @@ fn decode_ifd(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool) -
     if tally.missing > 0 {
         img.warnings.push(DecodeWarning::Truncated { format: F });
     }
+    img.warnings.extend(p.extra_channels);
     Ok(img)
 }
 
@@ -938,6 +944,8 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
     let per_worker = (scratch as u64).saturating_add(jpeg_copy).saturating_add(tables);
     let ycbcr = ycbcr.then(|| tiff_ycbcr::YCbCr::of(f, dir, compression, if out == SampleType::U16 { 65535.0 } else { 255.0 }));
     let associated = keep_associated && out_layout.has_alpha() && alpha_kind == Some(1);
+    // A palette image has fewer samples than output channels and leaves nothing out.
+    let left_out = (spp as usize).saturating_sub(out_layout.channels());
     Ok(Prepared {
         w,
         h,
@@ -951,6 +959,7 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
         bits,
         float: format == 3,
         associated,
+        extra_channels: (left_out > 0).then_some(DecodeWarning::ExtraChannels { count: left_out }),
     })
 }
 

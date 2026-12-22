@@ -65,6 +65,13 @@ fn import_layered_tiff(name: &str, bytes: &[u8], page: Option<usize>) -> Result<
     if orientation != 1 {
         r.warnings.push("the TIFF's orientation tag was ignored so the layers stay aligned with the image".to_string());
     }
+    // Saved selections are extra samples of the composite, which the layer data doesn't repeat.
+    let extra = img.warnings.iter().find(|w| matches!(w, codecs::DecodeWarning::ExtraChannels { .. })).map(ToString::to_string);
+    if let Some(w) = extra
+        && !r.warnings.contains(&w)
+    {
+        r.warnings.push(w);
+    }
     Ok(r)
 }
 
