@@ -27,6 +27,8 @@ use lightcraft_preview::JobPool;
 use photocraft_engine::display_color::{CanvasDisplay, rendered_display, view_space};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 
 /// Bound interactive work independently of zoom, monitor resolution and the settled preview
 /// preference. In particular, a 100%/200% view must never decode a full RAW for each drag step.
@@ -253,9 +255,9 @@ pub struct Renderer {
     variant_used: HashMap<u64, u64>,
     /// Frames polled so far.
     frame: u64,
-    /// Since when nothing has been pending, and whether the GPU pool was trimmed since.
+    /// Since when nothing has rendered, and how long after that the next idle trim is due.
     #[cfg(not(target_arch = "wasm32"))]
-    idle: Option<(std::time::Instant, bool)>,
+    idle: Option<(Instant, Option<Duration>)>,
     /// The window's renderer: with it, interactive drafts are drawn from the GPU render's texture
     /// instead of read back and uploaded.
     #[cfg(not(target_arch = "wasm32"))]
@@ -267,7 +269,11 @@ pub struct Renderer {
 
 /// After this long without renders the GPU renderer's pool of recycled buffers is freed.
 #[cfg(not(target_arch = "wasm32"))]
-const IDLE_TRIM: std::time::Duration = std::time::Duration::from_secs(3);
+const IDLE_TRIM: Duration = Duration::from_secs(3);
+
+/// After this long without renders the views' stage caches are dropped too.
+#[cfg(not(target_arch = "wasm32"))]
+const IDLE_STAGE_TRIM: Duration = Duration::from_secs(60);
 
 impl Default for Renderer {
     fn default() -> Self {
@@ -833,6 +839,11 @@ impl Renderer {
                 .into_iter()
                 .map(|(slot, result, ms)| (slot, display_result(fit_texture(result, max_side), self.display_for(slot).as_deref(), display_key), ms)),
         );
+        // A render can start and finish between two polls, so that no poll saw it pending.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !finished.is_empty() {
+            self.idle = None;
+        }
         self.dispatch();
         let mut changed = false;
         for (mut slot, done, ms) in finished {
@@ -943,34 +954,41 @@ impl Renderer {
         }
         self.evict_variants();
         #[cfg(not(target_arch = "wasm32"))]
-        self.trim_when_idle(ctx);
+        if let Some(wait) = self.trim_when_idle(Instant::now()) {
+            ctx.request_repaint_after(wait);
+        }
         if !self.pending.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         changed
     }
 
-    /// Free the GPU renderer's recycled buffers once nothing has rendered for [`IDLE_TRIM`] (they
-    /// are reallocated by the next render; while working, renders reuse them).
+    /// Free the GPU renderer's recycled buffers once nothing has rendered for [`IDLE_TRIM`], and
+    /// the views' stages after [`IDLE_STAGE_TRIM`]. The next render makes them again; the textures
+    /// on screen are separate and stay. Returns how long until the next trim is due.
     #[cfg(not(target_arch = "wasm32"))]
-    fn trim_when_idle(&mut self, ctx: &egui::Context) {
+    fn trim_when_idle(&mut self, now: Instant) -> Option<Duration> {
         if !self.pending.is_empty() {
             self.idle = None;
-            return;
+            return None;
         }
-        let now = std::time::Instant::now();
-        let (since, trimmed) = *self.idle.get_or_insert((now, false));
-        if trimmed {
-            return;
-        }
+        let (since, due) = *self.idle.get_or_insert((now, Some(IDLE_TRIM)));
+        let due = due?;
         let waited = now.duration_since(since);
-        if waited >= IDLE_TRIM {
-            lightcraft_engine::gpu::trim_pool(0);
-            lightcraft_engine::memory::release();
-            self.idle = Some((since, true));
-        } else {
-            ctx.request_repaint_after(IDLE_TRIM - waited);
+        if waited < due {
+            return Some(due - waited);
         }
+        let next = (waited < IDLE_STAGE_TRIM).then_some(IDLE_STAGE_TRIM);
+        if next.is_none() {
+            // before the pool: the buffers they drop go back to it
+            for stages in self.stages.values() {
+                stages.clear();
+            }
+        }
+        lightcraft_engine::gpu::trim_pool(0);
+        lightcraft_engine::memory::release();
+        self.idle = Some((since, next));
+        next.map(|due| due - waited)
     }
 
     /// What the renderer holds: per-view stage caches (CPU images and GPU buffers) and textures.
