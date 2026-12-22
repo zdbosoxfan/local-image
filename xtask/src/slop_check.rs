@@ -3,10 +3,9 @@
 //! no writes, so a reviewer may run it too. Blocking hits fail it (exit 1); report-only hits are
 //! leads for the de-slop review, which this check does not replace.
 //!
-//! Each rule names the policy it enforces: a No-Slop policy note (title and line as of 2026-11-30),
-//! this repository's AGENTS.md, or `li-slop-ratchet`, the development queue's shell ratchet these
-//! rules were ported from. Line rules read Rust only, and only lines the branch adds: a line
-//! identical to one the branch deletes elsewhere counts as moved, not new.
+//! Each rule names the section of this repository's AGENTS.md it enforces. Line rules read Rust
+//! only, and only lines the branch adds: a line identical to one the branch deletes elsewhere counts
+//! as moved, not new.
 
 mod rust;
 #[cfg(test)]
@@ -32,55 +31,33 @@ const fn rule(id: &'static str, blocking: bool, what: &'static str, source: &'st
     Rule { id, blocking, what, source }
 }
 
-static LITTER: Rule =
-    rule("agent-litter", true, "agent plans, reports, logs or scratch committed", "No-Slop - Writing Rules:121; AGENTS.md:21; li-slop-ratchet:45");
-static TEST_BINARY: Rule =
-    rule("new-test-binary", true, "new top-level test binary; add a module to an existing one", "No-Slop for Rust:155; li-slop-ratchet:38");
-static BIG_FILE: Rule =
-    rule("big-file-grew", true, "a Rust file over 1,500 lines grew by more than 20", "No-Slop - Writing Rules:47; AGENTS.md:168; li-slop-ratchet:40");
-static NO_REASON: Rule = rule(
-    "lint-escape-without-reason",
-    true,
-    "#[allow]/#[expect] without `reason = \"...\"`",
-    "No-Slop - Writing Rules:77; No-Slop for Rust:61; li-slop-ratchet:34",
-);
-static DEBUG_MACRO: Rule = rule("dbg-macro", true, "dbg! outside test code", "No-Slop for Rust:61; li-slop-ratchet:34");
-static PLACEHOLDER_MACRO: Rule = rule("placeholder-macro", true, "todo! or unimplemented!", "No-Slop for Rust:59; li-slop-ratchet:34");
-static TEST_BRANCH: Rule = rule("test-mode-branch", true, "cfg!(test) in production code", "No-Slop - Testing and Verification:54; li-slop-ratchet:34");
-static IGNORE: Rule = rule(
-    "new-ignore",
-    true,
-    "#[ignore] not listed in docs/GPU-VALIDATION.md",
-    "No-Slop for Rust:191; No-Slop - Testing and Verification:53; li-slop-ratchet:36",
-);
-static UNWRAP: Rule = rule("unwrap", true, ".unwrap() in production code", "No-Slop for Rust:59");
-static LIBRARY_PRINT: Rule = rule("print-in-library", true, "print!/println!/eprintln! in library code; use log", "AGENTS.md:134; No-Slop for Rust:61");
-static DEFERRED: Rule =
-    rule("todo-comment", true, "TODO/FIXME/XXX without an issue number", "No-Slop - Writing Rules:64; No-Slop - Job Card:32; li-slop-ratchet:50");
-static NARRATION: Rule =
-    rule("process-narration", true, "comment narrates the work instead of the code", "AGENTS.md:153; No-Slop - Writing Rules:85; li-slop-ratchet:60");
-static COMMENTED_CODE: Rule = rule("commented-out-code", true, "commented-out code; delete it, git keeps it", "No-Slop - Writing Rules:63; AGENTS.md:160");
-static DIVIDER: Rule = rule("divider-comment", true, "decorative divider comment", "AGENTS.md:156; No-Slop - Writing Rules:84");
-static EMPTY_TEST: Rule = rule(
-    "empty-test",
-    true,
-    "test with an empty body or a tautological assertion",
-    "AGENTS.md:173; No-Slop - Testing and Verification:57; De-Slop - Smell Catalog:84",
-);
-static EXPECT: Rule = rule("expect", false, ".expect() in production code: must name an invariant", "No-Slop for Rust:59; li-slop-ratchet:48");
+static LITTER: Rule = rule("agent-litter", true, "agent plans, reports, logs or scratch committed", "AGENTS.md section 1");
+static TEST_BINARY: Rule = rule("new-test-binary", true, "new top-level test binary; add a module to an existing one", "AGENTS.md section 5");
+static BIG_FILE: Rule = rule("big-file-grew", true, "a Rust file over 1,500 lines grew by more than 20", "AGENTS.md section 4");
+static NO_REASON: Rule = rule("lint-escape-without-reason", true, "#[allow]/#[expect] without `reason = \"...\"`", "AGENTS.md section 4");
+static DEBUG_MACRO: Rule = rule("dbg-macro", true, "dbg! outside test code", "AGENTS.md section 4");
+static PLACEHOLDER_MACRO: Rule = rule("placeholder-macro", true, "todo! or unimplemented!", "AGENTS.md section 4");
+static TEST_BRANCH: Rule = rule("test-mode-branch", true, "cfg!(test) in production code", "AGENTS.md section 4");
+static IGNORE: Rule = rule("new-ignore", true, "#[ignore] not listed in docs/GPU-VALIDATION.md", "AGENTS.md section 5");
+static UNWRAP: Rule = rule("unwrap", true, ".unwrap() in production code", "AGENTS.md section 4");
+static LIBRARY_PRINT: Rule = rule("print-in-library", true, "print!/println!/eprintln! in library code; use log", "AGENTS.md section 3");
+static DEFERRED: Rule = rule("todo-comment", true, "TODO/FIXME/XXX without an issue number", "AGENTS.md section 4");
+static NARRATION: Rule = rule("process-narration", true, "comment narrates the work instead of the code", "AGENTS.md section 4");
+static COMMENTED_CODE: Rule = rule("commented-out-code", true, "commented-out code; delete it, git keeps it", "AGENTS.md section 4");
+static DIVIDER: Rule = rule("divider-comment", true, "decorative divider comment", "AGENTS.md section 4");
+static EMPTY_TEST: Rule = rule("empty-test", true, "test with an empty body or a tautological assertion", "AGENTS.md section 5");
+static EXPECT: Rule = rule("expect", false, ".expect() in production code: must name an invariant", "AGENTS.md section 4");
 static SWALLOW: Rule = rule(
     "swallowed-error",
     false,
     "let _ =, .ok();, map_err(|_|, unwrap_or_default() or sleep in production code",
-    "No-Slop - Writing Rules:73; li-slop-ratchet:48",
+    "AGENTS.md section 4",
 );
-static WORDING: Rule = rule("placeholder-wording", false, "placeholder, deferral or narration wording", "De-Slop - Smell Catalog:56,58; li-slop-ratchet:50,60");
-static RESTATING: Rule = rule("restating-comment", false, "comment that may restate the code (Note:, This function, Step N)", "No-Slop - Writing Rules:84");
-static CHECK_EDIT: Rule =
-    rule("check-edit", false, "tolerance, equality or exit-path edit: is a check being weakened?", "No-Slop - Testing and Verification:53; li-slop-ratchet:55");
-static TESTS_REMOVED: Rule =
-    rule("tests-removed", false, "more #[test] functions removed than added", "No-Slop - Testing and Verification:57; li-slop-ratchet:52");
-static BINARY: Rule = rule("binary-added", false, "image or PDF added outside assets and fixtures", "No-Slop - Writing Rules:121; li-slop-ratchet:58");
+static WORDING: Rule = rule("placeholder-wording", false, "placeholder, deferral or narration wording", "AGENTS.md section 4");
+static RESTATING: Rule = rule("restating-comment", false, "comment that may restate the code (Note:, This function, Step N)", "AGENTS.md section 4");
+static CHECK_EDIT: Rule = rule("check-edit", false, "tolerance, equality or exit-path edit: is a check being weakened?", "AGENTS.md section 5");
+static TESTS_REMOVED: Rule = rule("tests-removed", false, "more #[test] functions removed than added", "AGENTS.md section 5");
+static BINARY: Rule = rule("binary-added", false, "image or PDF added outside assets and fixtures", "AGENTS.md section 1");
 
 static RULES: [&Rule; 22] = [
     &LITTER,
@@ -460,7 +437,7 @@ fn is_empty_test(body: &str) -> bool {
 }
 
 /// Which files only test builds compile: the names the de-slop skill lists (`tests/`, `tests.rs`,
-/// `*_tests.rs`, plus `tests_*.rs` from li-slop-ratchet) and files a test-only `mod` declares.
+/// `*_tests.rs`, plus `tests_*.rs`) and files a test-only `mod` declares.
 struct Tree<'a> {
     repo: &'a Path,
     head: &'a str,

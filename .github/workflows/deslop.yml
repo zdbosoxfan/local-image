@@ -1,7 +1,7 @@
 name: De-slop
 # Every pull request needs two checks before it merges (docs/DEVELOPMENT.md#de-slop-gate). This is
 # slop-check: `cargo xtask slop-check` on the lines the pull request adds, for mechanical slop
-# patterns from the No-Slop policy. It finds leads; it is not the review, which is
+# patterns that break AGENTS.md. It finds leads; it is not the review, which is
 # deslop-review.yml. It is separate from ci.yml because its "result" job cannot wait on jobs of
 # another workflow.
 on:
