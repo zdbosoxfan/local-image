@@ -40,6 +40,7 @@ mod fx;
 pub mod plan;
 pub mod plan_cache;
 pub mod scaled_view;
+mod texels;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -54,6 +55,7 @@ use photocraft_raster::{Surface, Tile};
 
 use li_gpu::health::{DeviceHealth, Fault};
 pub use plan::{Kernel, Plan, Role, Unsupported, plan};
+use texels::{TexKind, convert_tile, convert_tiles};
 
 /// Accumulator format for intermediate buffers. Full float: discontinuous operations
 /// (Posterize, Threshold, Hard Mix, Dissolve) must land on the same side of their thresholds as
@@ -108,60 +110,14 @@ pub struct Stats {
     pub fx_programs: usize,
     /// Effect-map pixels written (all stages).
     pub fx_pixels: u64,
+    /// Effect-shape pixels read to check that a moved layer's shape moved unchanged with it.
+    pub fx_checked: u64,
     /// Page cells the region spans (each binds only the layer pages it overlaps).
     pub cells: usize,
     /// Layer pages and paged effect maps evicted to stay within the memory budgets.
     pub evicted: usize,
     /// Intermediate submits of a huge refresh (to bound staging and evicted memory).
     pub flushes: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TexKind {
-    /// RGBA8 tiles copied verbatim.
-    Rgba8Direct,
-    /// Other 8-bit formats converted to RGBA8.
-    Rgba8,
-    /// 16/32-bit formats converted to RGBA16F.
-    Rgba16F,
-    /// CPU-decoded float32 for Blend If and native tones, including RGB8: a UNORM load's
-    /// implementation-dependent rounding must not decide an inclusive threshold.
-    Rgba32F,
-    /// GRAY8 masks copied verbatim.
-    R8Direct,
-    /// Other masks as R32F.
-    R32F,
-}
-
-impl TexKind {
-    fn for_surface(role: Role, f: PixelFormat, precise: bool) -> Self {
-        match role {
-            Role::Content | Role::Stroke if precise => TexKind::Rgba32F,
-            Role::Content | Role::Stroke if f == PixelFormat::RGBA8 => TexKind::Rgba8Direct,
-            Role::Content | Role::Stroke if f.sample == SampleType::U8 => TexKind::Rgba8,
-            Role::Content | Role::Stroke => TexKind::Rgba16F,
-            Role::Mask if f == PixelFormat::GRAY8 => TexKind::R8Direct,
-            Role::Mask => TexKind::R32F,
-        }
-    }
-    fn format(self) -> wgpu::TextureFormat {
-        match self {
-            TexKind::Rgba8Direct | TexKind::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-            TexKind::Rgba16F => wgpu::TextureFormat::Rgba16Float,
-            TexKind::Rgba32F => wgpu::TextureFormat::Rgba32Float,
-            TexKind::R8Direct => wgpu::TextureFormat::R8Unorm,
-            TexKind::R32F => wgpu::TextureFormat::R32Float,
-        }
-    }
-    fn bytes_per_pixel(self) -> usize {
-        match self {
-            TexKind::Rgba8Direct | TexKind::Rgba8 => 4,
-            TexKind::Rgba16F => 8,
-            TexKind::Rgba32F => 16,
-            TexKind::R8Direct => 1,
-            TexKind::R32F => 4,
-        }
-    }
 }
 
 /// Index into the render's resident key list, and the texture's region (x, y, w, h).
@@ -274,6 +230,8 @@ struct FxEntry {
     shape_key: u64,
     /// Tiles the shape was rendered from (content, mask): damage is their difference.
     tiles: [Option<fx::Tiles>; 2],
+    /// Where those sources were moved from, when the shape is theirs alone.
+    lineage: Option<fx::Lineage>,
     /// Groups: the tiles `shape_key` hashes, by address only (see [`fx::Tiles`]).
     _pin: Vec<std::sync::Weak<Tile>>,
     /// The shape on the CPU (distance fields are computed from it) and on the GPU.
@@ -1612,23 +1570,11 @@ impl Compositor {
             let staged = mapped.is_some();
             let default = default_nonzero.then(|| convert_tile(surface, None, kind, TileCoord::new(0, 0)));
             let row = TILE_SIZE as usize * bpp;
-            for c in region.tiles() {
-                let converted;
-                let bytes = match (surface.tile(c), &default) {
-                    (Some(t), _) => {
-                        converted = convert_tile(surface, Some(t), kind, c);
-                        stats.tiles_uploaded += 1;
-                        stats.bytes_uploaded += converted.len();
-                        r.tiles.insert(c, t.clone());
-                        &converted
-                    }
-                    (None, Some(d)) => d,
-                    (None, None) => continue,
-                };
+            let mut place = |r: &Resident, c: TileCoord, bytes: &[u8]| {
                 let Some(view) = mapped.as_mut() else {
-                    write_tile(queue, &r, c, bytes);
+                    write_tile(queue, r, c, bytes);
                     self.staged += bytes.len() as u64;
-                    continue;
+                    return;
                 };
                 let tr = c.rect();
                 let (ox, oy) = ((tr.x0 - region.x0) as usize, (tr.y0 - region.y0) as usize);
@@ -1638,7 +1584,23 @@ impl Compositor {
                         view.slice(o..o + row).copy_from_slice(src);
                     }
                 }
+            };
+            let mut present = Vec::new();
+            for c in region.tiles() {
+                match (surface.tile(c), &default) {
+                    (Some(t), _) => present.push((c, t)),
+                    (None, Some(d)) => place(&r, c, d),
+                    (None, None) => {}
+                }
             }
+            convert_tiles(surface, present, kind, |t, cs, bytes| {
+                for &c in cs {
+                    place(&r, c, bytes);
+                    stats.tiles_uploaded += 1;
+                    stats.bytes_uploaded += bytes.len();
+                    r.tiles.insert(c, t.clone());
+                }
+            });
             drop(mapped);
             if let Some(staging) = staging {
                 staging.unmap();
@@ -1666,18 +1628,13 @@ impl Compositor {
         r.stamp = self.stamp;
         r.doc = doc;
         let mut blank: Option<Vec<u8>> = None;
+        let mut changed = Vec::new();
         for c in region.tiles() {
             match surface.tile(c) {
                 Some(t) => {
-                    if r.tiles.get(&c).is_some_and(|old| Arc::ptr_eq(old, t)) {
-                        continue;
+                    if r.tiles.get(&c).is_none_or(|old| !Arc::ptr_eq(old, t)) {
+                        changed.push((c, t));
                     }
-                    let bytes = convert_tile(surface, Some(t), kind, c);
-                    write_tile(queue, r, c, &bytes);
-                    stats.tiles_uploaded += 1;
-                    stats.bytes_uploaded += bytes.len();
-                    self.staged += bytes.len() as u64;
-                    r.tiles.insert(c, t.clone());
                 }
                 None => {
                     if r.tiles.remove(&c).is_none() {
@@ -1696,6 +1653,15 @@ impl Compositor {
                 }
             }
         }
+        convert_tiles(surface, changed, kind, |t, cs, bytes| {
+            for &c in cs {
+                write_tile(queue, r, c, bytes);
+                stats.tiles_uploaded += 1;
+                stats.bytes_uploaded += bytes.len();
+                self.staged += bytes.len() as u64;
+                r.tiles.insert(c, t.clone());
+            }
+        });
         Some((key, [region.x0, region.y0, region.width() as i32, region.height() as i32]))
     }
 
@@ -1847,15 +1813,20 @@ impl Compositor {
             fx::shape_key(layer, canvas)
         };
         let (content_src, mask_src) = if is_group { (None, None) } else { fx::shape_sources(layer) };
+        let lineage = fx::lineage(layer);
         let frame = self.frame;
         let (rw, rh) = (region.width(), region.height());
 
         // What changed: everything (new settings / size), the position only, some tiles, or
         // nothing.
         let mut damage = Rect::EMPTY;
-        let prev = self.fx.get(&key).filter(|e| e.shape_key == shape_key).map(|e| e.region);
+        let cached = self.fx.get(&key).map(|e| (e.region, e.shape_key == shape_key));
         let mut rebuild = true;
-        if prev == Some(region)
+        // The kept maps moved with the layer.
+        let mut moved = false;
+        // The shape over the whole region, when the move check read it.
+        let mut fresh = None;
+        if cached == Some((region, true))
             && let Some(e) = self.fx.get(&key)
         {
             rebuild = false;
@@ -1869,19 +1840,36 @@ impl Compositor {
                 damage = if damage.is_empty() { d } else { damage.union(&d) };
             }
             damage = damage.intersect(&region);
-        } else if let Some(old) = prev
+        } else if let Some((old, same_key)) = cached
+            && (same_key || is_group)
+            && old != region
             && (old.width(), old.height()) == (rw, rh)
             && !region.is_empty()
             && !fx::has_noise(layer)
         {
             // Moved by whole pixels: maps are computed relative to the region, so if the shape
-            // moved unchanged with it, every map is still exact.
-            let v = fx::shape(doc, layer, region);
+            // moved unchanged with it, every map is still exact. A group's key holds its
+            // children's tiles by position, so a moved group always misses it; its maps read
+            // nothing of the group but its shape, so the shape alone decides. Sources moved by
+            // the region's own step (every frame of a Move drag) carry the shape with them, so
+            // it needs no reading.
+            let (dx, dy) = (i64::from(region.x0) - i64::from(old.x0), i64::from(region.y0) - i64::from(old.y0));
+            let kept = self.fx.get(&key).and_then(|e| e.lineage);
+            let followed = kept.zip(lineage).is_some_and(|(from, to)| fx::moved_by(from, to, dx, dy));
+            if !followed {
+                stats.fx_checked += u64::from(rw) * u64::from(rh);
+                fresh = Some(fx::shape(doc, layer, region));
+            }
             if let Some(e) = self.fx.get_mut(&key)
-                && v == e.shape_cpu
+                && fresh.as_ref().is_none_or(|v| *v == e.shape_cpu)
             {
                 e.region = region;
+                if is_group {
+                    e.shape_key = shape_key;
+                    e._pin = fx::group_pins(layer, &doc.global_light);
+                }
                 rebuild = false;
+                moved = true;
             }
         }
         if rebuild {
@@ -1897,13 +1885,8 @@ impl Compositor {
                     region,
                     shape_key,
                     tiles: [None, None],
-                    _pin: if is_group {
-                        let mut pin = Vec::new();
-                        fx::group_key(layer, &doc.global_light, &mut |t| pin.push(Arc::downgrade(t)));
-                        pin
-                    } else {
-                        Vec::new()
-                    },
+                    lineage: None,
+                    _pin: if is_group { fx::group_pins(layer, &doc.global_light) } else { Vec::new() },
                     shape_cpu: vec![0.0; n],
                     shape,
                     fields: HashMap::new(),
@@ -1921,6 +1904,7 @@ impl Compositor {
         e.stamp = stamp;
         e.doc = doc.id;
         e.tiles = [content_src.map(fx::snapshot), mask_src.map(fx::snapshot)];
+        e.lineage = lineage;
         if region.is_empty() {
             return;
         }
@@ -1930,10 +1914,18 @@ impl Compositor {
         // Shape over the damage (compose's own alpha).
         if !damage.is_empty() {
             stats.fx_shapes += 1;
-            let v = fx::shape(doc, layer, damage);
-            fx::paste(&mut e.shape_cpu, region, damage, &v);
-            e.shape.write_r32(queue, region, damage, &v);
-            staged += v.len() as u64 * 4;
+            // After a failed move check the damage is the whole region it read.
+            let v = fresh.unwrap_or_else(|| fx::shape(doc, layer, damage));
+            // Changed tiles need not change the shape (paint on opaque pixels, a layer larger
+            // than its effect region moving under it): kept maps are redone only where it differs.
+            let changed = if rebuild { damage } else { fx::changed(&e.shape_cpu, region, damage, &v) };
+            if !changed.is_empty() {
+                let part = if changed == damage { v } else { fx::crop(&v, damage, changed) };
+                fx::paste(&mut e.shape_cpu, region, changed, &part);
+                e.shape.write_r32(queue, region, changed, &part);
+                staged += part.len() as u64 * 4;
+            }
+            damage = changed;
         }
 
         // Programs, and the distance fields they read (max reach per field).
@@ -1995,7 +1987,9 @@ impl Compositor {
             }
             let Some(e) = self.fx.get_mut(&key) else { return };
             let same = e.progs[i].key == prog.key && e.progs[i].maps.len() == prog.maps;
-            let d = if same { damage } else { region };
+            // An unlinked bevel texture is placed in document space: moved maps slide over it.
+            let anchored = moved && prog.stages.iter().any(|s| s.pattern.is_some());
+            let d = if same && !anchored { damage } else { region };
             if d.is_empty() {
                 continue;
             }
@@ -2176,41 +2170,6 @@ fn precise_inputs(plan: &Plan<'_>, depth: SampleType) -> bool {
     })
 }
 
-/// Tile pixels in the texture's format. `tile = None` gives the default pixel everywhere.
-fn convert_tile(surface: &Surface, tile: Option<&Arc<Tile>>, kind: TexKind, c: TileCoord) -> Vec<u8> {
-    if let (Some(t), TexKind::Rgba8Direct | TexKind::R8Direct) = (tile, kind) {
-        return t.bytes().to_vec();
-    }
-    let n = (TILE_SIZE * TILE_SIZE) as usize;
-    let fmt = surface.format();
-    let ch = fmt.channels();
-    let raw: Vec<f32> = match tile {
-        Some(_) => surface.read_region(c.rect()),
-        None => surface.default_pixel().repeat(n),
-    };
-    let mut out = Vec::with_capacity(n * kind.bytes_per_pixel());
-    for px in raw.chunks_exact(ch) {
-        match kind {
-            TexKind::Rgba8Direct | TexKind::Rgba8 => {
-                let v = photocraft_raster::to_rgba(&fmt, px);
-                out.extend(v.map(|x| (x.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
-            }
-            TexKind::Rgba16F => {
-                let v = photocraft_raster::to_rgba(&fmt, px);
-                for x in v {
-                    out.extend(half::f16::from_f32(x).to_le_bytes());
-                }
-            }
-            TexKind::Rgba32F => {
-                out.extend(photocraft_raster::to_rgba(&fmt, px).into_iter().flat_map(f32::to_le_bytes));
-            }
-            TexKind::R8Direct => out.push((px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8),
-            TexKind::R32F => out.extend(px[0].to_le_bytes()),
-        }
-    }
-    out
-}
-
 fn lut_texture(device: &wgpu::Device, queue: &wgpu::Queue, rows: &[[f32; 4096]]) -> (wgpu::Texture, wgpu::TextureView) {
     let t = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("pc_compose_lut"),
@@ -2367,20 +2326,6 @@ mod tests {
                 assert!(precise_inputs(&plan, depth), "existing native tone policy at {depth:?}");
             }
         }
-    }
-
-    #[test]
-    fn threshold_sources_upload_cpu_decoded_sample_bits() {
-        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
-            let format = PixelFormat::new(photocraft_color::ColorMode::Rgb, sample, true);
-            let surface = Surface::with_default(format, &[200.0 / 255.0, 50.0 / 255.0, 1.0, 0.8]);
-            assert_eq!(TexKind::for_surface(Role::Content, format, true), TexKind::Rgba32F);
-            let bytes = convert_tile(&surface, None, TexKind::Rgba32F, TileCoord::new(0, 0));
-            let actual: [u32; 4] = std::array::from_fn(|c| u32::from_le_bytes(bytes[c * 4..c * 4 + 4].try_into().unwrap()));
-            let expected = photocraft_raster::to_rgba(&format, &surface.default_pixel()).map(f32::to_bits);
-            assert_eq!(actual, expected, "{sample:?}");
-        }
-        assert_eq!(TexKind::for_surface(Role::Content, PixelFormat::RGBA8, false), TexKind::Rgba8Direct);
     }
 
     #[test]

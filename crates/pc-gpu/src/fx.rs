@@ -11,7 +11,8 @@
 //! computed per layer state and uploaded once, and only where the layer changed:
 //!
 //! - damage is the union of the layer's tiles whose copy-on-write `Arc` changed, so a brush dab
-//!   recomputes one 256² tile of shape;
+//!   recomputes one 256² tile of shape; the steps below then take as damage only the part of it
+//!   where the shape's values changed (none for paint on already opaque pixels);
 //! - a distance field is exact up to the distance its effects can use (beyond it every consumer
 //!   saturates), so it is recomputed over the damage grown by that reach, from a window grown by
 //!   the reach again; large windows split into bands computed in parallel;
@@ -500,7 +501,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
 // CPU inputs: shape and distance fields
 
 /// Row-major crop of the region-sized `shape` to `r` (inside `region`).
-fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
+pub(crate) fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
     let sw = region.width() as usize;
     let mut out = Vec::with_capacity(r.width() as usize * r.height() as usize);
     for y in r.y0..r.y1 {
@@ -523,13 +524,13 @@ fn bands(r: Rect, rows: i32) -> Vec<Rect> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
     use rayon::prelude::*;
     items.into_par_iter().map(f).collect()
 }
 
 #[cfg(target_arch = "wasm32")]
-fn par_map<T, R>(items: Vec<T>, f: impl Fn(T) -> R) -> Vec<R> {
+pub(crate) fn par_map<T, R>(items: Vec<T>, f: impl Fn(T) -> R) -> Vec<R> {
     items.into_iter().map(f).collect()
 }
 
@@ -584,6 +585,25 @@ pub(crate) fn paste(shape: &mut [f32], region: Rect, r: Rect, v: &[f32]) {
     }
 }
 
+/// The smallest rectangle inside the non-empty `r` holding every pixel where `v` (row-major over
+/// `r`) differs from the region-sized `shape`. Bits are compared, so a NaN never passes for
+/// unchanged.
+pub(crate) fn changed(shape: &[f32], region: Rect, r: Rect, v: &[f32]) -> Rect {
+    let sw = region.width() as usize;
+    let w = r.width() as usize;
+    let differs = |(new, old): (&f32, &f32)| new.to_bits() != old.to_bits();
+    let mut d = Rect::EMPTY;
+    for (row, new) in v.chunks_exact(w).enumerate() {
+        let o = (r.y0 - region.y0) as usize * sw + row * sw + (r.x0 - region.x0) as usize;
+        let old = &shape[o..o + w];
+        let Some(first) = new.iter().zip(old).position(differs) else { continue };
+        let last = new.iter().zip(old).rposition(differs).unwrap_or(first);
+        let y = r.y0 + row as i32;
+        d = d.union(&Rect::new(r.x0 + first as i32, y, r.x0 + last as i32 + 1, y + 1));
+    }
+    d
+}
+
 // Shape identity and damage
 
 /// A shape source's tiles by address: a [`std::sync::Weak`] reserves the address (so a new tile
@@ -619,6 +639,27 @@ pub(crate) fn shape_sources(layer: &Layer) -> (Option<&Surface>, Option<&Surface
     };
     let mask = layer.mask.as_ref().filter(|m| m.enabled).map(|m| &m.surface);
     (content, mask)
+}
+
+/// Where a layer's shape sources (content, mask) were moved from:
+/// [`Surface::translation_identity`] of each.
+pub(crate) type Lineage = [Option<(u64, i64, i64)>; 2];
+
+/// The [`Lineage`] of `layer`, when its shape is read from those surfaces alone wherever the layer
+/// sits: not for a fill layer (its shape ends at the canvas), a shape layer (its outline), a
+/// group, or a layer with a vector or feathered mask (read from the canvas-wide combined mask).
+pub(crate) fn lineage(layer: &Layer) -> Option<Lineage> {
+    let plain = matches!(layer.content, LayerContent::Raster(_) | LayerContent::Smart(_) | LayerContent::Text(_))
+        && layer.vector_mask.is_none()
+        && !photocraft_compose::masks::has_feather(layer);
+    let (content, mask) = shape_sources(layer);
+    plain.then(|| [content, mask].map(|s| s.map(Surface::translation_identity)))
+}
+
+/// Whether the sources `new` hold the pixels of `old` moved by (`dx`, `dy`): the shape then moved
+/// unchanged with them.
+pub(crate) fn moved_by(old: Lineage, new: Lineage, dx: i64, dy: i64) -> bool {
+    new == old.map(|s| s.map(|(source, x, y)| (source, x + dx, y + dy)))
 }
 
 /// Everything a non-group layer's shape depends on except tile contents and position.
@@ -707,6 +748,13 @@ pub(crate) fn group_key(layer: &Layer, light: &GlobalLight, pin: &mut dyn FnMut(
         _ => walk(layer, &mut h, pin),
     }
     h.finish()
+}
+
+/// The tiles [`group_key`] hashes, for a cache entry to reserve their addresses.
+pub(crate) fn group_pins(layer: &Layer, light: &GlobalLight) -> Vec<std::sync::Weak<Tile>> {
+    let mut pin = Vec::new();
+    group_key(layer, light, &mut |t| pin.push(Arc::downgrade(t)));
+    pin
 }
 
 #[cfg(test)]
