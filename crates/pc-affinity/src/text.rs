@@ -200,6 +200,9 @@ pub(crate) fn table(r: &mut Reader, id: ObjId, world: Affine) -> Option<Table> {
     let vertical = edges(b"CEdg", (ncols + 1) * nrows);
     let horizontal = edges(b"REdg", ncols * (nrows + 1));
     if let Some(format) = s.obj(tabl, b"TFmt") {
+        if !r.charge_slots(s.array_len(format, b"Clls")) {
+            return None;
+        }
         let filled = s.objs(format, b"Clls").into_iter().filter_map(|c| s.obj(c, b"Fill")).any(|f| s.obj(f, b"FDeF").is_some_and(|d| !s.is(d, b"FilN")));
         if filled {
             r.warn("table cell fills (left out)");

@@ -423,6 +423,26 @@ mod bounds {
     }
 
     #[test]
+    fn shared_table_cell_formats_exhaust_the_document_work_budget() {
+        // A 1 x 1 table without text: each grid axis is an f64 array holding its two bounds.
+        let axis = || {
+            let mut bounds = vec![0x8a];
+            bounds.extend(tag(b"Posn").0.to_le_bytes());
+            bounds.extend(2u32.to_le_bytes());
+            bounds.extend([0f64, 20.].iter().flat_map(|v| v.to_le_bytes()));
+            F::Obj(tag(b"TPos"), vec![(tag(b"Posn"), F::Raw(bounds))])
+        };
+        let format = F::Obj(tag(b"TFmt"), vec![(tag(b"Clls"), F::Shared(vec![F::Null; 1_000_000]))]);
+        let grid = F::Obj(tag(b"Tabl"), vec![(tag(b"CPos"), axis()), (tag(b"RPos"), axis()), (tag(b"TFmt"), format)]);
+        let story = F::Obj(tag(b"StSt"), vec![(tag(b"Blok"), F::Objs(tag(b"Blok"), vec![]))]);
+        let fields = vec![(tag(b"TxtH"), F::Obj(tag(b"TxtH"), vec![(tag(b"Tabl"), grid)])), (tag(b"StSt"), story)];
+        let mut children = vec![F::Def(7, vec![tag(b"TxtT")], fields)];
+        children.extend(std::iter::repeat_n(F::Ref(7), 8));
+        let result = crate::read(&document(children), Limits::default());
+        assert!(matches!(result, Err(Error::Limit("array traversal slots"))), "{:?}", result.as_ref().err());
+    }
+
+    #[test]
     fn shared_raster_states_exhaust_the_document_work_budget() {
         for columns in [1, 1_000_000] {
             let bitmap = F::Obj(
