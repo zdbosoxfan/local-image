@@ -131,6 +131,8 @@ pub struct SidecarData {
     pub city: Option<String>,
     pub state: Option<String>,
     pub country: Option<String>,
+    /// The position (`exif:GPSLatitude` / `exif:GPSLongitude`, signed degrees), when the packet has a valid one.
+    pub gps: Option<(f64, f64)>,
     pub alt_text: Option<String>,
     pub extended_description: Option<String>,
     pub keywords: Option<Vec<String>>,
@@ -179,6 +181,7 @@ pub fn parse_sidecar(xmp: &str, raw: bool) -> std::result::Result<SidecarData, S
         city: m.city.clone(),
         state: m.state.clone(),
         country: m.country.clone(),
+        gps: m.gps.as_ref().map(|g| (g.latitude, g.longitude)).filter(|(lat, lon)| lat.abs() <= 90.0 && lon.abs() <= 180.0),
         alt_text: m.alt_text.clone(),
         extended_description: m.extended_description.clone(),
         keywords: (!m.keywords.is_empty() || !m.hierarchical_keywords.is_empty())
@@ -262,6 +265,9 @@ pub fn merge_into(p: &mut Photo, sc: &SidecarData, now: &str) -> bool {
     }
     if sc.creator.is_some() {
         m.creators = sc.creators.clone().unwrap_or_default();
+    }
+    if sc.gps.is_some() {
+        m.gps = sc.gps;
     }
     if let Some(marked) = sc.copyright_marked {
         m.copyright_status = lightcraft_catalog::CopyrightStatus::from_marked(Some(marked));
@@ -365,6 +371,9 @@ impl SidecarData {
         }
         if other.country.is_some() {
             self.country = other.country;
+        }
+        if other.gps.is_some() {
+            self.gps = other.gps;
         }
         if other.alt_text.is_some() {
             self.alt_text = other.alt_text;
@@ -758,9 +767,9 @@ pub const OWNED: &[&str] = &[
     "lc:*",
 ];
 
-/// Properties replaced only when LightCraft has a value (capture time; GPS, which LightCraft
-/// doesn't read from sidecars): otherwise the sidecar's own value stays. Anything else LightCraft
-/// writes (`xmp:CreatorTool`) goes only into new sidecars.
+/// Properties replaced only when LightCraft has a value (capture time; GPS): otherwise the
+/// sidecar's own value stays. Anything else LightCraft writes (`xmp:CreatorTool`) goes only into
+/// new sidecars.
 pub const OWNED_IF_STATED: &[&str] = &["exif:DateTimeOriginal", "photoshop:DateCreated", "exif:GPSLatitude", "exif:GPSLongitude"];
 
 /// Write `data` to `path` atomically: a temp file next to it, synced, then renamed over it.

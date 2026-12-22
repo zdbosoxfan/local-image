@@ -918,6 +918,27 @@ fn gps_typed_in_is_saved_to_xmp() {
     assert!(s.catalog.photo(id).unwrap().meta.gps.is_none());
 }
 
+/// A position set in the library is written to the sidecar, and a fresh import of the folder reads it back.
+#[test]
+fn a_position_written_to_the_sidecar_comes_back_on_reimport() {
+    let src = temp_dir("gps-reimport");
+    write_png(&src.join("g.png"), 8);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    let id = only(&s);
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.setMeta", &json!({"gps": [12.3456, -45.6789]})).unwrap();
+    assert!(src.join("g.xmp").is_file());
+    drop(s);
+
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let (lat, lon) = s.catalog.photo(only(&s)).unwrap().meta.gps.expect("the position comes back from the sidecar");
+    assert!((lat - 12.3456).abs() < 1e-4 && (lon + 45.6789).abs() < 1e-4, "{lat} {lon}");
+    let _ = std::fs::remove_dir_all(&src);
+}
+
 /// DNG export compression: lossless, zip and none all decode; none is the biggest.
 #[test]
 #[ignore = "needs corpus/raw/nef-nikon-d5100-uncompressed.nef (raw.pixls.us, CC0; LIGHTCRAFT_CORPUS overrides the root)"]

@@ -83,9 +83,11 @@ pub(crate) fn prepare_guarded(
         let mut meta = export_metadata(p, o);
         if let (Some(meta), Some(original)) = (&mut meta, &o.source_metadata) {
             meta.fill_missing(original);
+            // a position read back from a sidecar is rounded to a millionth of a minute
+            let same = |a: f64, b: f64| (a - b).abs() < 1e-7;
             if let (Some(gps), Some(old)) = (&mut meta.gps, &original.gps)
-                && gps.latitude == old.latitude
-                && gps.longitude == old.longitude
+                && same(gps.latitude, old.latitude)
+                && same(gps.longitude, old.longitude)
             {
                 gps.altitude = old.altitude;
             }
