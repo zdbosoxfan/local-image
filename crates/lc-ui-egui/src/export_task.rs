@@ -11,11 +11,13 @@
 
 use std::sync::mpsc::{Receiver, channel};
 
-use lightcraft_engine::export::{Destination, ExportOptions, PreparedExport, run_batch_with_ctl};
+use lightcraft_engine::catalog::PhotoId;
+use lightcraft_engine::export::{Destination, ExportOptions, PreparedExport, folder_is_missing, run_batch_with_ctl};
 use lightcraft_sysmem::JobCtl;
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
+use crate::panels::export_dialog::{apply_export_params, new_dialog, ready_to_export_photos};
 
 pub struct ExportTask {
     library_generation: u64,
@@ -94,6 +96,64 @@ pub fn start(
     work();
     app.export = Some(ExportTask { library_generation: app.session.library_generation, total, job, rx, after });
     Ok(json!({"background": true, "total": total}))
+}
+
+/// File ▸ Export with Previous: the selected photos, exported as the last export was. Its folder may
+/// be on a network share that no longer answers, so a worker looks for it before the export starts.
+pub fn export_previous(app: &mut LightcraftApp) -> Result<Value, String> {
+    const CHECK: &str = "Checking previous export folder";
+    let prev = app.session.last_export.clone().ok_or("nothing exported yet — use Export…")?;
+    let ids = crate::control::export_targets(app);
+    let dir = prev.get("dir").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+    if cfg!(target_arch = "wasm32") || dir.is_empty() || ExportOptions::from_json(&prev).same_folder {
+        return repeat_export(app, &prev, &ids);
+    }
+    if !app.tasks.is_running(CHECK) {
+        crate::tasks::spawn(
+            app,
+            CHECK,
+            move || folder_is_missing(&dir),
+            move |app, ctx, missing| {
+                // Another export has run since: these are no longer the previous settings.
+                if app.session.last_export.as_ref() != Some(&prev) {
+                    return;
+                }
+                let done = match missing {
+                    Ok(true) => {
+                        if app.ui.dialog.is_none() {
+                            let mut dlg = new_dialog(String::new());
+                            apply_export_params(&mut dlg, &prev, true);
+                            app.ui.dialog = Some(dlg);
+                        }
+                        Err(li_i18n::library::t("The previous export folder is no longer available. Choose another folder.").to_string())
+                    }
+                    Ok(false) => repeat_export(app, &prev, &ids),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = done {
+                    app.toast_error(ctx, e);
+                }
+            },
+        )?;
+    }
+    Ok(json!({"background": true}))
+}
+
+/// Export `ids` with the params `prev` of an earlier export, asking first about files in the way when
+/// it did.
+fn repeat_export(app: &mut LightcraftApp, prev: &Value, ids: &[PhotoId]) -> Result<Value, String> {
+    let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
+    let mut dlg = new_dialog(dir);
+    apply_export_params(&mut dlg, prev, true);
+    if !ready_to_export_photos(app, &mut dlg, ids) {
+        app.ui.dialog = Some(dlg);
+        return Ok(json!({"needsConflictChoice": true}));
+    }
+    let mut params = prev.clone();
+    if let Some(o) = params.as_object_mut() {
+        o.insert("ids".into(), json!(ids));
+    }
+    crate::control::export_active(app, &params)
 }
 
 /// Per frame: when the batch finishes, report it (its progress row is drawn by the Library's task
@@ -201,6 +261,37 @@ mod library_origin_tests {
         assert!(app.session.undo.is_empty());
         assert_eq!(app.last_export_result.as_ref().unwrap()["libraryChanged"], true);
     }
+
+    #[test]
+    fn a_renamed_export_folder_prompts_for_a_replacement() {
+        let base = std::env::temp_dir().join(format!("lc-renamed-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let previous = base.join("exports");
+        std::fs::create_dir_all(&previous).unwrap();
+        std::fs::rename(&previous, base.join("renamed")).unwrap();
+        let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = wrote.clone();
+        let services = crate::Services {
+            write: Some(Box::new(move |_, _| {
+                writer.store(true, Ordering::Relaxed);
+                Ok(())
+            })),
+            ..Default::default()
+        };
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
+        app.session.last_export = Some(json!({"dir": previous, "format": "png", "width": 32}));
+
+        assert_eq!(app.run("app.exportPrevious", json!({})), Ok(json!({"background": true})));
+        assert!(crate::tasks::wait(&mut app, &egui::Context::default(), std::time::Duration::from_secs(60)));
+        assert!(!wrote.load(Ordering::Relaxed), "no files go to the old folder");
+        assert!(
+            matches!(&app.ui.dialog, Some(crate::state::Dialog::Export { opts, dir, .. }) if dir.is_empty() && opts.format.extension() == "png"),
+            "{:?}",
+            app.ui.dialog
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// An export's warnings are said with its summary, once each however many photos had them.
     #[test]
     fn export_warnings_are_said_once_each() {

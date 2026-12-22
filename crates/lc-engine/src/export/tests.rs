@@ -370,6 +370,19 @@ fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
     }
 }
 
+#[test]
+fn only_a_missing_export_folder_requires_replacement() {
+    let dir = std::env::temp_dir().join(format!("lc-export-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("file");
+    std::fs::write(&file, b"").unwrap();
+    assert_eq!(folder_is_missing(&dir.to_string_lossy()), Ok(false));
+    assert_eq!(folder_is_missing(&dir.join("gone").to_string_lossy()), Ok(true));
+    assert!(folder_is_missing(&file.to_string_lossy()).is_err(), "a file is no folder to export to");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn names_keep_both_photos_on_the_real_disk(tag: &str, first: &str, second: &str) {
     let session = crate::Session::with_demo();
     let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));

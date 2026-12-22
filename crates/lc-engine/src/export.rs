@@ -485,6 +485,18 @@ pub fn planned_paths(
         .collect()
 }
 
+/// Whether the export folder `dir` is gone (renamed, or on a drive that isn't connected). An error
+/// when it can't be checked or is no folder. A stalled network share keeps the caller waiting.
+pub fn folder_is_missing(dir: &str) -> Result<bool, String> {
+    use std::io::ErrorKind;
+    match std::fs::metadata(dir) {
+        Ok(m) if m.is_dir() => Ok(false),
+        Ok(_) => Err(format!("{dir}: {}", std::io::Error::from(ErrorKind::NotADirectory))),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(format!("{dir}: {e}")),
+    }
+}
+
 /// Export `ids` in order ([`prepare_batch`] + [`run_batch`]), stopping at the first error.
 pub fn export_batch(
     session: &mut crate::Session,

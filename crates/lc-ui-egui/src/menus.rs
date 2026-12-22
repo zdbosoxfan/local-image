@@ -1408,20 +1408,7 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             let url = crate::links::url_of(id).unwrap_or(crate::links::WEBSITE);
             crate::links::open(app, url)
         }
-        "app.exportPrevious" => match app.session.last_export.clone() {
-            Some(prev) => {
-                let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
-                let mut dlg = crate::panels::export_dialog::new_dialog(dir);
-                crate::panels::export_dialog::apply_export_params(&mut dlg, &prev, true);
-                if !crate::panels::export_dialog::ready_to_export(app, &mut dlg) {
-                    app.ui.dialog = Some(dlg);
-                    Ok(json!({"needsConflictChoice": true}))
-                } else {
-                    crate::control::export_active(app, &prev)
-                }
-            }
-            None => Err("nothing exported yet — use Export…".into()),
-        },
+        "app.exportPrevious" => crate::export_task::export_previous(app),
         _ => return None,
     };
     Some(r)
