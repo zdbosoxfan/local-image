@@ -2,14 +2,15 @@
 //!
 //! PSD import keeps a placed layer's source as `SmartSource::Linked { path: <Idnt uuid> }` and the
 //! file bytes stay inside the preserved global block (so PSD export stays byte-stable). This module
-//! finds the bytes for a uuid when the engine needs to re-render the smart object from its source.
+//! finds the bytes for a uuid when the engine needs to re-render the smart object from its source,
+//! and tells such an embedded file from a link to a file on disk ([`is_embedded`]).
 //!
 //! Layout (Adobe PSD spec, "Linked Layer"): a sequence of items, each `u64 length` + item data,
 //! padded to 4 bytes. Item: type (`liFD` data / `liFE` external / `liFA` alias), version (1–7),
 //! Pascal uuid, Unicode file name, file type, creator, `u64` data length, open-descriptor flag (+
 //! versioned descriptor), then for `liFD` the raw file bytes.
 
-use photocraft_doc::Metadata;
+use photocraft_doc::{Metadata, SmartSource};
 use photocraft_psd::descriptor::VersionedDescriptor;
 
 /// An embedded file found in a linked-layer block.
@@ -18,6 +19,19 @@ pub struct LinkedFile {
     pub uuid: String,
     pub file_name: String,
     pub bytes: Vec<u8>,
+}
+
+/// An embedded (`liFD`) item, its file bytes still in the block.
+struct EmbeddedItem<'a> {
+    uuid: String,
+    file_name: String,
+    bytes: &'a [u8],
+}
+
+impl EmbeddedItem<'_> {
+    fn into_file(self) -> LinkedFile {
+        LinkedFile { uuid: self.uuid, file_name: self.file_name, bytes: self.bytes.to_vec() }
+    }
 }
 
 struct Rd<'a> {
@@ -49,7 +63,7 @@ impl<'a> Rd<'a> {
 }
 
 /// Parses one item; `None` for malformed data or non-`liFD` items.
-fn parse_item(item: &[u8]) -> Option<LinkedFile> {
+fn parse_item(item: &[u8]) -> Option<EmbeddedItem<'_>> {
     let mut r = Rd { d: item, p: 0 };
     let kind = r.take(4)?;
     let _version = r.u32()?;
@@ -65,12 +79,11 @@ fn parse_item(item: &[u8]) -> Option<LinkedFile> {
     if kind != b"liFD" {
         return None;
     }
-    let bytes = r.take(len)?.to_vec();
-    Some(LinkedFile { uuid, file_name, bytes })
+    let bytes = r.take(len)?;
+    Some(EmbeddedItem { uuid, file_name, bytes })
 }
 
-/// Every embedded (`liFD`) file in one linked-layer block's data.
-pub fn parse_linked_files(data: &[u8]) -> Vec<LinkedFile> {
+fn embedded_items(data: &[u8]) -> Vec<EmbeddedItem<'_>> {
     let mut out = Vec::new();
     let mut r = Rd { d: data, p: 0 };
     while let Some(len) = r.u64() {
@@ -82,16 +95,39 @@ pub fn parse_linked_files(data: &[u8]) -> Vec<LinkedFile> {
     out
 }
 
+/// Every embedded (`liFD`) file in one linked-layer block's data.
+pub fn parse_linked_files(data: &[u8]) -> Vec<LinkedFile> {
+    embedded_items(data).into_iter().map(EmbeddedItem::into_file).collect()
+}
+
+/// The embedded items of the document's preserved PSD linked-layer blocks.
+fn document_items(meta: &Metadata) -> impl Iterator<Item = EmbeddedItem<'_>> {
+    meta.psd_global_blocks.iter().filter(|(_, k, _)| matches!(k, b"lnk2" | b"lnk3" | b"lnkD")).flat_map(|(_, _, d)| embedded_items(d))
+}
+
 /// The embedded file for smart-object `uuid` among the document's preserved PSD global blocks.
 pub fn find_linked_file(meta: &Metadata, uuid: &str) -> Option<LinkedFile> {
     if uuid.is_empty() {
         return None;
     }
-    meta.psd_global_blocks
-        .iter()
-        .filter(|(_, k, _)| matches!(k, b"lnk2" | b"lnk3" | b"lnkD"))
-        .flat_map(|(_, _, d)| parse_linked_files(d))
-        .find(|f| f.uuid == uuid)
+    document_items(meta).find(|i| i.uuid == uuid).map(EmbeddedItem::into_file)
+}
+
+/// Whether a smart object's file is kept inside the document: embedded bytes, or the uuid of an
+/// embedded (`liFD`) file in the PSD's linked-layer blocks, which PSD import keeps as
+/// `Linked { path: <uuid> }`. A path on disk, or the uuid of an external (`liFE`) or alias item, is
+/// linked.
+pub fn is_embedded(meta: &Metadata, source: &SmartSource) -> bool {
+    match source {
+        SmartSource::Embedded { .. } => true,
+        SmartSource::Linked { path } => !path.is_empty() && document_items(meta).any(|i| i.uuid == *path),
+    }
+}
+
+/// The uuids of the embedded files in the document's PSD linked-layer blocks: the `Linked` paths
+/// [`is_embedded`] counts as embedded, read once for a whole document.
+pub fn embedded_uuids(meta: &Metadata) -> std::collections::HashSet<String> {
+    document_items(meta).map(|i| i.uuid).filter(|uuid| !uuid.is_empty()).collect()
 }
 
 /// The four-character file type Photoshop records for an embedded file, from its contents.

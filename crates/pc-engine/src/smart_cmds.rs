@@ -1005,13 +1005,12 @@ fn is_smart_child(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn update_all(s: &mut Session) -> Result<Value> {
-    let ids: Vec<LayerId> = s
-        .active()
-        .ok_or(EngineError::NoDocument)?
-        .doc
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    let embedded = photocraft_io::linked::embedded_uuids(&doc.metadata);
+    let ids: Vec<LayerId> = doc
         .walk()
         .into_iter()
-        .filter(|(_, _, l)| matches!(&l.content, LayerContent::Smart(sm) if matches!(sm.source, SmartSource::Linked { .. })))
+        .filter(|(_, _, l)| matches!(&l.content, LayerContent::Smart(sm) if matches!(&sm.source, SmartSource::Linked { path } if !embedded.contains(path))))
         .map(|(_, _, l)| l.id)
         .collect();
     let mut updated = Vec::new();
@@ -1185,11 +1184,11 @@ fn active_smart(s: &Session) -> std::result::Result<&SmartObject, String> {
 fn has_smart(s: &Session) -> std::result::Result<(), String> {
     active_smart(s).map(|_| ())
 }
+/// A file embedded in an opened PSD is embedded, though PSD import keeps its uuid as a `Linked` path.
 fn has_linked(s: &Session) -> std::result::Result<(), String> {
-    match active_smart(s)?.source {
-        SmartSource::Linked { .. } => Ok(()),
-        _ => Err("the smart object is embedded".into()),
-    }
+    let source = &active_smart(s)?.source;
+    let meta = &s.active().ok_or("no document open")?.doc.metadata;
+    if photocraft_io::linked::is_embedded(meta, source) { Err("the smart object is embedded".into()) } else { Ok(()) }
 }
 fn has_smart_filters(s: &Session) -> std::result::Result<(), String> {
     if active_smart(s)?.smart_filters.is_empty() { Err("the smart object has no smart filters".into()) } else { Ok(()) }
@@ -1365,6 +1364,8 @@ pub fn specs() -> Vec<CommandSpec> {
 
 mod unpack;
 
+#[cfg(test)]
+mod psd_embedded_kind_tests;
 #[cfg(test)]
 mod tests;
 

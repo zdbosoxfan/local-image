@@ -409,6 +409,8 @@ impl Ctx<'_> {
                 _ => stored,
             };
             LayerContent::Smart(SmartObject {
+                // The uuid of the file in the linked-layer blocks, embedded (`liFD`) or not: the
+                // bytes stay in the preserved block, and `linked::is_embedded` tells them apart.
                 source: SmartSource::Linked { path: id },
                 transform,
                 smart_filters: stack.filters,
