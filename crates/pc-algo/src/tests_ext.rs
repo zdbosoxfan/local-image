@@ -727,6 +727,24 @@ fn displace_reads_half_as_zero_on_deeper_maps() {
     }
 }
 
+/// A huge scale reads no further than the filter's own ±999 % does (1278.72 px, rounded up, and the
+/// bilinear neighbours); a non-finite one moves nothing.
+#[test]
+fn displace_bounds_its_scale_through_the_algorithm_api() {
+    let s = pattern(SampleType::F32, R);
+    for (scale, reach) in [(1e30, 1281), (-1e30, 1281), (f32::INFINITY, 2), (f32::NAN, 2)] {
+        let p = FilterParams::Displace {
+            horizontal: scale,
+            vertical: 0.0,
+            stretch: false,
+            undefined: UndefinedAreas::Repeat,
+            map: Some(map_image([1.0, 0.5, 0.5, 1.0])),
+            map_8bit: true,
+        };
+        assert_eq!(crate::global_source(&s, &p, R, R, None).rect, R.inflate(reach), "{scale}");
+    }
+}
+
 /// A layer with a pixel far past the canvas frames Displace over the canvas and that pixel, but the
 /// map moves pixels by at most the full shift: only the canvas grown by it is read, not the gap to
 /// the pixel, and the canvas's pixels come out as with a near one.
