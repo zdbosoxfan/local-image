@@ -107,6 +107,22 @@ pub fn has_feather(layer: &Layer) -> bool {
         || layer.vector_mask.as_ref().is_some_and(|v| v.enabled && feather_sigma(v.feather) > 0.0)
 }
 
+/// How far a feather of Gaussian `sigma` carries a mask's edge: three sigmas and two pixels, beyond
+/// which it is constant to well under a level.
+fn feather_reach(sigma: f32) -> i32 {
+    (sigma * 3.0).ceil() as i32 + 2
+}
+
+/// How far past a change to `layer`'s pixel mask the composite can change: its feather blurs the
+/// change outwards by this many pixels. 0 without an enabled, feathered pixel mask. A brush dab's
+/// own rect misses this halo, so redraws must add it.
+pub fn pixel_feather_reach(layer: &Layer) -> i32 {
+    match &layer.mask {
+        Some(m) if m.enabled && feather_sigma(m.feather) > 0.0 => feather_reach(feather_sigma(m.feather)),
+        _ => 0,
+    }
+}
+
 /// Shared Gaussian feather (replicated borders).
 fn gaussian(v: &mut [f32], w: usize, h: usize, sigma: f32) {
     li_raster::blur::gaussian_n(v, w, h, 1, sigma, false);
@@ -162,7 +178,7 @@ fn build_mask(layer: &Layer, canvas: Rect, budget: u64) -> Surface {
         1.0 - m.density * (1.0 - d)
     });
     let grow = |r: Rect, sigma: f32| {
-        let m = (sigma * 3.0).ceil() as i32 + 2;
+        let m = feather_reach(sigma);
         if r.is_empty() { r } else { Rect::new(r.x0.saturating_sub(m), r.y0.saturating_sub(m), r.x1.saturating_add(m), r.y1.saturating_add(m)) }
     };
     // Where the product can differ from `p_def × v_out`: the path's bounds, plus the pixel
@@ -294,6 +310,36 @@ mod tests {
             let warm = combined_mask(&layer, canvas).unwrap();
             assert!(repainted.tiles().zip(warm.tiles()).all(|((_, a), (_, b))| Arc::ptr_eq(a, b)));
         }
+    }
+
+    /// A dab painted into a feathered mask after its combined mask was cached (in place, as a live
+    /// stroke paints its own copy) gives the same soft result as building it from scratch. The halo
+    /// is what a redraw must cover ([`pixel_feather_reach`]), and it reaches past the dab.
+    #[test]
+    fn a_dab_into_a_cached_feathered_mask_matches_a_fresh_build() {
+        let canvas = Rect::new(0, 0, 200, 120);
+        let mut layer = Layer::raster("dabbed mask", PixelFormat::RGBA8);
+        layer.mask = Some(LayerMask { feather: 10.0, ..LayerMask::reveal_all() });
+        let warm = combined_mask(&layer, canvas).unwrap();
+        assert!((warm.sample_channel(100, 60, 0) - 1.0).abs() < 1e-6);
+        drop(warm);
+        let dab = Rect::new(90, 50, 110, 70);
+        layer.mask.as_mut().unwrap().surface.fill_rect(dab, &[0.0]);
+        let cached = combined_mask(&layer, canvas).unwrap();
+        let fresh = build_mask(&layer, canvas, u64::MAX);
+        assert_eq!(cached.read_region(canvas), fresh.read_region(canvas));
+        // Soft across the dab's edge, and changed past it (where the dab's own rect ends).
+        let edge = cached.sample_channel(dab.x1, 60, 0);
+        assert!(edge > 0.05 && edge < 0.95, "a soft edge at the dab's side: {edge}");
+        assert!(cached.sample_channel(dab.x1 + 8, 60, 0) < 0.99, "the feather reaches past the dab");
+        let reach = pixel_feather_reach(&layer);
+        assert_eq!(reach, feather_reach(feather_sigma(10.0)));
+        assert!((cached.sample_channel(dab.x1 + reach, 60, 0) - 1.0).abs() < 1e-4, "nothing changes past the reach");
+        layer.mask.as_mut().unwrap().feather = 0.0;
+        assert_eq!(pixel_feather_reach(&layer), 0);
+        layer.mask.as_mut().unwrap().feather = 10.0;
+        layer.mask.as_mut().unwrap().enabled = false;
+        assert_eq!(pixel_feather_reach(&layer), 0);
     }
 
     /// A cyclic scan over 96 vector-masked layers: the next plan rebuild rasterises none.
