@@ -52,11 +52,12 @@ pub fn import_tiff_page(name: &str, bytes: &[u8], page: Option<usize>) -> Result
     tiff_to_document(name, bands.upright())
 }
 
-/// A layered TIFF, decoded whole: its layers are built from the composite.
+/// A layered TIFF, decoded whole: its layers are built from the composite. It opens up to the same
+/// sides as a flat one while the decoded image fits `Limits::max_alloc`.
 fn import_layered_tiff(name: &str, bytes: &[u8], page: Option<usize>) -> Result<ImportResult, IoError> {
     // The orientation is ignored: rotating the composite but not the layers would misalign
     // them, so a layered TIFF keeps its stored orientation.
-    let keep = codecs::DecodeOptions { keep_orientation: true, limits: codecs::Limits::desktop_photo() };
+    let keep = codecs::DecodeOptions { keep_orientation: true, limits: codecs::Limits::banded() };
     let (img, orientation) = match page {
         None => (codecs::decode_with(bytes, &keep)?, codecs::tiff_orientation(bytes)),
         Some(p) => (codecs::decode_tiff_page(bytes, p, &keep)?, codecs::tiff_page_orientation(bytes, p)),
@@ -302,6 +303,38 @@ mod desktop_photo_tests {
         let error = crate::import("over-budget.jpg", &bytes).unwrap_err();
         assert!(matches!(error, IoError::Codec(codecs::CodecError::LimitExceeded(_))), "{error}");
         assert!(error.to_string().contains("pixels exceed max"), "the declared pixel ceiling must fire before decoding: {error}");
+    }
+
+    /// Large prints with layers are bounded by the decoded bytes, not by the desktop pixel ceiling.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn layered_tiff_is_bounded_by_bytes_not_by_the_desktop_pixel_ceiling() {
+        // The directory of a 60,000 x 40,000 8-bit gray TIFF in two LZW strips, with layer data.
+        // Every value fits its entry: (tag, type, count, value).
+        let entries: [(u16, u16, u32, [u16; 2]); 10] = [
+            (256, 3, 1, [60_000, 0]),
+            (257, 3, 1, [40_000, 0]),
+            (258, 3, 1, [8, 0]),
+            (259, 3, 1, [5, 0]),
+            (262, 3, 1, [1, 0]),
+            (273, 3, 2, [8, 8]),
+            (277, 3, 1, [1, 0]),
+            (278, 3, 1, [20_000, 0]),
+            (279, 3, 2, [1, 1]),
+            (37724, 7, 4, [1, 1]),
+        ];
+        let mut bytes = b"II*\0\x08\0\0\0".to_vec();
+        bytes.extend((entries.len() as u16).to_le_bytes());
+        for (tag, ty, count, value) in entries {
+            bytes.extend([tag, ty].iter().flat_map(|v| v.to_le_bytes()));
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        // Large enough for LZW to hold the declared pixels, so only the limits can refuse it.
+        bytes.resize(600_000, 0);
+        let error = crate::import("large-print.tif", &bytes).unwrap_err();
+        assert!(matches!(error, IoError::Codec(codecs::CodecError::LimitExceeded(_))), "{error}");
+        assert!(error.to_string().contains("2400000000 bytes exceed max_alloc"), "{error}");
     }
 }
 
