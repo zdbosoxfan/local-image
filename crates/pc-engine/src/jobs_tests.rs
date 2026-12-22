@@ -400,6 +400,23 @@ fn camera_raw_and_lens_filters_run_as_jobs_with_the_inline_result() {
 }
 
 #[test]
+fn camera_raw_and_lens_filters_refuse_a_locked_layer_before_a_job_starts() {
+    let mut s = session(64, 64);
+    s.edit("lock", |doc, active| {
+        doc.layer_mut(active.unwrap()).unwrap().locks.pixels = true;
+        Ok(())
+    })
+    .unwrap();
+    let steps = s.active().unwrap().history.past_len();
+    for cmd in ["filter.develop", "filter.lensCorrection", "filter.adaptiveWideAngle", "filter.cameraRaw"] {
+        let e = s.start(cmd, json!({})).unwrap_err().to_string();
+        assert!(e.contains("is locked"), "{cmd}: {e}");
+        assert!(!s.has_jobs(), "{cmd}");
+    }
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
+}
+
+#[test]
 fn open_runs_as_a_job_and_cancel_adds_nothing() {
     let mut src = session(40, 30);
     let doc = (*src.active().unwrap().doc).clone();

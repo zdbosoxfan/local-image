@@ -295,43 +295,73 @@ pub(crate) fn raw_enabled(s: &Session) -> std::result::Result<(), String> {
     }
 }
 
+/// What a filter on layer `id` refuses before its job starts: a missing layer, locked pixels, a
+/// layer that is neither pixels nor a smart object (a smart object takes a smart filter instead).
+pub(crate) fn check_target(doc: &Document, id: LayerId, label: &str) -> Result<()> {
+    let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+    if matches!(l.content, LayerContent::Smart(_)) {
+        return Ok(());
+    }
+    let locks = doc.effective_locks(id);
+    if locks.all || locks.pixels {
+        return Err(EngineError::Other(format!("layer \"{}\" is locked", l.name)));
+    }
+    if matches!(l.content, LayerContent::Raster(_)) { Ok(()) } else { Err(EngineError::Other(format!("{label} needs a pixel layer"))) }
+}
+
 /// Runs `f` on the target layer (pixel layer edited in place inside the selection; smart object
-/// gets a smart filter with `stored` params).
-fn run_filter(s: &mut Session, cmd: &str, label: &str, stored: Value, float_bg: bool, f: &dyn Fn(&Surface, Rect) -> Result<Surface>) -> Result<LayerId> {
+/// gets a smart filter with `stored` params), as a background job when started with
+/// [`Session::start`]. `finish` makes the command's result from the target layer and the
+/// milliseconds the filter took.
+fn run_filter(
+    s: &mut Session,
+    cmd: &'static str,
+    label: &'static str,
+    mut stored: Value,
+    float_bg: bool,
+    f: impl FnOnce(&Surface, Rect) -> Result<Surface> + Send + 'static,
+    finish: impl FnOnce(LayerId, f64) -> Value + Send + 'static,
+) -> Result<Value> {
     let id = target(s, &stored)?;
-    let mut stored = stored;
     if let Value::Object(m) = &mut stored {
         m.remove("layer");
     }
-    s.edit(label, |doc: &mut Document, _| {
-        let canvas = doc.bounds();
-        let selection = doc.selection.clone();
-        let locks = doc.effective_locks(id);
-        let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-        if let LayerContent::Smart(_) = l.content {
-            let sf = SmartFilter { command: cmd.to_string(), params: stored.clone(), blend: photocraft_color::BlendMode::Normal, opacity: 1.0, visible: true };
-            return crate::smart_cmds::add_smart_filter(doc, id, sf, selection.as_ref());
-        }
-        if locks.all || locks.pixels {
-            return Err(EngineError::Other(format!("layer \"{}\" is locked", l.name)));
-        }
-        // A Background layer gains transparency when the edge mode exposes it (as in Photoshop).
-        if float_bg && l.locks.position && l.name == "Background" {
-            l.locks.position = false;
-            l.locks.transparency = false;
-            l.name = "Layer 0".into();
-        }
-        let LayerContent::Raster(surf) = &mut l.content else {
-            return Err(EngineError::Other(format!("{label} needs a pixel layer")));
-        };
-        let out = f(surf, canvas)?;
-        *surf = match &selection {
-            Some(sel) => mix_by_selection(surf, &out, sel),
-            None => out,
-        };
-        Ok(())
-    })?;
-    Ok(id)
+    check_target(&s.active().ok_or(EngineError::NoDocument)?.doc, id, label)?;
+    crate::jobs::edit_job(
+        s,
+        label,
+        move |doc, _, ctx| {
+            ctx.check()?;
+            ctx.report(0.0, label);
+            let t0 = Stopwatch::start();
+            let canvas = doc.bounds();
+            let selection = doc.selection.clone();
+            let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+            if let LayerContent::Smart(_) = l.content {
+                let sf = SmartFilter { command: cmd.to_string(), params: stored, blend: photocraft_color::BlendMode::Normal, opacity: 1.0, visible: true };
+                crate::smart_cmds::add_smart_filter(doc, id, sf, selection.as_ref())?;
+                return Ok(t0.ms());
+            }
+            // A Background layer gains transparency when the edge mode exposes it (as in Photoshop).
+            if float_bg && l.locks.position && l.name == "Background" {
+                l.locks.position = false;
+                l.locks.transparency = false;
+                l.name = "Layer 0".into();
+            }
+            let LayerContent::Raster(surf) = &mut l.content else {
+                return Err(EngineError::Other(format!("{label} needs a pixel layer")));
+            };
+            let out = f(surf, canvas)?;
+            // The filters themselves take no cancel.
+            ctx.check()?;
+            *surf = match &selection {
+                Some(sel) => mix_by_selection(surf, &out, sel),
+                None => out,
+            };
+            Ok(t0.ms())
+        },
+        move |ms| finish(id, ms),
+    )
 }
 
 fn lens_correction(s: &mut Session, p: &Value) -> Result<Value> {
@@ -342,12 +372,17 @@ fn lens_correction(s: &mut Session, p: &Value) -> Result<Value> {
     let profile = crate::color_cmds::composite_profile(&st.doc);
     let lc = &setup.manual;
     let stored = resolved_lens_params(p, &setup);
-    let t0 = Stopwatch::start();
-    let id = run_filter(s, LENS, "Lens Correction", stored.clone(), matches!(lc.edge, EdgeMode::Transparency), &|surf, canvas| {
-        lens_surface(surf, canvas, &setup, &profile)
-    })?;
     let name = setup.database.as_ref().map(LensProfile::label).or_else(|| lc.profile.as_ref().map(|p| p.name.clone()));
-    Ok(json!({"layer": id.0, "profile": name, "lensDatabase": setup.database.is_some(), "angle": lc.angle, "scale": lc.scale, "params": stored, "ms": t0.ms()}))
+    let (database, angle, scale, float_bg) = (setup.database.is_some(), lc.angle, lc.scale, matches!(lc.edge, EdgeMode::Transparency));
+    run_filter(
+        s,
+        LENS,
+        "Lens Correction",
+        stored.clone(),
+        float_bg,
+        move |surf, canvas| lens_surface(surf, canvas, &setup, &profile),
+        move |id, ms| json!({"layer": id.0, "profile": name, "lensDatabase": database, "angle": angle, "scale": scale, "params": stored, "ms": ms}),
+    )
 }
 
 fn adaptive_wide_angle(s: &mut Session, p: &Value) -> Result<Value> {
@@ -357,39 +392,48 @@ fn adaptive_wide_angle(s: &mut Session, p: &Value) -> Result<Value> {
     let wa = wide_params(WIDE, p, info.as_ref())?;
     let t0 = Stopwatch::start();
     let mesh = wideangle::solve(&wa, frame);
+    let solve_ms = t0.ms();
     let cam = wideangle::Camera::new(&wa, frame);
-    let mut stored = serde_json::to_value(&wa).unwrap_or(Value::Null);
+    let params = serde_json::to_value(&wa).unwrap_or(Value::Null);
+    let mut stored = params.clone();
     if let Some(l) = p.get("layer") {
         stored["layer"] = l.clone();
     }
     let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad(WIDE, e))?;
-    let id = run_filter(s, WIDE, "Adaptive Wide Angle", stored.clone(), true, &|surf, canvas| {
-        let tris = mesh.triangles();
-        Ok(if canvas == frame {
-            photocraft_algo::warp::warp_triangles(surf, canvas, &mesh.verts, &tris, interp)
-        } else {
-            wideangle::apply(surf, canvas, &wa, interp)
-        })
-    })?;
     let model = match cam.model {
         wideangle::WideModel::Fisheye => "fisheye",
         wideangle::WideModel::Perspective => "perspective",
         wideangle::WideModel::FullSpherical => "fullSpherical",
         wideangle::WideModel::Auto => "auto",
     };
-    if let Some(m) = stored.as_object_mut() {
-        m.remove("layer");
-    }
-    Ok(json!({
-        "layer": id.0,
-        "model": model,
-        "focalPx": cam.f,
-        "constraints": wa.constraints.len(),
-        "curves": mesh.curves,
-        "residual": mesh.residual,
-        "params": stored,
-        "ms": t0.ms(),
-    }))
+    let (constraints, curves, residual) = (wa.constraints.len(), mesh.curves.clone(), mesh.residual);
+    run_filter(
+        s,
+        WIDE,
+        "Adaptive Wide Angle",
+        stored,
+        true,
+        move |surf, canvas| {
+            let tris = mesh.triangles();
+            Ok(if canvas == frame {
+                photocraft_algo::warp::warp_triangles(surf, canvas, &mesh.verts, &tris, interp)
+            } else {
+                wideangle::apply(surf, canvas, &wa, interp)
+            })
+        },
+        move |id, ms| {
+            json!({
+                "layer": id.0,
+                "model": model,
+                "focalPx": cam.f,
+                "constraints": constraints,
+                "curves": curves,
+                "residual": residual,
+                "params": params,
+                "ms": solve_ms + ms,
+            })
+        },
+    )
 }
 
 fn camera_raw_cmd(s: &mut Session, p: &Value) -> Result<Value> {
@@ -397,11 +441,16 @@ fn camera_raw_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     // New settings are strict; stored Smart Filters re-apply through the lenient `raw_params`.
     cr.validate().map_err(|e| bad(RAW, e))?;
     let profile = crate::color_cmds::composite_profile(&s.active().ok_or(EngineError::NoDocument)?.doc);
-    let t0 = Stopwatch::start();
-    let id = run_filter(s, RAW, "Camera Raw Filter", p.clone(), false, &|surf, canvas| {
-        camera_raw_surface_in(surf, canvas.union(&surf.content_bounds()), &cr, &profile)
-    })?;
-    Ok(json!({"layer": id.0, "identity": cr.is_identity(), "ms": t0.ms()}))
+    let identity = cr.is_identity();
+    run_filter(
+        s,
+        RAW,
+        "Camera Raw Filter",
+        p.clone(),
+        false,
+        move |surf, canvas| camera_raw_surface_in(surf, canvas.union(&surf.content_bounds()), &cr, &profile),
+        move |id, ms| json!({"layer": id.0, "identity": identity, "ms": ms}),
+    )
 }
 
 fn lens_batch(_s: &mut Session, p: &Value) -> Result<Value> {
