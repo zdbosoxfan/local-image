@@ -9,7 +9,7 @@ use std::sync::Arc;
 use photocraft_algo::transform::Interp;
 use photocraft_cms::Intent;
 use photocraft_color::BlendMode;
-use photocraft_doc::{Document, Group, Layer, LayerContent, LayerId, Metadata, SmartObject, SmartSource};
+use photocraft_doc::{Document, Group, Layer, LayerContent, LayerId, Metadata, Pattern, SmartObject, SmartSource};
 use serde_json::{Value, json};
 
 use super::{decode_source, detach_psd, other, placement, shift_layer, smart, source_bytes};
@@ -17,8 +17,9 @@ use crate::commands::layer_param;
 use crate::{EngineError, Result, Session};
 
 /// The smart object's contents as layers in `doc`'s colour model, profile and depth, still in
-/// source pixel coordinates. A Background becomes a normal layer (it can't sit above others).
-fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<Vec<Layer>> {
+/// source pixel coordinates, with the contents' patterns (pattern fills and effects reference
+/// them by id). A Background becomes a normal layer (it can't sit above others).
+fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<(Vec<Layer>, Vec<Pattern>)> {
     let (name, bytes) = source_bytes(&doc.metadata, &sm.source).ok_or_else(|| other("the smart object's contents are unavailable (missing linked file?)"))?;
     let mut src = decode_source(&name, &bytes)?;
     let mode = doc.pixel_format().mode;
@@ -39,7 +40,7 @@ fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Resu
         }
         embed_nested(&src.metadata, l);
     }
-    Ok(layers)
+    Ok((layers, src.patterns))
 }
 
 /// Nested PSD placed layers find their files in the contents' own global blocks, which stay
@@ -160,7 +161,7 @@ pub(super) fn convert_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = &st.doc;
     let so = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     let sm = smart(doc, id)?;
-    let mut layers = contents(doc, sm, intent, bpc)?;
+    let (mut layers, patterns) = contents(doc, sm, intent, bpc)?;
     place(doc, sm, &mut layers)?;
     let discarded = sm.smart_filters.len();
     let out = unpacked(so, layers);
@@ -168,6 +169,9 @@ pub(super) fn convert_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit("Convert to Layers", |doc, active| {
         let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
         *doc.layer_at_mut(&path).ok_or(EngineError::NoLayer(id))? = out;
+        for pat in &patterns {
+            crate::pattern_cmds::ensure_in_doc(doc, pat);
+        }
         *active = Some(new_id);
         Ok(())
     })?;
