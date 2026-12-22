@@ -1161,6 +1161,24 @@ fn render_bands_cover_the_rect_in_order() {
     assert!(band_rows_for(1, 0) > 0 && band_rows_for(0, -5) > 0);
 }
 
+/// Bands start at the area's edge, not on a tile edge, so two of them can write the same tiles.
+#[test]
+fn composite_to_surface_keeps_every_band_of_an_area_off_the_tile_grid() {
+    let mut d = tall_doc(600, 15_200);
+    // Without the opaque background layer the backdrop shows through.
+    d.layers.remove(0);
+    let r = Rect::new(20, 10, 580, 15_150);
+    let second_band = r.y0 + band_rows_for(r.width(), 0);
+    assert!(second_band < r.y1 && second_band % photocraft_geom::TILE_SIZE != 0, "two bands meet inside a tile");
+    let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::U16, false);
+    let backdrop = [0.2, 0.4, 0.6];
+    let data: Vec<f32> = render(&d, r).over_background(backdrop).px.iter().flat_map(|p| photocraft_raster::from_rgba(&fmt, *p)).collect();
+    let mut expected = Surface::new(fmt);
+    expected.write_region(r, &data);
+    // Not `assert_eq`: a failure would print every pixel.
+    assert!(composite_to_surface(&d, r, fmt, Some(backdrop)) == expected);
+}
+
 /// The previous thumbnail: flatten, then area-average (premultiplied).
 fn reference_reduce(doc: &Document, w: usize, h: usize) -> Vec<[f32; 4]> {
     let full = flatten(doc);
