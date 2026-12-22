@@ -242,6 +242,8 @@ pub fn ensure(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize) -> Optio
             // Re-render just the damage, snapped to the sampling grid so a downsampled texture
             // (big documents) updates in place too.
             let f = factor as i32;
+            // Layer effects and feathered masks change the composite past the edited pixels.
+            let d = if d.is_empty() { d } else { d.inflate(crate::canvas::effect_reach(&doc.layers)) };
             let d = d.intersect(&doc.bounds());
             let r = Rect::new(d.x0.div_euclid(f) * f, d.y0.div_euclid(f) * f, d.x1, d.y1).intersect(&doc.bounds());
             if !r.is_empty()
@@ -420,6 +422,49 @@ mod tests {
         assert!(ensure(&mut app, &ctx, 0).is_some());
         let key_on = app.channel_views.values().next().unwrap().key;
         assert_ne!(key_off, key_on, "the preference changes the cached view key");
+    }
+
+    /// Dabs in a feathered layer mask blur past the stroke's damage rect, so the texture's partial
+    /// update has to cover the feather's halo too.
+    #[test]
+    fn a_stroke_in_a_feathered_mask_redraws_the_feathers_halo() {
+        let mut app = PhotocraftApp::new(Session::new(), crate::Services::default());
+        let s = &mut app.session;
+        s.execute("file.new", json!({"width": 160, "height": 120, "background": "white"})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("edit.fill", json!({"color": "#3070a0"})).unwrap();
+        s.execute("layer.layerMask.revealAll", json!({})).unwrap();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.edit("feather", |doc, _| {
+            doc.layer_mut(id).unwrap().mask.as_mut().unwrap().feather = 10.0;
+            Ok(())
+        })
+        .unwrap();
+        s.execute("channel.setVisible", json!({"channel": "red", "visible": false})).unwrap();
+        let full = |app: &PhotocraftApp| {
+            let st = app.session.active().unwrap();
+            render(&st.doc, &st.channel_view, st.doc.bounds(), 1, false).unwrap()
+        };
+        let ctx = egui::Context::default();
+        let tex = ensure(&mut app, &ctx, 0).unwrap();
+        ctx.tex_manager().write().take_delta().clear();
+        let mut shown = full(&app);
+        let stroke = json!({"points": [[60, 60], [100, 60]], "size": 16, "hardness": 100, "color": "#000000", "target": "mask"});
+        app.session.execute("paint.stroke", stroke).unwrap();
+        ensure(&mut app, &ctx, 0).unwrap();
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let patches = delta.set.remove(&tex).unwrap_or_default();
+        delta.clear();
+        for patch in patches {
+            let [x0, y0] = patch.pos.expect("a stroke updates the texture in place");
+            let egui::ImageData::Color(img) = &patch.image;
+            for (y, row) in img.pixels.chunks_exact(img.size[0]).enumerate() {
+                let at = (y0 + y) * 160 + x0;
+                shown[at..at + row.len()].copy_from_slice(row);
+            }
+        }
+        let stale = shown.iter().zip(&full(&app)).filter(|(a, b)| a != b).count();
+        assert_eq!(stale, 0, "{stale} pixels of the feathered stroke were never redrawn");
     }
 
     #[test]
