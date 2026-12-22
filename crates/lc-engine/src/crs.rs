@@ -73,7 +73,10 @@ fn first<'a>(props: &'a Props, k: &str) -> Option<&'a str> {
 }
 
 fn num(props: &Props, k: &str) -> Option<f64> {
-    let s = first(props, k)?;
+    parse_num(first(props, k)?)
+}
+
+fn parse_num(s: &str) -> Option<f64> {
     let s = s.strip_prefix('+').unwrap_or(s);
     if let Some((n, d)) = s.split_once('/') {
         let (n, d) = (n.trim().parse::<f64>().ok()?, d.trim().parse::<f64>().ok()?);
@@ -364,20 +367,29 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     }
 
     // Crop (normalized edges of the unrotated image + straighten angle)
+    const CROP: [&str; 5] = ["crs:CropLeft", "crs:CropTop", "crs:CropRight", "crs:CropBottom", "crs:CropAngle"];
+    // Validate before marking fields read or applying defaults. A supplied invalid value (including
+    // Lightroom's deferred sentinel) must not replace an existing crop, even with HasCrop=True.
+    let crop = CROP.map(|k| props.get(k).and_then(|v| v.first()).and_then(|s| parse_num(s.trim())).filter(|v| *v != -999999.0));
+    let valid_crop = CROP.iter().zip(crop).all(|(k, v)| !props.contains_key(*k) || v.is_some());
     match boolean(props, "crs:HasCrop") {
-        Some(true) => {
-            let e = |k: &str, d: f64| num(props, &format!("crs:Crop{k}")).unwrap_or(d).clamp(0.0, 1.0);
-            let (l, t, r, b) = (e("Left", 0.0), e("Top", 0.0), e("Right", 1.0), e("Bottom", 1.0));
+        Some(true) if valid_crop => {
+            let [l, t, r, b, angle] = crop;
+            let (l, t, r, b) = (
+                l.unwrap_or(0.0).clamp(0.0, 1.0),
+                t.unwrap_or(0.0).clamp(0.0, 1.0),
+                r.unwrap_or(1.0).clamp(0.0, 1.0),
+                b.unwrap_or(1.0).clamp(0.0, 1.0),
+            );
             if r > l && b > t {
-                put(
-                    o,
-                    "crop.geometry",
-                    json!({"rect": {"x0": l, "y0": t, "x1": r, "y1": b}, "angle": num(props, "crs:CropAngle").unwrap_or(0.0).clamp(-45.0, 45.0)}),
-                );
+                for k in CROP {
+                    note(k);
+                }
+                put(o, "crop.geometry", json!({"rect": {"x0": l, "y0": t, "x1": r, "y1": b}, "angle": angle.unwrap_or(0.0).clamp(-45.0, 45.0)}));
             }
         }
         Some(false) => put(o, "crop.geometry", json!({"rect": {"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 1.0}, "angle": 0.0})),
-        None => {}
+        _ => {}
     }
     out
 }
@@ -478,6 +490,48 @@ mod tests {
 
     fn props(x: &str) -> Props {
         lightcraft_meta::parse_xmp(x).unwrap().properties
+    }
+
+    #[test]
+    fn empty_crop_field_preserves_existing_crop() {
+        for value in ["", "NaN", "inf", "invalid"] {
+            for has_crop in [false, true] {
+                assert_invalid_crop_preserves_existing("CropLeft", value, has_crop);
+            }
+        }
+    }
+
+    #[test]
+    fn deferred_crop_angle_without_has_crop_preserves_existing_crop() {
+        assert_invalid_crop_preserves_existing("CropAngle", "-999999", false);
+    }
+
+    #[test]
+    fn deferred_crop_angle_with_has_crop_preserves_existing_crop() {
+        assert_invalid_crop_preserves_existing("CropAngle", "-999999", true);
+    }
+
+    fn assert_invalid_crop_preserves_existing(field: &str, value: &str, has_crop: bool) {
+        let x = format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:{field}="{value}" {}/>"#,
+            if has_crop { r#"crs:HasCrop="True""# } else { "" }
+        );
+        let existing = apply_partial(&DevelopSettings::default(), &to_partial(&props(SIDECAR), Some(true)), 1.0);
+        // A valid companion field must not make an invalid crop safe to apply either.
+        for extra in ["", r#"crs:CropBottom="0.9""#] {
+            let p = props(&x.replace("/>", &format!("{extra}/>")));
+            let (partial, skipped) = to_partial_report(&p, None, Some(true), 1.5);
+            let merged = apply_partial(&existing, &partial, 1.0);
+            assert_eq!(merged.crop.geometry, existing.crop.geometry, "{partial}");
+            assert!(partial.get("crop").is_none(), "{partial}");
+            let mut expected = vec![field];
+            if !extra.is_empty() {
+                expected.push("CropBottom");
+            }
+            expected.sort_unstable();
+            assert_eq!(skipped, expected);
+        }
     }
 
     #[test]
