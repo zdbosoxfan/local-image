@@ -189,8 +189,9 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
             log::warn!("{out}: the unused edit copy could not be removed: {e}");
         }
         let (copy, path) = existing.ok_or_else(|| bad(C, "the edit copy could not be added"))?;
-        // one taken out of the original's stack goes back on top of it; one still in it stays as it is
-        if !s.catalog.stack_of(copy).is_some_and(|st| st.photos.contains(&id)) {
+        // like a new copy, it ends on top of the original's stack with the stack open, so both show: it may have been
+        // taken out, or be under the original or collapsed
+        if !s.catalog.stack_of(copy).is_some_and(|st| st.photos.contains(&id) && st.top() == copy && !st.collapsed) {
             stack_on_top(s, copy.0, id.0);
         }
         s.selection = crate::Selection::single(copy);
