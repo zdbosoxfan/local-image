@@ -354,6 +354,8 @@ mod brush_spacing_fade_size_tests;
 #[cfg(test)]
 mod brush_tests;
 #[cfg(test)]
+mod eraser_light_pressure_tests;
+#[cfg(test)]
 mod mixer_load_supply_tests;
 #[cfg(test)]
 mod smoothing_lag_tests;

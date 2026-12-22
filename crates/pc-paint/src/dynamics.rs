@@ -637,6 +637,9 @@ impl DabBuilder {
             if b.pressure_opacity && !(tr.enabled && tr.opacity.control != Control::Off) {
                 opacity *= s.point.pressure.clamp(0.0, 1.0);
             }
+            if b.erase {
+                opacity *= eraser_small_dab_ceiling(b, s, diameter);
+            }
             // Colour.
             let color = if b.color_dynamics.enabled {
                 if b.color_dynamics.per_tip { dynamic_color(b, s, seed, i) } else { *self.stroke_color.get_or_insert_with(|| dynamic_color(b, s, seed, 0)) }
@@ -720,6 +723,31 @@ impl DualBuilder {
                 mix: 1.0,
             });
         }
+    }
+}
+
+/// Tiny hard Eraser dabs retain their unfloored area as an accumulation ceiling: the radius and
+/// spacing floors must not make repeated light-pressure dabs erase a whole pixel. The measured
+/// area model reaches full opacity at diameter sqrt(2). Unmeasured brush settings keep their ceiling.
+fn eraser_small_dab_ceiling(b: &BrushSettings, s: &StepInput, diameter: f32) -> f32 {
+    let sd = &b.shape_dynamics;
+    let pressure_size = if sd.enabled && sd.size.control != Control::Off { sd.size.control == Control::PenPressure } else { b.pressure_size };
+    if pressure_size
+        && s.point.pressure < 1.0
+        && diameter < std::f32::consts::SQRT_2
+        && b.hardness >= 1.0
+        && b.flow >= 1.0
+        && b.opacity >= 1.0
+        && !b.aliased
+        && !b.build_up
+        && !b.transfer.enabled
+        && !b.pressure_opacity
+        && b.smoothing.amount <= 0.0
+        && matches!(b.tip, crate::brush::TipShape::Round)
+    {
+        diameter.max(0.0).powi(2) * 0.5
+    } else {
+        1.0
     }
 }
 
