@@ -129,16 +129,25 @@ fn targeted(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         "hue" | "sat" | "lum" => {
-            // the hue the colour mixer sees there (the mixer and everything after it neutralized)
+            let bw = lightcraft_pipeline::is_bw(&d);
+            // the hue the colour mixer sees there (the mixer and everything after it neutralized); the B&W mix
+            // comes after the mixer, so for it the mixer's own adjustments stay
             let e = probe(s, c, x, y, |d| {
-                d.mixer = Default::default();
+                if !bw {
+                    d.mixer = Default::default();
+                }
+                // (a B&W look turns the render grey again: sample the source colour, with the look's own
+                // adjustments before the mixer, its contrast say, kept)
+                if lightcraft_pipeline::profiles::is_bw_look(&d.profile.id) {
+                    *d = lightcraft_pipeline::profiles::effective(d).into_owned();
+                    d.profile.id = "lc.color".into();
+                }
                 d.bw_mix = Default::default();
                 after_mixer_neutral(d);
             })?;
             let [_, _, h] = encoded_to_oklch(e);
             let w = lightcraft_pipeline::colorops::band_weights(h);
             let top = w.iter().cloned().fold(0.0f32, f32::max).max(1e-6);
-            let bw = lightcraft_pipeline::is_bw(&d);
             label = if bw { "B&W Mix" } else { "Color Mixer" };
             for (i, band) in MIXER_BANDS.iter().enumerate() {
                 let k = (w[i] / top) as f64;

@@ -139,6 +139,33 @@ fn targeted_adjustment_on_every_bw_look_moves_the_bw_mix() {
     }
 }
 
+/// The B&W mix comes after the colour mixer: the targeted adjustment moves the bands of the photo's own colour as the
+/// mixer shifts it, not of the grey a B&W look renders.
+#[test]
+fn targeted_adjustment_on_a_bw_look_sees_the_colour_the_mixer_makes() {
+    type Changed = serde_json::Map<String, serde_json::Value>;
+    let top_band = |o: &Changed| {
+        let (k, _) = o.iter().max_by(|a, b| a.1.as_f64().unwrap().abs().total_cmp(&b.1.as_f64().unwrap().abs())).unwrap();
+        k.split('.').nth(1).unwrap().to_string()
+    };
+    let mut s = demo();
+    let r = s.execute("develop.targeted", &json!({"target": "sat", "x": 0.5, "y": 0.1, "delta": -30})).unwrap();
+    let sky_band = top_band(r.as_object().unwrap());
+    s.execute("develop.profile", &json!({"id": "lc.bw.mono-rich"})).unwrap();
+    let r = s.execute("develop.targeted", &json!({"target": "lum", "x": 0.5, "y": 0.1, "delta": 10})).unwrap();
+    let neutral = r.as_object().unwrap().clone();
+    assert_eq!(top_band(&neutral), sky_band, "{r}");
+    // the same drag with every mixer hue shifted shares itself out over the bands differently
+    let zero: Changed = neutral.keys().map(|k| (k.clone(), json!(0))).collect();
+    s.execute("develop.set", &json!({ "values": zero })).unwrap();
+    let shift: Changed = lightcraft_develop::MIXER_BANDS.iter().map(|b| (format!("mixer.{b}.hue"), json!(100))).collect();
+    s.execute("develop.set", &json!({ "values": shift })).unwrap();
+    let r = s.execute("develop.targeted", &json!({"target": "lum", "x": 0.5, "y": 0.1, "delta": 10})).unwrap();
+    let shifted = r.as_object().unwrap();
+    assert!(shifted.keys().all(|k| k.starts_with("bw.")), "{r}");
+    assert_ne!(shifted, &neutral, "the mixer's hue shift is part of what the B&W mix sees");
+}
+
 #[test]
 fn skin_reference_pick_controls_history_and_layers() {
     let mut s = demo();
