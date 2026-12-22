@@ -143,21 +143,7 @@ pub(super) fn merge_layers(s: &mut Session) -> Result<Value> {
         if solo.layers.is_empty() {
             return Err(EngineError::Other("the selected layers are all hidden".into()));
         }
-        let reach = solo
-            .layers
-            .iter()
-            .map(|l| {
-                let bounds = photocraft_compose::layer_bounds(l, solo.bounds());
-                let margin = if photocraft_compose::effects::has_effects(l) { photocraft_compose::effects::margin(l) } else { 0 };
-                if bounds.is_empty() { bounds } else { bounds.inflate(margin) }
-            })
-            .fold(solo.bounds(), |a, b| a.union(&b));
-        let area = solo.layers.iter().map(|l| photocraft_compose::composite_bounds(l, reach).unwrap_or(solo.bounds())).fold(Rect::EMPTY, |a, b| a.union(&b));
-        let (w, h) = (u64::from(area.width()), u64::from(area.height()));
-        if w.saturating_mul(h) > photocraft_compose::MAX_RENDER_PIXELS {
-            let detail = format!("the merged layer would be {w} x {h} px, more than the {} px limit", photocraft_compose::MAX_RENDER_PIXELS);
-            return Err(crate::allocation::error("merging layers", &detail));
-        }
+        let area = crate::pixels::merged_area(&solo, "merging layers")?;
         let buf = photocraft_compose::render(&solo, area);
         let fmt = doc.pixel_format();
         let fmt = PixelFormat::new(fmt.mode, fmt.sample, true);
@@ -165,6 +151,10 @@ pub(super) fn merge_layers(s: &mut Session) -> Result<Value> {
         data.extend(buf.px.iter().flat_map(|p| photocraft_raster::from_rgba(&fmt, *p)));
         let mut merged = Layer::raster(top.name.clone(), fmt);
         merged.locks = top.locks;
+        // Layers clipped to one base merge into a layer still clipped to it; with several bases the
+        // result is unclipped, since it would clip them all to the top layer's.
+        let base = clip_base(doc, top_id);
+        merged.clipped = base.is_some() && solo.layers.iter().all(|l| l.clipped && clip_base(doc, l.id) == base);
         let surf = crate::pixels_mut(&mut merged)?;
         surf.write_region(area, &data);
         surf.prune();
