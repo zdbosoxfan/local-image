@@ -6,8 +6,9 @@ impl LightcraftApp {
     /// the last step's crop would keep it at the smallest size the drag passed through.
     pub(crate) fn straighten(&mut self, angle: f64) -> Result<Value, String> {
         let active = self.session.active();
-        let start = self.session.interaction.as_ref().filter(|i| Some(i.photo) == active).map(|i| i.original.crop.geometry.rect);
-        self.run("crop.straighten", serde_json::json!({"angle": angle, "from": start.map(|r| [r.x0, r.y0, r.x1, r.y1])}))
+        let start = self.session.interaction.as_ref().filter(|i| Some(i.photo) == active).map(|i| i.original.crop.geometry);
+        let from = start.map(|c| serde_json::json!({"rect": [c.rect.x0, c.rect.y0, c.rect.x1, c.rect.y1], "angle": c.angle}));
+        self.run("crop.straighten", serde_json::json!({"angle": angle, "from": from}))
     }
 
     pub(crate) fn auto_straighten(&mut self, ctx: &egui::Context) {

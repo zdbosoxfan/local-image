@@ -59,6 +59,13 @@ fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Rect>> {
     Ok(Some(Rect::new(v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3]))))
 }
 
+/// The crop `{rect: [x0, y0, x1, y1], angle: degrees}` in `key`; `None` without one.
+fn crop_param(p: &Value, key: &str, cmd: &str) -> Result<Option<CropGeometry>> {
+    let Some(crop) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let rect = rect_param(crop, "rect", cmd)?.ok_or_else(|| bad(cmd, format!("{key} needs a rect")))?;
+    Ok(Some(CropGeometry { rect, angle: f64_req(crop, "angle", cmd)? }))
+}
+
 fn set_aspect(d: &mut DevelopSettings, w: f64, h: f64, aspect: Option<(u32, u32)>) {
     d.crop.aspect = aspect;
     let a = aspect.map(|(aw, ah)| {
@@ -535,19 +542,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "Straighten",
             [],
             None,
-            "{angle: degrees -45..45, from?: [x0,y0,x1,y1] the crop to turn (default: the current one)} — keeps the crop if it still fits, else the largest crop of its aspect",
+            "{angle: degrees -45..45, from?: {rect: [x0,y0,x1,y1], angle} the crop to turn (default: the current one)} — keeps the crop if it still fits, else the largest crop of its aspect (which stays the largest)",
             has_active,
             |s, p| {
                 let id = active(s, "crop.straighten")?;
                 let (w, h) = crop_dims(s, id);
                 let angle = f64_req(p, "angle", "crop.straighten")?.clamp(-45.0, 45.0);
-                let from = rect_param(p, "from", "crop.straighten")?;
+                let from = crop_param(p, "from", "crop.straighten")?;
                 edit(s, "crop.straighten", "Straighten", |d| {
-                    // keep the crop size if it still fits, else shrink
-                    let cand = CropGeometry { rect: from.unwrap_or(d.crop.geometry.rect), angle };
-                    let r = cand.rect_px(w, h);
-                    let fit = crop_fit_angle(w, h, angle, Some(r.width() / r.height()));
-                    d.crop.geometry = if cand.is_within_image(w, h) { cand } else { fit };
+                    d.crop.geometry = from.unwrap_or(d.crop.geometry).with_angle(angle, w, h);
                     Ok(())
                 })
             }

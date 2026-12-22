@@ -626,7 +626,7 @@ fn a_rotate_drag_keeps_the_crop_it_started_from() {
     for drawn in [[0.1, 0.1, 0.9, 0.9], [0.0, 0.0, 1.0, 1.0]] {
         s.execute("crop.set", &json!({"rect": drawn})).unwrap();
         let steps = [10.0, 20.0, 30.0, 20.0, 10.0, 0.0].map(|angle| {
-            s.execute("crop.straighten", &json!({"angle": angle, "from": drawn})).unwrap();
+            s.execute("crop.straighten", &json!({"angle": angle, "from": {"rect": drawn, "angle": 0.0}})).unwrap();
             let g = active_dev(&s).crop.geometry;
             assert!(g.is_within_image(w, h), "{drawn:?} at {angle}°: {g:?}");
             let r = g.rect;
