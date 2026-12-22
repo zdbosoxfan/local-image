@@ -170,7 +170,8 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
     let r = s.execute("library.import", &json!({"paths": [out]}))?;
     let Some(new) = r["imported"].get(0).and_then(Value::as_u64) else {
         // the render is the same bytes as a copy the library already has (the last one was never changed): that copy
-        // is the one to open, and the file just written is an orphan nobody would ever see
+        // is the one to open, and the file just written is an orphan nobody would ever see, unless import
+        // restored a trashed copy that uses this very file
         let existing = r["restored"]
             .get(0)
             .and_then(Value::as_u64)
@@ -181,7 +182,9 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
                 Source::File { path } => Some((p.id, path.clone())),
                 Source::Demo { .. } => None,
             });
-        if let Err(e) = std::fs::remove_file(&out) {
+        if existing.as_ref().is_none_or(|(_, path)| *path != out)
+            && let Err(e) = std::fs::remove_file(&out)
+        {
             log::warn!("{out}: the unused edit copy could not be removed: {e}");
         }
         let (copy, path) = existing.ok_or_else(|| bad(C, "the edit copy could not be added"))?;
