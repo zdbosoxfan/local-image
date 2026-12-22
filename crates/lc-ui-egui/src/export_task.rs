@@ -140,12 +140,18 @@ pub fn export_previous(app: &mut LightcraftApp) -> Result<Value, String> {
 }
 
 /// Export `ids` with the params `prev` of an earlier export, asking first about files in the way when
-/// it did.
+/// it did. An error when it has to ask while another dialog is open, whose entries it would discard.
 fn repeat_export(app: &mut LightcraftApp, prev: &Value, ids: &[PhotoId]) -> Result<Value, String> {
     let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
     let mut dlg = new_dialog(dir);
     apply_export_params(&mut dlg, prev, true);
     if !ready_to_export_photos(app, &mut dlg, ids) {
+        if app.ui.dialog.is_some() {
+            return Err(li_i18n::library::t(
+                "Some files already exist in the destination. Close the open dialog and choose Export with Previous again.",
+            )
+            .to_string());
+        }
         app.ui.dialog = Some(dlg);
         return Ok(json!({"needsConflictChoice": true}));
     }
@@ -289,6 +295,29 @@ mod library_origin_tests {
             "{:?}",
             app.ui.dialog
         );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn files_in_the_way_leave_a_dialog_opened_during_the_folder_check() {
+        let base = std::env::temp_dir().join(format!("lc-export-previous-dialog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Default::default());
+        let prev = json!({"dir": base, "format": "png", "askExisting": true});
+        let ids = crate::control::export_targets(&mut app);
+        let to = Destination { dir: base.to_string_lossy().into_owned(), exact: None };
+        let planned = lightcraft_engine::export::planned_paths(&app.session.catalog, &ids, &ExportOptions::from_json(&prev), &to);
+        std::fs::write(planned[0].as_ref().unwrap(), b"existing export").unwrap();
+        app.session.last_export = Some(prev);
+
+        assert_eq!(app.run("app.exportPrevious", json!({})), Ok(json!({"background": true})));
+        let open = Some(crate::state::Dialog::NewAlbum { name: "Half typed".into(), folder: false });
+        app.ui.dialog = open.clone();
+        assert!(crate::tasks::wait(&mut app, &egui::Context::default(), std::time::Duration::from_secs(60)));
+        assert_eq!(app.ui.dialog, open);
+        let toast = &app.ui.toast.as_ref().unwrap().0;
+        assert!(toast.contains("choose Export with Previous again"), "{toast}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
