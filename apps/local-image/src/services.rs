@@ -1615,6 +1615,56 @@ mod save_worker_native_tests {
         assert_eq!(std::fs::read(&link).unwrap(), b"old source");
         assert!(!std::fs::read_dir(&dir.0).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().ends_with(".pcsave.tmp")));
     }
+    /// File › Save goes to the file an automation request saved or opened, and does not take the
+    /// automation save for another app's change.
+    #[test]
+    fn file_save_writes_the_file_an_automation_request_saved_or_opened() {
+        use photocraft_ui_egui::control::{self, ControlRequest, Outcome};
+        use photocraft_ui_egui::{PhotocraftApp, menus};
+        use serde_json::{Value, json};
+        let dir = Dir::new();
+        let root = std::fs::canonicalize(&dir.0).unwrap();
+        let file = root.join("t.psd");
+        let workspace = photocraft_automation::AuthorizedWorkspace::new(Some(&root), Some(&root)).unwrap();
+        // Without the user's own preferences and recovery data.
+        let services = Services {
+            load_prefs_checked: None,
+            save_prefs: None,
+            prefs_recovery: None,
+            autosave: None,
+            discard_autosave: None,
+            recover: None,
+            ..native(Some(workspace))
+        };
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        let ctx = egui::Context::default();
+        let request = |app: &mut PhotocraftApp, method: &str, params: Value| {
+            let (request, _reply) = ControlRequest::new(method, params);
+            let Outcome::Done(reply) = control::handle(app, &ctx, &request) else { panic!("{method} did not reply at once") };
+            assert_eq!(reply["result"]["path"], "t.psd", "{reply}");
+        };
+        let add_layer = |app: &mut PhotocraftApp| app.run("layer.new.layer", json!({})).unwrap();
+        let own_path = |app: &PhotocraftApp| app.session.active().unwrap().path.clone().map(PathBuf::from);
+        let layers = || photocraft_io::import("t.psd", &std::fs::read(&file).unwrap()).unwrap().document.layers.len();
+
+        app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+        request(&mut app, "app.save", json!({"path": "t.psd"}));
+        assert_eq!(own_path(&app), Some(file.clone()));
+        add_layer(&mut app);
+        menus::invoke(&mut app, &ctx, "file.save", json!({})).unwrap();
+        assert_eq!(layers(), 2);
+        add_layer(&mut app);
+        request(&mut app, "app.save", json!({}));
+        assert_eq!(layers(), 3);
+
+        request(&mut app, "app.open", json!({"path": "t.psd"}));
+        assert_eq!(own_path(&app), Some(file.clone()));
+        add_layer(&mut app);
+        request(&mut app, "app.save", json!({}));
+        add_layer(&mut app);
+        menus::invoke(&mut app, &ctx, "file.save", json!({})).unwrap();
+        assert_eq!(layers(), 5);
+    }
     /// What TIFF Options sets in `ExportSettings` reaches the file the app writes, through the
     /// export service and the background save: the compression, Save Transparency and Save
     /// Image Pyramid.
