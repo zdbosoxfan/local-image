@@ -397,6 +397,17 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
         crate::canvas_geom::refresh(doc, crate::canvas_geom::Refresh::Shapes)?;
         let canvas = doc.bounds();
         let old = Rect::from_xywh(dx, dy, ow as u32, oh as u32);
+        // A shrink cuts the Background to the new canvas, so a later grow fills the whole new area
+        // with the extension colour. Normal layers keep their pixels past the canvas.
+        if (nw < ow as u32 || nh < oh as u32)
+            && doc.mode != ColorMode::Indexed
+            && !doc.has_artboards()
+            && let Some(bg) = doc.layers.first_mut()
+            && crate::extra_cmds::is_background(bg)
+            && let LayerContent::Raster(surf) = &mut bg.content
+        {
+            *surf = crop_surface(surf, canvas);
+        }
         // The locked Background layer is extended with the extension colour.
         if ext[3] > 0.0
             && let Some(bg) = doc.layers.first_mut()
@@ -717,6 +728,9 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!("image.duplicate", "Duplicate…", ["Image"], r##"{"name":str,"mergedOnly":bool=false}"##, has_doc, duplicate),
     ]
 }
+
+#[cfg(test)]
+mod canvas_size_background_crop_tests;
 
 #[cfg(test)]
 mod duplicate_history_tests;
