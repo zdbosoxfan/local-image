@@ -399,23 +399,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         app.renderer.request(Slot::Before, job, 90);
     }
     let p = ui.painter_at(canvas);
-    // what a view slot shows: its own render of this photo, else the stand-ins it may show (no blank
-    // frame between photos, and the full render replaces them in place); and where its pixels went
+    // draws what a view slot shows: what that was, and where its pixels went. A wipe's After view
+    // stays on its side of the line: the edits never show on the Before side
     let draw = |slot: Slot, r: Rect| -> (&'static str, Rect) {
-        let mine = |s: Slot| app.renderer.textures.get(&s).filter(|t| t.photo == id);
-        let (tex, what) = if let Some(t) = mine(slot) {
-            (t, "render")
-        } else if !before_view::stand_in_shows(app, id, slot) {
-            return ("none", r);
-        } else if let Some(t) = mine(Slot::Preview) {
-            (t, t.quick.map(quick_name).unwrap_or("preview"))
-        } else if let Some(t) = app.renderer.thumb(id) {
-            (t, "thumb")
-        } else {
-            return ("none", r);
-        };
+        let Some((tex, what)) = before_view::slot_view(app, id, slot) else { return ("none", r) };
         let at = pixel_rect(r, tex.size, ppp).unwrap_or(r);
-        p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let clip = if slot == Slot::Main { before_view::wipe_side(app.ui.before_after, false, at, canvas) } else { canvas };
+        p.with_clip_rect(clip).image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         (what, at)
     };
     // soft proofing: a paper-white surround and the proof's name, as Lightroom shows it
@@ -466,25 +456,22 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 None => main,
             };
         if shown == "none" {
-            before_view::none_message(app, &p, &t, canvas, id, Slot::Main);
+            let after_side = before_view::wipe_side(app.ui.before_after, false, drawn, canvas);
+            before_view::none_message(app, &p, &t, after_side, id, Slot::Main);
         }
     }
     app.loupe_shown = Some((id, shown));
-    if split_view && app.ui.before_after == BeforeAfter::Split {
-        let mid = drawn.center().x;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let left = Rect::from_min_max(drawn.min, pos2(mid, drawn.bottom()));
-            p.image(tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
+    if split_view {
+        // (the held Before view covers the canvas: there is no side to draw)
+        if !show_before {
+            before_view::wipe_before(app, &p, &t, id, drawn, canvas, shown == "hover");
         }
-        p.line_segment([pos2(mid, drawn.top()), pos2(mid, drawn.bottom())], Stroke::new(1.5, Color32::WHITE));
-    }
-    if split_view && app.ui.before_after == BeforeAfter::SplitTopBottom {
-        let mid = drawn.center().y;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let top = Rect::from_min_max(drawn.min, pos2(drawn.right(), mid));
-            p.image(tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
-        }
-        p.line_segment([pos2(drawn.left(), mid), pos2(drawn.right(), mid)], Stroke::new(1.5, Color32::WHITE));
+        let line = if app.ui.before_after == BeforeAfter::Split {
+            [drawn.center_top(), drawn.center_bottom()]
+        } else {
+            [drawn.left_center(), drawn.right_center()]
+        };
+        p.line_segment(line, Stroke::new(1.5, Color32::WHITE));
     }
     if app.ui.show_clipping && !show_before && !fullscreen {
         clipping_overlay(app, &p, drawn);

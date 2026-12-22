@@ -339,13 +339,17 @@ fn brighter() -> DevelopSettings {
     edited
 }
 
-/// The part of the canvas a Before view has to itself in `mode`, at Fit.
+/// The part of the canvas a Before view has to itself in `mode`, at Fit (a wipe's line crosses the
+/// middle of the photo).
 fn before_area(h: &Headless, mode: BeforeAfter) -> Rect {
     let mut area = h.app.canvas_rect.unwrap();
+    let photo = h.app.widgets.iter().find(|(w, _)| w == "canvas:image").unwrap().1;
     match mode {
         BeforeAfter::SideBySide => area.max.x = area.center().x,
         BeforeAfter::TopBottom => area.max.y = area.center().y,
-        _ => {}
+        BeforeAfter::Split => area.max.x = photo.center().x,
+        BeforeAfter::SplitTopBottom => area.max.y = photo.center().y,
+        BeforeAfter::Off | BeforeAfter::Original => {}
     }
     area
 }
@@ -388,12 +392,12 @@ fn an_empty_before_view_says_it_is_rendering() {
 }
 
 /// A Before render that fails while the After one succeeds shows its error in the Before pane, and
-/// no edited stand-in takes its place. There and in the Before view alone, the photo opens fine, so
-/// the error comes without the "can't be opened" heading.
+/// no edited stand-in takes its place; in the wipes, on the Before side of the line. There and in the
+/// Before view alone, the photo opens fine, so the error comes without the "can't be opened" heading.
 #[test]
 fn a_failed_before_render_says_so_in_its_pane() {
     const ERROR: &str = "the test's Before render fails";
-    for mode in [BeforeAfter::SideBySide, BeforeAfter::TopBottom, BeforeAfter::Original] {
+    for mode in [BeforeAfter::SideBySide, BeforeAfter::TopBottom, BeforeAfter::Split, BeforeAfter::SplitTopBottom, BeforeAfter::Original] {
         let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
         h.app.ui.before_after = mode;
         h.step();
@@ -405,6 +409,38 @@ fn a_failed_before_render_says_so_in_its_pane() {
         assert!(says(&h, ERROR, before_area(&h, mode)), "{mode:?}: the Before pane shows its error");
         let canvas = h.app.canvas_rect.unwrap();
         assert!(!says(&h, "This photo can't be opened", canvas), "{mode:?}: no \"can't be opened\" for a photo that opens");
+    }
+}
+
+/// A wipe's After view stays on its side of the line, and its Before side follows the Before view's
+/// rule: with the Before render of an edited photo on its way, it shows no pixels and says it is
+/// rendering, until the render lands there.
+#[test]
+fn a_wipe_shows_no_edits_on_its_before_side() {
+    for mode in [BeforeAfter::Split, BeforeAfter::SplitTopBottom] {
+        let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+        h.app.ui.before_after = mode;
+        h.step();
+        work.finish(&mut h, Slot::Main, false);
+        assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "render")), "{mode:?}: the After view has its render");
+        let side = before_area(&h, mode);
+        // whether the Before render, or any other texture of the renderer, shows on the Before side
+        let on_side = |h: &Headless, before: bool| {
+            let textures = h.app.renderer.textures.iter().filter(|(slot, _)| (**slot == Slot::Before) == before);
+            let ids: Vec<egui::TextureId> = textures.map(|(_, t)| t.id()).collect();
+            h.view.shapes().iter().any(|c| match &c.shape {
+                egui::epaint::Shape::Mesh(m) if ids.contains(&m.texture_id) => {
+                    let shown = m.calc_bounds().intersect(c.clip_rect).intersect(side);
+                    shown.width() > 0.5 && shown.height() > 0.5
+                }
+                _ => false,
+            })
+        };
+        assert!(!on_side(&h, false), "{mode:?}: no edited pixels on the Before side");
+        assert!(says(&h, "Rendering…", side), "{mode:?}: the Before side says it is rendering");
+        work.finish(&mut h, Slot::Before, false);
+        assert!(on_side(&h, true), "{mode:?}: the Before render shows on its side");
+        assert!(!says(&h, "Rendering…", side), "{mode:?}: and the Before side no longer says it is rendering");
     }
 }
 
