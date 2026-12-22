@@ -49,7 +49,9 @@ the only copy of those edits outside that application's catalog. Saving never dr
   (clearing a title in LightCraft clears it in the file). All of them are read back on import, so the library starts
   from what the sidecar said.
 - The **capture time** (`exif:DateTimeOriginal`, `photoshop:DateCreated`) and **GPS** (`exif:GPSLatitude`,
-  `exif:GPSLongitude`) are replaced only when LightCraft has a value; otherwise the file's stay.
+  `exif:GPSLongitude`) are replaced only when LightCraft has a value; otherwise the file's stay. The exception is a
+  photo whose capture time or position was set, cleared or undone in this session: its sidecar follows LightCraft, and
+  an empty value removes the property. The file's GPS altitude goes with its old position.
 - **Everything else is kept byte for byte**: other namespaces (`crs:`, `xmpMM:`, the rest of `lr:`, unknown
   ones), `xmp:CreatorTool`, comments, the packet wrapper and padding. LightCraft's properties go into one
   `rdf:Description` of their own; owned properties written by another application (in attribute or element form) are
@@ -77,6 +79,16 @@ have none. So saving one photo never overwrites the other's metadata (`Session::
 An import ranks the files it is adding the same way, before they are catalogued: a TIFF or JPEG arriving beside a
 raw of its stem reads its own `<file>.xmp` and takes nothing from the raw's `IMG_0001.xmp`, whether it arrives
 with the raw or after it (issue #1905).
+
+Rename Photos and its undo and redo follow the same ownership. The file that owns the stem sidecar takes it along;
+the other file takes only its own `<file>.xmp` and leaves the stem sidecar where it is, so no copy of its sibling's
+packet appears under its new name, and the file left behind never finds a copy of the owner's packet beside it either
+(issue #4713). Only a file that is the one file of its stem in the library copies a stem sidecar that another file on
+disk (not in the library) still shares, rather than taking it from that file (issue #92).
+
+An owner renamed to a name whose stem sidecar another library file owns (a raw of that name) takes its packet under
+its own `<file>.xmp` name instead, so it neither lands in that file's sidecar nor is left behind when the photo is
+renamed again; undo moves it back to the stem sidecar.
 
 ## Face regions (MWG)
 
