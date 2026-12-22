@@ -147,43 +147,50 @@ const MAX_ASPECT_SWING: f64 = 0.1;
 /// The free output size of a Perspective Crop of `q` (TL, TR, BR, BL) in an image centred on
 /// `center`: the rectangle the quad shows in perspective, or the quad's longest edges when its
 /// sides are too close to parallel to recover that, the estimate would not survive a pixel of
-/// click error, or it is implausible.
+/// click error, or it is implausible. Plausibility is judged on the horizontal-only width; a size
+/// past [`MAX_ESTIMATE_RATIO`] times the longest edges is scaled down to that limit with its
+/// proportions kept, so a strongly foreshortened quad still grows instead of dropping back to its
+/// edges.
 pub fn quad_free_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> (f64, f64) {
     let len = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
     let [tl, tr, br, bl] = *q;
     let (edge_w, edge_h) = (len(tl, tr).max(len(bl, br)), len(tl, bl).max(len(tr, br)));
     let near = |v: f64, edge: f64| (edge / MAX_ESTIMATE_RATIO..=edge * MAX_ESTIMATE_RATIO).contains(&v);
     match perspective_size(q, center) {
-        Some((w, h)) if near(w, edge_w) && near(h, edge_h) => (w, h),
+        Some((width, horizontal, aspect)) if near(horizontal, edge_w) && near(horizontal / aspect, edge_h) => {
+            let width = width.min(edge_w * MAX_ESTIMATE_RATIO).min(edge_h * MAX_ESTIMATE_RATIO * aspect);
+            (width, width / aspect)
+        }
         _ => (edge_w, edge_h),
     }
 }
 
-/// The size [`perspective_estimate`] gives `q`, or `None` when moving any corner one pixel along
+/// What [`perspective_estimate`] gives `q`, or `None` when moving any corner one pixel along
 /// either axis loses the estimate or swings its proportions by more than [`MAX_ASPECT_SWING`].
-fn perspective_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> Option<(f64, f64)> {
-    let (width, aspect) = perspective_estimate(q, center)?;
+fn perspective_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> Option<(f64, f64, f64)> {
+    let estimate = perspective_estimate(q, center)?;
     for corner in 0..4 {
         for axis in 0..2 {
             for step in [-1.0, 1.0] {
                 let mut nudged = *q;
                 nudged[corner][axis] += step;
-                let (_, other) = perspective_estimate(&nudged, center)?;
-                if (other / aspect - 1.0).abs() > MAX_ASPECT_SWING {
+                let (.., other) = perspective_estimate(&nudged, center)?;
+                if (other / estimate.2 - 1.0).abs() > MAX_ASPECT_SWING {
                     return None;
                 }
             }
         }
     }
-    Some((width, width / aspect))
+    Some(estimate)
 }
 
-/// The width and the aspect ratio of the rectangle `q` shows. The width is the largest horizontal
-/// scale at a corner of the unit-square-to-quad map, so the nearest part of the quad keeps its
-/// detail. The aspect ratio is recovered with the principal point at `center` (Zhang and He,
-/// "Whiteboard scanning and image enhancement", 2007). `None` when two sides are nearly parallel,
-/// which leaves the focal length undefined.
-fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f64)> {
+/// The width, the horizontal-only width and the aspect ratio of the rectangle `q` shows. The width
+/// keeps enough samples at every corner for both axes of the unit-square-to-quad map, so the
+/// nearest part of the quad keeps its detail; the horizontal-only width looks at that axis alone.
+/// The aspect ratio is recovered with the principal point at `center` (Zhang and He, "Whiteboard
+/// scanning and image enhancement", 2007). `None` when two sides are nearly parallel, which leaves
+/// the focal length undefined.
+fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f64, f64)> {
     let Homography([a, b, _, d, e, _, g, h, _]) = Homography::rect_to_quad([0.0, 0.0, 1.0, 1.0], *q)?;
     if g.abs().min(h.abs()) < MIN_FORESHORTENING {
         return None;
@@ -195,10 +202,16 @@ fn perspective_estimate(q: &[[f64; 2]; 4], [cx, cy]: [f64; 2]) -> Option<(f64, f
     }
     let focal = focal2.sqrt();
     let aspect = ux.hypot(uy).hypot(g * focal) / vx.hypot(vy).hypot(h * focal);
-    let scale_at = |[s, t]: [f64; 2], [x, y]: [f64; 2]| (a - x * g).hypot(d - y * g) / (1.0 + g * s + h * t);
+    let widths_at = |[s, t]: [f64; 2], [x, y]: [f64; 2]| {
+        let depth = 1.0 + g * s + h * t;
+        let horizontal = (a - x * g).hypot(d - y * g) / depth;
+        let vertical = (b - x * h).hypot(e - y * h) / depth;
+        (horizontal.max(vertical * aspect), horizontal)
+    };
     let [tl, tr, br, bl] = *q;
-    let width = [scale_at([0.0, 0.0], tl), scale_at([1.0, 0.0], tr), scale_at([1.0, 1.0], br), scale_at([0.0, 1.0], bl)].into_iter().fold(0.0, f64::max);
-    Some((width, aspect))
+    let corners = [widths_at([0.0, 0.0], tl), widths_at([1.0, 0.0], tr), widths_at([1.0, 1.0], br), widths_at([0.0, 1.0], bl)];
+    let (width, horizontal) = corners.into_iter().fold((0.0, 0.0), |(w, hw), (cw, chw)| (f64::max(w, cw), f64::max(hw, chw)));
+    Some((width, horizontal, aspect))
 }
 
 /// Where a Free Transform frame goes: a projective map for convex quads, or — when Distort or
@@ -765,6 +778,48 @@ mod tests {
             let bottom = (x - 100.0_f64).hypot(66.0);
             assert!((w - bottom).abs() < 1e-9 && (h - 400.0).abs() < 1e-9, "bottom right at x = {x}: {w} x {h}");
         }
+    }
+
+    /// The centre of the 800 x 500 document the free crop sizes below were measured in.
+    const CENTER: [f64; 2] = [400.0, 250.0];
+    const SKEWED: [[f64; 2]; 4] = [[100.0, 50.0], [700.0, 80.0], [760.0, 450.0], [40.0, 420.0]];
+
+    #[test]
+    fn the_larger_vertical_scale_keeps_detail_in_a_foreshortened_crop() {
+        let quad = [[100.0, 150.0], [750.0, 50.0], [700.0, 450.0], [50.0, 350.0]];
+        let (width, height) = quad_free_size(&quad, CENTER);
+        assert!(((width / height) / 3.347 - 1.0).abs() <= 0.01, "{width} x {height}");
+        assert!((width.round() / 1446.0 - 1.0).abs() <= 0.05, "width: {width}");
+        assert!((height.round() / 432.0 - 1.0).abs() <= 0.05, "height: {height}");
+    }
+
+    #[test]
+    fn horizontal_scale_controls_stay_in_the_measured_ranges() {
+        let (width, height) = quad_free_size(&SKEWED, CENTER);
+        assert!((width.round() - 731.0).abs() <= 1.0 && (height.round() - 588.0).abs() <= 1.0, "{width} x {height}");
+
+        let (width, height) = quad_free_size(&[[20.0, 100.0], [320.0, 160.0], [300.0, 360.0], [40.0, 440.0]], CENTER);
+        assert!((width.round() / 522.0 - 1.0).abs() <= 0.05, "width: {width}");
+        assert!((height.round() / 586.0 - 1.0).abs() <= 0.05, "height: {height}");
+    }
+
+    #[test]
+    fn winding_and_start_corner_swap_the_axes_without_shrinking_the_crop() {
+        let [tl, tr, br, bl] = SKEWED;
+        for quad in [[tl, bl, br, tr], [tr, br, bl, tl]] {
+            let (width, height) = quad_free_size(&quad, CENTER);
+            assert!((width.round() - 588.0).abs() <= 1.0 && (height.round() - 732.0).abs() <= 1.0, "{width} x {height}");
+        }
+    }
+
+    /// Measured on a 4000 by 4000 document: Photoshop keeps the aspect 1.0575 and grows the crop far
+    /// past the longest edges (1237 x 1473) and the horizontal-only 3711 x 3510.
+    #[test]
+    fn a_very_strong_perspective_keeps_its_proportions_and_does_not_shrink() {
+        let quad = [[2000.0, 2000.0], [2256.0, 2000.0], [3716.0, 2192.0], [2540.0, 2576.0]];
+        let (width, height) = quad_free_size(&quad, [2000.0, 2000.0]);
+        assert!(((width / height) / 1.0575 - 1.0).abs() <= 0.01, "{width} x {height}");
+        assert!(width > 3711.0 && height > 3510.0, "{width} x {height}");
     }
 
     #[test]
