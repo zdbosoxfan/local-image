@@ -288,6 +288,10 @@ pub fn save_and_next(app: &mut PhotocraftApp) -> bool {
         app.ui.status_error = true;
         return false;
     };
+    // Before the check for edits: an open Free Transform is one.
+    if let Err(e) = crate::transform_tool::commit_for_save(app) {
+        return step_after_save(app, Err(e), file);
+    }
     if app.session.active().is_some_and(|d| d.is_dirty()) {
         let saved = match save_to(app).as_str() {
             "original" => app.write_document(file.display().to_string(), &crate::ExportSettings::default()).map(|_| serde_json::Value::Null),

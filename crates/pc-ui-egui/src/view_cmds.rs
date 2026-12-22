@@ -1050,6 +1050,7 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
 /// File › Save a Copy: pick a name, encode with the export service, write; the document's path
 /// and saved state are untouched.
 fn save_a_copy(app: &mut PhotocraftApp) -> Result<Value, String> {
+    crate::transform_tool::commit_for_save(app)?;
     let doc = app.session.active().ok_or("no document")?.doc.clone();
     let stem = doc.name.rsplit_once('.').map_or(doc.name.as_str(), |(a, _)| a);
     let suggested = format!("{stem} copy.psd");

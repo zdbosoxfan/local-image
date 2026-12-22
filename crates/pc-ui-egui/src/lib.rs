@@ -1291,6 +1291,7 @@ impl PhotocraftApp {
     /// continues once it is answered, see `file_dialog`). Returns `{"path", "warnings"}` (the
     /// export warnings are also shown to the user), with the job of a save still running.
     pub fn save_as(&mut self, path: Option<String>) -> Result<Value, String> {
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         // Edit Contents documents save back into their smart object.
         if path.is_none() && self.session.is_enabled("layer.smartObjects.saveContents") {
@@ -1342,6 +1343,7 @@ impl PhotocraftApp {
         if self.pending_save.is_some() {
             return Err("A save is already running; wait for it to finish or finish cancelling".into());
         }
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         if save_worker::enabled(self) {
             return save_worker::begin(self, path, settings);
@@ -1424,6 +1426,7 @@ impl PhotocraftApp {
         if self.pending_save.is_some() {
             return Err("A save is already running; wait for it to finish".into());
         }
+        transform_tool::commit_for_save(self)?;
         photocraft_engine::float_cmds::drop_floating(&mut self.session).map_err(|e| e.to_string())?;
         let state = self.session.active().ok_or("no document")?;
         // As File › Save: without `path` only a layered file is written back (#416).

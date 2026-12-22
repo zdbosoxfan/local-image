@@ -569,31 +569,51 @@ fn contains(l: &photocraft_doc::Layer, id: LayerId) -> bool {
     l.id == id || matches!(&l.content, LayerContent::Group(g) if g.children.iter().any(|c| contains(c, id)))
 }
 
+/// Applies the box and ends the session. A warp over several layers is refused with the box open.
 pub fn commit(app: &mut PhotocraftApp) {
-    if app.ui.transform.as_ref().is_some_and(|t| t.warp.is_some()) && app.transform_preview.as_ref().is_some_and(|p| p.layers.len() > 1) {
-        app.ui.status = "Warp needs one layer or group".into();
-        return;
+    let Err(e) = apply(app) else { return };
+    if app.ui.transform.is_some() {
+        app.ui.status = e;
+    } else {
+        crate::command_feedback::report(app, e);
     }
-    let Some(t) = app.ui.transform.take() else { return };
+}
+
+/// Applies an open box before its document is saved, so the file holds what the canvas shows.
+/// A script commits or cancels the box itself first: its authorization covers one command.
+pub(crate) fn commit_for_save(app: &mut PhotocraftApp) -> Result<(), String> {
+    let boxed = app.transform_preview.as_ref().map(|pv| pv.doc.id);
+    if app.ui.transform.is_none() || boxed != app.active_doc_id().ok() {
+        return Ok(());
+    }
+    if app.automation_input || app.session.authorize.is_some() {
+        return Err(COMMIT_FIRST.into());
+    }
+    apply(app)
+}
+
+/// [`commit`] with the refusal returned instead of reported.
+fn apply(app: &mut PhotocraftApp) -> Result<(), String> {
+    if app.ui.transform.as_ref().is_some_and(|t| t.warp.is_some()) && app.transform_preview.as_ref().is_some_and(|p| p.layers.len() > 1) {
+        return Err("Warp needs one layer or group".into());
+    }
+    let Some(t) = app.ui.transform.take() else { return Ok(()) };
     let layers = app.transform_preview.take().map_or_else(Vec::new, |p| p.layers);
     let quad = t.quad.map(|p| p.map(whole_if_noise));
     if t.selection {
         let mut p = json!({"rect": t.rect, "interpolation": t.interpolation});
         match &t.warp {
             Some(w) if !w.is_identity() => p["warp"] = json!(w),
-            Some(_) => return,
-            None if quad == corners(t.rect) => return,
+            Some(_) => return Ok(()),
+            None if quad == corners(t.rect) => return Ok(()),
             None => p["quad"] = json!(quad),
         }
-        if let Err(e) = app.run("select.transformSelection", p) {
-            crate::command_feedback::report(app, e);
-        }
-        return;
+        return app.run("select.transformSelection", p).map(|_| ());
     }
     let made = t.made;
     let r = if let Some(w) = &t.warp {
         if w.is_identity() {
-            return;
+            return Ok(());
         }
         if layers.len() > 1 {
             Err("Warp needs one layer or group".into())
@@ -602,7 +622,7 @@ pub fn commit(app: &mut PhotocraftApp) {
         }
     } else {
         if quad == corners(t.rect) {
-            return; // untouched: nothing to do and no history step; a ⌥⌘T copy or a place stays
+            return Ok(()); // untouched: nothing to do and no history step; a ⌥⌘T copy or a place stays
         }
         let mut p = json!({"layer": t.layer, "rect": t.rect, "quad": quad, "interpolation": t.interpolation});
         if let Some(target) = t.target {
@@ -618,12 +638,13 @@ pub fn commit(app: &mut PhotocraftApp) {
             if let Some(made) = made {
                 fold_made(app, made);
             }
+            Ok(())
         }
         Err(e) => {
             if made.is_some() {
                 take_back_made(app);
             }
-            crate::command_feedback::report(app, e);
+            Err(e)
         }
     }
 }
@@ -702,15 +723,18 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
     }
 }
 
+const COMMIT_FIRST: &str = "Commit or cancel the transform first";
+
 /// While transforming, the box owns the history for every caller (menus, shortcuts, the control
-/// channel, MCP): Undo and Redo step through it, and Toggle Last State, which would change the
-/// document under the box, is refused. `None` for other commands or when not transforming.
+/// channel, MCP): Undo and Redo step through it. Toggle Last State, which would change the
+/// document under the box, and the engine's Save a Copy, which would write the document without
+/// it, are refused. `None` for other commands or when not transforming.
 pub fn intercept(app: &mut PhotocraftApp, id: &str) -> Option<Result<serde_json::Value, String>> {
     app.ui.transform.as_ref()?;
     match id {
         "edit.undo" => Some(Ok(step(app, false))),
         "edit.redo" => Some(Ok(step(app, true))),
-        "edit.toggleLastState" => Some(Err("Commit or cancel the transform first".into())),
+        "edit.toggleLastState" | "file.saveACopy" => Some(Err(COMMIT_FIRST.into())),
         _ => None,
     }
 }
@@ -1699,6 +1723,10 @@ fn rotate_about_pivot(app: &mut PhotocraftApp, da: f64) {
 #[cfg(test)]
 #[path = "transform_rotate90_bounds_tests.rs"]
 mod transform_rotate90_bounds_tests;
+
+#[cfg(test)]
+#[path = "transform_save_tests.rs"]
+mod transform_save_tests;
 
 #[cfg(test)]
 mod tests {
