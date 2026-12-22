@@ -18,8 +18,9 @@ env:
 jobs:
   full-hosted:
     # The unfiltered suite on GitHub-hosted runners (free for this public repository), so the full
-    # suite runs every night even when no self-hosted hardware runner is attached. GPU tests use
-    # the software Vulkan adapter here; the hardware job below holds the real-device checks.
+    # suite runs every night even when no self-hosted hardware runner is attached. Hosted Ubuntu
+    # has only llvmpipe, a software Vulkan adapter that the GPU tests refuse, so they fail there;
+    # the hardware job below runs them on real Vulkan and Metal devices.
     timeout-minutes: 180
     env:
       RUSTUP_TOOLCHAIN: 1.98.1
