@@ -25,7 +25,7 @@ The earlier 0.7 Python/WebView implementation remains available in Git history.
   Experimental Windows test hosts can use Chocolatey [Inkscape 1.4.4](https://community.chocolatey.org/packages/inkscape)
   and [Poppler 26.7.0](https://community.chocolatey.org/packages/poppler/26.7.0).
   Set `LOCAL_IMAGE_INKSCAPE` to the executable when it is not on `PATH`; on Windows use
-  `C:\Program Files\Inkscape\bin\inkscape.com`. Full nightly hosts must verify both tools before starting the workspace suite.
+  `C:\Program Files\Inkscape\bin\inkscape.com`. Hosts of the full suite must verify both tools before starting the workspace suite.
 
 ## Native dependencies
 
@@ -133,19 +133,16 @@ tools/updater          the upstream updater window (`cargo updater`)
 
 ```sh
 cargo +1.98.1 xtask test-fast    # portable PR lane (core, updates, upstream; name parts to run fewer), warm cache target: < 5 minutes
-cargo +1.98.1 test --offline --workspace --no-fail-fast # nightly full lane
 cargo test -p li-ai             # AI: graphs, detection, profiles, browser, every operation vs the mock
 cargo test -p photocraft-engine -p photocraft-ui-egui --lib
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 During development, run focused regressions first (for example,
-`cargo test -p photocraft-engine --lib prefs::tests`), then affected suites at a stable integration
-boundary. Run the workspace suite and strict lint for the final candidate. Keep one Cargo build
-lane per target directory, retain its cache, and avoid routine `cargo clean` or overlapping full
-suites.
-See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lanes.
+`cargo test -p photocraft-engine --lib prefs::tests`), then the touched packages once. The workspace
+gates run once, on the merged result: [AGENTS.md](../AGENTS.md) section 2. Keep one Cargo build lane
+per target directory, retain its cache, and avoid routine `cargo clean`.
+See [RELEASE.md](RELEASE.md) for the full suite and the mandatory hardware GPU lanes.
 
 ### The mock ComfyUI
 

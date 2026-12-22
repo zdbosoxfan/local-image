@@ -187,7 +187,7 @@ Three tests in the ordinary `-p lightcraft-ui-egui` run also need an adapter and
 `render::thumbnail_tests::full_size_renders_take_their_turn_on_the_gpu` and
 `tests_slider_speed::develop_slider_gpu_step_timings`.
 
-Two editor and app tests need a hardware adapter and fail without one. The nightly hardware job
+Two editor and app tests need a hardware adapter and fail without one. The hardware job of `nightly.yml`
 runs them:
 
 ```sh

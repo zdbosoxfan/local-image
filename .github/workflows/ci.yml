@@ -116,7 +116,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
-          components: rustfmt, clippy
+          components: rustfmt
       # One cache, written only by main pushes (PR runs restore main's and never save,
       # so a stream of PRs cannot evict it from the repository's 10 GB cache quota).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -130,7 +130,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
       # The fuzz crates are standalone workspaces: a dependency change that forgets one of their
-      # lockfiles would otherwise fail only in the nightly fuzz job.
+      # lockfiles would otherwise fail only in the fuzz job of nightly.yml.
       - name: Fuzz lockfiles match their manifests
         run: |
           for manifest in crates/*/fuzz/Cargo.toml; do
