@@ -73,14 +73,19 @@ impl Buffer {
     pub fn over_background(&self, bg: [f32; 3]) -> Buffer {
         let mut out = self.clone();
         for p in &mut out.px {
-            let a = p[3];
-            for i in 0..3 {
-                p[i] = p[i] * a + bg[i] * (1.0 - a);
-            }
-            p[3] = 1.0;
+            *p = pixel_over(*p, bg);
         }
         out
     }
+}
+
+fn pixel_over(mut p: [f32; 4], bg: [f32; 3]) -> [f32; 4] {
+    let a = p[3];
+    for i in 0..3 {
+        p[i] = p[i] * a + bg[i] * (1.0 - a);
+    }
+    p[3] = 1.0;
+    p
 }
 
 /// Tile size for parallel rendering (tile results are independent).
@@ -257,20 +262,33 @@ pub fn composite_to_surface(doc: &Document, rect: Rect, fmt: photocraft_color::P
     let space = cmyk_space(doc);
     let mut s = Surface::new(fmt);
     let n = fmt.channels();
-    let mut data = Vec::new();
     let _ = render_bands(doc, rect, 0, |band| -> Result<(), ()> {
-        let band = match background {
-            Some(bg) => band.over_background(bg),
-            None => band,
+        // Writes the band's part of one tile; the rest of the tile may belong to the band before.
+        let write = |(tc, tile): (photocraft_geom::TileCoord, std::sync::Arc<photocraft_raster::Tile>)| {
+            let part = tc.rect().intersect(&band.rect);
+            let (x0, x1) = ((part.x0 - band.rect.x0) as usize, (part.x1 - band.rect.x0) as usize);
+            let rows = band.px.chunks_exact(band.rect.width() as usize).skip((part.y0 - band.rect.y0) as usize).take(part.height() as usize);
+            let mut data = vec![0.0; (x1 - x0) * part.height() as usize * n];
+            photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
+                for (p, out) in rows.flat_map(|row| &row[x0..x1]).zip(data.chunks_exact_mut(n)) {
+                    let p = background.map_or(*p, |bg| pixel_over(*p, bg));
+                    photocraft_raster::from_rgba_into(&fmt, p, out);
+                }
+            });
+            let mut one = Surface::new(fmt);
+            one.put_tiles([(tc, tile)]);
+            one.write_region(part, &data);
+            one.take_tiles(tc.rect())
         };
-        data.clear();
-        data.resize(band.px.len() * n, 0.0);
-        photocraft_color::convert::with_cmyk_space(space.as_ref(), || {
-            for (p, out) in band.px.iter().zip(data.chunks_exact_mut(n)) {
-                photocraft_raster::from_rgba_into(&fmt, *p, out);
-            }
-        });
-        s.write_region(band.rect, &data);
+        let tiles = s.take_tiles(band.rect);
+        #[cfg(not(target_arch = "wasm32"))]
+        let done: Vec<_> = {
+            use rayon::prelude::*;
+            tiles.into_par_iter().flat_map_iter(write).collect()
+        };
+        #[cfg(target_arch = "wasm32")]
+        let done = tiles.into_iter().flat_map(write);
+        s.put_tiles(done);
         Ok(())
     });
     s.prune();

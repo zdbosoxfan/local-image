@@ -25,17 +25,22 @@ mod tests {
 
     #[test]
     fn matches_surface_content_bounds() {
+        // The clones are taken while `s` does not know its bounds yet, so every side scans; the
+        // second clone finds its tiles cached.
+        let check = |s: &Surface| {
+            let cached = [content_bounds(&s.clone()), content_bounds(&s.clone())];
+            assert_eq!(cached, [s.content_bounds(); 2]);
+        };
         let mut s = Surface::new(PixelFormat::RGBA8);
-        assert_eq!(content_bounds(&s), s.content_bounds());
+        check(&s);
         s.fill_rect(Rect::new(10, 300, 40, 700), &[1.0, 0.0, 0.0, 1.0]);
         s.fill_rect(Rect::new(-50, 5, -3, 9), &[0.0, 0.0, 1.0, 0.5]);
-        assert_eq!(content_bounds(&s), s.content_bounds());
-        // Cached a second time, and after a change.
-        assert_eq!(content_bounds(&s), s.content_bounds());
+        check(&s);
+        // After a change.
         s.fill_rect(Rect::new(600, 600, 601, 601), &[0.0, 1.0, 0.0, 1.0]);
-        assert_eq!(content_bounds(&s), s.content_bounds());
+        check(&s);
         let mut g = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
         g.fill_rect(Rect::new(3, 3, 9, 9), &[0.5]);
-        assert_eq!(content_bounds(&g), g.content_bounds());
+        check(&g);
     }
 }

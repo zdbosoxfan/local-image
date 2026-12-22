@@ -168,7 +168,7 @@ impl History {
 
     /// Approximate unique backing bytes held by history (not shared with `current`).
     pub fn unique_bytes(&self, current: &Document) -> usize {
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         backing_bytes(current, &mut seen);
         self.undo.iter().chain(self.redo.iter()).map(|s| backing_bytes(&s.doc, &mut seen)).sum()
     }
@@ -176,7 +176,7 @@ impl History {
     /// Backing bytes of `current` plus allocations only history holds (what [`History::trim`]
     /// bounds by [`History::max_bytes`]).
     pub fn pixel_bytes(&self, current: &Document) -> usize {
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         let own = backing_bytes(current, &mut seen);
         self.undo.iter().chain(self.redo.iter()).fold(own, |n, s| n.saturating_add(backing_bytes(&s.doc, &mut seen)))
     }
@@ -187,7 +187,7 @@ impl History {
         if extra.is_empty() {
             return 0;
         }
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         backing_bytes(current, &mut seen);
         for s in self.undo.iter().chain(self.redo.iter()) {
             backing_bytes(&s.doc, &mut seen);
@@ -198,7 +198,7 @@ impl History {
     /// [`History::unique_bytes`] less the allocations `keep` documents also hold: what clearing
     /// the history frees while they stay (Edit › Purge › Histories keeps the snapshots).
     pub fn unique_bytes_besides(&self, current: &Document, keep: &[&Document]) -> usize {
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         backing_bytes(current, &mut seen);
         for d in keep {
             backing_bytes(d, &mut seen);
@@ -224,7 +224,7 @@ impl History {
         if self.max_bytes == 0 || self.undo.len() <= 1 {
             return count_drop;
         }
-        let mut seen = HashSet::new();
+        let mut seen = Seen::default();
         let mut total = backing_bytes(current, &mut seen);
         // Snapshot allocations stay whatever is trimmed, so they are counted before any state.
         for d in pinned {
@@ -247,9 +247,19 @@ impl History {
     }
 }
 
+/// What a walk over documents has counted so far.
+#[derive(Default)]
+struct Seen {
+    /// Addresses of the counted allocations.
+    allocations: HashSet<usize>,
+    /// Revisions of the counted surfaces. Surfaces with the same revision hold the same tiles, so
+    /// a layer that most states share is walked once.
+    surfaces: HashSet<u64>,
+}
+
 /// Large backing allocations retained by a document. Arc identity deduplicates pixels,
 /// embedded originals and preserved metadata across both layers and history snapshots.
-fn backing_bytes(doc: &Document, seen: &mut HashSet<usize>) -> usize {
+fn backing_bytes(doc: &Document, seen: &mut Seen) -> usize {
     use photocraft_doc::{Adjustment, LayerContent, SmartSource};
     let mut n = 0usize;
     let mut layers: Vec<_> = doc.layers.iter().chain(doc.symbols.iter().flat_map(|s| &s.layers)).collect();
@@ -281,7 +291,7 @@ fn backing_bytes(doc: &Document, seen: &mut HashSet<usize>) -> usize {
             LayerContent::Smart(smart) => {
                 let mut values: Vec<_> = smart.smart_filters.iter().map(|filter| &filter.params).collect();
                 while let Some(value) = values.pop() {
-                    if !(value.is_string() || value.is_array() || value.is_object()) || !seen.insert(value as *const _ as usize) {
+                    if !(value.is_string() || value.is_array() || value.is_object()) || !seen.allocations.insert(value as *const _ as usize) {
                         continue;
                     }
                     if let Some(text) = value.as_str() {
@@ -343,11 +353,14 @@ fn backing_bytes(doc: &Document, seen: &mut HashSet<usize>) -> usize {
     n
 }
 
-fn surface_bytes(surface: &photocraft_doc::Surface, seen: &mut HashSet<usize>) -> usize {
-    surface.tiles().filter(|(_, tile)| seen.insert(Arc::as_ptr(tile) as usize)).fold(0usize, |n, (_, tile)| n.saturating_add(tile.bytes().len()))
+fn surface_bytes(surface: &photocraft_doc::Surface, seen: &mut Seen) -> usize {
+    if !seen.surfaces.insert(surface.revision()) {
+        return 0;
+    }
+    surface.tiles().filter(|(_, tile)| seen.allocations.insert(Arc::as_ptr(tile) as usize)).fold(0usize, |n, (_, tile)| n.saturating_add(tile.bytes().len()))
 }
-fn arc_bytes<T>(data: &Arc<Vec<T>>, seen: &mut HashSet<usize>) -> usize {
-    if seen.insert(Arc::as_ptr(data) as usize) { data.capacity().saturating_mul(std::mem::size_of::<T>()) } else { 0 }
+fn arc_bytes<T>(data: &Arc<Vec<T>>, seen: &mut Seen) -> usize {
+    if seen.allocations.insert(Arc::as_ptr(data) as usize) { data.capacity().saturating_mul(std::mem::size_of::<T>()) } else { 0 }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
-//! `Surface::content_bounds` with the per-tile scan cached by copy-on-write tile identity, so
-//! layer bounds cost a hash lookup per tile instead of a pixel scan per render tile (the CPU
-//! compositor asks for an effect layer's bounds in every tile; the GPU planner every frame).
+//! `Surface::content_bounds` with the per-tile scan cached by copy-on-write tile identity, so an
+//! edit rescans only the tiles it changed. The surface keeps the result between edits (the CPU
+//! compositor asks for an effect layer's bounds in every render tile; the GPU planner every frame).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -38,9 +38,10 @@ fn scan(t: &Tile, dp: &[u8]) -> Option<(u16, u16, u16, u16)> {
 
 /// `Surface::content_bounds`, cached per tile.
 pub fn content_bounds(s: &Surface) -> Rect {
-    if let Some(bounds) = s.known_content_bounds() {
-        return bounds;
-    }
+    s.content_bounds_with(|| union_of_tiles(s))
+}
+
+fn union_of_tiles(s: &Surface) -> Rect {
     if s.tile_count() == 0 {
         return Rect::EMPTY;
     }
@@ -65,9 +66,36 @@ pub fn content_bounds(s: &Surface) -> Rect {
         };
         if let Some((x0, y0, x1, y1)) = b {
             let o = coord.rect();
-            let r = Rect::new(o.x0 + x0 as i32, o.y0 + y0 as i32, o.x0 + x1 as i32, o.y0 + y1 as i32);
+            let r = Rect::new(x0.into(), y0.into(), x1.into(), y1.into()).translate(o.x0, o.y0);
             out = if out.is_empty() { r } else { out.union(&r) };
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use photocraft_color::PixelFormat;
+
+    #[test]
+    fn the_surface_keeps_its_bounds_until_the_next_edit() {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        assert_eq!((content_bounds(&s), s.known_content_bounds()), (Rect::EMPTY, Some(Rect::EMPTY)));
+        let edits = [
+            (Rect::new(10, 300, 40, 700), [1.0, 0.0, 0.0, 1.0], Rect::new(10, 300, 40, 700)),
+            (Rect::new(-50, 5, -3, 9), [0.0, 0.0, 1.0, 0.5], Rect::new(-50, 5, 40, 700)),
+            (Rect::new(600, 600, 601, 601), [0.0, 1.0, 0.0, 1.0], Rect::new(-50, 5, 601, 700)),
+            // Erasing shrinks them again.
+            (Rect::new(-50, 5, -3, 9), [0.0; 4], Rect::new(10, 300, 601, 700)),
+        ];
+        for (rect, px, want) in edits {
+            s.fill_rect(rect, &px);
+            assert_eq!(s.known_content_bounds(), None);
+            assert_eq!((content_bounds(&s), s.known_content_bounds()), (want, Some(want)));
+        }
+        let mut mask = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
+        mask.fill_rect(Rect::new(3, 3, 9, 9), &[0.5]);
+        assert_eq!(content_bounds(&mask), Rect::new(3, 3, 9, 9));
+    }
 }
