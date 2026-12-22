@@ -13,7 +13,7 @@
 use photocraft_algo::liquify::{LiquifyField, LiquifyStroke, apply_liquify, auto_cell};
 use photocraft_algo::perspective::{PerspectiveMap, Plane, Straighten, straighten};
 use photocraft_algo::puppet::{PuppetDensity, PuppetMode, PuppetPin, PuppetWarp, puppet_warp, puppet_warp_with_mask};
-use photocraft_algo::transform::{Interp, warp_source_rect};
+use photocraft_algo::transform::Interp;
 use photocraft_algo::warp::{warp_mesh_gray, warp_mesh_surface};
 use photocraft_color::PixelFormat;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks, SmartFilter};
@@ -163,7 +163,8 @@ pub fn liquify_surface(surf: &Surface, strokes: &[LiquifyStroke], cell: f64, can
 /// Puppet-warps a surface's content; `None` when the result would span more than
 /// [`photocraft_algo::puppet::MAX_WARP_PIXELS`] (upstream 3f7d8afc).
 pub fn puppet_surface(surf: &Surface, w: &PuppetWarp, interp: Interp) -> Option<Surface> {
-    let b = warp_source_rect(surf, surf.content_bounds());
+    // Sized by what is covered, not by what is stored: clear pixels stored white or black warp alike.
+    let b = surf.covered_bounds();
     if w.is_identity() || b.is_empty() {
         return Some(surf.clone());
     }
@@ -172,7 +173,8 @@ pub fn puppet_surface(surf: &Surface, w: &PuppetWarp, interp: Interp) -> Option<
 
 /// Perspective-warps a surface's content.
 pub fn perspective_surface(surf: &Surface, planes: &[Plane], interp: Interp) -> Surface {
-    let b = warp_source_rect(surf, surf.content_bounds());
+    // Sized by what is covered, not by what is stored: clear pixels stored white or black warp alike.
+    let b = surf.covered_bounds();
     if PerspectiveMap::is_identity(planes) || b.is_empty() {
         return surf.clone();
     }
@@ -350,7 +352,8 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     let moved_mask = std::cell::RefCell::new(None);
     let layer_fn = |surf: &Surface, sel: Option<&Surface>, _: Rect| {
         deform_selected(surf, sel, &|x| {
-            let b = x.content_bounds();
+            // As `puppet_surface` sizes it.
+            let b = x.covered_bounds();
             if b.is_empty() {
                 return Ok(x.clone());
             }
