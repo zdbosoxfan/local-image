@@ -81,7 +81,7 @@ pub fn thumb_bucket(long_edge: usize) -> usize {
 /// Memory budgets.
 const THUMB_SOURCE_BYTES: usize = 384 << 20;
 const RENDERED_MEM_BYTES: usize = 128 << 20;
-/// Disk budget for the thumbnail cache of a small library ([`default_disk_cache_bytes`]).
+/// Disk budget for the thumbnail cache of a small library (the automatic one grows with the library).
 pub const DISK_CACHE_BYTES: u64 = 2 << 30;
 /// The largest automatic one: the disk also has photos to hold.
 const MAX_AUTO_DISK_CACHE_BYTES: u64 = 8 << 30;
@@ -90,7 +90,7 @@ const DISK_CACHE_PER_PHOTO: u64 = (3 << 19) * (2560 * 2560) / (2048 * 2048);
 
 /// The automatic disk budget for a library of `photos`: the first of the sizes Settings offers from 2 to 8 GB that has
 /// room for the previews of all of them, else 8 GB.
-pub fn default_disk_cache_bytes(photos: usize) -> u64 {
+pub(crate) fn default_disk_cache_bytes(photos: usize) -> u64 {
     (photos as u64).saturating_mul(DISK_CACHE_PER_PHOTO).clamp(DISK_CACHE_BYTES, MAX_AUTO_DISK_CACHE_BYTES).next_power_of_two()
 }
 
