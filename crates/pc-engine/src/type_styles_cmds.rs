@@ -193,10 +193,11 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     Ok((c, pa))
 }
 
-/// Adds `src` to a style's character attributes. A new family without its own PostScript name drops
-/// the stored name: layout prefers an exact PostScript face to the family.
-fn extend_char(dst: &mut StyleAttrs, src: StyleAttrs) {
-    if src.get("font_family").is_some_and(|f| dst.get("font_family") != Some(f)) && !src.contains_key("postscript_name") {
+/// Adds `src` to a style's character attributes. A family other than `family`, the one in effect
+/// (stored or inherited), without its own PostScript name drops the stored name: layout prefers an
+/// exact PostScript face to the family.
+fn extend_char(dst: &mut StyleAttrs, src: StyleAttrs, family: &str) {
+    if src.get("font_family").and_then(Value::as_str).is_some_and(|f| f != family) && !src.contains_key("postscript_name") {
         dst.remove("postscript_name");
     }
     dst.extend(src);
@@ -443,10 +444,11 @@ fn new_style(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
     // With a type layer targeted, the style starts from the text's formatting (as Photoshop).
     let from_text = p.get("fromSelection").and_then(Value::as_bool).unwrap_or(true);
     if from_text && let Some((run, para, _, _)) = sample(s, p) {
+        let family = run.font_family.clone();
         if paragraph {
             let base_c = st.resolve_char(None, None, FAMILY);
             let mut c = ts::diff_attrs(&CharStyle { style_sheet: None, ..run }, &base_c);
-            extend_char(&mut c, ca);
+            extend_char(&mut c, ca, &family);
             ca = c;
             let mut pp = ts::diff_attrs(&para, &st.resolve_para(None));
             pp.extend(pa);
@@ -454,7 +456,7 @@ fn new_style(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         } else {
             let base_c = st.resolve_char(para.style_sheet, None, FAMILY);
             let mut c = ts::diff_attrs(&run, &base_c);
-            extend_char(&mut c, ca);
+            extend_char(&mut c, ca, &family);
             ca = c;
         }
     }
@@ -585,11 +587,13 @@ fn set_options(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
     let clear: Vec<String> =
         p.get("clear").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    let (para, chr) = if paragraph { (Some(id), None) } else { (None, Some(id)) };
+    let family = st.resolve_char(para, chr, FAMILY).font_family;
     let merge = |dst: &mut StyleAttrs, src: StyleAttrs| {
         if replace {
             dst.clear();
         }
-        extend_char(dst, src);
+        extend_char(dst, src, &family);
         for k in &clear {
             dst.remove(k);
         }

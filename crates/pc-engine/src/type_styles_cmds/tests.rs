@@ -204,6 +204,25 @@ fn a_family_only_character_style_preserves_an_inherited_face() {
 }
 
 #[test]
+fn naming_a_family_drops_a_stored_face_only_when_the_family_changes() {
+    for (family, postscript) in [("Inter", Some("Inter-SemiBold")), ("Georgia", None)] {
+        let (mut s, layer_id) = session("Heading");
+        s.execute("type.setStyle", json!({"layer": layer_id, "postscriptName": "Inter-SemiBold"})).unwrap();
+        let from_text = s.execute("type.characterStyle.new", json!({"layer": layer_id, "attrs": {"font": family}})).unwrap();
+
+        // Inter is inherited here, so the style stores the PostScript name alone.
+        let edited = s.execute("type.characterStyle.new", json!({"attrs": {"postscript_name": "Inter-SemiBold"}, "fromSelection": false})).unwrap();
+        s.execute("type.characterStyle.set", json!({"id": edited["id"], "attrs": {"font_family": family}})).unwrap();
+
+        for created in [from_text, edited] {
+            let attrs = &s.active().unwrap().doc.text_styles.char_style(created["id"].as_u64().unwrap() as u32).unwrap().attrs;
+            assert_eq!(attrs["font_family"], family);
+            assert_eq!(attrs.get("postscript_name").and_then(Value::as_str), postscript, "{family}");
+        }
+    }
+}
+
+#[test]
 fn a_character_style_family_keeps_explicit_face_attributes() {
     let (mut s, _) = session("Heading");
     for (attrs, face, postscript) in [
