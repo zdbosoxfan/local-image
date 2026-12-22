@@ -30,8 +30,7 @@ pub fn menu(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<
         "image.variables.define" | "image.variables.dataSets" if !has_params => {
             let page = if id.ends_with("dataSets") { "dataSets" } else { "define" };
             let mut f = Map::new();
-            let state = app.session.active().map(|st| crate::variables_ui::to_state(&st.doc.variables)).unwrap_or_else(|| json!({"defs": [], "dataSets": []}));
-            f.insert("__variables".into(), state);
+            f.insert("__variables".into(), document_state(app));
             f.insert("__page".into(), json!(page));
             f.insert("__label".into(), json!("Variables"));
             Some(Ok(json!({"dialog": crate::dialogs::open_document_dialog(app, DialogKind::Command, f)})))
@@ -39,14 +38,26 @@ pub fn menu(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<
         "image.applyDataSet" if !has_params => {
             // No data set named: open the dialog on the Data Sets page to pick one.
             let mut f = Map::new();
-            let state = app.session.active().map(|st| crate::variables_ui::to_state(&st.doc.variables)).unwrap_or_else(|| json!({"defs": [], "dataSets": []}));
-            f.insert("__variables".into(), state);
+            f.insert("__variables".into(), document_state(app));
             f.insert("__page".into(), json!("dataSets"));
             f.insert("__label".into(), json!("Variables"));
             Some(Ok(json!({"dialog": crate::dialogs::open_document_dialog(app, DialogKind::Command, f)})))
         }
         _ => None,
     }
+}
+
+/// The active document's variables as dialog state. A variable whose layer is gone is left out,
+/// with the data set values that named it: `image.variables.define` refuses a missing layer.
+fn document_state(app: &PhotocraftApp) -> Value {
+    let Some(st) = app.session.active() else { return json!({"defs": [], "dataSets": []}) };
+    let mut vars = st.doc.variables.clone();
+    let (live, stale): (Vec<_>, Vec<_>) = vars.defs.into_iter().partition(|d| st.doc.layer(d.layer).is_some());
+    for set in &mut vars.data_sets {
+        set.values.retain(|v| live.iter().any(|d| d.name == v.variable) || !stale.iter().any(|d| d.name == v.variable));
+    }
+    vars.defs = live;
+    to_state(&vars)
 }
 
 /// Serialise the document's variables into the dialog's editable JSON shape.
