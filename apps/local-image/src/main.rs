@@ -500,7 +500,7 @@ fn main() -> eframe::Result {
                 } else {
                     // The window still draws with wgpu: record its errors instead of panicking,
                     // and notice when the device is lost.
-                    app.watch_window_device(&rs.device);
+                    app.watch_window_device(&rs);
                 }
             }
             let fallback_reason = startup_failure.clone().or_else(|| {
