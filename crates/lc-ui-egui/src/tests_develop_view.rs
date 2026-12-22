@@ -291,6 +291,29 @@ fn the_1_to_1_render_is_drawn_pixel_for_pixel() {
     }
 }
 
+/// A photo no larger than the loupe render: past 100% that render enlarges it, so the 1:1 render
+/// shows its own pixels unblended there too. At 100% and Fit the loupe render is enough.
+#[test]
+fn a_small_photo_past_100_percent_shows_its_own_pixels() {
+    let small = |zoom| loupe_of([1500, 1000], [1500, 1000], DevelopSettings::default(), zoom, 1.0);
+    for zoom in [200, 400] {
+        let (mut h, work) = small(Zoom::Percent(zoom));
+        work.finish(&mut h, Slot::Main, false);
+        let detail = work.last(Slot::Detail).expect("a 1:1 render");
+        assert_eq!((detail.request.max_w, detail.request.max_h), (1500, 1000), "{zoom}%");
+        work.finish(&mut h, Slot::Detail, true);
+        assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "detail")), "{zoom}%");
+        let id = h.app.renderer.textures.get(&Slot::Detail).unwrap().id();
+        let magnification = h.view.ctx.tex_manager().read().meta(id).map(|m| m.options.magnification);
+        assert_eq!(magnification, Some(egui::TextureFilter::Nearest), "{zoom}%: texels are not blended");
+    }
+    for zoom in [Zoom::Percent(100), Zoom::Fit] {
+        let (mut h, work) = small(zoom);
+        work.finish(&mut h, Slot::Main, false);
+        assert!(work.last(Slot::Detail).is_none(), "{zoom:?}");
+    }
+}
+
 /// The bounds of what is drawn with texture `id` in the last frame.
 fn drawn_rect(h: &Headless, id: egui::TextureId) -> Option<Rect> {
     h.view.shapes().iter().find_map(|c| match &c.shape {
