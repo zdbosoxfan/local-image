@@ -683,6 +683,16 @@ pub fn gaussian_n(buf: &mut [f32], w: usize, h: usize, n: usize, sigma: f32, alp
     unpremultiply(buf, n, alpha);
 }
 
+/// How many samples past a pixel [`gaussian_n`] reads along each axis (0: nothing to blur). A block
+/// of a plane blurred with this much of the plane around it gets the same values as the whole plane.
+pub fn gaussian_n_reach(sigma: f32) -> usize {
+    match GaussianPolicy::Sampled.plan(sigma) {
+        GaussianPlan::Identity => 0,
+        GaussianPlan::Sampled => gaussian_kernel(sigma).len() / 2,
+        GaussianPlan::Boxes(radii) => radii.iter().sum(),
+    }
+}
+
 /// Scalar minimum (or maximum) over a square, borders replicated.
 pub fn extrema_filter(src: &[f32], w: usize, h: usize, r: usize, maximum: bool) -> Vec<f32> {
     assert_eq!(src.len(), w * h);
