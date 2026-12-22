@@ -492,6 +492,16 @@ fn same_kind(a: &Effect, b: &Effect) -> bool {
 /// automation mistake can't ask for an unbounded document change.
 const MAX_EFFECTS: usize = 256;
 
+/// A user style edit supersedes preserved Photoshop style payloads. Keep unrelated layer blocks, and
+/// a group's modern payloads.
+fn discard_preserved_style_blocks(layer: &mut photocraft_doc::Layer) {
+    let is_group = layer.is_group();
+    if !is_group {
+        layer.effects.psd_raw = None;
+    }
+    layer.psd_blocks.retain(|(key, _)| key != b"lrFX" && (is_group || key != b"lmfx"));
+}
+
 /// Replaces a layer's whole effect list in one history step: the Layer Style dialog's
 /// apply. Each entry builds an effect from `params`, or edits the snapshot it carried
 /// (`fx`: the effect JSON as the dialog loaded it, kept verbatim for everything the
@@ -542,6 +552,9 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
             crate::pattern_cmds::ensure_in_doc(doc, pat);
         }
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+        if !l.is_group() && !l.effects.items.is_empty() && list.is_empty() {
+            discard_preserved_style_blocks(l);
+        }
         l.effects.items = list;
         Ok(())
     })?;
@@ -715,7 +728,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     l.effects = photocraft_doc::Effects { enabled: true, ..Default::default() };
                     // A legacy block kept beside the modern style would bring a cleared bevel back on export.
-                    l.psd_blocks.retain(|(key, _)| key != b"lrFX");
+                    discard_preserved_style_blocks(l);
                     Ok(())
                 })?;
                 Ok(Value::Null)
@@ -825,6 +838,59 @@ mod tests {
         assert!(effects(&s).is_empty());
         s.execute("edit.undo", json!({})).unwrap();
         assert_eq!(effects(&s).len(), 1);
+    }
+
+    #[test]
+    fn style_mutations_discard_only_preserved_effect_blocks_and_undo_restores_them() {
+        for action in ["clear", "replace"] {
+            let mut s = session();
+            s.execute("layer.layerStyle.stroke", json!({"size": 3})).unwrap();
+            let id = s.active().unwrap().active_layer.unwrap();
+            s.edit("seed opaque PSD style", |doc, _| {
+                let l = doc.layer_mut(id).unwrap();
+                l.effects.psd_raw = Some(std::sync::Arc::new(vec![0, 0, 0, 1]));
+                l.psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![1, 2, 3])));
+                l.psd_blocks.push((*b"lmfx", std::sync::Arc::new(vec![4, 5, 6])));
+                l.psd_blocks.push((*b"lyvr", std::sync::Arc::new(vec![7, 8, 9])));
+                Ok(())
+            })
+            .unwrap();
+            match action {
+                "clear" => s.execute("layer.layerStyle.clear", json!({})).unwrap(),
+                _ => s.execute("layer.layerStyle.replace", json!({"layer": id.0, "effects": []})).unwrap(),
+            };
+            let l = s.active().unwrap().doc.layer(id).unwrap();
+            assert!(l.effects.psd_raw.is_none(), "{action}");
+            assert!(!l.psd_blocks.iter().any(|(k, _)| matches!(k, b"lrFX" | b"lmfx")), "{action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"), "unrelated metadata survives {action}");
+            s.execute("edit.undo", json!({})).unwrap();
+            let l = s.active().unwrap().doc.layer(id).unwrap();
+            assert!(l.effects.psd_raw.is_some(), "undo restores opaque modern style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lrFX"), "undo restores legacy style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lmfx"), "undo restores modern style for {action}");
+            assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"), "undo retains unrelated metadata for {action}");
+        }
+    }
+
+    #[test]
+    fn unchanged_empty_replace_preserves_opaque_style_blocks() {
+        let mut s = session();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.edit("seed opaque PSD style", |doc, _| {
+            let l = doc.layer_mut(id).unwrap();
+            l.effects.psd_raw = Some(std::sync::Arc::new(vec![0, 0, 0, 1]));
+            l.psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![1, 2, 3])));
+            l.psd_blocks.push((*b"lmfx", std::sync::Arc::new(vec![4, 5, 6])));
+            l.psd_blocks.push((*b"lyvr", std::sync::Arc::new(vec![7, 8, 9])));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.replace", json!({"layer": id.0, "effects": []})).unwrap();
+        let l = s.active().unwrap().doc.layer(id).unwrap();
+        assert!(l.effects.psd_raw.is_some());
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lrFX"));
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lmfx"));
+        assert!(l.psd_blocks.iter().any(|(k, _)| k == b"lyvr"));
     }
 
     /// A legacy `lrFX` block kept beside a modern style goes with the style it described: the export
