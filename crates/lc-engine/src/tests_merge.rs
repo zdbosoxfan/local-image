@@ -67,6 +67,79 @@ fn hdr_merge_command_creates_and_imports_a_dng() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session with a three-shot HDR bracket on disk imported: the folder, the session and the ids.
+fn bracket_session(tag: &str) -> (std::path::PathBuf, Session, Vec<u64>) {
+    let dir = temp_dir(tag);
+    let mut paths = Vec::new();
+    for (i, b) in lightcraft_merge::synth::bracket_dngs(240, 160, &[-2.0, 0.0, 2.0]).unwrap().into_iter().enumerate() {
+        let p = dir.join(format!("IMG_{i}.dng"));
+        std::fs::write(&p, b).unwrap();
+        paths.push(p.to_string_lossy().to_string());
+    }
+    let mut s = Session::new().with_fs();
+    let ids = import(&mut s, paths);
+    (dir, s, ids)
+}
+
+#[test]
+fn a_repeated_hdr_merge_reuses_its_result() {
+    let (dir, mut s, ids) = bracket_session("hdr-repeat");
+    let options = json!({"ids": ids, "autoSettings": true, "stack": true});
+    let first = s.execute("merge.hdr", &options).unwrap();
+    assert_eq!(first["reused"], false);
+    let id = lightcraft_catalog::PhotoId(first["id"].as_u64().unwrap());
+    let path = first["path"].as_str().unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.73})).unwrap();
+    let edited = s.develop_of(id).unwrap();
+    let stack = s.catalog.stack_of(id).unwrap().clone();
+    let undo = s.undo.len();
+    let bytes = std::fs::read(path).unwrap();
+    // with the file in place, and with it gone: the same bytes are written under its name again
+    for gone in [false, true] {
+        if gone {
+            std::fs::remove_file(path).unwrap();
+        }
+        let again = s.execute("merge.hdr", &options).unwrap();
+        assert_eq!((&again["id"], &again["path"], &again["reused"]), (&first["id"], &first["path"], &json!(true)), "gone: {gone}");
+        assert_eq!(std::fs::read(path).unwrap(), bytes, "gone: {gone}");
+        assert!(!dir.join("IMG_0-HDR-2.dng").exists(), "the repeat left a file no photo uses");
+        assert_eq!(s.catalog.photos().count(), 4);
+        assert_eq!(s.selection.active, Some(id));
+        assert_eq!(s.undo.len(), undo, "nothing to undo");
+        assert_eq!(s.develop_of(id).unwrap(), edited, "edits kept");
+        assert_eq!(s.catalog.stack_of(id), Some(&stack));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_repeated_hdr_merge_refuses_a_changed_or_deleted_result() {
+    let (dir, mut s, ids) = bracket_session("hdr-stale");
+    let options = json!({"ids": ids, "autoSettings": false});
+    let first = s.execute("merge.hdr", &options).unwrap();
+    let id = lightcraft_catalog::PhotoId(first["id"].as_u64().unwrap());
+    let path = first["path"].as_str().unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.73})).unwrap();
+    let edited = s.develop_of(id).unwrap();
+
+    let changed = std::fs::read(dir.join("IMG_0.dng")).unwrap();
+    std::fs::write(path, &changed).unwrap();
+    for (delete, problem) in [(false, "missing or changed"), (true, "Recently Deleted")] {
+        if delete {
+            s.execute("photo.delete", &json!({"ids": [id.0]})).unwrap();
+        }
+        let undo = s.undo.len();
+        let error = s.execute("merge.hdr", &options).unwrap_err().to_string();
+        assert!(error.contains(problem), "{error}");
+        assert_eq!(std::fs::read(path).unwrap(), changed, "{problem}");
+        assert!(!dir.join("IMG_0-HDR-2.dng").exists(), "the refused merge left a file");
+        assert_eq!(s.undo.len(), undo);
+        assert_eq!(s.develop_of(id).unwrap(), edited);
+        assert_eq!(s.catalog.photo(id).unwrap().deleted, delete);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn panorama_command_with_auto_crop() {
     let dir = temp_dir("pano");
