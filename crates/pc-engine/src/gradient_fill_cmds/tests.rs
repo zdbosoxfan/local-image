@@ -146,6 +146,21 @@ fn the_converted_layer_keeps_its_link_effects_and_fill_opacity() {
 }
 
 #[test]
+fn the_converted_layer_keeps_its_psd_id() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.edit("layer properties", |d, _| {
+        d.layer_mut(top).unwrap().psd_id = Some(42);
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    assert_eq!(l.psd_id, Some(42), "the PSD layer id stays stable across round trips");
+}
+
+#[test]
 fn with_a_selection_the_converted_layers_mask_is_the_selection() {
     let mut s = session(8, "white");
     let top = add_layer(&mut s, "Top");

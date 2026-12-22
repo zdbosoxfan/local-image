@@ -313,8 +313,8 @@ pub fn convert_target(doc: &Document, active: Option<LayerId>) -> Option<LayerId
 }
 
 /// `new` takes the place of the empty pixel layer `old`: the id, name, label, clipping, link,
-/// effects and blending options stay (the mode and opacity are the Gradient tool's), and the layer
-/// is revealed by a white mask unless the selection already masks it.
+/// effects, blending options and PSD layer id stay (the mode and opacity are the Gradient tool's),
+/// and the layer is revealed by a white mask unless the selection already masks it.
 pub fn convert_in_place(doc: &mut Document, old: LayerId, mut new: Layer) -> Result<LayerId> {
     let slot = doc.layer_mut(old).ok_or(EngineError::NoLayer(old))?;
     new.id = old;
@@ -326,6 +326,7 @@ pub fn convert_in_place(doc: &mut Document, old: LayerId, mut new: Layer) -> Res
     new.fill_opacity = slot.fill_opacity;
     new.excluded_channels = slot.excluded_channels;
     new.blend_if = slot.blend_if.clone();
+    new.psd_id = slot.psd_id;
     new.mask.get_or_insert_with(LayerMask::reveal_all);
     *slot = new;
     Ok(old)
