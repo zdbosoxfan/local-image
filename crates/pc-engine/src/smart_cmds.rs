@@ -919,6 +919,21 @@ fn replace_contents(s: &mut Session, p: &Value) -> Result<Value> {
     set_source(s, p, "Replace Contents", false, true, |_, _| Ok(SmartSource::Embedded { file_name: name, bytes: Arc::new(bytes) }))
 }
 
+/// Gives smart object `id` `source` as its contents, placed by `transform`; its smart filters
+/// re-render over them. The warp, Distort/Perspective, stack mode and develop settings belonged to
+/// the old contents and are cleared: any of them would move or resize the new ones.
+pub(crate) fn replace_placed_contents(doc: &mut Document, id: LayerId, source: SmartSource, transform: Affine) -> Result<()> {
+    let sm = smart_mut(doc, id)?;
+    sm.source = source;
+    sm.transform = transform;
+    sm.perspective = None;
+    sm.warp = None;
+    sm.stack_mode = None;
+    sm.develop = None;
+    detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
+    refresh_or_fail(doc, id)
+}
+
 /// Writes the smart object's file as it is. To a path with another extension (a `.png` for
 /// `.psb` or `.pcraft` contents) the contents are opened and exported in that format instead.
 fn export_contents(s: &mut Session, p: &Value) -> Result<Value> {
