@@ -351,8 +351,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
             match g.technique {
                 GlowTechnique::Precise => {
                     let d = b.field(if edge { FieldKind::Inside } else { FieldKind::Outside }, g.size);
-                    let solid = g.size * g.spread;
-                    let soft = (g.size - solid).max(1e-3);
+                    let (solid, soft) = photocraft_compose::effects::precise_ramp(g.size, g.spread);
                     let m = b.push(stage(Kernel::MGlow, Some(d), None, [solid, soft, f32::from(u8::from(center)), 0.0], 0));
                     b.finish_lut(m, None, Invert::No, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }

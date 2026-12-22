@@ -493,13 +493,14 @@ fn glow_reach_edge(per_coverage: f32, v: f32) -> f32 {
 /// rounded down to a whole table step (at least one), so the knee lands on a table entry and the
 /// table interpolates the edge exactly.
 ///
-/// - Precise: `v = 1 - (d - solid) / soft` reaches 0 at `d = size`, so the distance left to the
-///   reach's end is `soft * v`: the last pixel steps down by how far inside the reach it is.
+/// - Precise: `v = 0.5 * (1 - (d - solid) / soft)` reaches 0 at `d = size + 1`, so the distance
+///   left to the reach's end is `2 * soft * v`: the last pixel steps down by how far inside the
+///   reach it is.
 /// - Softer: coverage is a tent blur, where the same coverage means a different distance for a
 ///   straight edge and a single pixel. The edge is full from [`softer_full_coverage`].
 fn glow_edge_per_coverage(g: &Glow) -> f32 {
     let full = match g.technique {
-        GlowTechnique::Precise => 1.0 / (g.size - g.size * g.spread).max(1e-3),
+        GlowTechnique::Precise => 0.5 / precise_ramp(g.size, g.spread).1,
         GlowTechnique::Softer => softer_full_coverage(spread_split(g.size, g.spread).1),
     };
     let steps = (GLOW_LUT_LEN - 1) as f32;
@@ -724,6 +725,16 @@ pub fn spread_split(size: f32, spread: f32) -> (f32, f32) {
     ((size * spread).round(), size * (1.0 - spread))
 }
 
+/// The ramp of a Precise glow: (solid width, length of the falloff past it), in px centre to
+/// centre. Coverage is 1 within the spread / choke, whole pixels as for Softer, then falls
+/// linearly from 0.5 to 0 at `size + 1`. After the default 50 % Range that is Photoshop's
+/// `1 - (D - solid) / (size + 1 - solid)` (measured: outer and inner, sizes 10 and 20, spread 0
+/// and 40 %, choke 0 and 30 %; other Range values are unmeasured).
+pub fn precise_ramp(size: f32, spread: f32) -> (f32, f32) {
+    let (solid, _) = spread_split(size, spread);
+    (solid, (size + 1.0 - solid).max(1e-3))
+}
+
 fn shadow_map(shape: &Map, s: &Shadow, light: &GlobalLight, inner: bool, origin: (i32, i32)) -> Map {
     shadow_coverage(shape, s, light, inner, origin, false)
 }
@@ -775,11 +786,12 @@ fn glow_coverage(shape: &Map, g: &Glow, inner: bool, origin: (i32, i32), gate_on
     let mut m = match g.technique {
         GlowTechnique::Precise => {
             let d = if inner && g.source == GlowSource::Edge { dist_inside(shape) } else { dist_outside(&src) };
-            let solid = g.size * g.spread;
-            let soft = (g.size - solid).max(1e-3);
+            let (solid, soft) = precise_ramp(g.size, g.spread);
             let mut m = Map::new(shape.w, shape.h, 0.0);
             for (o, d) in m.v.iter_mut().zip(d) {
-                *o = if d <= solid { 1.0 } else { (1.0 - (d - solid) / soft).clamp(0.0, 1.0) };
+                // The distance field is 0.5 px short of centre to centre.
+                let d = d + 0.5;
+                *o = if d <= solid { 1.0 } else { 0.5 * (1.0 - (d - solid) / soft).clamp(0.0, 1.0) };
             }
             if inner && g.source == GlowSource::Center {
                 m = m.map(|v| 1.0 - v);

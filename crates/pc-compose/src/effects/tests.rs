@@ -418,6 +418,57 @@ fn high_contour_outer_glow_stays_within_its_reach() {
     }
 }
 
+/// The alpha, in 8-bit levels, `out` px left of a square under a black Precise Outer Glow at the
+/// default Range.
+fn precise_outer_glow(size: f32, spread: f32) -> impl Fn(usize) -> f32 {
+    let n = 60;
+    let mut shape = Map::new(n, n, 0.0);
+    for y in 20..40 {
+        for x in 20..40 {
+            shape.v[y * n + x] = 1.0;
+        }
+    }
+    let g = Glow {
+        common: photocraft_doc::FxCommon::new(BlendMode::Normal, 1.0),
+        paint: FxPaint::Color(photocraft_color::Color::BLACK),
+        technique: GlowTechnique::Precise,
+        spread,
+        size,
+        contour: Contour::Linear,
+        anti_alias: false,
+        range: 0.5,
+        jitter: 0.0,
+        noise: 0.0,
+        source: GlowSource::Edge,
+    };
+    let m = glow_map(&shape, &g, false, (0, 0));
+    move |out| 255.0 * m.v[30 * n + 20 - out]
+}
+
+/// Photoshop 27.11's black Precise glow over white, sampled across the edge of a square.
+#[test]
+fn precise_outer_glow_matches_photoshop() {
+    let alpha = precise_outer_glow(10.0, 0.0);
+    for (out, photoshop) in [(2, 47.0f32), (4, 93.0), (6, 140.0), (8, 186.0), (10, 232.0)] {
+        let got = 255.0 - alpha(out);
+        assert!((got - photoshop).abs() <= 1.5, "{out} px out: {got}, Photoshop {photoshop}");
+    }
+    // Spread 40 %: solid for the first 4 px.
+    let alpha = precise_outer_glow(10.0, 0.4);
+    assert!((alpha(4) - 255.0).abs() < 1e-3 && alpha(6) < 254.0, "{} {}", alpha(4), alpha(6));
+}
+
+/// Size 16, Spread 40 % is solid for 6 px, not 6.4: past it the glow falls as
+/// 1 - (D - 6) / 11, which reads 232 at 7 px (the unrounded width would give 241).
+#[test]
+fn precise_spread_rounds_to_whole_pixels() {
+    let alpha = precise_outer_glow(16.0, 0.4);
+    for (out, expected) in [(6, 255.0f32), (7, 232.0), (10, 162.0), (16, 23.0)] {
+        let got = alpha(out);
+        assert!((got - expected).abs() <= 2.0, "{out} px out: expected {expected}, got {got}");
+    }
+}
+
 #[test]
 fn offsets_follow_light() {
     let (dx, dy) = offset(120.0, 10.0);
