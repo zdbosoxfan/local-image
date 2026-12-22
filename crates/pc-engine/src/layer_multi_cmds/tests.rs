@@ -330,6 +330,55 @@ fn merge_selected_into_top_most() {
     }
 }
 
+/// Merge Down over a styled layer keeps its style live, as in Photoshop: the glow that only
+/// surrounded the lower layer surrounds the union of both layers' content.
+#[test]
+fn merging_down_keeps_the_lower_layers_style_live_on_the_union() {
+    let probe = |s: &Session| photocraft_compose::render(doc(s), doc(s).bounds()).get(75, 26);
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 30, 30));
+        let upper = rect_layer(&mut s, Rect::new(60, 20, 72, 32));
+        s.execute("layer.layerStyle.outerGlow", json!({"layer": lower.0, "blend": "normal", "size": 6, "color": "#000000", "add": true})).unwrap();
+        let before = probe(&s);
+        assert!(before.iter().all(|v| *v > 0.9), "depth {depth}: the glow never reaches the probe before the merge: {before:?}");
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        let merged = doc(&s).layer(lower).unwrap();
+        assert!(doc(&s).layer(upper).is_none());
+        assert_eq!(merged.effects.items.len(), 1);
+        assert!(merged.effects.enabled && merged.effects.items.iter().all(photocraft_doc::Effect::enabled), "the style stays live on the merged layer");
+        let after = probe(&s);
+        assert!(
+            after.iter().take(3).zip(&before).all(|(a, b)| *a < *b - 0.03),
+            "depth {depth}: the glow re-applies to the merged union: {before:?} -> {after:?}"
+        );
+    }
+}
+
+/// With the upper layer fully inside the lower one's shape, the union is the same shape, so the
+/// merge is a pixel match: the style is neither lost nor applied twice, and Global Light follows
+/// the document.
+#[test]
+fn merging_down_inside_the_shaped_layer_is_a_pixel_match() {
+    for depth in [8, 16, 32] {
+        let mut s = session(depth);
+        let lower = rect_layer(&mut s, Rect::new(10, 10, 60, 60));
+        let upper = rect_layer(&mut s, Rect::new(25, 25, 45, 45));
+        s.edit("light", |doc, _| {
+            doc.global_light = photocraft_doc::GlobalLight { angle: 20.0, altitude: 40.0 };
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.dropShadow", json!({"layer": lower.0, "blend": "normal", "useGlobalLight": true, "angle": 120, "distance": 5, "spread": 0, "size": 0, "opacity": 100, "color": "#000000"})).unwrap();
+        let before = photocraft_compose::render(doc(&s), doc(&s).bounds());
+        s.execute("layer.mergeDown", json!({"layer": upper.0})).unwrap();
+        assert!(!doc(&s).layer(lower).unwrap().effects.items.is_empty());
+        let after = photocraft_compose::render(doc(&s), doc(&s).bounds());
+        let worst = before.px.iter().flatten().zip(after.px.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(worst <= 1.5 / 255.0, "depth {depth}: merge down changed the composite (off by {worst})");
+    }
+}
+
 #[test]
 fn a_locked_group_locks_its_contents() {
     let mut s = session(8);
