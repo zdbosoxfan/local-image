@@ -14,6 +14,10 @@ use crate::state::ViewMode;
 use crate::theme::Tokens;
 use crate::widgets::register;
 
+/// Thumbnail textures that pile up before the off-screen ones are dropped (here, and by the
+/// filmstrip while the grid is off screen).
+pub(super) const MAX_THUMBS: usize = 600;
+
 /// Thumbnail render size (pixels, long edge) for a cell of `pts` points.
 fn thumb_px(pts: f32, ppp: f32) -> usize {
     let px = (pts * ppp).ceil() as usize;
@@ -294,7 +298,7 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
     });
     app.caches.grid_stats.cells_visited += visited;
-    app.renderer.evict_thumbs(&visible_ids, 600);
+    app.renderer.evict_thumbs(&visible_ids, MAX_THUMBS);
     let _ = (Color32::BLACK, StrokeKind::Inside, Stroke::NONE);
 }
 

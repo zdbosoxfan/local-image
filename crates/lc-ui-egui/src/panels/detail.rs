@@ -1732,10 +1732,6 @@ fn film_label(name: &str) -> String {
     if name.chars().nth(14).is_some() { format!("{}…", name.chars().take(13).collect::<String>()) } else { name.to_string() }
 }
 
-/// Thumbnail textures the filmstrip lets pile up before it drops the off-screen ones (the grid's
-/// limit; the grid trims only while it is on screen).
-const MAX_THUMBS: usize = 600;
-
 pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_filled(r, 0.0, t.canvas);
@@ -1827,12 +1823,12 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             resp.context_menu(|ui| super::grid::context_menu(app, ui, *id));
         }
     });
-    if app.renderer.thumb_textures() > MAX_THUMBS {
+    if app.renderer.thumb_textures() > super::grid::MAX_THUMBS {
         // the photos above the strip stand in with their thumbnails until they have rendered
         let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
         keep.extend(active.into_iter().chain(compared));
         keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
-        app.renderer.evict_thumbs(&keep, MAX_THUMBS);
+        app.renderer.evict_thumbs(&keep, super::grid::MAX_THUMBS);
     }
 }
 
