@@ -1456,6 +1456,21 @@ mod cache_tests {
         Op::AddAlbum { album: a }
     }
 
+    /// The filter bar's pickers offer each spelling once, case variants together in a fixed order.
+    #[test]
+    fn filter_values_list_each_spelling_once() {
+        let mut cat = Catalog::default();
+        for (i, name) in ["a", "A", " ", "b", "a"].into_iter().enumerate() {
+            let mut p = Photo::new(PhotoId(i as u64 + 1), Source::Demo { scene: 0 }, "p.jpg", "JPEG", 60, 40, "2026-01-01T00:00:00");
+            p.meta.camera = name.into();
+            p.meta.lens = name.into();
+            cat.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        }
+        let v = super::Caches::default().filter_values(&cat);
+        assert_eq!(v.cameras, ["A", "a", "b"]);
+        assert_eq!(v.lenses, ["A", "a", "b"]);
+    }
+
     /// Smart-album counts: unchanged frames reuse them; metadata and rule changes and (for
     /// "in the last…" rules) the clock crossing into a new minute recompute them.
     #[test]
