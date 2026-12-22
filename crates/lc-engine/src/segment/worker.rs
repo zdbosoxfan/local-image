@@ -249,7 +249,7 @@ fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<S
     let (w, h) = (*w, *h);
     let out = match kind {
         Kind::Prepare => li_seg::sam::prepare(&dir, key, rgba, w, h, &never).map(|installed| installed.then_some(None)),
-        Kind::Prompts(prompts) => li_seg::sam::select(&dir, key, rgba, w, h, &prompts, &never)
+        Kind::Prompts(prompts) => li_seg::sam::select(&dir, key, || rgba, w, h, &prompts, &never)
             .map(|prob| prob.map(|prob| Some(crate::quickseg::to_segmask(&prob, w, h, false, GRID)))),
         #[cfg(test)]
         Kind::Panic => Ok(Some(None)),

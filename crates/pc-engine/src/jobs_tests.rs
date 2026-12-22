@@ -409,6 +409,86 @@ fn content_aware_move_runs_as_a_job() {
     assert_eq!(pixels(&s), before.layer(s.active().unwrap().active_layer.unwrap()).unwrap().surface().unwrap().read_region(before.bounds()));
 }
 
+/// The document as rendered, channel by channel.
+fn rendered(s: &Session) -> Vec<f32> {
+    photocraft_compose::flatten(&s.active().unwrap().doc).px.into_iter().flatten().collect()
+}
+
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn camera_raw_and_lens_filters_run_as_jobs_with_the_inline_result() {
+    // Develops use the GPU when they can, and other tests in this process take it away for a
+    // while; the two backends differ by up to 3 LSB (`lightcraft_engine::media::develop`).
+    const BACKEND_TOLERANCE: f32 = 3.5 / 255.0;
+    let untimed = |v: &Value| {
+        let mut v = v.clone();
+        let fields = v.as_object_mut().unwrap();
+        fields.remove("ms");
+        // Layer ids are unique across sessions.
+        fields.remove("layer");
+        v
+    };
+    let bright = json!({"light": {"exposure": 1.0}});
+    let converted = json!({"light": {"exposure": 1.0}, "convert": true});
+    let wide = json!({"model": "fisheye", "focalLength": 10, "constraints": [{"a": [10, 24], "b": [150, 24], "orientation": "horizontal"}]});
+    let cases = [
+        (None, "filter.develop", "Camera Raw Filter", bright.clone()),
+        (None, "filter.develop", "Camera Raw Filter", converted.clone()),
+        // Edits the smart filter that the conversion added.
+        (Some(converted), "filter.develop", "Camera Raw Filter", json!({"light": {"exposure": -1.0}, "index": 0})),
+        (None, "develop.composite", "Develop Composite", bright),
+        (None, "filter.lensCorrection", "Lens Correction", json!({"distortion": -40, "vignetteAmount": -50})),
+        (None, "filter.adaptiveWideAngle", "Adaptive Wide Angle", wide),
+        (None, "filter.cameraRaw", "Camera Raw Filter", json!({"exposure": 1.0})),
+    ];
+    for (first, cmd, label, p) in cases {
+        let (mut inline, mut s) = (session(160, 120), session(160, 120));
+        if let Some(first) = first {
+            for t in [&mut inline, &mut s] {
+                t.execute("filter.develop", first.clone()).unwrap();
+            }
+        }
+        let expected = inline.execute(cmd, p.clone()).unwrap();
+        let before = rendered(&s);
+        let steps = s.active().unwrap().history.past_len();
+        let id = job(s.start(cmd, p.clone()).unwrap());
+        assert_eq!(rendered(&s), before, "{cmd} {p}: unchanged until the job is applied");
+        let e = wait_event(&mut s, id);
+        let JobOutcome::Done(v) = &e.outcome else { panic!("{cmd} {p}: {e:?}") };
+        assert_eq!(untimed(v), untimed(&expected), "{cmd} {p}");
+        assert_eq!(v["layer"], json!(s.active().unwrap().active_layer.unwrap().0), "{cmd} {p}: {v}");
+        assert_eq!(e.label, label);
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{cmd} {p}: one undo step");
+        assert_eq!(s.active().unwrap().history.undo_label(), Some(label));
+        let after = rendered(&s);
+        assert!(max_diff(&after, &before) > 0.05, "{cmd} {p}: the filter changes the picture");
+        assert!(max_diff(&after, &rendered(&inline)) <= BACKEND_TOLERANCE, "{cmd} {p}: same pixels as the synchronous command");
+        assert!(s.undo());
+        assert_eq!(rendered(&s), before, "{cmd} {p}: undo");
+    }
+}
+
+#[test]
+fn camera_raw_and_lens_filters_refuse_a_locked_layer_before_a_job_starts() {
+    let mut s = session(64, 64);
+    s.edit("lock", |doc, active| {
+        doc.layer_mut(active.unwrap()).unwrap().locks.pixels = true;
+        Ok(())
+    })
+    .unwrap();
+    let steps = s.active().unwrap().history.past_len();
+    for cmd in ["filter.develop", "filter.lensCorrection", "filter.adaptiveWideAngle", "filter.cameraRaw"] {
+        let e = s.start(cmd, json!({})).unwrap_err().to_string();
+        assert!(e.contains("is locked"), "{cmd}: {e}");
+        assert!(!s.has_jobs(), "{cmd}");
+    }
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
+}
+
 #[test]
 fn open_runs_as_a_job_and_cancel_adds_nothing() {
     let mut src = session(40, 30);

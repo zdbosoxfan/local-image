@@ -74,7 +74,7 @@ fn the_embedding_is_made_once_an_image() {
 fn without_the_model_there_is_no_selection() {
     let dir = std::env::temp_dir().join(format!("li-seg-sam-none-{}", std::process::id()));
     let rgba = vec![0u8; 8 * 8 * 4];
-    let got = select(&dir, 1, &rgba, 8, 8, &[point(0.5, 0.5, true)], &AtomicBool::new(false)).unwrap();
+    let got = select(&dir, 1, || &rgba, 8, 8, &[point(0.5, 0.5, true)], &AtomicBool::new(false)).unwrap();
     assert!(got.is_none());
 }
 

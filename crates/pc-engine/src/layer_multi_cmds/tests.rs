@@ -85,6 +85,75 @@ fn moves_and_layer_props_report_only_their_area() {
     assert!(s.execute("layer.translate", json!({"layer": 999_999, "dx": 1})).is_err());
 }
 
+/// Edits layer `id` as one step and returns the damage it reports.
+fn edit_layer(s: &mut Session, id: LayerId, f: fn(&mut Layer)) -> Option<Rect> {
+    s.edit("edit", |doc, _| {
+        f(doc.layer_mut(id).unwrap());
+        Ok(())
+    })
+    .unwrap();
+    damage(s)
+}
+
+#[test]
+fn edits_report_the_tiles_they_changed() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 600, "height": 300})).unwrap();
+    let a = rect_layer(&mut s, Rect::new(0, 0, 600, 300));
+    s.execute("select.rect", json!({"x": 300, "y": 20, "width": 30, "height": 30})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::EMPTY), "a selection changes no pixel");
+    s.execute("edit.fill", json!({"contents": "color", "color": "#00ff00"})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::new(256, 0, 512, 256)), "the tile holding the selection");
+    s.execute("select.deselect", json!({})).unwrap();
+    assert_eq!(damage(&s), Some(Rect::EMPTY));
+    assert_eq!(edit_layer(&mut s, a, |l| l.mask = Some(photocraft_doc::LayerMask::reveal_all())), None);
+    let painted = edit_layer(&mut s, a, |l| l.mask.as_mut().unwrap().surface.fill_rect(Rect::new(520, 260, 530, 270), &[0.0]));
+    assert_eq!(painted, Some(Rect::new(512, 256, 600, 300)), "the mask's tile, inside the canvas");
+}
+
+#[test]
+fn edits_that_can_reach_past_their_tiles_report_no_bounds() {
+    use photocraft_doc::{Effect, LayerMask, Surface};
+    fn paint(l: &mut Layer) {
+        l.surface_mut().unwrap().fill_rect(Rect::new(12, 12, 14, 14), &[0.0, 0.0, 1.0, 1.0]);
+    }
+    fn paint_mask(l: &mut Layer) {
+        l.mask.as_mut().unwrap().surface.fill_rect(Rect::new(12, 12, 14, 14), &[0.5]);
+    }
+    type Edit = fn(&mut Layer);
+    let cases: [(&str, Edit, Edit); 4] = [
+        ("effects", |l| l.effects.items.push(Effect::default_drop_shadow()), paint),
+        ("a feathered mask", |l| l.mask = Some(LayerMask { feather: 5.0, ..LayerMask::reveal_all() }), paint_mask),
+        (
+            "a fill laid out from its mask",
+            |l| {
+                l.content = LayerContent::Fill(photocraft_doc::Fill::Solid(photocraft_color::Color::WHITE));
+                l.mask = Some(LayerMask::reveal_all());
+            },
+            paint_mask,
+        ),
+        (
+            "another mask default",
+            |l| l.mask = Some(LayerMask::reveal_all()),
+            |l| {
+                l.mask.as_mut().unwrap().surface = Surface::with_default(PixelFormat::GRAY8, &[0.0]);
+                paint_mask(l);
+            },
+        ),
+    ];
+    for (name, setup, edit) in cases {
+        let mut s = session(8);
+        let a = rect_layer(&mut s, Rect::new(10, 10, 20, 20));
+        edit_layer(&mut s, a, setup);
+        assert_eq!(edit_layer(&mut s, a, edit), None, "{name}");
+    }
+    let mut s = session(8);
+    let a = rect_layer(&mut s, Rect::new(10, 10, 20, 20));
+    let g = LayerId(s.execute("layer.new.groupFromLayers", json!({})).unwrap()["layer"].as_u64().unwrap());
+    edit_layer(&mut s, g, |l| l.effects.items.push(Effect::default_drop_shadow()));
+    assert_eq!(edit_layer(&mut s, a, paint), None, "effects of the group around it");
+}
+
 #[test]
 fn the_move_preview_matches_the_move() {
     let mut s = session(8);

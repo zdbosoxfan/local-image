@@ -574,6 +574,7 @@ impl Session {
             channel_cmds::restrict_to_color(&before, &mut doc, id, k);
         }
         vector_integration::maintain_metadata(&mut doc)?;
+        let damage = layer_multi_cmds::step_damage(&before, &doc);
         // Preserve the current non-editing selection as the undo target.
         st.history.set_current_layers(st.layer_target());
         st.doc = Arc::new(doc);
@@ -591,7 +592,7 @@ impl Session {
         }
         st.coalesce = key;
         st.revision += 1;
-        st.last_damage = None;
+        st.last_damage = damage;
         Ok(r)
     }
 

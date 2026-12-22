@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use photocraft_algo::selection::{self as sel, Region};
-use photocraft_doc::{Document, LayerId};
+use photocraft_doc::{AlphaChannel, ColorMode, Document, GlobalLight, Layer, LayerId, Pattern, SampleType, Surface};
 use photocraft_geom::Rect;
 use serde_json::Value;
 
@@ -44,7 +44,67 @@ fn rgba8(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> (Rect, Vec
             photocraft_compose::render(doc, area).px.iter().map(|p| p.map(q)).collect()
         }
     };
-    (area, px.into_iter().flatten().collect())
+    (area, px.into_flattened())
+}
+
+/// The pixels a model samples, by value: the layer's own surface, or everything the composite is
+/// rendered from. Unchanged pixels share their tiles, so the comparison is cheap. Selection and
+/// view changes don't touch it, so the next Object Selection click finds what the last one kept.
+#[derive(PartialEq)]
+enum PixelKey {
+    Layer {
+        area: Rect,
+        surface: Surface,
+    },
+    Composite {
+        area: Rect,
+        layers: Vec<Layer>,
+        channels: Vec<AlphaChannel>,
+        patterns: Vec<Pattern>,
+        mode: ColorMode,
+        depth: SampleType,
+        icc_profile: Option<Arc<Vec<u8>>>,
+        global_light: GlobalLight,
+        text_gamma: f32,
+    },
+}
+
+impl PixelKey {
+    fn new(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> Self {
+        let area = doc.bounds();
+        match layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()).filter(|_| !all_layers) {
+            Some(surface) => Self::Layer { area, surface: surface.clone() },
+            None => Self::Composite {
+                area,
+                layers: doc.layers.clone(),
+                channels: doc.channels.clone(),
+                patterns: doc.patterns.clone(),
+                mode: doc.mode,
+                depth: doc.depth,
+                icc_profile: doc.icc_profile.clone(),
+                global_light: doc.global_light,
+                text_gamma: photocraft_compose::psblend::text_gamma(),
+            },
+        }
+    }
+}
+
+/// The pixels last sampled for SAM 2.1 and their hash. One entry, replaced when the pixels change.
+type HashCache = Mutex<Option<(PixelKey, u64)>>;
+static SAM_PIXELS: HashCache = Mutex::new(None);
+
+/// The hash of `key`'s pixels: the kept one, or that of `build()`'s image, which is returned too.
+fn pixel_hash(cache: &HashCache, key: PixelKey, build: impl FnOnce() -> (Rect, Vec<u8>)) -> (u64, Option<Vec<u8>>) {
+    if let Some((_, hash)) = cache.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|(k, _)| *k == key) {
+        return (*hash, None);
+    }
+    // The lock is not held while the composite renders.
+    let (area, rgba) = build();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (area.width(), area.height(), &rgba).hash(&mut hasher);
+    let hash = hasher.finish();
+    *cache.lock().unwrap_or_else(PoisonError::into_inner) = Some((key, hash));
+    (hash, Some(rgba))
 }
 
 /// The subject model a command uses. It is resolved on the caller's thread when the command
@@ -221,11 +281,13 @@ pub fn sam_object(
     prompt: li_seg::sam::Prompt,
     cancel: &AtomicBool,
 ) -> anyhow::Result<Option<Region>> {
-    let (area, rgba) = rgba8(doc, layer, all_layers);
+    let area = doc.bounds();
     let (w, h) = (area.width() as usize, area.height() as usize);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (w, h, &rgba).hash(&mut hasher);
-    let Some(prob) = li_seg::sam::select(models_dir, hasher.finish(), &rgba, w, h, &[prompt], cancel)? else { return Ok(None) };
+    let build = || rgba8(doc, layer, all_layers);
+    let (hash, built) = pixel_hash(&SAM_PIXELS, PixelKey::new(doc, layer, all_layers), build);
+    // The embedding can be gone (unloaded while idle) though the pixels are still the same.
+    let rgba = || built.unwrap_or_else(|| build().1);
+    let Some(prob) = li_seg::sam::select(models_dir, hash, rgba, w, h, &[prompt], cancel)? else { return Ok(None) };
     let cut: Vec<f32> = prob.iter().map(|&v| if v >= 0.5 { 1.0 } else { 0.0 }).collect();
     Ok(region(area, &cut))
 }
@@ -244,22 +306,16 @@ pub fn object_at_with(model: &SubjectModel, doc: &Document, layer: Option<LayerI
     region(area, &obj)
 }
 
-/// What a subject probability map was computed from: the model, the canvas and the sampled
-/// pixels (the layer, or every layer for the composite). Compared by value; unchanged pixels
-/// share their tiles, so the comparison is cheap. Selection and view changes don't touch it, so
-/// an Object Selection click in Add mode doesn't invalidate the map for the next click.
+/// What a subject probability map was computed from: the model and the sampled pixels.
 #[derive(PartialEq)]
 struct ProbKey {
     model: SubjectModel,
-    area: Rect,
-    layer: Option<photocraft_raster::Surface>,
-    layers: Option<Vec<photocraft_doc::Layer>>,
+    pixels: PixelKey,
 }
 
 impl ProbKey {
     fn new(model: &SubjectModel, doc: &Document, layer: Option<LayerId>, all_layers: bool) -> Self {
-        let surf = layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()).filter(|_| !all_layers);
-        Self { model: model.clone(), area: doc.bounds(), layer: surf.cloned(), layers: surf.is_none().then(|| doc.layers.clone()) }
+        Self { model: model.clone(), pixels: PixelKey::new(doc, layer, all_layers) }
     }
 }
 
@@ -421,6 +477,41 @@ mod tests {
         std::fs::write(root.join("first/segmentation/custom/subject-same.onnx"), b"changed").unwrap();
         assert!(cached_probability(&models[0], &doc, None, true).is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sampled_pixels_are_built_and_hashed_once_until_they_change() {
+        let mut doc = Document::with_background("pixels", photocraft_doc::Size::new(4, 4), ColorMode::Rgb, SampleType::U8, photocraft_doc::Color::WHITE);
+        let background = Some(doc.layers[0].id);
+        for (x, all_layers) in [(0, false), (1, true)] {
+            let cache = Mutex::new(None);
+            let builds = std::cell::Cell::new(0);
+            let hash = |doc: &Document| {
+                let build = || {
+                    builds.set(builds.get() + 1);
+                    rgba8(doc, background, all_layers)
+                };
+                pixel_hash(&cache, PixelKey::new(doc, background, all_layers), build).0
+            };
+            doc.selection = None;
+            let first = hash(&doc);
+            doc.selection = Some(Surface::with_default(photocraft_doc::PixelFormat::GRAY8, &[1.0]));
+            assert_eq!((hash(&doc), builds.get()), (first, 1), "a selection changes no pixel");
+            doc.layers[0].surface_mut().unwrap().write_pixel(x, 2, &[1.0, 0.0, 0.0, 1.0]);
+            let painted = hash(&doc);
+            assert_ne!(painted, first);
+            assert_eq!((hash(&doc), builds.get()), (painted, 2));
+        }
+    }
+
+    #[test]
+    fn composite_key_follows_the_global_light() {
+        let mut doc = Document::with_background("light", photocraft_doc::Size::new(4, 4), ColorMode::Rgb, SampleType::U8, photocraft_doc::Color::WHITE);
+        let background = Some(doc.layers[0].id);
+        let (layer, composite) = (PixelKey::new(&doc, background, false), PixelKey::new(&doc, None, true));
+        doc.global_light.angle += 30.0;
+        assert!(composite != PixelKey::new(&doc, None, true));
+        assert!(layer == PixelKey::new(&doc, background, false), "a layer's own pixels have no light");
     }
 
     #[test]
