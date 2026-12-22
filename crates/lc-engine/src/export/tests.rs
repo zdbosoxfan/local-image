@@ -274,6 +274,109 @@ fn the_conflict_policy_still_applies_to_files_already_on_disk() {
     }
 }
 
+/// Write `batch` (name, bytes) into `out` on a fake disk that holds `before` and tells letter case
+/// apart or not (`blind`); the disk afterwards, sorted, and whether any photo was skipped.
+fn export_on_disk(blind: bool, before: &[(&str, &[u8])], batch: &[(&str, &[u8])], conflict: Conflict) -> (Vec<(String, Vec<u8>)>, bool) {
+    let same = |a: &str, b: &str| if blind { a.eq_ignore_ascii_case(b) } else { a == b };
+    let disk = std::cell::RefCell::new(before.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect::<Vec<_>>());
+    let exists = |p: &str| disk.borrow().iter().any(|(q, _)| same(q, p));
+    let guard = std::sync::Arc::new(crate::originals::OriginalGuard::default());
+    let slots: Vec<_> = batch.iter().map(|_| Slot::Run { dir: "out".into(), has_subfolder: false }).collect();
+    let heads: Vec<Head> =
+        batch.iter().zip(1..).map(|((name, _), id)| (lightcraft_catalog::PhotoId(id), name.to_string(), guard.clone(), vec![])).collect();
+    let files = write_stage(
+        &mut |i| Some(Ok(Exported { file_name: batch[i].0.into(), bytes: batch[i].1.to_vec(), width: 1, height: 1, sidecars: vec![] })),
+        &slots,
+        &heads,
+        &ExportOptions { conflict, ..Default::default() },
+        &Destination { dir: "out".into(), exact: None },
+        false,
+        &mut |p, b| {
+            let mut files = disk.borrow_mut();
+            files.retain(|(q, _)| !same(q, p));
+            files.push((p.to_string(), b.to_vec()));
+            Ok(())
+        },
+        &exists,
+        &|a, b| same(a, b) && exists(a),
+        true,
+        &mut |_, _| true,
+        &lightcraft_sysmem::JobCtl::new(),
+        &pipeline::Flow::default(),
+        &|dir, name| format!("{dir}/{name}"),
+    )
+    .unwrap();
+    let mut disk = disk.into_inner();
+    disk.sort();
+    (disk, files.iter().any(|f| f.get("skipped").is_some()))
+}
+
+/// On a disk that doesn't tell letter case apart (macOS, Windows), two photos of one batch whose
+/// names differ only in case (titles `Sunset` and `sunset` named `{title}`) are one file: the
+/// second gets a number whatever the policy, as for the same name. Also when the folder already
+/// holds the file from an earlier export.
+#[test]
+fn photos_of_one_batch_whose_names_differ_only_in_case_never_replace_or_skip_each_other() {
+    let batch: &[(&str, &[u8])] = &[("Sunset.jpg", b"one"), ("sunset.jpg", b"two")];
+    for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
+        for before in [&[][..], &[("out/Sunset.jpg", &b"old"[..])][..]] {
+            // Skip keeps the file that was there, and the second photo's name in another case is that file
+            if conflict == Conflict::Skip && !before.is_empty() {
+                continue;
+            }
+            let (disk, skipped) = export_on_disk(true, before, batch, conflict);
+            let ours = disk.iter().filter(|(_, b)| b.as_slice() != b"old").count();
+            assert!(!skipped, "{conflict:?} {before:?}: {disk:?}");
+            assert_eq!(ours, 2, "{conflict:?} {before:?}: both photos are on disk: {disk:?}");
+        }
+    }
+}
+
+/// On a disk that tells letter case apart, `Sunset.jpg` and `sunset.jpg` are two files: no photo
+/// gets a number, and one already in the folder is overwritten (Overwrite) or kept (Skip).
+#[test]
+fn on_a_case_sensitive_disk_names_that_differ_only_in_case_stay_two_files() {
+    for (first, second) in [("Sunset.jpg", "sunset.jpg"), ("IMG_0001.JPG", "img_0001.jpg")] {
+        let at = |n: &str| format!("out/{n}");
+        for conflict in [Conflict::Overwrite, Conflict::Skip] {
+            for before in [&[][..], &[(at(second).as_str(), &b"old"[..])][..]] {
+                let (disk, _) = export_on_disk(false, before, &[(first, b"one"), (second, b"two")], conflict);
+                let kept = if conflict == Conflict::Skip && !before.is_empty() { b"old".to_vec() } else { b"two".to_vec() };
+                let mut want = vec![(at(first), b"one".to_vec()), (at(second), kept)];
+                want.sort();
+                assert_eq!(disk, want, "{conflict:?} {before:?}");
+            }
+        }
+    }
+}
+
+/// The same on the disk the tests run on, whichever kind it is (APFS on macOS doesn't tell case
+/// apart, most Linux file systems do): two exports of `Sunset` and `sunset` with Overwrite keep
+/// both photos and their sidecars.
+#[test]
+fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
+    let session = crate::Session::with_demo();
+    let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
+    let dir = std::env::temp_dir().join(format!("lc-export-case-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for round in 0..2 {
+        run_batch(
+            file_items(&session, &["Sunset", "sunset"], read.clone()),
+            &ExportOptions { conflict: Conflict::Overwrite, format: ExportFormat::Original, ..Default::default() },
+            &Destination { dir: dir.to_string_lossy().into_owned(), exact: None },
+            &mut write_file,
+            &|p| std::path::Path::new(p).exists(),
+            true,
+            &mut |_, _| true,
+        )
+        .unwrap();
+        let mut on_disk: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+        on_disk.sort();
+        assert_eq!(on_disk, ["/input/Sunset", "/input/sunset", "<xmp/>", "<xmp/>"], "round {round}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn cancelling_mid_batch_leaves_only_whole_files() {
     let _gpu = crate::tests_gpu::gpu_state();

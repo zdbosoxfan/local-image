@@ -711,8 +711,10 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 /// `write`. `exists` tells whether a path is taken. The conflict policy applies to a file and its
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
 /// either is taken. Two photos of the batch with the same name both get written, the later one
-/// numbered, whatever the policy: Overwrite and Skip are for files that were already there. A path
-/// that is a catalogued original (or its sidecar) is refused whatever the policy.
+/// numbered, whatever the policy: Overwrite and Skip are for files that were already there. The
+/// same goes for two names that differ only in letter case where the disk says they are one file
+/// (`Sunset.jpg` and `sunset.jpg` on a disk that doesn't tell case apart). A path that is a
+/// catalogued original (or its sidecar) is refused whatever the policy.
 /// `progress(done, next file)` is called before each photo; returning false cancels the rest.
 /// Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars, warnings?}`
 /// (warnings: [`PreparedExport::warnings`]),
@@ -815,12 +817,13 @@ pub(crate) fn run_batch_shaped(
         }
     }
 
+    let same_file = |a: &str, b: &str| li_fs::same_file(std::path::Path::new(a), std::path::Path::new(b));
     let flow = pipeline::Flow::default();
     if cfg!(target_arch = "wasm32") {
         // no threads in the browser: each photo is rendered and encoded when the writer reaches it
         let mut work: std::collections::HashMap<usize, PreparedExport> = work.into_iter().collect();
         let mut next = |i: usize| work.remove(&i).map(|item| item.run_with_ctl(ctl));
-        return write_stage(&mut next, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join);
+        return write_stage(&mut next, &slots, &heads, o, to, single, write, exists, &same_file, stop_on_error, progress, ctl, &flow, &join);
     }
     let stop = AtomicBool::new(false);
     let stopped = || stop.load(Ordering::Relaxed) || ctl.is_cancelled();
@@ -852,7 +855,7 @@ pub(crate) fn run_batch_shaped(
                     Err(_) => return Some(Err("the export stopped unexpectedly: its worker threads could not run".to_string())),
                 }
             };
-            write_stage(&mut next, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join)
+            write_stage(&mut next, &slots, &heads, o, to, single, write, exists, &same_file, stop_on_error, progress, ctl, &flow, &join)
             // `next` goes here with the receiver and the results held back: an encoder waiting
             // to hand over a photo sees the channel closed
         }
@@ -863,7 +866,8 @@ pub(crate) fn run_batch_shaped(
 type Head = (lightcraft_catalog::PhotoId, String, std::sync::Arc<crate::originals::OriginalGuard>, Vec<String>);
 
 /// The write stage of [`run_batch_shaped`], on the caller's thread: takes each photo's result in
-/// input order (`next(position)`) and names, checks and writes it.
+/// input order (`next(position)`) and names, checks and writes it. `same_file` tells whether two
+/// existing paths are one file.
 fn write_stage(
     next: &mut dyn FnMut(usize) -> Option<Result<Exported, String>>,
     slots: &[Slot],
@@ -873,6 +877,7 @@ fn write_stage(
     single: bool,
     write: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
     exists: &dyn Fn(&str) -> bool,
+    same_file: &dyn Fn(&str, &str) -> bool,
     stop_on_error: bool,
     progress: &mut dyn FnMut(usize, &str) -> bool,
     ctl: &lightcraft_sysmem::JobCtl,
@@ -880,7 +885,8 @@ fn write_stage(
     join: &dyn Fn(&str, &str) -> String,
 ) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
-    let mut taken = std::collections::HashSet::new();
+    // the files this batch wrote, by lower-case path: those a name in another case may be
+    let mut taken: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for (i, (slot, (photo, name, guard, warnings))) in slots.iter().zip(heads).enumerate() {
         if ctl.is_cancelled() || !progress(i, name) {
@@ -916,7 +922,13 @@ fn write_stage(
             Some(p) => Ok(p.to_string()),
             None => {
                 let path = join(dir, &e.file_name);
-                let in_batch = |main: &str| group(main).iter().any(|p| taken.contains(p));
+                // a name in another case is the batch's own file where the disk says it is that file
+                // (a disk that doesn't tell letter case apart); elsewhere it is another file
+                let in_batch = |main: &str| {
+                    group(main)
+                        .iter()
+                        .any(|p| taken.get(&p.to_lowercase()).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
+                };
                 let on_disk = |main: &str| group(main).iter().any(|p| exists(p));
                 // a name an earlier photo of this batch took gets a number whatever the policy
                 // (a raw and the JPEG beside it, both named `{name}`): Overwrite and Skip are
@@ -960,7 +972,9 @@ fn write_stage(
         });
         match written {
             Ok((path, files, sidecars)) => {
-                taken.extend(files);
+                for f in files {
+                    taken.entry(f.to_lowercase()).or_default().push(f);
+                }
                 let mut done =
                     json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars});
                 if !warnings.is_empty() {
