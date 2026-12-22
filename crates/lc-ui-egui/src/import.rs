@@ -888,8 +888,12 @@ fn commit_batch(app: &mut LightcraftApp, task: &mut ImportTask, prepared: lightc
             task.restored += len("restored");
             task.duplicates += len("duplicates");
             task.existing.extend(v["duplicates"].as_array().into_iter().flatten().filter_map(|d| d["existing"].as_u64()));
-            // Auto Import passes over a file that is no photo without a word
-            let passed_over = |f: &Value| task.auto && f[0].as_str().is_some_and(|p| app.session.auto_import_seen.get(p) == Some(&u64::MAX));
+            // Auto Import passes over a file that is no photo without a word; a photo it can't read is
+            // counted, and so is any file it will try again
+            let passed_over = |f: &Value| {
+                let done_with = |p: &str| app.session.auto_import_seen.get(p) == Some(&u64::MAX);
+                task.auto && f[0].as_str().is_some_and(|p| done_with(p) && !lightcraft_engine::import::is_supported(std::path::Path::new(p)))
+            };
             task.failed += v["failed"].as_array().into_iter().flatten().filter(|f| !passed_over(f)).count();
             for failure in v["failed"].as_array().into_iter().flatten() {
                 let reason = failure[1].as_str().unwrap_or("");
