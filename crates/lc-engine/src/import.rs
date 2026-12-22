@@ -1787,7 +1787,8 @@ impl Session {
 
 fn probe_file(probe: &crate::media::FileProbe, path: &str) -> Result<ProbeInfo, String> {
     let before = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut info = probe(path)?;
+    // last-resort guard: a panic is this file's failure, not the whole batch's
+    let mut info = crate::guard::catch("reading the file", || probe(path)).and_then(|r| r)?;
     let after = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     info.modified = before.filter(|t| Some(*t) == after);
     Ok(info)
