@@ -30,8 +30,27 @@ fn read_input(path: &Path) -> std::io::Result<Vec<u8>> {
     li_fs::read::file(path, li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
 }
 
-/// Register every imported profile's LUT with the pipeline (missing files are skipped).
-pub fn register_all(s: &Session) {
+/// The copy of saved LUT file `file` in the open library's profiles folder `dir`, when it is there under the
+/// same name and `file` is not already it.
+fn library_copy(dir: &Path, file: &str) -> Option<PathBuf> {
+    let saved = Path::new(file);
+    let here = dir.join(saved.file_name()?);
+    (here != saved && here.is_file()).then_some(here)
+}
+
+/// Register every imported profile's LUT with the pipeline. A missing or damaged file is skipped: its entry is kept,
+/// but `develop.profile` refuses it until the file is back.
+///
+/// `profiles` is the `Profiles/` folder of the library being opened (`None`: not on disk). A copy found there is used
+/// wherever the saved path points, and the path is updated, so a moved or restored library keeps its LUTs.
+pub fn register_all(s: &mut Session, profiles: Option<&Path>) {
+    if let Some(dir) = profiles {
+        for p in &mut s.lut_profiles {
+            if let Some(here) = library_copy(dir, &p.file) {
+                p.file = here.to_string_lossy().to_string();
+            }
+        }
+    }
     for p in &s.lut_profiles {
         // an entry without a file (imported with no library on disk) has only its registration
         if p.file.is_empty() {

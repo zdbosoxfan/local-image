@@ -77,7 +77,9 @@ impl SettingsHashes {
 // 33: Basic and Color switched off are left out of the render. The switches were in the settings
 // before, so such a photo keeps its hash while it now renders differently.
 // Color Range layers select by the photo's own colours, not the finished image's below them.
-pub const RENDER_CACHE_VERSION: u64 = 33;
+// 34: a Paint Overlay vignette settles on its own tone instead of rendering as Color Priority.
+// 35: the Camera look's chroma curve no longer darkens a channel as a colour brightens.
+pub const RENDER_CACHE_VERSION: u64 = 35;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];
@@ -754,7 +756,7 @@ impl RenderJob {
                 // Thumbnails (many small jobs side by side) stay on the CPU; views and exports use
                 // the GPU when there is one.
                 let gpu = self.cache.is_none();
-                if let Err(e) = lightcraft_pipeline::check_brush_budget(&src, &info, &settings, &self.request) {
+                if let Err(e) = lightcraft_pipeline::check_mask_budget(&src, &info, &settings, &self.request) {
                     return RenderResult {
                         request_id: self.request_id,
                         source_key: self.source_key,

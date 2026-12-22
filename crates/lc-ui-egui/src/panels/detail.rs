@@ -26,6 +26,8 @@ mod tests_canvas_pan;
 #[cfg(test)]
 mod tests_crop_clip;
 #[cfg(test)]
+mod tests_crop_rotate;
+#[cfg(test)]
 mod tests_film_label;
 #[cfg(test)]
 mod tests_guided_guides;
@@ -64,6 +66,7 @@ pub enum Gesture {
     CropRotate {
         start_angle: f64,
         a0: f32,
+        /// The crop box's centre on screen when the drag began: the pointer turns the box about it.
         pivot: Pos2,
     },
     Pan {
@@ -127,6 +130,12 @@ impl CanvasMap {
     pub fn screen(&self, n: Point) -> Pos2 {
         let q = self.from_norm.apply(n);
         pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k)
+    }
+    /// Screen points per unit of the uncropped photo's long edge, the unit of brush, spot and eye
+    /// sizes ([`Frame::px_per_long`]). `rect` is the cropped photo.
+    fn per_long(&self) -> f32 {
+        let o = self.screen(Point::new(0.0, 0.0));
+        self.screen(Point::new(1.0, 0.0)).distance(o).max(self.screen(Point::new(0.0, 1.0)).distance(o))
     }
 }
 
@@ -1136,7 +1145,7 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             Some(h) => Gesture::CropHandle { handle: h as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if inside(q) => Gesture::CropHandle { handle: 8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None => {
-                let pivot = lerp(pts[0], pts[2], 0.5);
+                let pivot = at((0.5, 0.5));
                 Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - pivot).angle(), pivot }
             }
         });
@@ -1160,10 +1169,11 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
                 }
             }
             Some(Gesture::CropRotate { start_angle, a0, pivot }) => {
-                let a = (q - pivot).angle();
-                // the crop angle is the correction: the box turns against it on screen
-                let ang = (start_angle - (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
-                let _ = app.run("crop.straighten", json!({"angle": (ang * 100.0).round() / 100.0}));
+                // left of the pivot the pointer's angle jumps between -180° and 180°
+                let turn = egui::emath::normalized_angle((q - pivot).angle() - a0);
+                // the box on screen turns against the straighten angle
+                let ang = (start_angle - turn.to_degrees() as f64).clamp(-45.0, 45.0);
+                let _ = app.straighten((ang * 100.0).round() / 100.0);
             }
             _ => {}
         }
@@ -1288,7 +1298,7 @@ fn spot_outline(p: &egui::Painter, s: &lightcraft_develop::Spot, map: &CanvasMap
 /// add one. In AI mode strokes gather in a draft that Remove (Enter) runs and Cancel (Esc) drops.
 fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
     use crate::state::SpotOverlay;
-    let long = (map.rect.width().max(map.rect.height())) as f64;
+    let long = map.per_long() as f64;
     let p = ui.painter_at(app.canvas_rect.unwrap_or(map.rect));
     let active = app.session.active_spot.filter(|i| *i < d.spots.len());
     let ai = app.ui.tool == "ai";
@@ -1680,10 +1690,7 @@ fn spot_anchor(s: &lightcraft_develop::Spot) -> Option<Point> {
 
 /// Red Eye tool: drag an ellipse over an eye (a new correction), click one to select it.
 fn eye_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings) {
-    // screen points per long-edge unit
-    let o = map.screen(Point::new(0.0, 0.0));
-    let (sx, sy) = (map.screen(Point::new(1.0, 0.0)).distance(o), map.screen(Point::new(0.0, 1.0)).distance(o));
-    let per_long = sx.max(sy);
+    let per_long = map.per_long();
     let p = ui.painter();
     for (i, e) in d.red_eye.iter().enumerate() {
         let c = map.screen(e.center);

@@ -222,16 +222,19 @@ pub fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
+/// Whether `m` holds imported local adjustments that change something.
+pub(crate) fn adjusts(m: &Mask) -> bool {
+    let mut a = m.adjust;
+    a.amount = 100.0;
+    a.color_hue = 0.0;
+    a != lightcraft_develop::LocalAdjustments::default()
+}
+
 /// Background keeps imported local adjustments in their historical stages. Neutral adjustment
 /// masks do not invalidate its caches when an adjustment layer's mask changes.
 pub fn background(s: &DevelopSettings) -> DevelopSettings {
     let mut b = s.clone();
-    b.masks.retain(|m| {
-        let mut a = m.adjust;
-        a.amount = 100.0;
-        a.color_hue = 0.0;
-        a != lightcraft_develop::LocalAdjustments::default()
-    });
+    b.masks.retain(adjusts);
     for m in &mut b.masks {
         m.tools = LayerTools::default();
     }

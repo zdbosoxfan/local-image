@@ -101,6 +101,11 @@ pub fn dither8(v: f32, x: usize, y: usize, _channel: usize) -> u8 {
     (q + noise * fade + 0.5).clamp(0.0, 255.0) as u8
 }
 
+/// The paint of the Paint Overlay vignette: its level above black when it darkens, below white when
+/// it lightens. A painted corner settles there, losing contrast and saturation, where the other
+/// styles scale it (shared with the GPU kernel).
+pub const VIG_PAINT_LEVEL: f32 = 0.08;
+
 /// Vignette (post-crop) parameters.
 #[derive(Clone, Copy, Debug)]
 pub struct Vig {
@@ -885,16 +890,20 @@ fn vignette_px(v: &Vig, mut d: [f32; 3], x: usize, y: usize, w: usize, h: usize,
     let t = smooth(v.start, v.start + v.width, dist);
     if t > 0.0 {
         let lum = luminance_2020(d).clamp(0.0, 1.0);
-        if v.amount < 0.0 {
+        if v.style == VignetteStyle::PaintOverlay {
+            let k = v.amount.abs() * t;
+            d = if v.amount < 0.0 {
+                d.map(|c| c + (VIG_PAINT_LEVEL - c) * k)
+            } else {
+                // never darkens a pixel brighter than the paint
+                d.map(|c| c + (1.0 - VIG_PAINT_LEVEL - c).max(0.0) * k)
+            };
+        } else if v.amount < 0.0 {
             let mut f = 1.0 + v.amount * t;
             if v.style == VignetteStyle::HighlightPriority {
                 f += (1.0 - f) * v.highlights * smooth(0.4, 1.0, lum);
             }
-            if v.style == VignetteStyle::PaintOverlay {
-                d = d.map(|c| c * (1.0 - (-v.amount) * t) + 0.0);
-            } else {
-                d = d.map(|c| c * f);
-            }
+            d = d.map(|c| c * f);
         } else {
             d = d.map(|c| c + (1.0 - c) * v.amount * t * 0.85);
         }

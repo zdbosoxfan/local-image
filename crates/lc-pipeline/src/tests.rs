@@ -233,6 +233,25 @@ fn switching_optics_off_brings_a_defringed_edge_back_in_a_cached_render() {
 }
 
 #[test]
+fn stage_cache_does_not_keep_its_source_alive() {
+    use crate::{StageCache, render_cached};
+    use std::sync::Arc;
+    let src = Arc::new(scene());
+    let info = SourceInfo { raw: true, ..Default::default() };
+    let cache = StageCache::default();
+    let req = RenderRequest::fit(200, 200);
+    render_cached(&src, &info, &typical_edits(), &req, &cache);
+    assert_eq!(cache.len(), 1);
+    let weak = Arc::downgrade(&src);
+    drop(src);
+    assert!(weak.upgrade().is_none(), "the stage cache kept an evicted source alive");
+    // the dead source's entry goes when the next photo is cached
+    let other = Arc::new(RgbFrame::filled(64, 48, [0.3, 0.3, 0.3]));
+    render_cached(&other, &info, &typical_edits(), &req, &cache);
+    assert_eq!(cache.len(), 1);
+}
+
+#[test]
 fn exposure_after_spatial_filters_equals_exposing_the_source() {
     // The pipeline filters the image before exposure and applies exposure per pixel; filters on
     // log luminance are shift-equivariant, so this must equal scaling the source.
@@ -500,6 +519,25 @@ fn proof_render_all_depths_matches_finished_float_edit() {
         }
     }
     println!("complete float edit→CMYK proof: 288 pixels × 3 depths; max linear-float error {max_float_error}");
+}
+
+/// Paint covers a corner with a flat tone of its own, 8 % off black or white, where the other
+/// vignette styles scale the corner's colour.
+#[test]
+fn a_painted_vignette_corner_settles_on_the_paint() {
+    let corner = |colour: [f32; 3], amount: f64| {
+        let mut s = DevelopSettings::default();
+        s.vignette.amount = amount;
+        s.vignette.midpoint = 0.0;
+        s.vignette.style = lightcraft_develop::VignetteStyle::PaintOverlay;
+        render(&RgbFrame::filled(16, 16, colour), &SourceInfo::default(), &s, &RenderRequest::fit(16, 16)).image.data[0]
+    };
+    // 0.08 and 0.92 sRGB-encoded
+    for (amount, paint) in [(-100.0, 80u8), (100.0, 246)] {
+        let got = corner([0.1, 0.02, 0.01], amount);
+        assert!(got[..3].iter().all(|c| c.abs_diff(paint) <= 1), "amount {amount}: {got:?}");
+    }
+    assert_eq!(corner([64.0; 3], 100.0), corner([64.0; 3], 0.0), "lightening leaves a corner brighter than the paint");
 }
 
 /// A crop a hair wide (or of no size, as a command or a sidecar can set) shown to fit made the

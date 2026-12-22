@@ -45,6 +45,47 @@ fn chroma_scale(o: f32) -> f32 {
     return a + (b - a) * t;
 }
 
+// `tone::chroma_envelope`: bounds from each node, and from where q' = rise on a rising interval.
+fn chroma_envelope(fit: f32, x: f32, rise: f32, fall: f32) -> f32 {
+    let white = f32(CHROMA_N - 1u);
+    var q = fit;
+    var prev = 0.0;
+    for (var j = 0u; j < CHROMA_N; j++) {
+        let t = f32(j);
+        let k = aux[fu(F_TONE_OFF)+TONE_N + j];
+        if (x > t) {
+            q = min(q, max(t * k + (x - t) * rise, x * k));
+        } else if (t < white) {
+            q = min(q, max(t * k + (t - x) * fall, (white - x) * (t * k) / (white - t)));
+        }
+        let delta = k - prev;
+        if (j > 0u && delta > 0.0 && x > t - 1.0) {
+            let u = (k + t * delta - rise) / (2.0 * delta);
+            if (u > 0.0 && u < 1.0 && x >= t - u) {
+                q = min(q, (t - u) * (k - u * delta) + (x - (t - u)) * rise);
+            }
+        }
+        prev = k;
+    }
+    return q;
+}
+
+// `ToneMap::chroma_scale_on`: the camera chroma scale held back along the colour.
+fn chroma_scale_on(d: vec3<f32>, o: f32) -> f32 {
+    let k = chroma_scale(o);
+    if (o <= 0.0) {
+        return k;
+    }
+    let s = mul3(GAMUT_TO_SRGB, d / o - vec3<f32>(1.0));
+    let rise = 1.0 / max(-min(s.x, min(s.y, s.z)), 1e-9);
+    let fall = 1.0 / max(max(s.x, max(s.y, s.z)), 1e-9);
+    if (rise >= ff(F_CHROMA_NEED) && fall >= ff(F_CHROMA_NEED + 1u)) {
+        return k;
+    }
+    let x = o * f32(CHROMA_N - 1u);
+    return chroma_envelope(x * k, x, rise, fall) / x;
+}
+
 // Desaturate `r` towards its luminance until every channel is in 0..1 (`finish::gamut_map`).
 fn gamut(r: vec3<f32>, weights: vec3<f32>) -> vec3<f32> {
     let yy = clamp(dot(weights, r), 0.0, 1.0);
@@ -207,11 +248,11 @@ fn tone_v2(c0: vec3<f32>) -> vec3<f32> {
         let yy = lum2020(c);
         if (yy <= 0.0) { return vec3<f32>(0.0); }
         let o = tone_apply(yy);
-        let k = chroma_scale(o);
         let per=vec3<f32>(tone_apply(c.x),tone_apply(c.y),tone_apply(c.z));
         let py=max(lum2020(per),1e-9);
         let hue=ff(F_TONE_HUE);
         let q=hue*c*o/yy+(1.0-hue)*per*o/py;
+        let k=chroma_scale_on(q,o);
         if(fu(F_MODE)==1u){return o+(q-o)*k;}
         return gamut(o+(q-o)*k,vec3<f32>(0.2627,0.6780,0.0593));
     }
@@ -822,17 +863,21 @@ fn apply_vignette(c0:vec3<f32>,x:u32,y:u32)->vec3<f32>{
         let t = sstep(start, start + ff(F_VIG_WIDTH), dist);
         if (t > 0.0) {
             let lum = clamp(lum2020(d), 0.0, 1.0);
-            if (amount < 0.0) {
+            let style = fu(F_VIG_STYLE);
+            if (style == 2u) {
+                let k = abs(amount) * t;
+                if (amount < 0.0) {
+                    d = d + (VIG_PAINT_LEVEL - d) * k;
+                } else {
+                    // never darkens a pixel brighter than the paint
+                    d = d + max(1.0 - VIG_PAINT_LEVEL - d, vec3<f32>(0.0)) * k;
+                }
+            } else if (amount < 0.0) {
                 var f = 1.0 + amount * t;
-                let style = fu(F_VIG_STYLE);
                 if (style == 1u) {
                     f += (1.0 - f) * ff(F_VIG_HL) * sstep(0.4, 1.0, lum);
                 }
-                if (style == 2u) {
-                    d = d * (1.0 - (-amount) * t) + 0.0;
-                } else {
-                    d = d * f;
-                }
+                d = d * f;
             } else {
                 d = d + (1.0 - d) * amount * t * 0.85;
             }

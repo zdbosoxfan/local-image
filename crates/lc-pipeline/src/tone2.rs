@@ -439,14 +439,11 @@ pub fn tone_px_working(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] 
             return [0.0; 3];
         }
         let o = tone.apply(y);
-        let k = tone.chroma_scale(o);
         let per = c.map(|x| tone.apply(x));
         let py = li_color::luminance_2020(per).max(1e-9);
-        let d = std::array::from_fn(|i| {
-            let q = v.hue * c[i] * o / y + (1.0 - v.hue) * per[i] * o / py;
-            o + (q - o) * k
-        });
-        return d;
+        let d: [f32; 3] = std::array::from_fn(|i| v.hue * c[i] * o / y + (1.0 - v.hue) * per[i] * o / py);
+        let k = tone.chroma_scale_on(d, o);
+        return d.map(|q| o + (q - o) * k);
     }
     let per = c.map(|x| tone.apply(x));
     let (lo, mid, hi) = channel_order(c);
@@ -931,6 +928,57 @@ mod tests {
             // an out-of-gamut scene colour (a negative channel) still maps into range
             let d = tone_px(&t, &v, [0.5, 0.2, -0.1]);
             assert!(d.iter().all(|x| (0.0..=1.0).contains(x)), "{d:?}");
+        }
+    }
+
+    /// Where a camera look's chroma recovers with brightness a channel below luminance can fall, and
+    /// one above it can fall where the chroma drops steeply. The tone stage keeps every channel in
+    /// order in every output's primaries, colours outside sRGB included.
+    #[test]
+    fn camera_chroma_keeps_channels_in_order() {
+        use crate::output::OutputSpace;
+        use li_color::{convert::mat3_mul, luminance_2020};
+        let look = |chroma: [f32; CHROMA_N]| {
+            let knots = std::array::from_fn(|i| [(i + 1) as f32 / 33.0; 2]);
+            scene(&BaseCurve::Camera(CameraTone::new(knots).unwrap().with_chroma(chroma).unwrap()), 0.0, 0.0, 0.0)
+        };
+        let dip = [1.15, 1.1, 1.05, 1.0, 0.9, 0.55, 0.45, 0.8];
+        let spaces = OutputSpace::ALL.map(|space| (space, space.from_working(), space.luma()));
+        for (colour, chroma, falls) in [
+            ([1.0, 1.0, 0.1], [1.0, 1.0, 1.0, 1.0, 1.0, 0.8, 0.6, 1.0], Some(2)),
+            ([1.0, 0.7, 0.4], [1.0, 1.0, 1.0, 1.0, 1.0, 0.9, 0.2, 0.1], Some(0)),
+            ([1.0, 1.0, 0.1], dip, Some(2)),
+            // the tightest bound lies between two nodes
+            ([1.0, 1.0, 0.1], [0.6, 0.6, 0.6, 0.6, 0.7, 1.0, 0.1, 1.3], None),
+            // far outside sRGB
+            ([0.05, 1.0, 0.05], dip, None),
+        ] {
+            let tone = look(chroma);
+            let y = luminance_2020(colour);
+            let mut previous = [[0.0f32; 3]; OutputSpace::ALL.len()];
+            let (mut curve_alone, mut fell) = (0.0f32, false);
+            for i in 1..=1200 {
+                let c = colour.map(|v| v * (i as f32 / 1024.0));
+                let d = tone_px(&tone, &tone.method(), c);
+                for ((space, m, luma), previous) in spaces.iter().zip(&mut previous) {
+                    let out = crate::finish::gamut_map(mat3_mul(m, d), *luma).0;
+                    assert!(previous.iter().zip(out).all(|(a, b)| b >= a - 4e-6), "{colour:?} {space:?} step {i}: {previous:?} to {out:?}");
+                    *previous = out;
+                }
+                if let Some(channel) = falls {
+                    let o = tone.apply(luminance_2020(c));
+                    let v = o + (colour[channel] / y - 1.0) * o * tone.chroma_scale(o);
+                    fell |= v < curve_alone - 1e-4;
+                    curve_alone = v;
+                }
+            }
+            assert_eq!(fell, falls.is_some(), "{colour:?}: the chroma curve alone reverses the channel");
+        }
+        // a muted colour keeps the look's own scale
+        let tone = look(dip);
+        for i in 1..=100 {
+            let o = i as f32 / 100.0;
+            assert_eq!(tone.chroma_scale_on([0.98, 1.0, 1.01].map(|v| v * o), o), tone.chroma_scale(o));
         }
     }
 
