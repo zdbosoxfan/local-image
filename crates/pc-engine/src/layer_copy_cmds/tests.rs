@@ -365,3 +365,35 @@ fn shapes_copied_to_a_smaller_document_are_placed_by_their_source_bounds() {
         }
     }
 }
+
+/// A smart object imported from a PSD can still be opened after its layer is copied to another
+/// document, and after undo and redo there.
+#[test]
+fn layers_copied_to_another_document_keep_psd_embedded_sources() {
+    let contents = |s: &Session, i: usize, id: LayerId| {
+        let LayerContent::Smart(sm) = &doc(s, i).layer(id).unwrap().content else { panic!("smart object") };
+        crate::smart_cmds::source_bytes(&doc(s, i).metadata, &sm.source).map(|(_, bytes)| bytes)
+    };
+    for depth in [8, 16] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+        s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        let psd = photocraft_io::export(doc(&s, 0), "psd", &Default::default()).unwrap().bytes;
+        let mut s = Session::new();
+        s.add_document(photocraft_io::import("placed.psd", &psd).unwrap().document, None);
+        let original = doc(&s, 0).layers.last().unwrap().id;
+        let expected = contents(&s, 0, original);
+        assert!(expected.is_some());
+        s.execute("file.new", json!({"width": 8, "height": 6, "depth": depth})).unwrap();
+        let r = s.execute("layer.copyToDocument", json!({"source": 0, "document": 1, "layers": [original.0]})).unwrap();
+        let id = copied(&r);
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}");
+        assert!(s.undo());
+        assert!(s.redo());
+        assert_eq!(contents(&s, 1, id), expected, "depth {depth}, after redo");
+        s.execute("layer.smartObjects.editContents", json!({"layer": id.0})).unwrap();
+        assert_eq!(photocraft_compose::flatten(&s.active().unwrap().doc).px[0], [1.0, 0.0, 0.0, 1.0]);
+    }
+}
