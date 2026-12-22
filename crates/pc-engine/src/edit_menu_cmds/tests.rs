@@ -259,6 +259,21 @@ fn content_aware_fill_outputs_and_sampling() {
     assert!(!s.is_enabled("edit.contentAwareFill"));
 }
 
+#[test]
+fn content_aware_fill_adds_no_layer_to_a_locked_group() {
+    for lock in ["all", "pixels"] {
+        let mut s = blob_session(8);
+        let source = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.groupLayers", json!({"name": "G"})).unwrap();
+        s.execute("layer.lockLayers", json!({lock: true})).unwrap();
+        s.execute("layer.select", json!({"layer": source.0})).unwrap();
+        let before = s.active().unwrap().doc.clone();
+        let refusal = s.execute("edit.contentAwareFill", json!({"output": "new"})).unwrap_err().to_string();
+        assert!(refusal.contains("group is locked"), "{lock}: {refusal}");
+        assert_eq!(*s.active().unwrap().doc, *before, "{lock}: the document is unchanged");
+    }
+}
+
 /// On a layer that isn't pixels (a shape here; a Develop Smart Object from the Library behaves
 /// the same), Content-Aware Fill samples what shows and fills a new layer above it.
 #[test]

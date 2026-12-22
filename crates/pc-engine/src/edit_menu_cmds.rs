@@ -400,6 +400,13 @@ fn content_aware_fill(s: &mut Session, p: &Value) -> Result<Value> {
     if !matches!(output.as_str(), "current" | "new" | "duplicate") {
         return Err(bad(cmd, "`output` must be current|new|duplicate"));
     }
+    // The new layer goes into the anchor's group, which a lock there keeps closed.
+    if output == "new" {
+        let group = anchor.map(|id| crate::transform_cmds::group_locks(&doc, id)).unwrap_or_default();
+        if group.all || group.pixels {
+            return Err(EngineError::Other("the layer's group is locked, so Content-Aware Fill cannot add a layer to it".into()));
+        }
+    }
     let fmt = match target {
         Some(id) => doc.layer(id).and_then(|l| l.surface()).ok_or(EngineError::NoLayer(id))?.format(),
         None => PixelFormat { alpha: true, ..doc.pixel_format() },
