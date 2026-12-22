@@ -13,7 +13,7 @@ use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use serde::{Deserialize, Serialize};
 
-use crate::resample::resize_surface;
+use crate::resample::{resize_surface, resize_surface_in_canvas};
 
 /// 3×3 projective matrix, row-major: `[x', y', w'] = H · [x, y, 1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -524,14 +524,21 @@ pub fn warp_output_bounds(src_rect: Rect, h: &Homography) -> Option<Rect> {
 /// The result has the same format as `src`, with alpha added if `src` had none; pixels outside
 /// the warped quad are transparent.
 pub fn warp_surface(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp) -> Surface {
-    warp(src, src_rect, h, interp, None)
+    warp(src, src_rect, h, interp, None, None)
+}
+
+/// [`warp_surface`] for a layer of a document whose canvas is `canvas`: where a layer inside it
+/// touches the canvas edge, a Bicubic reduction repeats that edge, as Image Size does
+/// ([`resize_surface_in_canvas`]), instead of fading into transparency.
+pub fn warp_surface_in_canvas(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, canvas: Rect) -> Surface {
+    warp(src, src_rect, h, interp, None, Some(canvas))
 }
 
 /// [`warp_surface`] drawn only inside `clip` (destination space), as a crop to a new canvas
 /// needs: the clip, not the source, says which side of the horizon is drawn when it lies wholly
-/// on one side.
-pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Rect) -> Surface {
-    warp(src, src_rect, h, interp, Some(clip))
+/// on one side. `canvas` is the document's, as in [`warp_surface_in_canvas`].
+pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Rect, canvas: Option<Rect>) -> Surface {
+    warp(src, src_rect, h, interp, Some(clip), canvas)
 }
 
 /// The part of `src_rect` to warp. Over a clear default only the pixels that are not clear are
@@ -543,7 +550,7 @@ pub fn warp_source_rect(src: &Surface, src_rect: Rect) -> Rect {
     if src.default_is_clear() { src_rect.intersect(&src.covered_bounds()) } else { src_rect }
 }
 
-fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Option<Rect>) -> Surface {
+fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Option<Rect>, canvas: Option<Rect>) -> Surface {
     let mut fmt = src.format();
     let converted;
     let mut src = if fmt.alpha {
@@ -571,7 +578,11 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
     let reduced;
     if interp == Interp::Bicubic && scale < 0.999 && scale > 0.0 {
         let f = scale.max(1.0 / 64.0);
-        reduced = resize_surface(src, f, f, Resample::BicubicSharper);
+        // A layer that reaches past the canvas has its own edge there, which fades as any other.
+        reduced = match canvas.filter(|c| c.contains_rect(&src.content_bounds())) {
+            Some(c) => resize_surface_in_canvas(src, f, f, Resample::BicubicSharper, c),
+            None => resize_surface(src, f, f, Resample::BicubicSharper),
+        };
         src = &reduced;
         h = h.mul(&Homography([1.0 / f, 0.0, 0.0, 0.0, 1.0 / f, 0.0, 0.0, 0.0, 1.0]));
         src_rect = crate::resample::scaled_rect(src_rect, f, f);
@@ -865,7 +876,7 @@ mod tests {
         let h = Homography::rect_to_quad([0.0, 0.0, 50.0, 39.0], q).unwrap().inverse().unwrap();
         assert!(h.front_side([0.0, 0.0, 100.0, 100.0]) * h.w(50.0, 80.0) < 0.0, "the source's majority is behind the quad's side");
         for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
-            let w = warp_surface_clipped(&s, s.content_bounds(), &h, interp, Rect::new(0, 0, 50, 39));
+            let w = warp_surface_clipped(&s, s.content_bounds(), &h, interp, Rect::new(0, 0, 50, 39), None);
             assert_eq!(w.rgba(25, 20), [1.0, 0.0, 0.0, 1.0], "{interp:?}");
         }
     }
@@ -929,7 +940,7 @@ mod tests {
             s.fill_rect(Rect::new(x, 0, x + 1, 64), &[1.0; 4]);
         }
         let h = Homography([4.0, 0.8, 0.0, 0.2, 4.0, 0.0, 0.002, 0.0, 1.0]).inverse().unwrap();
-        let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(1, 1, 8, 8));
+        let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(1, 1, 8, 8), None);
         for y in 1..8 {
             for x in 1..8 {
                 let p = out.pixel(x, y);
@@ -944,7 +955,7 @@ mod tests {
         for line in 0..4 {
             let mut s = Surface::new(PixelFormat::RGBA32F);
             s.fill_rect(Rect::new(line, 0, line + 1, 16), &[1.0, 0.0, 0.0, 1.0]);
-            let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(0, 0, 4, 4));
+            let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(0, 0, 4, 4), None);
             assert_eq!(out.pixel(0, 1), vec![1.0, 0.0, 0.0, 0.25], "line {line}");
         }
     }

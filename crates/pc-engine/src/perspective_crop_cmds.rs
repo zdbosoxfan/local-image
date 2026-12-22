@@ -92,13 +92,15 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let hm = to_quad.inverse().ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let bg = s.tools.background;
     s.edit("Perspective Crop", |doc, _| {
+        // The canvas before the crop, whose edges the layers' edge pixels repeat.
+        let old_canvas = doc.bounds();
         doc.size = Size::new(w, h);
         let fmt = doc.pixel_format();
         for l in doc.layers.iter_mut() {
             let background = l.name == "Background" && l.locks.position && matches!(l.content, LayerContent::Raster(_));
             if background && let Some(surf) = l.surface_mut() {
                 let src = surf.content_bounds();
-                let warped = photocraft_algo::transform::warp_surface_clipped(surf, src, &hm, interp, canvas);
+                let warped = photocraft_algo::transform::warp_surface_clipped(surf, src, &hm, interp, canvas, Some(old_canvas));
                 let mut base = photocraft_raster::Surface::new(fmt);
                 base.fill_rect(canvas, &photocraft_raster::from_rgba(&fmt, bg));
                 crate::transform_cmds::composite_over(&mut base, &warped)?;
@@ -111,7 +113,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 let locks = l.locks;
                 l.locks.position = false;
                 l.locks.all = false;
-                crate::transform_cmds::transform_layer(None, photocraft_doc::Locks::default(), l, &hm, None, interp)?;
+                crate::transform_cmds::transform_layer_in_canvas(l, &hm, interp, old_canvas)?;
                 l.locks = locks;
             }
         }
@@ -235,6 +237,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Crops a 256 x 256 document, `paint` in grey 64 on an opaque layer over a grey 64 Background,
+    /// and gives both layers' pixels.
+    fn crop_grey(paint: Rect, quad: [[f64; 2]; 4], w: u32, h: u32) -> [photocraft_raster::Surface; 2] {
+        use photocraft_color::{Color, ColorMode, SampleType};
+        let grey = 64.0 / 255.0;
+        let mut doc = photocraft_doc::Document::with_background("grey", Size::new(256, 256), ColorMode::Rgb, SampleType::U8, Color::rgb(grey, grey, grey));
+        let mut layer = photocraft_doc::Layer::raster("Paint", doc.pixel_format());
+        layer.surface_mut().unwrap().fill_rect(paint, &photocraft_raster::from_rgba(&doc.pixel_format(), [grey, grey, grey, 1.0]));
+        doc.layers.push(layer);
+        let mut s = Session::new();
+        s.add_document(doc, None);
+        s.execute(CMD, json!({"quad": quad, "width": w, "height": h})).unwrap();
+        [0, 1].map(|i| s.active().unwrap().doc.layers[i].surface().unwrap().clone())
+    }
+
+    fn rgba8(s: &photocraft_raster::Surface, x: i32, y: i32) -> [u32; 4] {
+        s.rgba(x, y).map(|v| (v * 255.0).round() as u32)
+    }
+
+    const CANVAS: [[f64; 2]; 4] = [[0.0, 0.0], [256.0, 0.0], [256.0, 256.0], [0.0, 256.0]];
+    const PAST_CANVAS: [[f64; 2]; 4] = [[-64.0, -64.0], [320.0, -64.0], [320.0, 320.0], [-64.0, 320.0]];
+
+    /// A quad on the canvas edges leaves nothing outside the image, so no pixel loses colour or
+    /// opacity, whatever the reduction.
+    #[test]
+    fn a_crop_up_to_the_canvas_edges_keeps_their_colour_and_opacity() {
+        let three_edges = [[0.0, 0.0], [256.0, 0.0], [256.0, 192.0], [0.0, 192.0]];
+        let inside = [[8.0, 8.0], [248.0, 8.0], [248.0, 248.0], [8.0, 248.0]];
+        let mid_edges = [[0.0, 128.0], [128.0, 0.0], [256.0, 128.0], [128.0, 256.0]];
+        for (quad, w, h) in
+            [(CANVAS, 64, 64), (CANVAS, 128, 128), (CANVAS, 256, 256), (CANVAS, 512, 512), (three_edges, 64, 48), (inside, 64, 64), (mid_edges, 64, 64)]
+        {
+            for (surf, layer) in crop_grey(Rect::new(0, 0, 256, 256), quad, w, h).iter().zip(["Background", "Paint"]) {
+                for (x, y) in (0..h as i32).flat_map(|y| (0..w as i32).map(move |x| (x, y))) {
+                    assert_eq!(rgba8(surf, x, y), [64, 64, 64, 255], "{layer}, {quad:?} to {w} x {h}, at ({x}, {y})");
+                }
+            }
+        }
+    }
+
+    /// Past the canvas the background colour shows on the Background and nothing on a layer.
+    #[test]
+    fn a_crop_past_the_canvas_edges_is_empty_there() {
+        let [background, paint] = crop_grey(Rect::new(0, 0, 256, 256), PAST_CANVAS, 64, 64);
+        assert_eq!([rgba8(&background, 0, 0), rgba8(&background, 16, 16)], [[255; 4], [64, 64, 64, 255]]);
+        assert_eq!([rgba8(&paint, 0, 0), rgba8(&paint, 16, 16)], [[0; 4], [64, 64, 64, 255]]);
+    }
+
+    /// A layer that reaches past the canvas ends at its own edge, which fades instead of repeating.
+    #[test]
+    fn a_layer_past_the_canvas_keeps_its_own_faded_edge() {
+        let [_, paint] = crop_grey(Rect::new(-64, -64, 320, 320), PAST_CANVAS, 64, 64);
+        for i in 0..64 {
+            for (x, y) in [(i, 0), (i, 63), (0, i), (63, i)] {
+                assert!(rgba8(&paint, x, y)[3] < 255, "({x}, {y}): {:?}", rgba8(&paint, x, y));
+            }
+        }
+        assert_eq!(rgba8(&paint, 32, 32), [64, 64, 64, 255]);
     }
 
     /// A size that is not a whole number of pixels within the canvas limit, or one past the dense
