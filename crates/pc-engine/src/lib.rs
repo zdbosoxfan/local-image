@@ -554,6 +554,9 @@ impl Session {
         if matches!(spec.id, "layer.vectorize" | "layer.vectorize.preview") {
             return vectorize_cmds::enabled_with(self, params);
         }
+        if spec.id == adjust_cmds::HUE_SATURATION_ID {
+            return adjust_cmds::hue_saturation_enabled_with(self, params);
+        }
         channel_cmds::mask_target_enabled(self, spec.id, params).unwrap_or_else(|| (spec.enabled)(self))
     }
 

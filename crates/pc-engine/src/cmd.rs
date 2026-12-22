@@ -934,9 +934,15 @@ fn build() -> Vec<CommandSpec> {
                 _ => None,
             },
             params,
-            enabled: has_pixel_or_channel,
+            enabled: match kind {
+                "hueSaturation" => crate::adjust_cmds::hue_saturation_enabled,
+                _ => has_pixel_or_channel,
+            },
             run: |s, p| {
                 let kind = p.get("__kind").and_then(Value::as_str).unwrap_or("invert").to_string();
+                if kind == "hueSaturation" {
+                    crate::adjust_cmds::refuse_empty_hue_saturation(s, p)?;
+                }
                 let gray_target = is_mask_target(p) || crate::channel_cmds::is_channel_target(p);
                 let mut tone = p.clone();
                 if gray_target
