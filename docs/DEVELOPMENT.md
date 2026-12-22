@@ -181,7 +181,7 @@ uses the real window and shared widgets without a server or model renders; `ui.s
 
 ## De-slop gate
 
-Every pull request runs `.github/workflows/deslop.yml`, two checks that must both pass:
+Every pull request needs two checks, `.github/workflows/deslop.yml` and `deslop-review.yml`:
 
 * **slop-check** runs `cargo xtask slop-check <base> <head>` on the lines the pull request adds
   since its merge base. It reads git objects only (no build, no network, no writes), so a reviewer
@@ -200,9 +200,9 @@ Every pull request runs `.github/workflows/deslop.yml`, two checks that must bot
   test-only `mod` declares. A line identical to one the branch deletes counts as moved, not new.
 * **deslop-review** passes only when the `deslop-reviewed` label was added after the head commit
   arrived (the latest of its committer date, its first workflow run and the last force push) and
-  after a comment or review was posted. It is re-evaluated on every push and label change, so a
-  push turns it red until a fresh de-slop review is posted and the label is removed and added
-  again.
+  after a comment or review was posted. It runs when the label changes, so after a push
+  the check is missing, and the merge blocked, until a fresh de-slop review is posted and the label
+  is removed and added again.
 
 Run the ratchet locally before asking for review:
 

@@ -1,4 +1,6 @@
 name: Fast CI
+# Linux only: the tests run on a Mac before every pull request, and GitHub often has no hosted Mac to
+# give, which cancels the job and fails the run. macos.yml tests the Mac build by hand.
 on:
   push:
     branches: [main]
@@ -99,11 +101,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,15 +112,12 @@ jobs:
           ref: 3d9ab3a132ed0eff457e424226a435a901da30d3
           path: .cache/craft-fonts
           persist-credentials: false
-      - name: Verify Apple Silicon
-        if: runner.os == 'macOS'
-        run: test "$(uname -m)" = arm64
       # With a SHA ref the action cannot infer the toolchain from the ref name: pass it.
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rustfmt, clippy
-      # One cache per OS, written only by main pushes (PR runs restore main's and never save,
+      # One cache, written only by main pushes (PR runs restore main's and never save,
       # so a stream of PRs cannot evict it from the repository's 10 GB cache quota).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -131,14 +126,12 @@ jobs:
           cache-on-failure: true
           cache-bin: false
       - name: Linux prerequisites
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
       # The fuzz crates are standalone workspaces: a dependency change that forgets one of their
       # lockfiles would otherwise fail only in the nightly fuzz job.
       - name: Fuzz lockfiles match their manifests
-        if: runner.os == 'Linux'
         run: |
           for manifest in crates/*/fuzz/Cargo.toml; do
             cargo fetch --locked --manifest-path "$manifest"
@@ -149,7 +142,6 @@ jobs:
         run: cargo fmt --all -- --check
       # The cheap gates run before the long compile so a failure surfaces in minutes.
       - name: Portable development queue tests
-        if: runner.os == 'Linux'
         run: |
           queue_test_root="$(mktemp -d)"
           env PYTHONDONTWRITEBYTECODE=1 \
@@ -178,11 +170,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.updates == 'true'
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,13 +181,10 @@ jobs:
           ref: 3d9ab3a132ed0eff457e424226a435a901da30d3
           path: .cache/craft-fonts
           persist-credentials: false
-      - name: Verify Apple Silicon
-        if: runner.os == 'macOS'
-        run: test "$(uname -m)" = arm64
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
-      # Its own per-OS cache, written only by main pushes like the core lane's.
+      # Its own cache, written only by main pushes like the core lane's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: fast-updates-lane
@@ -207,7 +192,6 @@ jobs:
           cache-on-failure: true
           cache-bin: false
       - name: Linux prerequisites
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev

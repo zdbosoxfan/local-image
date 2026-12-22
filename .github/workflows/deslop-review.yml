@@ -1,0 +1,63 @@
+name: De-slop review
+# The second check of docs/DEVELOPMENT.md#de-slop-gate: an independent de-slop review of the current
+# head. It passes on the `deslop-reviewed` label, added after the head commit arrived and after a
+# review comment. It runs on label events alone: until then the required check is missing, which
+# blocks the merge like a failure but reports none. A push starts over, as its head has no check.
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+permissions: {}
+concurrency:
+  group: deslop-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+jobs:
+  deslop-review:
+    # Any other label runs under another name: a job skipped as `deslop-review` would count as passed.
+    name: ${{ github.event.label.name == 'deslop-reviewed' && 'deslop-review' || 'other-label' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Require a de-slop review of the current head
+        if: github.event.label.name == 'deslop-reviewed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          LABEL: deslop-reviewed
+        run: |
+          set -euo pipefail
+          # Byte order for sort, awk and [[ > ]]: the timestamps compare as ISO 8601 UTC strings.
+          export LC_ALL=C
+          # When the head commit arrived: the latest of its committer date, the first workflow run
+          # for it (a committer date can be set to anything) and the latest force push.
+          committed="$(gh api "repos/$REPO/commits/$SHA" --jq .commit.committer.date)"
+          first_run="$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --jq '.workflow_runs[].created_at' | sort | head -n 1)"
+          # Timeline events in order, as: event, time, label name.
+          events="$(gh api --paginate "repos/$REPO/issues/$PR/timeline?per_page=100" \
+            --jq '.[] | [.event, (.created_at // .submitted_at // ""), (.label.name // "")] | @tsv')"
+          forced="$(printf '%s\n' "$events" | awk -F'\t' '$1 == "head_ref_force_pushed" { t = $2 } END { print t }')"
+          arrived="$(printf '%s\n' "$committed" "$first_run" "$forced" | sort | tail -n 1)"
+          # The label's latest event, which must be an addition after the head arrived.
+          last="$(printf '%s\n' "$events" | awk -F'\t' -v l="$LABEL" '($1 == "labeled" || $1 == "unlabeled") && $3 == l { e = $1; t = $2 } END { print e, t }')"
+          read -r action labeled_at <<< "$last"
+          # The reviewer's report: a comment or review posted after the head arrived, before the label.
+          report="$(printf '%s\n' "$events" | awk -F'\t' -v a="$arrived" -v l="${labeled_at:-}" '($1 == "commented" || $1 == "reviewed") && $2 > a && $2 <= l { t = $2 } END { print t }')"
+          echo "Head $SHA arrived $arrived. Label $LABEL: ${action:-never added} ${labeled_at:-}. Review comment since: ${report:-none}."
+          if [ "${action:-}" != labeled ]; then
+            echo "::error::No $LABEL label. A reviewer other than the writer runs the deslop skill in review mode on this pull request, posts the report as a comment, then adds the label (AGENTS.md section 2)."
+            exit 1
+          fi
+          if [[ ! "$labeled_at" > "$arrived" ]]; then
+            echo "::error::The $LABEL label predates the head commit ($SHA). Review the new commits, post the report, then remove and re-add the label."
+            exit 1
+          fi
+          if [ -z "$report" ]; then
+            echo "::error::No review comment between the head commit and the $LABEL label. Post the de-slop report as a comment, then remove and re-add the label."
+            exit 1
+          fi

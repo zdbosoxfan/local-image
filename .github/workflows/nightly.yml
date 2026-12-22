@@ -1,7 +1,7 @@
 name: Nightly full and hardware GPU
+# Started by hand. Hosted machines have no GPU, so the GPU tests of the full suite fail there and a
+# schedule would report a failure every night.
 on:
-  schedule:
-    - cron: '23 6 * * *'
   workflow_dispatch:
 permissions:
   contents: read

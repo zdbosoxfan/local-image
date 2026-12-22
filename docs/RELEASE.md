@@ -22,19 +22,20 @@ and uses `--offline --locked`. Its target is under five minutes with an
 incremental cache; a cold build of the app's UI/dependency graph is outside that target. The
 printed duration includes incremental compilation. It does not replace affected-crate tests,
 full nightly validation, lint or hardware acceptance. `.github/workflows/ci.yml` runs it on
-Ubuntu 22.04 and the arm64 `macos-15` runner. Pushes to main run every part; a pull request
+Ubuntu 22.04; on a Mac it runs locally before the pull request. Pushes to main run every part; a pull request
 always runs `core`, and runs `updates` (as a parallel job) and `upstream` only when their inputs
 change. CI fetches locked inputs first,
 then builds/tests offline. Font inputs are pinned to an audited commit.
 
-## Full and GPU nights
+## Full and GPU runs
 
 `.github/workflows/nightly.yml` runs an unfiltered `cargo test --workspace --no-fail-fast`
-and an asset audit on GitHub-hosted Ubuntu 24.04 and `macos-15` every night, runs strict lint in
+and an asset audit on GitHub-hosted Ubuntu 24.04 and `macos-15` when started by hand (hosted
+machines have no GPU, so the GPU tests fail there), runs strict lint in
 a parallel job on the same hosts, and fuzzes every target of every fuzz crate on hosted Ubuntu.
 Its `hardware` job adds native
 compositor parity and Develop numerical conformance on self-hosted GPU machines; it runs only
-while the repository variable `LOCAL_IMAGE_HARDWARE_RUNNERS` is `true`, so a night without
+while the repository variable `LOCAL_IMAGE_HARDWARE_RUNNERS` is `true`, so a run without
 those machines skips it instead of queueing it for a day. No failing test may be allow-listed.
 
 Hardware machines must explicitly opt in through the `local-image-nightly` label in addition
