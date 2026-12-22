@@ -42,27 +42,45 @@ fn quad(p: &Value) -> Result<[[f64; 2]; 4]> {
     Ok(q)
 }
 
-/// The output size when none is given: the rectangle the quad shows in perspective to a camera
-/// aimed at the centre of a `doc`-sized image ([`quad_free_size`]).
+/// The rectangle the quad shows in perspective to a camera aimed at the centre of a `doc`-sized
+/// image ([`quad_free_size`]).
+fn free_size(q: &[[f64; 2]; 4], doc: Size) -> (f64, f64) {
+    quad_free_size(q, [f64::from(doc.width) / 2.0, f64::from(doc.height) / 2.0])
+}
+
+/// The output size when none is given: the free size in whole pixels.
 pub fn output_size(q: &[[f64; 2]; 4], doc: Size) -> (u32, u32) {
-    let (w, h) = quad_free_size(q, [f64::from(doc.width) / 2.0, f64::from(doc.height) / 2.0]);
+    let (w, h) = free_size(q, doc);
     ((w.round() as u32).max(1), (h.round() as u32).max(1))
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let q = quad(p)?;
     let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
-    let (aw, ah) = output_size(&q, doc.size);
-    let side = |k: &str, auto: u32| match p.get(k) {
-        None if auto <= MAX_NEW_DIMENSION => Ok(auto),
-        None => Err(bad(format!("the corners give a {k} over {MAX_NEW_DIMENSION} px; set `width` and `height`"))),
+    let side = |k: &str| match p.get(k) {
+        None => Ok(None),
         Some(v) => v
             .as_f64()
             .filter(|v| v.fract() == 0.0 && (1.0..=f64::from(MAX_NEW_DIMENSION)).contains(v))
-            .map(|v| v as u32)
+            .map(Some)
             .ok_or_else(|| bad(format!("`{k}` must be a whole number of pixels from 1 to {MAX_NEW_DIMENSION}"))),
     };
-    let (w, h) = (side("width", aw)?, side("height", ah)?);
+    // One side alone keeps the free size's proportions.
+    let (fw, fh) = free_size(&q, doc.size);
+    let (w, h) = match (side("width")?, side("height")?) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, w * fh / fw),
+        (None, Some(h)) => (h * fw / fh, h),
+        (None, None) => (fw, fh),
+    };
+    let pixels = |k: &str, v: f64| {
+        let v = v.round().max(1.0);
+        if v > f64::from(MAX_NEW_DIMENSION) {
+            return Err(bad(format!("the corners give a {k} over {MAX_NEW_DIMENSION} px; set `width` and `height`")));
+        }
+        Ok(v as u32)
+    };
+    let (w, h) = (pixels("width", w)?, pixels("height", h)?);
     let canvas = Rect::new(0, 0, w as i32, h as i32);
     crate::allocation::check_dense(canvas, doc.pixel_format().bytes_per_pixel() as u64, "Perspective Crop")?;
     let interp = match Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)? {
@@ -115,7 +133,7 @@ pub fn specs() -> Vec<CommandSpec> {
         label: "Perspective Crop",
         menu: &[],
         shortcut: None,
-        params: r##"{"quad":[[x,y]×4] (clockwise from top-left),"width":px?,"height":px?,"interpolation":"bicubic|bilinear|nearest"="bicubic"} → {width,height}"##,
+        params: r##"{"quad":[[x,y]×4] (clockwise from top-left),"width":px?,"height":px? (one alone keeps the proportions),"interpolation":"bicubic|bilinear|nearest"="bicubic"} → {width,height}"##,
         enabled: |s| s.active().map(|_| ()).ok_or_else(|| "no document open".into()),
         run,
         journal: true,
@@ -158,6 +176,25 @@ mod tests {
         let r = s.execute("image.perspectiveCrop", json!({"quad": q})).unwrap();
         let (w, h) = (r["width"].as_u64().unwrap(), r["height"].as_u64().unwrap());
         assert!(w.abs_diff(732) <= 1 && h.abs_diff(588) <= 1, "{w} x {h}, want 732 x 588 within 1 px");
+    }
+
+    /// With only a width or only a height, the other side follows the free size's proportions.
+    #[test]
+    fn one_side_alone_keeps_the_free_size_proportions() {
+        let skewed = json!([[100, 50], [700, 80], [760, 450], [40, 420]]);
+        let rectangle = json!([[100, 50], [700, 50], [700, 450], [100, 450]]);
+        for (q, side, px, want, off) in [
+            (&skewed, "width", 400, (400, 321), 1),
+            (&skewed, "height", 300, (374, 300), 1),
+            (&rectangle, "width", 300, (300, 200), 0),
+            (&rectangle, "height", 100, (150, 100), 0),
+        ] {
+            let mut s = Session::new();
+            s.execute("file.new", json!({"width": 800, "height": 500, "fill": "white"})).unwrap();
+            s.execute(CMD, json!({"quad": q, side: px})).unwrap();
+            let size = s.active().unwrap().doc.size;
+            assert!(size.width.abs_diff(want.0) <= off && size.height.abs_diff(want.1) <= off, "{side} {px}: {size:?}, want {want:?}");
+        }
     }
 
     /// #7557: a quad low on a strongly converging photo (its horizon crosses the canvas, with the
