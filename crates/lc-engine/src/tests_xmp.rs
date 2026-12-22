@@ -8,6 +8,8 @@ use serde_json::json;
 
 use crate::Session;
 
+mod gps;
+
 pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lc-xmp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);

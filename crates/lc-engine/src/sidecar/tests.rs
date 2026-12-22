@@ -417,7 +417,7 @@ fn a_sidecar_over_the_complexity_limit_is_kept() {
     let path = dir.join("a.xmp");
     std::fs::write(&path, &old).unwrap();
     let fresh = lightcraft_meta::write_xmp_lc(&lightcraft_meta::Metadata { rating: Some(3), ..Default::default() }, &[("settings", "{}")]);
-    assert!(sidecar_contents(&path, fresh, "t").is_err());
+    assert!(sidecar_contents(&path, fresh, "t", false).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no backup was made");
     std::fs::remove_dir_all(dir).unwrap();

@@ -145,7 +145,10 @@ fn auto_tag_tracklog(s: &mut crate::Session, p: &Value) -> Result<Value> {
     }
     let tagged = photos.len();
     if !bool_or(p, "dryRun", false) && !ops.is_empty() {
+        let ids: Vec<_> = ops.iter().filter_map(|op| if let Op::SetMeta { id, .. } = op { Some(*id) } else { None }).collect();
         s.commit("Auto-Tag from Tracklog", Op::Batch { ops })?;
+        // the positions are LightCraft's: the sidecars, and an undo, follow them
+        s.gps_edited.extend(ids);
     }
     let iso = |t: f64| format!("{}Z", lightcraft_catalog::dates::civil(t.floor() as i64));
     Ok(json!({

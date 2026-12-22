@@ -670,6 +670,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     None => None,
                 };
                 let mut ops = Vec::new();
+                let mut positioned = Vec::new();
                 for id in targets {
                     let Some(ph) = s.catalog.photo(id) else { continue };
                     let mut m = ph.meta.clone();
@@ -680,6 +681,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     if let Some(g) = gps {
                         m.gps = g;
+                        positioned.push(id);
                     }
                     if let Some(st) = status {
                         m.copyright_status = st;
@@ -717,6 +719,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let n = ops.len();
                 s.commit("Edit Info", Op::Batch { ops })?;
+                // the position typed in is LightCraft's: its sidecar follows it, cleared too
+                s.gps_edited.extend(positioned);
                 // keywords just added become the Recent Keywords set
                 let added: Vec<String> = strs("addKeywords").unwrap_or_default().into_iter().chain(strs("keywords").unwrap_or_default()).collect();
                 if n > 0 && !added.is_empty() {
