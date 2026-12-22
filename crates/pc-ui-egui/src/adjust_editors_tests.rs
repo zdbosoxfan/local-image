@@ -264,6 +264,31 @@ fn hue_saturation_range_zones_drag_their_handles() {
     assert_eq!([b[2], b[3]], [before[2], before[3]], "right two stay");
 }
 
+/// The Colorize checkbox in a Hue/Saturation layer's Properties shows each state's own values: the
+/// master ones come back when it is cleared, the Colorize ones when it is ticked again.
+#[test]
+fn colorize_checkbox_keeps_the_master_and_colorize_values_apart() {
+    let mut h = app_harness("hueSaturation", "rgb", 8);
+    let (id, _) = layer(&h);
+    let set = |h: &mut Harness<'_, PhotocraftApp>, hue: i32, saturation: i32, lightness: i32| {
+        h.state_mut().run("layer.setAdjustment", json!({"layer": id.0, "hue": hue, "saturation": saturation, "lightness": lightness})).unwrap();
+        h.run_steps(3);
+    };
+    let toggle = |h: &mut Harness<'_, PhotocraftApp>| {
+        let at = label_rect(h, "Colorize").expect("the Colorize checkbox").center();
+        click(h, at);
+        match layer(h).1 {
+            Adjustment::HueSaturation { hue, saturation, lightness, colorize, .. } => (colorize, [hue, saturation, lightness]),
+            other => panic!("{other:?}"),
+        }
+    };
+    set(&mut h, 20, 10, -5);
+    assert_eq!(toggle(&mut h), (true, [20.0, 25.0, -5.0]), "the first tick starts from the master values at 25 % saturation");
+    set(&mut h, 200, 50, 0);
+    assert_eq!(toggle(&mut h), (false, [20.0, 10.0, -5.0]));
+    assert_eq!(toggle(&mut h), (true, [200.0, 50.0, 0.0]));
+}
+
 /// Black & White's Auto button sets the layer's weights from the image under it, as one history
 /// step.
 #[test]
