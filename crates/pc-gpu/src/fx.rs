@@ -215,13 +215,13 @@ impl B {
         self.fields.push((kind, reach_for(width)));
         In::Field(kind)
     }
-    /// `Map::shifted` by whole pixels (`invert`: of `1 - a`); identity shifts of the plain map
-    /// are skipped.
+    /// `Map::shifted` (`invert`: of `1 - a`); identity shifts of the plain map are skipped. A
+    /// sub-pixel shift also reads the next pixel out, so the radius rounds up.
     fn shift(&mut self, src: In, dx: f32, dy: f32, outside: f32, invert: bool) -> In {
         if dx == 0.0 && dy == 0.0 && !invert {
             return src;
         }
-        let r = dx.abs().max(dy.abs()) as i32;
+        let r = dx.abs().max(dy.abs()).ceil() as i32;
         self.push(stage(Kernel::MShift, Some(src), None, [dx, dy, outside, f32::from(u8::from(invert))], r))
     }
     /// `dilate(src, r)` given `dist_outside(src)`.
@@ -298,10 +298,12 @@ fn contour_lut(c: &Contour) -> Option<Vec<f32>> {
     }
 }
 
-/// `compose::effects::offset`: shadow offset away from the light, whole pixels.
+/// `compose::effects::offset`: shadow offset away from the light, whole pixels. Limited like
+/// `Map::shifted`: a non-finite offset, which would make `fs_mshift`'s weights NaN, is no shift.
 fn offset(angle: f32, distance: f32) -> (f32, f32) {
     let a = angle.to_radians();
-    ((-a.cos() * distance).round(), (a.sin() * distance).round())
+    let reach = |d: f32| if d.is_finite() { d.clamp(-1.0e9, 1.0e9) } else { 0.0 };
+    (reach((-a.cos() * distance).round()), reach((a.sin() * distance).round()))
 }
 
 /// The map program of one enabled effect (`build_maps_prepared`), without pattern sources.
@@ -355,8 +357,9 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
                     b.finish_lut(m, None, Invert::No, photocraft_compose::effects::glow_paint_lut(g, inner), inner, 0);
                 }
                 GlowTechnique::Softer => {
+                    let aa = photocraft_compose::effects::aa_shift(!inner && g.anti_alias, &g.contour);
                     // Inner glows (edge, and centre as 1 - the edge result) spread 1 - alpha.
-                    let src = if inner { b.shift(In::Shape, 0.0, 0.0, 0.0, true) } else { In::Shape };
+                    let src = b.shift(In::Shape, aa, aa, 0.0, inner);
                     let (r, bw) = photocraft_compose::effects::spread_split(g.size, g.spread);
                     let mut m = src;
                     if r > 0.0 {
@@ -714,7 +717,7 @@ pub(crate) fn group_key(layer: &Layer, light: &GlobalLight, pin: &mut dyn FnMut(
 mod tests {
     use super::*;
     use photocraft_color::BlendMode;
-    use photocraft_doc::FxCommon;
+    use photocraft_doc::{FxCommon, Glow};
 
     /// The effect-map LUT upload is a single row: no blur kernel or contour can outgrow it, at
     /// any size (box widths are clamped to MAX_REACH since PhotoCraft f82a55f0).
@@ -901,6 +904,51 @@ mod tests {
         s.spread = 0.5;
         let shadow = program(&Effect::DropShadow(s), &light, false);
         assert!(shadow.fields.iter().any(|(k, _)| *k == FieldKind::StrokeOutside), "the shadow spread keeps the chamfer: {:?}", shadow.fields);
+    }
+
+    fn gaussian_glow(anti_alias: bool) -> Glow {
+        use photocraft_doc::adjust::CurvePoint;
+        Glow {
+            common: FxCommon::new(BlendMode::Normal, 1.0),
+            paint: photocraft_doc::FxPaint::Color(photocraft_color::Color::BLACK),
+            technique: GlowTechnique::Softer,
+            spread: 0.0,
+            size: 10.0,
+            contour: Contour::Custom {
+                name: "Gaussian".into(),
+                points: vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 0.4, output: 0.5 }, CurvePoint { input: 1.0, output: 1.0 }],
+            },
+            anti_alias,
+            range: 0.5,
+            jitter: 0.0,
+            noise: 0.0,
+            source: GlowSource::Edge,
+        }
+    }
+
+    /// The parameters and radii of an effect's shift stages, and its program's key.
+    fn shifts(e: &Effect) -> (Vec<([f32; 4], i32)>, u64) {
+        let p = program(e, &GlobalLight::default(), false);
+        (p.stages.iter().filter(|s| s.kernel == Kernel::MShift).map(|s| (s.p0, s.radius)).collect(), p.key)
+    }
+
+    /// Anti-aliased moves the shape a third of a pixel to the top-left, reading one pixel around
+    /// it, only where the CPU does.
+    #[test]
+    fn anti_aliased_outer_glow_shifts_the_shape() {
+        let (on, on_key) = shifts(&Effect::OuterGlow(gaussian_glow(true)));
+        let (off, off_key) = shifts(&Effect::OuterGlow(gaussian_glow(false)));
+        assert_eq!(on, [([-1.0 / 3.0, -1.0 / 3.0, 0.0, 0.0], 1)]);
+        assert!(off.is_empty(), "{off:?}");
+        assert_ne!(on_key, off_key, "the option rebuilds the map");
+        let linear = |anti_alias| Effect::OuterGlow(Glow { contour: Contour::Linear, ..gaussian_glow(anti_alias) });
+        let precise = |anti_alias| Effect::OuterGlow(Glow { technique: GlowTechnique::Precise, ..gaussian_glow(anti_alias) });
+        let inner = |anti_alias| Effect::InnerGlow(gaussian_glow(anti_alias));
+        for (case, on, off) in
+            [("Linear contour", linear(true), linear(false)), ("Precise technique", precise(true), precise(false)), ("Inner Glow", inner(true), inner(false))]
+        {
+            assert_eq!(shifts(&on), shifts(&off), "{case}");
+        }
     }
 
     /// Upstream #14933: the Size 1 Inner Shadow program convolves the ¼ ½ ¼ taps the CPU's

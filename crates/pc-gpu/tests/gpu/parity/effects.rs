@@ -418,6 +418,32 @@ fn wide_glow_fields_remain_exact_inside_the_reference_region() {
     fx_check(&mut g, &d, "wide glow/spread fields beyond 512 pixels");
 }
 
+/// A black Outer Glow with the Gaussian contour around an orange rectangle on white.
+fn gaussian_glow_doc(anti_alias: bool) -> Document {
+    let mut d = Document::new("glow", Size::new(400, 300), ColorMode::Rgb, SampleType::U8);
+    let mut bg = Layer::raster("bg", PixelFormat::RGBA8);
+    bg.surface_mut().unwrap().fill_rect(d.bounds(), &[1.0; 4]);
+    let mut l = Layer::raster("rectangle", PixelFormat::RGBA8);
+    l.surface_mut().unwrap().fill_rect(Rect::new(100, 75, 300, 225), &[1.0, 0.5, 0.0, 1.0]);
+    let points = [(0.0, 0.0), (0.172, 0.055), (0.305, 0.234), (0.523, 0.688), (0.703, 0.891), (1.0, 1.0)];
+    l.effects.items = vec![Effect::OuterGlow(Glow {
+        common: FxCommon::new(BlendMode::Normal, 1.0),
+        contour: Contour::Custom { name: "Gaussian".into(), points: points.map(|(input, output)| Cp { input, output }).to_vec() },
+        anti_alias,
+        ..glow(FxPaint::Color(Color::BLACK), GlowTechnique::Softer, 10.0, 0.0, GlowSource::Edge)
+    })];
+    d.layers = vec![bg, l];
+    d
+}
+
+#[test]
+fn anti_aliased_outer_glow_matches_cpu() {
+    let mut g = gpu();
+    for anti_alias in [true, false] {
+        check(&mut g, &gaussian_glow_doc(anti_alias), &format!("outer glow, Anti-aliased {anti_alias}"));
+    }
+}
+
 #[test]
 fn wide_strokes_and_blended_shadow_knockout_match_cpu() {
     let mut g = gpu();

@@ -596,7 +596,8 @@ fn offset(angle: f32, distance: f32) -> (f32, f32) {
 /// The offset, on both axes, of the shape an Anti-aliased effect builds its map from: a third of a
 /// pixel towards the top-left, which fits Photoshop's measured glow profiles (half a pixel
 /// overshoots them). Only the built-in Gaussian contour was measured; the others get no offset.
-fn aa_shift(on: bool, c: &Contour) -> f32 {
+/// The GPU's map program calls this too, so both compositors shift the same maps.
+pub fn aa_shift(on: bool, c: &Contour) -> f32 {
     let measured = matches!(c, Contour::Custom { name, .. } if name.eq_ignore_ascii_case("Gaussian"));
     if on && measured { -1.0 / 3.0 } else { 0.0 }
 }

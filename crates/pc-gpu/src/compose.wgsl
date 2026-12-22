@@ -1311,14 +1311,21 @@ fn ra(p: vec2<i32>) -> f32 {
 }
 fn mout(v: f32) -> vec4<f32> { return vec4(v, 0.0, 0.0, 1.0); }
 
-// Map::shifted by whole pixels: p0 = (dx, dy, outside, invert (1 - a before shifting)).
+// Map::shifted (bilinear): p0 = (dx, dy, outside, invert (1 - a before shifting)). A whole-pixel
+// shift weights one tap 1 and the others 0, so it copies the map unchanged.
+fn shift_tap(p: vec2<i32>) -> f32 {
+    if (!inside(p, chunk.size)) { return op.p0.z; }
+    let v = textureLoad(tex_a, p, 0).r;
+    return select(v, 1.0 - v, op.p0.w > 0.5);
+}
 @fragment
 fn fs_mshift(in: VOut) -> @location(0) vec4<f32> {
-    let s = local(in.pos) - vec2<i32>(i32(op.p0.x), i32(op.p0.y));
-    if (!inside(s, chunk.size)) { return mout(op.p0.z); }
-    var v = textureLoad(tex_a, s, 0).r;
-    if (op.p0.w > 0.5) { v = 1.0 - v; }
-    return mout(v);
+    let base = floor(op.p0.xy);
+    let k = op.p0.xy - base;
+    let s = local(in.pos) - vec2<i32>(base);
+    let top = shift_tap(s) * (1.0 - k.x) + shift_tap(s - vec2(1, 0)) * k.x;
+    let bot = shift_tap(s - vec2(0, 1)) * (1.0 - k.x) + shift_tap(s - vec2(1, 1)) * k.x;
+    return mout(top * (1.0 - k.y) + bot * k.y);
 }
 
 // effects::dilate: inside (distance < 0) min(A + r, 1), else max(A, clamp(r + 0.5 - dist_outside));
