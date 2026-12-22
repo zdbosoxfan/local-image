@@ -41,12 +41,15 @@ pub(crate) fn fit_preview(
     // A camera profile pooled from many photos knows colours this photo shows too little of;
     // only the tone and chroma curves are fitted per photo (DRO and picture styles vary).
     let profile = raw.metadata.model.as_deref().and_then(crate::camera_profiles::get);
-    let colour = if !transform.matrix_is_fallback {
-        Some((Mat3::IDENTITY, None))
-    } else {
-        profile.as_ref().and_then(|p| Some((p.matrix().mul(&transform.matrix.inverse()?), p.hue_sat.clone())))
-    };
-    let look = fit_pairs_with(&sensor, &reference, colour)?;
+    let profile_colour = profile
+        .as_ref()
+        .filter(|_| transform.matrix_is_fallback)
+        .and_then(|p| Some((p.matrix().mul(&transform.matrix.inverse()?), p.hue_sat.clone())));
+    let colour = if transform.matrix_is_fallback { profile_colour.clone() } else { Some((Mat3::IDENTITY, None)) };
+    let fitted = fit_pairs_with(&sensor, &reference, colour);
+    let look = with_profile_colour(fitted, profile_colour, || {
+        lightcraft_pipeline::basecurves::camera(raw.metadata.make.as_deref().unwrap_or_default(), raw.metadata.model.as_deref().unwrap_or_default())
+    })?;
     if lightcraft_pipeline::profiling() {
         log::debug!(
             "[profile] {:?} camera look: {:?}, {:?}, hue/sat table {}, camera profile {}",
@@ -58,6 +61,20 @@ pub(crate) fn fit_preview(
         );
     }
     Some(look)
+}
+
+/// `fitted`, the photo's own look, or when its JPEG is too dark or too colourless to fit one, its camera profile's
+/// `colour` with the `maker` base curve (the curve the Camera look has without a fit), so that an underexposed
+/// photo pushed back up does not lose the profile's colour to the generic camera matrix.
+fn with_profile_colour(
+    fitted: Option<CameraLook>,
+    colour: Option<(Mat3, Option<HsvTable>)>,
+    maker: impl FnOnce() -> Option<CameraTone>,
+) -> Option<CameraLook> {
+    fitted.or_else(|| {
+        let (matrix, hue_sat) = colour?;
+        Some(CameraLook { matrix, tone: maker()?, hue_sat })
+    })
 }
 
 /// Same-size proxies of the sensor (white-balanced, baseline exposure, through `transform`'s
@@ -928,6 +945,26 @@ mod tests {
             .sum::<f64>()
             / samples as f64;
         assert!(error.sqrt() < 0.02, "this photo's own tone is followed: RMS {}", error.sqrt());
+    }
+
+    #[test]
+    fn a_photo_no_look_fits_keeps_its_camera_profiles_colour() {
+        let table = HsvTable { hue_divisions: 1, sat_divisions: 2, val_divisions: 1, data: vec![[5.0, 1.2, 1.0]; 2], srgb_value: false };
+        let colour = (Mat3([[1.8, -0.6, -0.2], [-0.3, 1.5, -0.2], [0.0, -0.4, 1.4]]), Some(table));
+        let maker = lightcraft_pipeline::basecurves::camera("Nikon", "D780").unwrap();
+        // a camera JPEG this dark teaches neither colour nor tone
+        let sensor = RgbFrame::from_fn(32, 32, |x, y| [0.002 + 1e-4 * x as f32, 0.003, 0.002 + 1e-4 * y as f32]);
+        let mut reference = sensor.clone();
+        reference.map_in_place(|p| p.map(|v| 0.5 * v));
+        let fitted = fit_pairs_with(&sensor, &reference, Some(colour.clone()));
+        assert!(fitted.is_none());
+        let look = with_profile_colour(fitted, Some(colour.clone()), || Some(maker)).expect("the profile's colour");
+        assert_eq!((look.matrix, look.hue_sat, look.tone), (colour.0, colour.1.clone(), maker));
+        // a photo's own look wins; without a profile there is nothing to keep
+        let own = CameraLook { matrix: Mat3::IDENTITY, tone: maker, hue_sat: None };
+        let kept = with_profile_colour(Some(own), Some(colour), || unreachable!()).unwrap();
+        assert_eq!((kept.matrix, kept.hue_sat), (Mat3::IDENTITY, None));
+        assert!(with_profile_colour(None, None, || unreachable!()).is_none());
     }
 
     #[test]
