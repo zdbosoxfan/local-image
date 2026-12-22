@@ -96,7 +96,8 @@ fn desc_bool(d: &Descriptor, key: &str) -> Option<bool> {
 pub enum Channels {
     /// Records 1..=3 are R, G, B.
     Rgb,
-    /// Record 1 is the gray channel (applied to all three display channels).
+    /// Record 1 is the gray channel (Levels read it into `master` when record 0 is neutral, else it
+    /// applies to all three display channels).
     Gray,
     /// Records 1..=4 are cyan, magenta, yellow, black ([`ToneSpace::Cmyk`]).
     Cmyk,
@@ -139,9 +140,16 @@ pub fn parse(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>, channels: Channels
     }
     match (&mut a, channels) {
         (_, Channels::Rgb | Channels::Cmyk | Channels::Lab) => {}
-        (Adjustment::Levels { per_channel, .. }, Channels::Gray) => {
-            let g = per_channel[0].clone();
-            *per_channel = [g.clone(), g.clone(), g];
+        (Adjustment::Levels { master, per_channel, .. }, Channels::Gray) => {
+            // Photoshop stores Grayscale Levels in record 1 behind a neutral record 0; the document
+            // keeps them in `master`, which the Properties panel and the commands read and edit.
+            if *master == LevelsChannel::default() {
+                *master = per_channel[0].clone();
+                *per_channel = Default::default();
+            } else {
+                let g = per_channel[0].clone();
+                *per_channel = [g.clone(), g.clone(), g];
+            }
         }
         (Adjustment::Curves { per_channel, .. }, Channels::Gray) => {
             let g = per_channel[0].clone();
@@ -1167,19 +1175,26 @@ mod tests {
     }
 
     #[test]
-    fn gray_uses_first_channel_record_for_all() {
-        let lc = LevelsChannel { in_black: 44.0 / 255.0, ..Default::default() };
-        let a = Adjustment::Levels {
-            master: LevelsChannel::default(),
-            per_channel: [lc.clone(), Default::default(), Default::default()],
-            space: ToneSpace::Rgb,
-            black: LevelsChannel::default(),
+    fn gray_levels_reads_first_channel_record_into_master() {
+        let gray = LevelsChannel { in_black: 44.0 / 255.0, in_white: 214.0 / 255.0, gamma: 1.3, out_black: 10.0 / 255.0, out_white: 245.0 / 255.0 };
+        let stray = LevelsChannel { in_black: 20.0 / 255.0, ..Default::default() };
+        let neutral = LevelsChannel::default;
+        let read = |master: &LevelsChannel, first: &LevelsChannel| {
+            let a =
+                Adjustment::Levels { master: master.clone(), per_channel: [first.clone(), stray.clone(), neutral()], space: ToneSpace::Rgb, black: neutral() };
+            let b = write(&a);
+            match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
+                Adjustment::Levels { master, per_channel, .. } => (master, per_channel),
+                other => panic!("{other:?}"),
+            }
         };
-        let b = write(&a);
-        match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
-            Adjustment::Levels { per_channel, .. } => assert_eq!(per_channel, [lc.clone(), lc.clone(), lc]),
-            other => panic!("{other:?}"),
-        }
+        // Photoshop's layout: the settings in record 1 behind a neutral record 0.
+        assert_eq!(read(&neutral(), &gray), (gray.clone(), [neutral(), neutral(), neutral()]));
+        // Settings already in record 0 stay there.
+        assert_eq!(read(&gray, &neutral()), (gray.clone(), [neutral(), neutral(), neutral()]));
+        // Both records set: both kept, so the rendering does not change.
+        let extra = LevelsChannel { in_white: 230.0 / 255.0, ..Default::default() };
+        assert_eq!(read(&gray, &extra), (gray, [extra.clone(), extra.clone(), extra]));
     }
 
     #[test]
