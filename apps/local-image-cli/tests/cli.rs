@@ -452,6 +452,39 @@ fn run_refuses_to_write_over_its_input() {
     assert_eq!((info["width"].as_u64(), info["height"].as_u64()), (Some(8), Some(4)), "{info}");
 }
 
+/// `--out` to a photo that Photomerge or Merge to HDR Pro reads is refused before the merge, unless
+/// `--in-place` asks for it.
+#[test]
+fn run_refuses_to_write_over_photos_a_merge_reads() {
+    let d = tmp("run-merge-in-place");
+    let photos = d.join("photos");
+    std::fs::create_dir_all(&photos).unwrap();
+    let (first, second) = (photos.join("first.png"), photos.join("second.png"));
+    write_png(&first, 16, 16, 1);
+    write_png(&second, 16, 16, 2);
+    let before = std::fs::read(&second).unwrap();
+    let run = |id: &str, params: Value, extra: &[&str]| {
+        bin()
+            .args(["run", "--new", "{}", "--cmd", id, "--params", &params.to_string(), "--out"])
+            .arg(photos.join(".").join("second.png"))
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    for (id, paths) in [("file.automate.photomerge", json!(photos)), ("file.automate.mergeToHdrPro", json!([first, second]))] {
+        let o = run(id, json!({"paths": paths}), &[]);
+        let (stdout, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(o.status.code(), Some(1), "{id}: {err}");
+        assert!(err.contains("is the input file") && err.contains("--in-place"), "{id}: {err}");
+        assert!(stdout.is_empty(), "{id} ran: {stdout}");
+        assert_eq!(std::fs::read(&second).unwrap(), before, "{id} changed the original");
+    }
+    let hdr = json!({"paths": [first, second], "exposures": [0, 1], "align": false, "mode": "8"});
+    let o = run("file.automate.mergeToHdrPro", hdr, &["--in-place"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_ne!(std::fs::read(&second).unwrap(), before, "--in-place left the original unchanged");
+}
+
 /// An `--out` folder that is the `--in` folder, however it is spelt, is refused before
 /// anything is written, unless `--in-place` asks for it.
 #[test]

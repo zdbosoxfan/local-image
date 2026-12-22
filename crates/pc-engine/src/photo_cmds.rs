@@ -118,25 +118,29 @@ impl Sources {
     }
 }
 
+/// The files Photomerge and Merge to HDR Pro read for `p`.
+pub fn input_files(p: &Value) -> Result<Vec<String>> {
+    // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
+    // (a string), which is not scanned then. An explicit file list still adds to them.
+    let open = p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false);
+    match p.get("paths").or_else(|| p.get("input")).filter(|v| !(open && v.is_string())) {
+        Some(Value::Array(a)) => Ok(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        Some(Value::String(dir)) => list_images(dir),
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// Flattens the open documents and files named by `p` into common-format sources. With a
 /// `budget` (bytes) each source is admitted before it is flattened, so an oversized set is refused
 /// while the earlier sources are all that is held.
 fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
     let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
-    // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
-    // (a string), which is not scanned then. An explicit file list still adds to them.
-    let open = p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false);
-    if open {
+    if p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false) {
         for d in s.documents() {
             src.add(d.doc.name.clone(), &d.doc, 0, cmd)?;
         }
     }
-    let paths: Vec<String> = match p.get("paths").or_else(|| p.get("input")).filter(|v| !(open && v.is_string())) {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        Some(Value::String(dir)) => list_images(dir)?,
-        _ => Vec::new(),
-    };
-    for path in &paths {
+    for path in &input_files(p)? {
         let bytes = read_file(path)?;
         let name = file_name(path);
         let doc = import(&name, &bytes)?;

@@ -11,6 +11,7 @@ mod ai_doctor;
 
 use photocraft_automation::library::tools::{LibraryReply, call_tool as library_tool};
 use photocraft_automation::{AuthorizedWorkspace, BridgePolicy, Headless, LibraryHeadless, PhotocraftMcp, files, security};
+use photocraft_engine::photo_cmds;
 use photocraft_io::ExportOptions;
 use serde_json::{Value, json};
 
@@ -33,7 +34,8 @@ USAGE:
       [--in-place] [--tiff-layers] [--tiff-compression <none|lzw|zip>] [--tiff-transparency <on|off>] [--tiff-pyramid]
       Open a file, run engine commands in order, save the result. Each --params
       applies to the preceding --cmd. Prints each command's JSON result. An --out that is the
-      <file> is refused, as the result would replace the original; --in-place allows it.
+      <file>, or a file Photomerge or Merge to HDR Pro reads, is refused, as the result would replace
+      the original; --in-place allows it.
   local-image-cli batch --actions <actions.json> --in <dir> --out <dir> [--recursive] [--naming <template>] [--start-serial <n>]
       [--stop-on-error] [--error-log <file>] [--format <ext>] [--quality <1-100>] [--in-place] [--tiff-layers]
       [--tiff-compression <none|lzw|zip>] [--tiff-transparency <on|off>] [--tiff-pyramid]
@@ -429,6 +431,13 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
         return Err("run needs at least one --cmd (or --out)".into());
     }
     for (id, params) in cmds {
+        if let Some(dest) = a.get("--out")
+            && matches!(id.as_str(), "file.automate.photomerge" | "file.automate.mergeToHdrPro")
+        {
+            for input in photo_cmds::input_files(&params).map_err(|e| format!("`{id}`: {e}"))? {
+                refuse_overwriting_input(a, &input, dest)?;
+            }
+        }
         let r = h.command_run(&id, params).map_err(|e| format!("`{id}`: {e}"))?;
         print_json(out, &json!({"command": id, "result": r}), true)?;
     }
