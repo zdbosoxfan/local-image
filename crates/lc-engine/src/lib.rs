@@ -162,6 +162,8 @@ pub struct Interaction {
     pub label: String,
     pub photo: PhotoId,
     pub original: Arc<DevelopSettings>,
+    /// A commit changed this photo meanwhile: its sidecar is written once the live preview is gone.
+    pub deferred_sidecar: bool,
 }
 
 /// Source of [`Session::visible_shared`] generations (process-wide, so two sessions never share one).
@@ -528,7 +530,7 @@ impl Session {
             self.start_upright();
             let skip = std::mem::take(&mut self.skip_auto_write);
             if r.is_ok() && !skip && self.xmp.auto_write && self.pending_log.len() > log_start {
-                self.auto_write_sidecars(&self.pending_log[log_start..]);
+                self.auto_write_sidecars_since(log_start);
             }
         }
         if self.depth == 0 && self.library.is_some() {
@@ -988,7 +990,7 @@ impl Session {
         }
         let id = self.active().ok_or_else(|| EngineError::Other("no active photo".into()))?;
         let original = self.develop_of(id).unwrap_or_default();
-        self.interaction = Some(Interaction { label: label.into(), photo: id, original });
+        self.interaction = Some(Interaction { label: label.into(), photo: id, original, deferred_sidecar: false });
         Ok(())
     }
 
@@ -997,16 +999,24 @@ impl Session {
         let Some(i) = self.interaction.take() else { return Ok(()) };
         let Some(cur) = self.develop_of(i.photo) else { return Ok(()) };
         if *cur == *i.original {
+            self.write_deferred_sidecar(i.photo, i.deferred_sidecar);
             return Ok(());
         }
         // Restore the original silently, then commit the final value as one step.
         self.apply_silent(Op::SetDevelop { id: i.photo, settings: i.original.clone(), label: i.label.clone(), edited: None })?;
-        self.set_develop(i.photo, (*cur).clone(), &i.label)
+        let log_start = self.pending_log.len();
+        self.set_develop(i.photo, (*cur).clone(), &i.label)?;
+        // inside a command, its own auto-write covers this commit
+        if self.depth == 0 && self.xmp.auto_write {
+            self.auto_write_sidecars_since(log_start);
+        }
+        Ok(())
     }
 
     pub fn cancel_interaction(&mut self) -> Result<()> {
         if let Some(i) = self.interaction.take() {
             self.apply_silent(Op::SetDevelop { id: i.photo, settings: i.original, label: i.label, edited: None })?;
+            self.write_deferred_sidecar(i.photo, i.deferred_sidecar);
         }
         Ok(())
     }

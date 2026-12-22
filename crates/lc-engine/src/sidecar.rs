@@ -1102,22 +1102,40 @@ impl Session {
     }
 
     /// Auto-write: sidecars for photos changed by `ops` (errors are logged, not returned).
-    pub(crate) fn auto_write_sidecars(&self, ops: &[Op]) {
+    pub(crate) fn auto_write_sidecars(&mut self, ops: &[Op]) {
         let mut ids = Vec::new();
         ops.iter().for_each(|o| op_photos(o, &mut ids));
         self.auto_write_sidecars_for(&ids);
     }
 
+    /// [`Session::auto_write_sidecars`] for the ops logged since `log_start`.
+    pub(crate) fn auto_write_sidecars_since(&mut self, log_start: usize) {
+        let mut ids = Vec::new();
+        self.pending_log[log_start..].iter().for_each(|o| op_photos(o, &mut ids));
+        self.auto_write_sidecars_for(&ids);
+    }
+
+    /// The sidecar of photo `id` held back during its drag (`deferred`). A drag cancelled or back
+    /// at its start logs nothing, and the edits committed meanwhile still need it.
+    pub(crate) fn write_deferred_sidecar(&mut self, id: PhotoId, deferred: bool) {
+        if deferred && self.xmp.auto_write {
+            self.auto_write_sidecars_for(&[id]);
+        }
+    }
+
     /// New derivatives inherit user metadata inside AddPhoto, rather than later
     /// SetMeta operations. Use the same auto-write naming and error policy.
-    pub(crate) fn auto_write_sidecars_for(&self, ids: &[PhotoId]) {
+    pub(crate) fn auto_write_sidecars_for(&mut self, ids: &[PhotoId]) {
         if ids.is_empty() {
             return;
         }
         let owners = StemOwners::of(&self.catalog);
         // only the dragged photo holds a live preview; the others need their sidecars before the
         // catalog save clears the command's ops
-        let dragged = self.interaction.as_ref().map(|i| i.photo);
+        let dragged = self.interaction.as_mut().map(|drag| {
+            drag.deferred_sidecar |= ids.contains(&drag.photo);
+            drag.photo
+        });
         for &id in ids {
             if dragged != Some(id)
                 && !self.is_ephemeral(id)

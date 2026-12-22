@@ -422,6 +422,10 @@ impl Session {
         }
         let (mut journal, mut catalog, report) = Journal::open(catalog)?;
         let (identity, identity_warning) = load_identity(files.as_mut(), &dir, on_disk);
+        if self.interaction.as_ref().is_some_and(|drag| drag.deferred_sidecar) {
+            // opened without close_library: the preview goes, the edits committed during it reach their sidecar
+            self.cancel_interaction()?;
+        }
         self.close_ephemeral();
         // A loaded catalog counts revisions from 0, like every other one. Caches (sidebar counts,
         // keyword tree, the grid's list…) are keyed on the revision, so give each library loaded
