@@ -1115,8 +1115,12 @@ impl Session {
             return;
         }
         let owners = StemOwners::of(&self.catalog);
+        // only the dragged photo holds a live preview; the others need their sidecars before the
+        // catalog save clears the command's ops
+        let dragged = self.interaction.as_ref().map(|i| i.photo);
         for &id in ids {
-            if !self.is_ephemeral(id)
+            if dragged != Some(id)
+                && !self.is_ephemeral(id)
                 && self.catalog.photo(id).is_some_and(|p| file_path(p).is_some() && p.copy_of.is_none())
                 && let Err(e) = self.save_sidecar_with(id, &owners)
             {

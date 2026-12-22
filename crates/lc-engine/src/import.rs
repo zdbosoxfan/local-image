@@ -1698,7 +1698,7 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
             }
         }
     }
-    if s.pending_log.len() < before && s.interaction.is_none() && !auto.is_empty() {
+    if s.pending_log.len() < before && !auto.is_empty() {
         s.auto_write_sidecars(&auto);
     }
 }
