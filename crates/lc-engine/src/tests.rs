@@ -616,6 +616,29 @@ fn presets_versions_history_and_select_by() {
     assert!(s.execute("library.selectBy", &json!({"label": "mauve"})).is_err());
 }
 
+/// A rotate drag straightens once per pointer move. Measured against the crop it started from,
+/// each step gives the crop of its angle alone, and turning back restores the drawn crop.
+#[test]
+fn a_rotate_drag_keeps_the_crop_it_started_from() {
+    let mut s = demo();
+    let p = s.catalog.photo(s.active().unwrap()).unwrap();
+    let (w, h) = (p.width as f64, p.height as f64);
+    for drawn in [[0.1, 0.1, 0.9, 0.9], [0.0, 0.0, 1.0, 1.0]] {
+        s.execute("crop.set", &json!({"rect": drawn})).unwrap();
+        let steps = [10.0, 20.0, 30.0, 20.0, 10.0, 0.0].map(|angle| {
+            s.execute("crop.straighten", &json!({"angle": angle, "from": drawn})).unwrap();
+            let g = active_dev(&s).crop.geometry;
+            assert!(g.is_within_image(w, h), "{drawn:?} at {angle}°: {g:?}");
+            let r = g.rect;
+            [r.x0, r.y0, r.x1, r.y1]
+        });
+        assert_eq!(steps[0], steps[4], "{drawn:?}: 10° on the way out and back");
+        assert_eq!(steps[5], drawn);
+    }
+    assert!(s.execute("crop.straighten", &json!({"angle": 5.0, "from": [0.1, 0.1]})).is_err());
+    assert_eq!(active_dev(&s).crop.geometry.angle, 0.0, "a malformed `from` changes nothing");
+}
+
 #[test]
 fn crop_aspect_lock_current_and_toggle() {
     let mut s = demo();

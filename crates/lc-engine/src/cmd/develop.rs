@@ -49,6 +49,16 @@ fn crop_dims(s: &Session, id: PhotoId) -> (f64, f64) {
     if o.swaps_axes() { (h, w) } else { (w, h) }
 }
 
+/// The rect `[x0, y0, x1, y1]` in `key`, its corners put in order; `None` without one.
+fn rect_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Rect>> {
+    let Some(a) = p.get(key).and_then(Value::as_array) else { return Ok(None) };
+    let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+    if v.len() != 4 {
+        return Err(bad(cmd, format!("{key} needs 4 numbers")));
+    }
+    Ok(Some(Rect::new(v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3]))))
+}
+
 fn set_aspect(d: &mut DevelopSettings, w: f64, h: f64, aspect: Option<(u32, u32)>) {
     d.crop.aspect = aspect;
     let a = aspect.map(|(aw, ah)| {
@@ -500,13 +510,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     .then(|| bad("crop.set", format!("rect is smaller than the smallest crop ({} % of the shorter side)", MIN_CROP_FRACTION * 100.0)))
             };
             edit(s, "crop.set", "Crop", |d| {
-                let explicit = p.get("rect").and_then(Value::as_array);
-                if let Some(a) = explicit {
-                    let v: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
-                    if v.len() != 4 {
-                        return Err(bad("crop.set", "rect needs 4 numbers"));
-                    }
-                    let r = Rect::new(v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3]));
+                let explicit = rect_param(p, "rect", "crop.set")?;
+                if let Some(r) = explicit {
                     if let Some(e) = too_small(r) {
                         return Err(e);
                     }
@@ -530,17 +535,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Straighten",
             [],
             None,
-            "{angle: degrees -45..45} — keeps the largest crop of the current aspect",
+            "{angle: degrees -45..45, from?: [x0,y0,x1,y1] the crop to turn (default: the current one)} — keeps the crop if it still fits, else the largest crop of its aspect",
             has_active,
             |s, p| {
                 let id = active(s, "crop.straighten")?;
                 let (w, h) = crop_dims(s, id);
                 let angle = f64_req(p, "angle", "crop.straighten")?.clamp(-45.0, 45.0);
+                let from = rect_param(p, "from", "crop.straighten")?;
                 edit(s, "crop.straighten", "Straighten", |d| {
-                    let r = d.crop.geometry.rect_px(w, h);
+                    // keep the crop size if it still fits, else shrink
+                    let cand = CropGeometry { rect: from.unwrap_or(d.crop.geometry.rect), angle };
+                    let r = cand.rect_px(w, h);
                     let fit = crop_fit_angle(w, h, angle, Some(r.width() / r.height()));
-                    // keep the current crop size if it still fits, else shrink
-                    let cand = CropGeometry { rect: d.crop.geometry.rect, angle };
                     d.crop.geometry = if cand.is_within_image(w, h) { cand } else { fit };
                     Ok(())
                 })
