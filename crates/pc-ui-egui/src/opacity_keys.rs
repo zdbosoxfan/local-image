@@ -2,9 +2,10 @@
 //! typed quickly set an exact value (4 then 5 = 45%, 0 then 0 = 0%). With the Brush, Pencil or
 //! Eraser they set the brush's Opacity (⇧: Flow); with the Gradient or Paint Bucket their
 //! Opacity; with tools that have no opacity of their own (Move, the selection tools, Type…) the
-//! active layer's Opacity (⇧: Fill). Tools whose number is a strength or exposure are left alone.
+//! selected layers' Opacity (⇧: Fill). Tools whose number is a strength or exposure are left alone.
 
 use egui::{Event, Key};
+use photocraft_doc::LayerId;
 use serde_json::json;
 
 use crate::PhotocraftApp;
@@ -25,7 +26,7 @@ enum Target {
     },
     /// The Gradient / Paint Bucket opacity option.
     ToolOpacity,
-    /// The active layer's opacity (⇧: fill).
+    /// The selected layers' opacity (⇧: fill).
     Layer,
     None,
 }
@@ -106,14 +107,17 @@ fn apply(app: &mut PhotocraftApp, percent: f32, shift: bool) {
         }
         (Target::ToolOpacity, false) => app.ui.tool_options.fill_opacity = percent,
         (Target::Layer, _) => {
-            // The locked Background has no opacity or fill.
             let Some(st) = app.session.active() else { return };
-            let Some(layer) = st.active_layer.and_then(|id| st.doc.layer(id)) else { return };
-            if crate::doc_props_ui::is_background(&st.doc, layer) {
-                return;
-            }
+            // The locked Background has no opacity or fill; the other layers change as one undo step.
+            let has_opacity = |id: &LayerId| st.doc.layer(*id).is_some_and(|l| !crate::doc_props_ui::is_background(&st.doc, l));
+            let ids: Vec<u64> = st.selected_layers().into_iter().filter(has_opacity).map(|id| id.0).collect();
             let key = if shift { "fill" } else { "opacity" };
-            let _ = app.run("layer.setProps", json!({ "layer": layer.id.0, key: v }));
+            let params = match ids.as_slice() {
+                [] => return,
+                [id] => json!({ "layer": id, key: v }),
+                _ => json!({ "layers": ids, key: v }),
+            };
+            let _ = app.run("layer.setProps", params);
         }
         _ => {}
     }
@@ -189,6 +193,45 @@ mod tests {
         assert_eq!(a.session.active().unwrap().doc.layers[0].opacity, 1.0);
         let mut none = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         press(&mut none, 5, false, 0.0);
+    }
+
+    #[test]
+    fn layer_digit_keys_set_all_selected_groups_in_one_step() {
+        let mut a = app(Tool::Move);
+        let background = a.session.active().unwrap().doc.layers[0].id;
+        let [first, second, unselected] = [("First", 0.7), ("Second", 0.8), ("Unselected", 0.9)].map(|(name, opacity)| {
+            let id = a.run("layer.new.group", json!({"name": name})).unwrap()["layer"].as_u64().unwrap();
+            a.run("layer.setProps", json!({"layer": id, "opacity": opacity})).unwrap();
+            LayerId(id)
+        });
+        a.run("layer.select", json!({"layer": first.0})).unwrap();
+        for id in [background, second] {
+            a.run("layer.select", json!({"layer": id.0, "mode": "add"})).unwrap();
+        }
+        let values = |a: &PhotocraftApp| {
+            let st = a.session.active().unwrap();
+            assert!(crate::doc_props_ui::is_background(&st.doc, st.doc.layer(background).unwrap()), "the selected Background stays locked");
+            [first, second, unselected, background].map(|id| {
+                let l = st.doc.layer(id).unwrap();
+                (l.opacity, l.fill_opacity)
+            })
+        };
+        let steps = |a: &PhotocraftApp| a.session.active().unwrap().history.past_len();
+        let original = [(0.7, 1.0), (0.8, 1.0), (0.9, 1.0), (1.0, 1.0)];
+        assert_eq!(values(&a), original);
+        let before = steps(&a);
+
+        press(&mut a, 4, false, 0.0);
+        assert_eq!(values(&a), [(0.4, 1.0), (0.4, 1.0), (0.9, 1.0), (1.0, 1.0)], "both selected groups change opacity");
+        assert_eq!(steps(&a), before + 1);
+        assert!(a.session.undo());
+        assert_eq!(values(&a), original, "one Undo restores both opacities");
+
+        press(&mut a, 6, true, 5000.0);
+        assert_eq!(values(&a), [(0.7, 0.6), (0.8, 0.6), (0.9, 1.0), (1.0, 1.0)], "Shift changes Fill for both selected groups");
+        assert_eq!(steps(&a), before + 1);
+        assert!(a.session.undo());
+        assert_eq!(values(&a), original, "one Undo restores both Fill values");
     }
 
     #[test]
