@@ -191,9 +191,9 @@ fn adjustments() -> Vec<Adjustment> {
             space: Default::default(),
             black: Vec::new(),
         },
-        Adjustment::HueSaturation { hue: 40.0, saturation: 30.0, lightness: -10.0, colorize: false, ranges: HueRange::defaults() },
-        Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 20.0, colorize: true, ranges: HueRange::defaults() },
-        Adjustment::HueSaturation { hue: -10.0, saturation: 10.0, lightness: 5.0, colorize: false, ranges: hue_ranges() },
+        Adjustment::HueSaturation { hue: 40.0, saturation: 30.0, lightness: -10.0, colorize: false, ranges: HueRange::defaults(), inactive: None },
+        Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 20.0, colorize: true, ranges: HueRange::defaults(), inactive: None },
+        Adjustment::HueSaturation { hue: -10.0, saturation: 10.0, lightness: 5.0, colorize: false, ranges: hue_ranges(), inactive: None },
         Adjustment::Vibrance { vibrance: 50.0, saturation: -20.0 },
         Adjustment::ChannelMixer { matrix: [[0.5, 0.3, 0.2, 0.0], [0.1, 0.8, 0.1, 0.05], [0.0, 0.2, 0.9, -0.05]], monochrome: false },
         Adjustment::ChannelMixer { matrix: [[0.4, 0.4, 0.2, 0.0], [0.0; 4], [0.0; 4]], monochrome: true },
@@ -362,7 +362,14 @@ fn groups_masks_and_clipping() {
         c1.opacity = 0.6;
         let mut c2 = Layer::new(
             "hs",
-            LayerContent::Adjustment(Adjustment::HueSaturation { hue: 90.0, saturation: 20.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults() }),
+            LayerContent::Adjustment(Adjustment::HueSaturation {
+                hue: 90.0,
+                saturation: 20.0,
+                lightness: 0.0,
+                colorize: false,
+                ranges: HueRange::defaults(),
+                inactive: None,
+            }),
         );
         c2.clipped = true;
         d.layers.extend([base, c1, c2]);
@@ -1380,7 +1387,7 @@ fn threshold_posterize_and_tone_curves_match_cpu_at_every_depth() {
         Adjustment::BrightnessContrast { brightness: -95.0, contrast: 30.0, legacy: false },
         Adjustment::ColorBalance { shadows: [-6.0, 22.0, 5.0], midtones: [30.0, 0.0, 30.0], highlights: [-1.0, -4.0, -6.0], preserve_luminosity: true },
         Adjustment::GradientMap { stops: vec![(0.0, [0.0; 3]), (1.0, [1.0; 3])], reverse: false, dither: false },
-        Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges },
+        Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges, inactive: None },
     ];
     for depth in [SampleType::U8, SampleType::U16, SampleType::F32] {
         for adj in &adjustments {
@@ -1402,7 +1409,7 @@ fn hdr_hue_saturation_bright_colours() {
     bg.surface_mut().unwrap().write_region(Rect::from_xywh(0, 0, 4, 1), &px);
     d.layers.push(bg);
     for (hue, saturation) in [(40.0, 0.0), (0.0, 25.0), (0.0, -25.0), (40.0, 75.0)] {
-        let hs = Adjustment::HueSaturation { hue, saturation, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+        let hs = Adjustment::HueSaturation { hue, saturation, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
         d.layers.push(Layer::new("hs", LayerContent::Adjustment(hs)));
         check(&mut g, &d, &format!("hue {hue} saturation {saturation} on bright colours"));
         d.layers.pop();

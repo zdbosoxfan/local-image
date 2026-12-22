@@ -171,7 +171,7 @@ pub fn apply_depth_mode(adj: &Adjustment, buf: &mut Buffer, transfer: Transfer, 
             let luts = tone_luts_depth(adj, depth);
             apply_tone(buf, *space, &luts, identity, float_tone_extrapolates(adj, depth, mode));
         }
-        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges } => {
+        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, .. } => {
             let table = (!*colorize && ranges.iter().any(|r| !r.is_neutral())).then(|| hue_range_tables(ranges));
             map_rgb(buf, |c| {
                 let (dh, ds, dl) = match &table {
@@ -468,7 +468,7 @@ mod tone_tests {
     fn hue_ranges_only_touch_their_colours() {
         let mut ranges = HueRange::defaults();
         ranges[0].saturation = -100.0; // desaturate reds
-        let a = Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges };
+        let a = Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges, inactive: None };
         let mut b = Buffer { rect: Rect::new(0, 0, 3, 1), px: vec![[0.9, 0.1, 0.1, 1.0], [0.1, 0.1, 0.9, 1.0], [0.5, 0.5, 0.5, 1.0]] };
         apply(&a, &mut b);
         let red = b.px[0];
@@ -713,7 +713,7 @@ mod tone_tests {
             HueRange::neutral(4),
             range(100.0, [-117.0, -50.0, 39.0, 104.0]),
         ];
-        let a = Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges };
+        let a = Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 17.0, colorize: false, ranges, inactive: None };
         let measured = [([126u8, 97, 120], [148u8, 148, 148]), ([131, 103, 125], [152, 152, 152]), ([95, 69, 90], [122, 122, 122])];
         for (input, want) in measured {
             let c = input.map(|v| v as f32 / 255.0);
@@ -750,7 +750,7 @@ mod tone_tests {
             (-50.0, 0.75),
             (-100.0, 0.5),
         ] {
-            let adj = Adjustment::HueSaturation { hue: 0.0, saturation: sat, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+            let adj = Adjustment::HueSaturation { hue: 0.0, saturation: sat, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
             let got = hdr(&adj, [1.0, 0.0, 0.0])[0];
             assert!((got - want).abs() < 1e-4, "saturation {sat}: {got}, Photoshop {want}");
         }
@@ -769,7 +769,7 @@ mod tone_tests {
             (0.0, 100.0, [140.0 / 255.0, 115.0 / 255.0, 128.0 / 255.0], [6.77432, -5.77432, 0.750976]),
             (0.0, 100.0, [2.0, 0.0, 0.0], [128.996, -126.996, -126.996]),
         ] {
-            let adj = Adjustment::HueSaturation { hue, saturation: sat, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+            let adj = Adjustment::HueSaturation { hue, saturation: sat, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
             let got = hdr(&adj, c);
             assert!(near(got, want), "hue {hue}, saturation {sat}, {c:?}: {got:?}, Photoshop {want:?}");
         }
@@ -777,11 +777,11 @@ mod tone_tests {
         // -46 scales red as much as a master +50 alone (in f32 the sum is 0.49999997).
         let mut ranges = HueRange::defaults();
         ranges[0].saturation = 96.0;
-        let summed = Adjustment::HueSaturation { hue: 0.0, saturation: -46.0, lightness: 0.0, colorize: false, ranges };
-        let single = Adjustment::HueSaturation { hue: 0.0, saturation: 50.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+        let summed = Adjustment::HueSaturation { hue: 0.0, saturation: -46.0, lightness: 0.0, colorize: false, ranges, inactive: None };
+        let single = Adjustment::HueSaturation { hue: 0.0, saturation: 50.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
         assert_eq!(hdr(&summed, [1.0, 0.0, 0.0]), hdr(&single, [1.0, 0.0, 0.0]));
         // Lightness 0 with a negative channel divides by zero the same way.
-        let adj = Adjustment::HueSaturation { hue: 40.0, saturation: 25.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults() };
+        let adj = Adjustment::HueSaturation { hue: 40.0, saturation: 25.0, lightness: 0.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
         assert!(hdr(&adj, [0.25, -0.25, 0.0]).iter().all(|v| v.is_finite()));
     }
 }

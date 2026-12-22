@@ -11,7 +11,7 @@
 //! stay [`Adjustment::Unsupported`] and are written back verbatim.
 
 use photocraft_doc::Adjustment;
-use photocraft_doc::adjust::{CurvePoint, HueRange, LevelsChannel, ToneSpace};
+use photocraft_doc::adjust::{CurvePoint, HUE_SATURATION_COLORIZE_DEFAULTS, HUE_SATURATION_MASTER_DEFAULTS, HueRange, LevelsChannel, ToneSpace};
 use photocraft_psd::descriptor::{Descriptor, Value, VersionedDescriptor};
 
 /// All PSD adjustment keys recognized as adjustment layers.
@@ -213,13 +213,18 @@ fn parse_any(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>) -> Adjustment {
                     *r = HueRange { hue: h, saturation: s, lightness: l, bounds: HueRange::canonical_bounds([a, b, c, d]) };
                 }
             }
-            Some(Adjustment::HueSaturation {
-                hue: f32::from(bei16(data, base)?),
-                saturation: f32::from(bei16(data, base + 2)?),
-                lightness: f32::from(bei16(data, base + 4)?),
-                colorize,
-                ranges,
-            })
+            // The colorize triplet at byte 4, the master one at byte 10. Photoshop stores the
+            // colorize hue signed (200 as -160); the model keeps 0..360.
+            let triplet = |at: usize, colorize_slot: bool| -> Option<[f32; 3]> {
+                let hue = f32::from(bei16(data, at)?);
+                let hue = if colorize_slot { hue.rem_euclid(360.0) } else { hue };
+                Some([hue, f32::from(bei16(data, at + 2)?), f32::from(bei16(data, at + 4)?)])
+            };
+            let [hue, saturation, lightness] = triplet(base, colorize)?;
+            // The other set is kept; one at its defaults, or a truncated block, reads as `None`.
+            let (other_at, defaults) = if colorize { (10, HUE_SATURATION_MASTER_DEFAULTS) } else { (4, HUE_SATURATION_COLORIZE_DEFAULTS) };
+            let inactive = triplet(other_at, !colorize).filter(|t| *t != defaults);
+            Some(Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, inactive })
         })(),
         b"expA" => (|| Some(Adjustment::Exposure { exposure: bef32(data, 2)?, offset: bef32(data, 6)?, gamma: bef32(data, 10)? }))(),
         b"levl" => (|| {
@@ -578,14 +583,19 @@ pub fn write(adj: &Adjustment) -> Vec<([u8; 4], Vec<u8>)> {
                 .with("Auto", Value::Boolean(false));
             return vec![(*b"brit", v), (*b"CgEd", VersionedDescriptor::new(d).to_bytes())];
         }
-        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges } => {
+        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, inactive } => {
             put16(&mut v, 2);
             v.push(u8::from(*colorize));
             v.push(0);
-            for _ in 0..2 {
-                for x in [hue, saturation, lightness] {
-                    v.extend_from_slice(&clamp_i16(*x).to_be_bytes());
-                }
+            // The colorize triplet, then the master triplet; the colorize hue (0..360 in the
+            // model) is stored signed, -180..180.
+            let hsl = [*hue, *saturation, *lightness];
+            let (colorize_hsl, master) =
+                if *colorize { (hsl, inactive.unwrap_or(HUE_SATURATION_MASTER_DEFAULTS)) } else { (inactive.unwrap_or(HUE_SATURATION_COLORIZE_DEFAULTS), hsl) };
+            let h = colorize_hsl[0].rem_euclid(360.0);
+            let colorize_hsl = [if h > 180.0 { h - 360.0 } else { h }, colorize_hsl[1], colorize_hsl[2]];
+            for x in colorize_hsl.into_iter().chain(master) {
+                v.extend_from_slice(&clamp_i16(x).to_be_bytes());
             }
             // Six hue ranges (reds, yellows, greens, cyans, blues, magentas): range values in
             // 0..360, then the range's hue, saturation and lightness.
@@ -818,6 +828,60 @@ mod tests {
         assert_eq!(back, a);
     }
 
+    /// Photoshop keeps the colorize triplet at byte 4 and the master triplet at byte 10; a set
+    /// that was never given gets its defaults: colorize (30, 25, 0), master (0, 0, 0). The
+    /// colorize hue is stored signed (200 -> -160).
+    #[test]
+    fn hue2_writes_each_triplet_in_its_own_slot() {
+        let on = Adjustment::HueSaturation { hue: 200.0, saturation: 40.0, lightness: 10.0, colorize: true, ranges: HueRange::defaults(), inactive: None };
+        assert_eq!(hue2_triplets(&on), [-160, 40, 10, 0, 0, 0]);
+        let off = Adjustment::HueSaturation { hue: -30.0, saturation: 20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
+        assert_eq!(hue2_triplets(&off), [30, 25, 0, -30, 20, 5]);
+    }
+
+    /// The colorize and master hue / saturation / lightness a written `hue2` block holds.
+    fn hue2_triplets(a: &Adjustment) -> Vec<i16> {
+        let blocks = write(a);
+        (0..6).map(|i| bei16(&blocks[0].1, 4 + 2 * i).unwrap_or(i16::MIN)).collect()
+    }
+
+    /// Both `hue2` triplets survive a read and write: the hidden set is kept, with its colorize
+    /// hue signed in the file and 0..360 in the model, and a set at its defaults reads as none.
+    #[test]
+    fn hue2_keeps_the_hidden_set() {
+        let off = Adjustment::HueSaturation {
+            hue: 20.0,
+            saturation: 10.0,
+            lightness: -5.0,
+            colorize: false,
+            ranges: HueRange::defaults(),
+            inactive: Some([200.0, 40.0, -10.0]),
+        };
+        assert_eq!(hue2_triplets(&off), [-160, 40, -10, 20, 10, -5]);
+        rt(off);
+        let on = Adjustment::HueSaturation {
+            hue: 100.0,
+            saturation: 50.0,
+            lightness: 0.0,
+            colorize: true,
+            ranges: HueRange::defaults(),
+            inactive: Some([20.0, 10.0, -5.0]),
+        };
+        assert_eq!(hue2_triplets(&on), [100, 50, 0, 20, 10, -5]);
+        // A block cut after the active colorize triplet still reads, without a hidden set.
+        let cut = write(&on)[0].1.get(..10).map(|b| parse(b"hue2", b, None, Channels::Rgb));
+        assert!(matches!(cut, Some(Adjustment::HueSaturation { hue: 100.0, colorize: true, inactive: None, .. })), "{cut:?}");
+        rt(on);
+        // A Photoshop block with Colorize off and its colorize slot at the defaults reads as
+        // `None` and writes the same bytes back.
+        let defaults =
+            Adjustment::HueSaturation { hue: 20.0, saturation: 10.0, lightness: -5.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
+        let bytes = write(&defaults)[0].1.clone();
+        let back = parse(b"hue2", &bytes, None, Channels::Rgb);
+        assert_eq!(back, defaults);
+        assert_eq!(write(&back)[0].1, bytes);
+    }
+
     #[test]
     fn roundtrips() {
         rt(Adjustment::Invert);
@@ -825,12 +889,12 @@ mod tests {
         rt(Adjustment::Posterize { levels: 4 });
         rt(Adjustment::BrightnessContrast { brightness: 20.0, contrast: -10.0, legacy: false });
         rt(Adjustment::BrightnessContrast { brightness: -150.0, contrast: 100.0, legacy: true });
-        rt(Adjustment::HueSaturation { hue: 30.0, saturation: -20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults() });
-        rt(Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 0.0, colorize: true, ranges: HueRange::defaults() });
+        rt(Adjustment::HueSaturation { hue: 30.0, saturation: -20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults(), inactive: None });
+        rt(Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 0.0, colorize: true, ranges: HueRange::defaults(), inactive: None });
         let mut ranges = HueRange::defaults();
         ranges[0] = HueRange { hue: 15.0, saturation: -40.0, lightness: 10.0, bounds: [-60.0, -20.0, 10.0, 30.0] };
         ranges[4].saturation = 25.0;
-        rt(Adjustment::HueSaturation { hue: -10.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges });
+        rt(Adjustment::HueSaturation { hue: -10.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges, inactive: None });
         rt(Adjustment::Exposure { exposure: 1.5, offset: -0.01, gamma: 0.9 });
         let lc = |a: u16, b: u16| LevelsChannel { in_black: f32::from(a) / 255.0, in_white: f32::from(b) / 255.0, gamma: 1.2, out_black: 0.0, out_white: 1.0 };
         rt(Adjustment::Levels {
