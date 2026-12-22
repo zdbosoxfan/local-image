@@ -196,6 +196,46 @@ fn layer_effects_update_incrementally() {
 }
 
 #[test]
+fn layer_effects_follow_a_move_drag_without_reading_the_shape() {
+    // A Move drag shows a layer and its linked mask moved from where the drag started, a new
+    // offset every frame. A frame whose mask stayed put, or whose pixels changed too, is checked
+    // and rebuilt.
+    let mut g = gpu();
+    let mut d = fx_doc(200, 150, SampleType::U8);
+    let mut l = noise_layer("photo", PixelFormat::RGBA8, Rect::new(30, 20, 150, 110), 3, 0.6);
+    let mut m = LayerMask::reveal_all();
+    m.surface.fill_rect(Rect::new(60, 40, 90, 70), &[0.0]);
+    l.mask = Some(m);
+    l.effects.items = vec![
+        Effect::DropShadow(shadow(BlendMode::Multiply, 0.8, 120.0, 6.0, 5.0, 0.0)),
+        Effect::Stroke(stroke(3.0, StrokePosition::Outside, FxPaint::Color(Color::rgb(1.0, 1.0, 1.0)))),
+    ];
+    d.layers.push(l);
+    let first = fx_check(&mut g, &d, "initial");
+    assert!(first.fx_programs > 0 && first.fx_shapes == 1, "{first:?}");
+    let frame = |dx: i32, dy: i32, with_mask: bool| {
+        let mut f = d.clone();
+        let l = &mut f.layers[1];
+        let moved = l.surface().unwrap().translated(dx, dy);
+        *l.surface_mut().unwrap() = moved;
+        if let Some(m) = l.mask.as_mut().filter(|_| with_mask) {
+            m.surface = m.surface.translated(dx, dy);
+        }
+        f
+    };
+    for (dx, dy) in [(3, 2), (9, -4), (-5, 7), (1, 1)] {
+        let s = fx_check(&mut g, &frame(dx, dy, true), &format!("dragged by ({dx}, {dy})"));
+        assert_eq!((s.fx_checked, s.fx_shapes, s.fx_programs), (0, 0, 0), "dragged by ({dx}, {dy}): {s:?}");
+    }
+    let s = fx_check(&mut g, &frame(6, 2, false), "dragged without the mask");
+    assert!(s.fx_checked > 0 && s.fx_shapes == 1, "{s:?}");
+    let mut painted = frame(4, 3, true);
+    painted.layers[1].surface_mut().unwrap().fill_rect(Rect::new(100, 60, 120, 80), &[0.0, 0.0, 0.0, 0.0]);
+    let s = fx_check(&mut g, &painted, "dragged and painted");
+    assert!(s.fx_checked > 0 && s.fx_shapes == 1, "{s:?}");
+}
+
+#[test]
 fn layer_effects_move_with_a_layer_much_larger_than_the_canvas() {
     // The effect region is cut to the canvas window, so it keeps its place while every tile of the
     // layer changes. Only where the effect shape changed is rebuilt.

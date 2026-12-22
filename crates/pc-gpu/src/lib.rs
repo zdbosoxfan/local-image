@@ -108,6 +108,8 @@ pub struct Stats {
     pub fx_programs: usize,
     /// Effect-map pixels written (all stages).
     pub fx_pixels: u64,
+    /// Effect-shape pixels read to check that a moved layer's shape moved unchanged with it.
+    pub fx_checked: u64,
     /// Page cells the region spans (each binds only the layer pages it overlaps).
     pub cells: usize,
     /// Layer pages and paged effect maps evicted to stay within the memory budgets.
@@ -274,6 +276,8 @@ struct FxEntry {
     shape_key: u64,
     /// Tiles the shape was rendered from (content, mask): damage is their difference.
     tiles: [Option<fx::Tiles>; 2],
+    /// Where those sources were moved from, when the shape is theirs alone.
+    lineage: Option<fx::Lineage>,
     /// Groups: the tiles `shape_key` hashes, by address only (see [`fx::Tiles`]).
     _pin: Vec<std::sync::Weak<Tile>>,
     /// The shape on the CPU (distance fields are computed from it) and on the GPU.
@@ -1847,6 +1851,7 @@ impl Compositor {
             fx::shape_key(layer, canvas)
         };
         let (content_src, mask_src) = if is_group { (None, None) } else { fx::shape_sources(layer) };
+        let lineage = fx::lineage(layer);
         let frame = self.frame;
         let (rw, rh) = (region.width(), region.height());
 
@@ -1883,10 +1888,18 @@ impl Compositor {
             // Moved by whole pixels: maps are computed relative to the region, so if the shape
             // moved unchanged with it, every map is still exact. A group's key holds its
             // children's tiles by position, so a moved group always misses it; its maps read
-            // nothing of the group but its shape, so the shape alone decides.
-            let v = fx::shape(doc, layer, region);
+            // nothing of the group but its shape, so the shape alone decides. Sources moved by
+            // the region's own step (every frame of a Move drag) carry the shape with them, so
+            // it needs no reading.
+            let (dx, dy) = (i64::from(region.x0) - i64::from(old.x0), i64::from(region.y0) - i64::from(old.y0));
+            let kept = self.fx.get(&key).and_then(|e| e.lineage);
+            let followed = kept.zip(lineage).is_some_and(|(from, to)| fx::moved_by(from, to, dx, dy));
+            if !followed {
+                stats.fx_checked += u64::from(rw) * u64::from(rh);
+                fresh = Some(fx::shape(doc, layer, region));
+            }
             if let Some(e) = self.fx.get_mut(&key)
-                && v == e.shape_cpu
+                && fresh.as_ref().is_none_or(|v| *v == e.shape_cpu)
             {
                 e.region = region;
                 if is_group {
@@ -1896,7 +1909,6 @@ impl Compositor {
                 rebuild = false;
                 moved = true;
             }
-            fresh = Some(v);
         }
         if rebuild {
             if self.fx.contains_key(&key) {
@@ -1911,6 +1923,7 @@ impl Compositor {
                     region,
                     shape_key,
                     tiles: [None, None],
+                    lineage: None,
                     _pin: if is_group { fx::group_pins(layer, &doc.global_light) } else { Vec::new() },
                     shape_cpu: vec![0.0; n],
                     shape,
@@ -1929,6 +1942,7 @@ impl Compositor {
         e.stamp = stamp;
         e.doc = doc.id;
         e.tiles = [content_src.map(fx::snapshot), mask_src.map(fx::snapshot)];
+        e.lineage = lineage;
         if region.is_empty() {
             return;
         }

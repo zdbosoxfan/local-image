@@ -641,6 +641,27 @@ pub(crate) fn shape_sources(layer: &Layer) -> (Option<&Surface>, Option<&Surface
     (content, mask)
 }
 
+/// Where a layer's shape sources (content, mask) were moved from:
+/// [`Surface::translation_identity`] of each.
+pub(crate) type Lineage = [Option<(u64, i64, i64)>; 2];
+
+/// The [`Lineage`] of `layer`, when its shape is read from those surfaces alone wherever the layer
+/// sits: not for a fill layer (its shape ends at the canvas), a shape layer (its outline), a
+/// group, or a layer with a vector or feathered mask (read from the canvas-wide combined mask).
+pub(crate) fn lineage(layer: &Layer) -> Option<Lineage> {
+    let plain = matches!(layer.content, LayerContent::Raster(_) | LayerContent::Smart(_) | LayerContent::Text(_))
+        && layer.vector_mask.is_none()
+        && !photocraft_compose::masks::has_feather(layer);
+    let (content, mask) = shape_sources(layer);
+    plain.then(|| [content, mask].map(|s| s.map(Surface::translation_identity)))
+}
+
+/// Whether the sources `new` hold the pixels of `old` moved by (`dx`, `dy`): the shape then moved
+/// unchanged with them.
+pub(crate) fn moved_by(old: Lineage, new: Lineage, dx: i64, dy: i64) -> bool {
+    new == old.map(|s| s.map(|(source, x, y)| (source, x + dx, y + dy)))
+}
+
 /// Everything a non-group layer's shape depends on except tile contents and position.
 pub(crate) fn shape_key(layer: &Layer, canvas: Rect) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
