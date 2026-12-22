@@ -42,7 +42,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
         with:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
-          components: clippy
       - name: Linux prerequisites and disk space
         if: runner.os == 'Linux'
         run: |
@@ -67,10 +66,45 @@ jobs:
         run: cargo fetch --locked
       - name: Full unfiltered suite
         run: cargo test --offline --locked --workspace --no-fail-fast
+      # Also after a failed suite: the audit catches files that tests left behind.
+      - name: Asset audit after test outputs
+        if: ${{ !cancelled() }}
+        run: cargo xtask assets
+  lint-hosted:
+    # Beside the suite, not after it: lint compiles the workspace again, and must report even on
+    # a night when a test fails.
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.1
+      CARGO_INCREMENTAL: 0
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: 3d9ab3a132ed0eff457e424226a435a901da30d3
+          path: .cache/craft-fonts
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: clippy
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - name: Fetch locked inputs
+        run: cargo fetch --locked
       - name: Strict workspace lint
         run: cargo clippy --offline --locked --workspace --all-targets -- -D warnings
-      - name: Asset audit after test outputs
-        run: cargo xtask assets
   hardware:
     # Real-GPU acceptance on the owner's self-hosted runners. Set the repository variable
     # LOCAL_IMAGE_HARDWARE_RUNNERS to true while those runners are attached; otherwise the job is
