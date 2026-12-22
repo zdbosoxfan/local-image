@@ -295,7 +295,10 @@ impl Ex {
         if self.fmt.sample == SampleType::F32 { Compression::ZipPrediction } else { Compression::Rle }
     }
 
-    fn encode(&self, id: i16, plane: &[u8], w: usize, h: usize) -> ChannelData {
+    /// One channel, compressed, else raw. An error when even raw encoding fails: writing the
+    /// plane anyway would store a channel the reader rejects, so the layer would reopen empty
+    /// without a warning.
+    fn encode(&self, id: i16, plane: &[u8], w: usize, h: usize) -> Result<ChannelData, String> {
         let depth = psd_depth(self.fmt.sample);
         // Photoshop writes empty layer/mask channels as just the raw compression code.
         // A ZIP stream for a zero-sized channel makes readers try to decompress an
@@ -303,11 +306,12 @@ impl Ex {
         let compression = if w == 0 || h == 0 { Compression::Raw } else { self.compression() };
         ChannelData::encode(id, compression, plane, w, h, depth, self.version)
             .or_else(|_| ChannelData::encode(id, Compression::Raw, plane, w, h, depth, self.version))
-            .unwrap_or_else(|_| ChannelData::new(id, Some(Compression::Raw), plane.to_vec()))
+            .map_err(|e| e.to_string())
     }
 
     fn empty_channels(&self) -> Vec<ChannelData> {
-        (-1..self.cc as i16).map(|id| self.encode(id, &[], 0, 0)).collect()
+        // A zero-sized channel is just its compression code: there is no plane to encode.
+        (-1..self.cc as i16).map(|id| ChannelData::new(id, Some(Compression::Raw), Vec::new())).collect()
     }
 
     fn pixel_channels(&mut self, s: &Surface, name: &str) -> (PsdRect, Vec<ChannelData>) {
@@ -342,10 +346,16 @@ impl Ex {
         let order: Vec<(i16, &Vec<u8>)> =
             std::iter::once((-1, &planes[self.cc])).chain(planes.iter().take(self.cc).enumerate().map(|(c, p)| (c as i16, p))).collect();
         let ch = crate::pixels::par_map(order, |(id, plane)| self.encode(id, plane, w, h));
-        (to_psd_rect(r), ch)
+        match ch.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(ch) => (to_psd_rect(r), ch),
+            Err(e) => {
+                self.warnings.push(format!("layer \"{name}\": its pixels could not be encoded ({e}): saved without its pixels"));
+                (PsdRect::default(), self.empty_channels())
+            }
+        }
     }
 
-    fn mask(&mut self, m: &LayerMask, vector: Option<(f32, f32)>, name: &str) -> (MaskData, Option<ChannelData>) {
+    fn mask(&mut self, m: &LayerMask, vector: Option<(f32, f32)>, name: &str) -> Result<(MaskData, ChannelData), String> {
         let s = if m.surface.format() != self.mask_fmt { m.surface.convert(self.mask_fmt) } else { m.surface.clone() };
         let default = s.default_pixel().first().copied().unwrap_or(0.0);
         let mut r = s.content_bounds();
@@ -379,7 +389,7 @@ impl Ex {
             real: None,
             real_first: true,
         };
-        (MaskData::Mask(pm), Some(self.encode(-2, &plane, w, h)))
+        Ok((MaskData::Mask(pm), self.encode(-2, &plane, w, h)?))
     }
 
     /// Ids for section dividers: above every layer id, wrapping past `u32::MAX` to the lowest
@@ -409,10 +419,14 @@ impl Ex {
         let mut mask = MaskData::None;
         // Vector mask density/feather live in the mask parameters, with or without a user mask.
         let vector = l.vector_mask.as_ref().map(|vm| (vm.density, vm.feather));
-        if let Some(m) = &l.mask {
-            let (md, ch) = self.mask(m, vector, &l.name);
+        let user = l.mask.as_ref().and_then(|m| {
+            self.mask(m, vector, &l.name)
+                .map_err(|e| self.warnings.push(format!("layer \"{}\": its layer mask could not be encoded ({e}): saved without it", l.name)))
+                .ok()
+        });
+        if let Some((md, ch)) = user {
             mask = md;
-            channels.extend(ch);
+            channels.push(ch);
         } else if let Some(parameters) = mask_parameters(None, vector) {
             // Parameters only: no user mask channel, so nothing hides on re-import.
             mask = MaskData::Mask(PsdMask {
