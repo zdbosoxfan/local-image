@@ -97,6 +97,8 @@ const FIELDS: &[(&str, usize)] = &[
     // Unified tone stage (`lightcraft_pipeline::tone2`): on, hue preservation
     ("TONE_HUE", 1),
     ("TONE_LUM", 1),
+    // `ToneMap::chroma_need`: the slopes a colour must allow to keep the camera chroma curve
+    ("CHROMA_NEED", 2),
     ("TONE_SCENE_COMPRESSION", 1),
     ("TONE_AGX", 1),
     // first row of a band dispatch (the kernel runs over rows Y0.., see `render`)
@@ -284,6 +286,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     }
     p.f("TONE_HUE", fp.tone.method().hue);
     p.b("TONE_LUM", fp.tone.method().luminance);
+    p.fs("CHROMA_NEED", &fp.tone.chroma_need());
     p.b("TONE_SCENE_COMPRESSION", fp.tone.method().scene_compression);
     p.b("TONE_AGX", fp.tone.method().agx);
     p.fs("OUT_M", fp.to_out.as_flattened());

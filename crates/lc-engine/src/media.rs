@@ -70,7 +70,8 @@ impl SettingsHashes {
 // now renders differently.
 // The Camera look follows a DNG's own profile curve under Automatic.
 // 28: a Paint Overlay vignette settles on its own tone instead of rendering as Color Priority.
-pub const RENDER_CACHE_VERSION: u64 = 28;
+// 29: the Camera look's chroma curve no longer darkens a channel as a colour brightens.
+pub const RENDER_CACHE_VERSION: u64 = 29;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];
