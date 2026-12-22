@@ -1093,6 +1093,8 @@ fn copying_or_moving_a_deleted_photo_restores_it_on_the_library_copy() {
         s.execute("photo.delete", &json!({"ids": [own, gone, reused]})).unwrap();
         std::fs::rename(card.join("gone.png"), card.join("again.png")).unwrap();
         write_png(&card.join("reused.png"), 4);
+        let scan = s.execute("library.importPreview", &json!({"paths": [card.join("again.png")]})).unwrap();
+        assert_eq!(scan["candidates"][0]["existing"], gone, "{mode}: the review names the deleted photo, not its virtual copy: {scan}");
 
         let r = s.execute("library.import", &json!({"paths": [card], "mode": mode})).unwrap();
         assert_eq!(r["restored"], json!([gone, own]), "{mode}: {r}");

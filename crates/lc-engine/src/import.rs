@@ -531,8 +531,10 @@ impl ScanInput {
                     by_path.insert(PathBuf::from(path), (p.id, c, p.content_hash.clone()));
                 }
             }
+            // (a virtual copy shares its original's content like its file)
             if !p.local
                 && let Some(h) = &p.content_hash
+                && (p.copy_of.is_none() || !by_hash.contains_key(h))
             {
                 by_hash.insert(h.clone(), p.id);
             }
