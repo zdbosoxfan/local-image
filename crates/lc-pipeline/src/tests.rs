@@ -234,6 +234,27 @@ fn exposure_after_spatial_filters_equals_exposing_the_source() {
 }
 
 #[test]
+fn basic_and_color_switched_off_render_as_defaults() {
+    let src = RgbFrame::from_fn(32, 24, |x, y| [0.05 + x as f32 / 40.0, 0.1 + y as f32 / 30.0, 0.3]);
+    let image = |s: &DevelopSettings| render(&src, &SourceInfo::default(), s, &RenderRequest::fit(32, 24)).image;
+    let wb = lightcraft_develop::WhiteBalance { mode: lightcraft_develop::WbMode::Custom, temp: 4500.0, tint: 10.0 };
+    let mut basic = DevelopSettings { wb, ..DevelopSettings::default() };
+    basic.light.exposure = 1.5;
+    basic.light.contrast = 40.0;
+    basic.curve.shadows = 30.0;
+    let mut s = basic.clone();
+    s.color.saturation = -60.0;
+    s.mixer.blue.lum = 50.0;
+    s.grading.shadows.sat = 40.0;
+    assert_ne!(image(&s), image(&basic));
+    s.set_section_enabled("light", false);
+    s.set_section_enabled("color", false);
+    assert_eq!(image(&s), image(&DevelopSettings::default()), "both off = the unedited photo");
+    s.set_section_enabled("light", true);
+    assert_eq!(image(&s), image(&basic), "Basic on again brings back only its own adjustments");
+}
+
+#[test]
 fn calibration_shifts_colours_but_keeps_greys() {
     let info = SourceInfo { raw: true, ..Default::default() };
     let req = RenderRequest::fit(64, 8);
