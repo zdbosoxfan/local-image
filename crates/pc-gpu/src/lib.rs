@@ -1853,11 +1853,13 @@ impl Compositor {
         // What changed: everything (new settings / size), the position only, some tiles, or
         // nothing.
         let mut damage = Rect::EMPTY;
-        let prev = self.fx.get(&key).filter(|e| e.shape_key == shape_key).map(|e| e.region);
+        let cached = self.fx.get(&key).map(|e| (e.region, e.shape_key == shape_key));
         let mut rebuild = true;
         // The kept maps moved with the layer.
         let mut moved = false;
-        if prev == Some(region)
+        // The shape over the whole region, when the move check read it.
+        let mut fresh = None;
+        if cached == Some((region, true))
             && let Some(e) = self.fx.get(&key)
         {
             rebuild = false;
@@ -1871,21 +1873,30 @@ impl Compositor {
                 damage = if damage.is_empty() { d } else { damage.union(&d) };
             }
             damage = damage.intersect(&region);
-        } else if let Some(old) = prev
+        } else if let Some((old, same_key)) = cached
+            && (same_key || is_group)
+            && old != region
             && (old.width(), old.height()) == (rw, rh)
             && !region.is_empty()
             && !fx::has_noise(layer)
         {
             // Moved by whole pixels: maps are computed relative to the region, so if the shape
-            // moved unchanged with it, every map is still exact.
+            // moved unchanged with it, every map is still exact. A group's key holds its
+            // children's tiles by position, so a moved group always misses it; its maps read
+            // nothing of the group but its shape, so the shape alone decides.
             let v = fx::shape(doc, layer, region);
             if let Some(e) = self.fx.get_mut(&key)
                 && v == e.shape_cpu
             {
                 e.region = region;
+                if is_group {
+                    e.shape_key = shape_key;
+                    e._pin = fx::group_pins(layer, &doc.global_light);
+                }
                 rebuild = false;
                 moved = true;
             }
+            fresh = Some(v);
         }
         if rebuild {
             if self.fx.contains_key(&key) {
@@ -1900,13 +1911,7 @@ impl Compositor {
                     region,
                     shape_key,
                     tiles: [None, None],
-                    _pin: if is_group {
-                        let mut pin = Vec::new();
-                        fx::group_key(layer, &doc.global_light, &mut |t| pin.push(Arc::downgrade(t)));
-                        pin
-                    } else {
-                        Vec::new()
-                    },
+                    _pin: if is_group { fx::group_pins(layer, &doc.global_light) } else { Vec::new() },
                     shape_cpu: vec![0.0; n],
                     shape,
                     fields: HashMap::new(),
@@ -1933,7 +1938,8 @@ impl Compositor {
         // Shape over the damage (compose's own alpha).
         if !damage.is_empty() {
             stats.fx_shapes += 1;
-            let v = fx::shape(doc, layer, damage);
+            // After a failed move check the damage is the whole region it read.
+            let v = fresh.unwrap_or_else(|| fx::shape(doc, layer, damage));
             // Changed tiles need not change the shape (paint on opaque pixels, a layer larger
             // than its effect region moving under it): kept maps are redone only where it differs.
             let changed = if rebuild { damage } else { fx::changed(&e.shape_cpu, region, damage, &v) };
