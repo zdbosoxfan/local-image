@@ -707,6 +707,13 @@ fn sidecar_path(main: &str, ext: &str) -> String {
     std::path::Path::new(main).with_extension(ext).to_string_lossy().to_string()
 }
 
+/// `path` in one case, so names that differ only in letter case share it (`Sunset.jpg`,
+/// `sunset.jpg`). Upper case: lower case tells the Greek final sigma apart (`Φως`, `ΦΩΣ` → `φως`,
+/// `φωσ`). Wider than a disk's own folding, which only costs a same-file question.
+fn case_key(path: &str) -> String {
+    path.to_uppercase()
+}
+
 /// Run prepared exports in order: pick each one's path, and hand the bytes (and sidecars) to
 /// `write`. `exists` tells whether a path is taken. The conflict policy applies to a file and its
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
@@ -885,7 +892,7 @@ fn write_stage(
     join: &dyn Fn(&str, &str) -> String,
 ) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
-    // the files this batch wrote, by lower-case path: those a name in another case may be
+    // the files this batch wrote, by `case_key`: those a name in another case may be
     let mut taken: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for (i, (slot, (photo, name, guard, warnings))) in slots.iter().zip(heads).enumerate() {
@@ -925,9 +932,7 @@ fn write_stage(
                 // a name in another case is the batch's own file where the disk says it is that file
                 // (a disk that doesn't tell letter case apart); elsewhere it is another file
                 let in_batch = |main: &str| {
-                    group(main)
-                        .iter()
-                        .any(|p| taken.get(&p.to_lowercase()).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
+                    group(main).iter().any(|p| taken.get(&case_key(p)).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
                 };
                 let on_disk = |main: &str| group(main).iter().any(|p| exists(p));
                 // a name an earlier photo of this batch took gets a number whatever the policy
@@ -973,7 +978,7 @@ fn write_stage(
         match written {
             Ok((path, files, sidecars)) => {
                 for f in files {
-                    taken.entry(f.to_lowercase()).or_default().push(f);
+                    taken.entry(case_key(&f)).or_default().push(f);
                 }
                 let mut done =
                     json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars});

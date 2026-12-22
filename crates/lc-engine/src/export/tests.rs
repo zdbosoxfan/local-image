@@ -351,17 +351,26 @@ fn on_a_case_sensitive_disk_names_that_differ_only_in_case_stay_two_files() {
 }
 
 /// The same on the disk the tests run on, whichever kind it is (APFS on macOS doesn't tell case
-/// apart, most Linux file systems do): two exports of `Sunset` and `sunset` with Overwrite keep
-/// both photos and their sidecars.
+/// apart, most Linux file systems do): two exports of `Sunset` and `sunset` (or Greek `Φως` and
+/// `ΦΩΣ`, whose lower case differs in the final sigma) with Overwrite keep both photos and their
+/// sidecars.
 #[test]
 fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
+    for (tag, first, second) in [("latin", "Sunset", "sunset"), ("greek", "Φως", "ΦΩΣ")] {
+        names_keep_both_photos_on_the_real_disk(tag, first, second);
+    }
+}
+
+fn names_keep_both_photos_on_the_real_disk(tag: &str, first: &str, second: &str) {
     let session = crate::Session::with_demo();
     let read: crate::merge::ByteReader = std::sync::Arc::new(|p: &str| Ok(p.as_bytes().to_vec()));
-    let dir = std::env::temp_dir().join(format!("lc-export-case-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lc-export-case-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let mut want = [format!("/input/{first}"), format!("/input/{second}"), "<xmp/>".into(), "<xmp/>".into()];
+    want.sort();
     for round in 0..2 {
         run_batch(
-            file_items(&session, &["Sunset", "sunset"], read.clone()),
+            file_items(&session, &[first, second], read.clone()),
             &ExportOptions { conflict: Conflict::Overwrite, format: ExportFormat::Original, ..Default::default() },
             &Destination { dir: dir.to_string_lossy().into_owned(), exact: None },
             &mut write_file,
@@ -372,7 +381,7 @@ fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
         .unwrap();
         let mut on_disk: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
         on_disk.sort();
-        assert_eq!(on_disk, ["/input/Sunset", "/input/sunset", "<xmp/>", "<xmp/>"], "round {round}");
+        assert_eq!(on_disk, want, "{first} and {second}, round {round}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
