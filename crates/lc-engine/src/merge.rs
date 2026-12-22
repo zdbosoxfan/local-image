@@ -851,7 +851,8 @@ impl Session {
         self.finish_prepared_merge(job, prepared)
     }
 
-    /// Attach a worker-prepared output with catalog/settings/selection changes only.
+    /// Attach a worker-prepared output with catalog/settings/selection changes. A merge that repeats
+    /// an earlier one also reads and hashes the whole file of that result here.
     /// The generated file becomes permanent as soon as catalog import succeeds.
     pub fn finish_prepared_merge(&mut self, job: &MergeJob, mut prepared: PreparedMerge) -> Result<Value> {
         if let Some((id, path)) = self.existing_merge(job, &prepared)? {
