@@ -118,23 +118,46 @@ impl CanvasDisplay {
         img
     }
 
-    /// One premultiplied composite sample → premultiplied RGBA8 monitor values: the colours of
-    /// [`Self::to_rgba8`] without its dither, for previews that resample premultiplied pixels.
-    pub fn premultiplied_rgba8(&self, rgba: [f32; 4]) -> [u8; 4] {
+    /// Premultiplied composite samples → premultiplied RGBA8 monitor values, each in the same
+    /// place of `out`: the colours of [`Self::to_rgba8`] without its dither, for previews that
+    /// resample premultiplied pixels.
+    pub fn premultiplied_rgba8(&self, samples: &[[f32; 4]], out: &mut [[u8; 4]]) {
+        const BATCH: usize = 256;
         // NaN counts as transparent.
-        let alpha = if rgba[3] > 0.0 { rgba[3].min(1.0) } else { 0.0 };
-        let quantize = |v: f32| (v.clamp(0.0, alpha) * 255.0 + 0.5) as u8;
-        if alpha == 0.0 || self.is_identity() {
-            return rgba.map(quantize);
+        let alpha = |p: &[f32; 4]| if p[3] > 0.0 { p[3].min(1.0) } else { 0.0 };
+        let quantize = |v: f32, alpha: f32| (v.clamp(0.0, alpha) * 255.0 + 0.5) as u8;
+        if self.is_identity() {
+            for (p, pixel) in samples.iter().zip(out) {
+                *pixel = p.map(|v| quantize(v, alpha(p)));
+            }
+            return;
         }
-        let straight = [rgba[0], rgba[1], rgba[2]].map(|v| if self.encode_srgb { li_color::convert::linear_to_srgb(v / alpha) } else { v / alpha });
-        let mut output = [0.0; 3];
-        let [r, g, b] = match &self.transform {
-            // Refused only for a transform that is not RGB → RGB; the sample then stays unconverted.
-            Some(t) if t.eval(&straight, &mut output).is_ok() => output,
-            _ => straight,
-        };
-        [quantize(r * alpha), quantize(g * alpha), quantize(b * alpha), quantize(alpha)]
+        let mut straight = [[0.0f32; 3]; BATCH];
+        let mut converted = [[0.0f32; 3]; BATCH];
+        for (samples, out) in samples.chunks(BATCH).zip(out.chunks_mut(BATCH)) {
+            if samples.iter().all(|p| alpha(p) == 0.0) {
+                out.fill([0; 4]);
+                continue;
+            }
+            for (color, p) in straight.iter_mut().zip(samples) {
+                let a = alpha(p);
+                *color = if a == 0.0 {
+                    [0.0; 3]
+                } else {
+                    [p[0], p[1], p[2]].map(|v| if self.encode_srgb { li_color::convert::linear_to_srgb(v / a) } else { v / a })
+                };
+            }
+            let n = samples.len();
+            let colors = match &self.transform {
+                // Refused only for a transform that is not RGB → RGB; the samples then stay unconverted.
+                Some(t) if t.convert_f32(straight[..n].as_flattened(), 3, converted[..n].as_flattened_mut(), 3, false).is_ok() => &converted,
+                _ => &straight,
+            };
+            for ((p, [r, g, b]), pixel) in samples.iter().zip(colors).zip(out) {
+                let a = alpha(p);
+                *pixel = [quantize(r * a, a), quantize(g * a, a), quantize(b * a, a), quantize(a, a)];
+            }
+        }
     }
 
     /// Library's 8-bit preview, encoded in `source` (including its existing soft proof) → display.

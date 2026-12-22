@@ -674,6 +674,9 @@ pub struct ProxyImage {
     pub px: Vec<[f32; 4]>,
 }
 
+/// Most samples [`ProxyImage::render_mapped`] hands to its encoder at once.
+const RENDER_BATCH_PIXELS: usize = 256;
+
 impl ProxyImage {
     /// Box-downsamples `src` over `bounds` so the longer side is at most `max_side`.
     pub fn new(src: &Surface, bounds: Rect, max_side: usize) -> Self {
@@ -721,12 +724,17 @@ impl ProxyImage {
     /// Renders proxy pixels `r` (proxy coordinates) through the field into `out` (premultiplied
     /// RGBA8, `w × h`): bilinear field, bilinear source.
     pub fn render(&self, field: &LiquifyField, r: [usize; 4], out: &mut [[u8; 4]]) {
-        self.render_mapped(field, r, out, |_, rgba| rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
+        self.render_mapped(field, r, out, |_, samples, dest| {
+            for (rgba, pixel) in samples.iter().zip(dest) {
+                *pixel = rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        });
     }
 
-    /// Like [`Self::render`], with `encode` making the bytes at an index of `out` from the
-    /// interpolated sample there (premultiplied, neither clipped nor quantised).
-    pub fn render_mapped(&self, field: &LiquifyField, r: [usize; 4], out: &mut [[u8; 4]], encode: impl Fn(usize, [f32; 4]) -> [u8; 4] + Sync) {
+    /// Like [`Self::render`], with `encode` filling a run of `out` from the interpolated samples
+    /// there (premultiplied, neither clipped nor quantised). It gets the index of the run's first
+    /// pixel in `out`, the samples, which it may change, and the run itself.
+    pub fn render_mapped(&self, field: &LiquifyField, r: [usize; 4], out: &mut [[u8; 4]], encode: impl Fn(usize, &mut [[f32; 4]], &mut [[u8; 4]]) + Sync) {
         let [x0, y0, x1, y1] = [r[0].min(self.w), r[1].min(self.h), r[2].min(self.w), r[3].min(self.h)];
         if x0 >= x1 || y0 >= y1 {
             return;
@@ -735,16 +743,21 @@ impl ProxyImage {
         let (bx, by) = (f64::from(self.bounds.x0), f64::from(self.bounds.y0));
         let row = |y: usize, line: &mut [[u8; 4]]| {
             let py = by + (y as f64 + 0.5) * s;
-            for (x, slot) in line.iter_mut().enumerate().take(x1).skip(x0) {
-                let px = bx + (x as f64 + 0.5) * s;
-                let d = field.sample(px, py);
-                let (u, v) = ((px + d[0] - bx) / s - 0.5, (py + d[1] - by) / s - 0.5);
-                let (iu, iv) = (u.floor(), v.floor());
-                let (fu, fv) = ((u - iu) as f32, (v - iv) as f32);
-                let at = |x: f64, y: f64| self.px[(y.clamp(0.0, (self.h - 1) as f64) as usize) * self.w + x.clamp(0.0, (self.w - 1) as f64) as usize];
-                let (a, b, c, e) = (at(iu, iv), at(iu + 1.0, iv), at(iu, iv + 1.0), at(iu + 1.0, iv + 1.0));
-                let rgba = std::array::from_fn(|k| (a[k] * (1.0 - fu) + b[k] * fu) * (1.0 - fv) + (c[k] * (1.0 - fu) + e[k] * fu) * fv);
-                *slot = encode(y * self.w + x, rgba);
+            let mut samples = [[0.0; 4]; RENDER_BATCH_PIXELS];
+            for (batch, dest) in line[x0..x1].chunks_mut(RENDER_BATCH_PIXELS).enumerate() {
+                let start = x0 + batch * RENDER_BATCH_PIXELS;
+                let samples = &mut samples[..dest.len()];
+                for (offset, sample) in samples.iter_mut().enumerate() {
+                    let px = bx + ((start + offset) as f64 + 0.5) * s;
+                    let d = field.sample(px, py);
+                    let (u, v) = ((px + d[0] - bx) / s - 0.5, (py + d[1] - by) / s - 0.5);
+                    let (iu, iv) = (u.floor(), v.floor());
+                    let (fu, fv) = ((u - iu) as f32, (v - iv) as f32);
+                    let at = |x: f64, y: f64| self.px[(y.clamp(0.0, (self.h - 1) as f64) as usize) * self.w + x.clamp(0.0, (self.w - 1) as f64) as usize];
+                    let (a, b, c, e) = (at(iu, iv), at(iu + 1.0, iv), at(iu, iv + 1.0), at(iu + 1.0, iv + 1.0));
+                    *sample = std::array::from_fn(|k| (a[k] * (1.0 - fu) + b[k] * fu) * (1.0 - fv) + (c[k] * (1.0 - fu) + e[k] * fu) * fv);
+                }
+                encode(y * self.w + start, samples, dest);
             }
         };
         let rows = &mut out[y0 * self.w..y1 * self.w];
@@ -1065,14 +1078,41 @@ mod tests {
         source.fill_rect(bounds(), &[4.0, 0.002, 0.25, 0.5]);
         let proxy = ProxyImage::new(&source, bounds(), 96);
         let mut out = vec![[0; 4]; 96 * 64];
-        proxy.render_mapped(&LiquifyField::new(bounds(), 8.0), [10, 10, 12, 12], &mut out, |i, p| {
-            assert!([970, 971, 1066, 1067].contains(&i), "index {i} is outside the region");
-            for (value, expected) in p.into_iter().zip([2.0, 0.001, 0.125, 0.5]) {
-                assert!((value - expected).abs() < 1e-6, "working floats must precede clipping/quantisation");
+        proxy.render_mapped(&LiquifyField::new(bounds(), 8.0), [10, 10, 12, 12], &mut out, |start, samples, dest| {
+            assert_eq!(samples.len(), dest.len());
+            for (i, (p, pixel)) in samples.iter().zip(dest).enumerate() {
+                let i = start + i;
+                assert!([970, 971, 1066, 1067].contains(&i), "index {i} is outside the region");
+                for (value, expected) in p.iter().zip([2.0, 0.001, 0.125, 0.5]) {
+                    assert!((value - expected).abs() < 1e-6, "working floats must precede clipping/quantisation");
+                }
+                *pixel = [17, 33, 65, 128];
             }
-            [17, 33, 65, 128]
         });
         assert_eq!(out.iter().filter(|p| **p != [0; 4]).count(), 4);
         assert_eq!(out[10 * 96 + 10], [17, 33, 65, 128]);
+    }
+
+    /// The region ends in a short batch and is large enough for the parallel rows.
+    #[test]
+    fn mapped_previews_fill_a_wide_region_in_batches() {
+        let bounds = Rect::new(0, 0, 600, 300);
+        let mut source = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
+        source.fill_rect(bounds, &[4.0, -0.5, 0.002, 0.5]);
+        let proxy = ProxyImage::new(&source, bounds, 600);
+        let code = |i: usize| (i as u32).to_le_bytes();
+        let mut out = vec![[u8::MAX; 4]; 600 * 300];
+        proxy.render_mapped(&LiquifyField::new(bounds, 8.0), [7, 5, 592, 295], &mut out, |start, samples, dest| {
+            assert_eq!(samples.len(), dest.len());
+            assert!((2..=RENDER_BATCH_PIXELS).contains(&samples.len()));
+            assert!(samples.iter().all(|p| *p == [2.0, -0.25, 0.001, 0.5]));
+            for (i, pixel) in dest.iter_mut().enumerate() {
+                *pixel = code(start + i);
+            }
+        });
+        for (i, pixel) in out.iter().enumerate() {
+            let inside = (7..592).contains(&(i % 600)) && (5..295).contains(&(i / 600));
+            assert_eq!(*pixel, if inside { code(i) } else { [u8::MAX; 4] }, "pixel {i}");
+        }
     }
 }

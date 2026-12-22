@@ -556,16 +556,24 @@ fn premultiplied_preview_samples_match_the_straight_canvas_display() {
     s.color.settings.monitor_profile = "srgb".into();
     for profile in [Builtin::Srgb, Builtin::ProPhotoCompat, Builtin::LinearSrgb] {
         let display = s.color.canvas_display(&rgb_doc(Some(profile.profile()), [0.0; 3], SampleType::F32)).unwrap();
-        for rgb in [[0.55, 0.35, 0.25], [0.002, 0.004, 0.01], [4.0, -0.5, 0.25]] {
-            for alpha in [0.0, 0.001, 0.01, 0.37, 1.0] {
-                let straight = [rgb[0], rgb[1], rgb[2], alpha];
-                let image = display.to_rgba8(&Buffer::filled(Rect::new(0, 0, 1, 1), straight));
-                let a = image.pixels[3];
-                let expected = [0, 1, 2].map(|k| ((u16::from(image.pixels[k]) * u16::from(a) + 127) / 255) as u8);
-                let got = display.premultiplied_rgba8([rgb[0] * alpha, rgb[1] * alpha, rgb[2] * alpha, alpha]);
-                assert_eq!(got[3], a);
-                assert!(got[..3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{profile:?} {straight:?}: {got:?} versus {expected:?}");
-            }
+        // Every colour at every alpha, over several batches; then only samples whose alpha rounds
+        // to zero, through a short last batch.
+        let pixels: Vec<[f32; 4]> = (0..517)
+            .map(|i| {
+                let [r, g, b] = [[0.55, 0.35, 0.25], [0.002, 0.004, 0.01], [4.0, -0.5, 0.25]][i % 3];
+                [r, g, b, [0.0, 0.001, 0.01, 0.37, 1.0][i % 5]]
+            })
+            .chain(std::iter::repeat_n([4.0, -0.5, 0.25, 0.0001], 512))
+            .collect();
+        let image = display.to_rgba8(&Buffer { rect: Rect::new(0, 0, pixels.len() as i32, 1), px: pixels.clone() });
+        let samples: Vec<[f32; 4]> = pixels.iter().map(|p| [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]]).collect();
+        let mut out = vec![[0; 4]; samples.len()];
+        display.premultiplied_rgba8(&samples, &mut out);
+        for ((straight, got), pixel) in pixels.iter().zip(out).zip(image.pixels.as_chunks::<4>().0) {
+            let a = pixel[3];
+            let expected = [0, 1, 2].map(|k| ((u16::from(pixel[k]) * u16::from(a) + 127) / 255) as u8);
+            assert_eq!(got[3], a);
+            assert!(got[..3].iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{profile:?} {straight:?}: {got:?} versus {expected:?}");
         }
     }
 }
