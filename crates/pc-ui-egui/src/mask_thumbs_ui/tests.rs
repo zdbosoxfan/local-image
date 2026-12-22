@@ -159,6 +159,24 @@ fn channels_list_the_layer_mask_and_keep_the_aspect() {
 }
 
 #[test]
+fn split_channels_asks_before_it_closes_an_unsaved_document() {
+    let (s, _, _) = session();
+    let original = s.active().unwrap().doc.id;
+    let mut h = harness(s, 1, 1.0, 290.0);
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    let open = |h: &Harness<'_, PhotocraftApp>| h.state().session.documents().iter().map(|d| d.doc.id).collect::<Vec<_>>();
+    h.get_by_label("RGB").click_secondary();
+    h.run_steps(4);
+    h.get_by_label("Split Channels").click();
+    h.run_steps(4);
+    assert_eq!(open(&h), [original], "nothing closes before the user answers");
+    h.get_by_label("(D)on't Save").click();
+    h.run_steps(4);
+    assert_eq!(open(&h).len(), 3, "one document per colour channel");
+    assert!(!open(&h).contains(&original), "the original closed");
+}
+
+#[test]
 fn paths_list_the_layer_path_above_a_bottom_footer() {
     let (s, masked, shape) = session();
     let mut h = harness(s, 2, 1.0, 290.0);
