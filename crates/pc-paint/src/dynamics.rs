@@ -638,7 +638,8 @@ impl DabBuilder {
                 opacity *= s.point.pressure.clamp(0.0, 1.0);
             }
             if b.erase {
-                opacity *= eraser_small_dab_ceiling(b, s, diameter);
+                // Pressure sets this ceiling; random size jitter does not mean lighter pressure.
+                opacity *= eraser_small_dab_ceiling(b, s, base_d);
             }
             // Colour.
             let color = if b.color_dynamics.enabled {
@@ -730,13 +731,13 @@ impl DualBuilder {
 /// spacing floors must not make repeated light-pressure dabs erase a whole pixel. The measured
 /// area model reaches full opacity at diameter sqrt(2). Unmeasured brush settings keep their ceiling,
 /// as do tips whose set size is itself below sqrt(2): pressure did not shrink those below the floor.
-fn eraser_small_dab_ceiling(b: &BrushSettings, s: &StepInput, diameter: f32) -> f32 {
+fn eraser_small_dab_ceiling(b: &BrushSettings, s: &StepInput, pressure_diameter: f32) -> f32 {
     let sd = &b.shape_dynamics;
     let pressure_size = if sd.enabled && sd.size.control != Control::Off { sd.size.control == Control::PenPressure } else { b.pressure_size };
     if pressure_size
         && s.point.pressure < 1.0
         && b.size >= std::f32::consts::SQRT_2
-        && diameter < std::f32::consts::SQRT_2
+        && pressure_diameter < std::f32::consts::SQRT_2
         && b.hardness >= 1.0
         && b.flow >= 1.0
         && b.opacity >= 1.0
@@ -747,7 +748,7 @@ fn eraser_small_dab_ceiling(b: &BrushSettings, s: &StepInput, diameter: f32) -> 
         && b.smoothing.amount <= 0.0
         && matches!(b.tip, crate::brush::TipShape::Round)
     {
-        diameter.max(0.0).powi(2) * 0.5
+        pressure_diameter.max(0.0).powi(2) * 0.5
     } else {
         1.0
     }

@@ -4,7 +4,9 @@ use photocraft_color::PixelFormat;
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 
+use crate::dynamics::{DabBuilder, StepInput};
 use crate::retouch::stroke_coverage_within;
+use crate::rng::{rand01, stream};
 use crate::{BrushSettings, Control, Dynamic, GrayTile, Stroke, StrokePoint, StrokeRenderer, TipShape, dabs, render_stroke};
 
 fn eraser(size: f32) -> BrushSettings {
@@ -114,4 +116,23 @@ fn incremental_painting_matches_replay_at_each_measured_pressure() {
         renderer.composite(&pre, &mut live, None, false, true);
         assert_eq!(live.read_region(rect), expected.read_region(rect));
     }
+}
+
+#[test]
+fn size_jitter_does_not_turn_high_pressure_into_a_light_pressure_ceiling() {
+    let seed = (0..10000).find(|seed| 1.0 - rand01(*seed, 0, stream::SIZE) < 0.01).unwrap();
+    let mut brush = eraser(13.0);
+    brush.seed = seed;
+    brush.shape_dynamics.enabled = true;
+    brush.shape_dynamics.size.jitter = 1.0;
+    let mut outputs = Vec::new();
+    for pressure in [0.999, 1.0] {
+        let mut dabs = Vec::new();
+        DabBuilder::new(&brush).build(&StepInput { point: StrokePoint::new(20.0, 20.0, pressure), direction: 0.0, initial_direction: 0.0, step: 0 }, &mut dabs);
+        assert_eq!(dabs.len(), 1);
+        outputs.push(dabs[0]);
+    }
+    assert_eq!(outputs[0].radius, outputs[1].radius, "both jittered tips use the same radius floor");
+    assert_eq!(outputs[0].opacity, outputs[1].opacity, "size jitter must not create a full-pressure opacity jump");
+    assert_eq!(outputs[1].opacity, 1.0);
 }
