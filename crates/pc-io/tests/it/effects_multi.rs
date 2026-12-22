@@ -156,3 +156,17 @@ fn a_groups_legacy_effects_block_survives_an_unchanged_save() {
     assert!(group.psd_blocks.iter().any(|(k, b)| k == b"lrFX" && b.starts_with(&legacy_drop_shadow())), "the group's lrFX is written back");
     assert!(group.effects.items.is_empty());
 }
+
+/// Beside an `lfx2` that can't be decoded (written back as it was), the `lrFX` stays too on an
+/// unchanged save.
+#[test]
+fn a_legacy_effects_block_beside_an_undecodable_lfx2_survives_an_unchanged_save() {
+    let mut d = Document::with_background("t", Size::new(32, 24), ColorMode::Rgb, SampleType::U8, Color::WHITE);
+    let mut l = Layer::raster("art", PixelFormat::RGBA8);
+    l.surface_mut().unwrap().fill_rect(Rect::new(4, 4, 20, 16), &[0.2, 0.4, 0.8, 1.0]);
+    l.effects.psd_raw = Some(std::sync::Arc::new(vec![0, 0]));
+    l.psd_blocks.push((*b"lrFX", std::sync::Arc::new(legacy_drop_shadow())));
+    d.layers.push(l);
+    let back = roundtrip(&d);
+    assert!(back.layers[1].psd_blocks.iter().any(|(k, b)| k == b"lrFX" && b.starts_with(&legacy_drop_shadow())), "the lrFX is written back");
+}
