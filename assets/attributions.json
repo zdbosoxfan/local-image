@@ -17683,6 +17683,20 @@
         },
         {
           "name": "PhotoCraft",
+          "used_for": "Measurement Log: a rectangle's perimeter keeps its square corners",
+          "commit": "d8d026e3b9db198db59cd81656507ea470686605",
+          "ours": "crates/pc-engine/src/analysis_cmds.rs, crates/pc-engine/src/analysis_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/d8d026e3b9db198db59cd81656507ea470686605"
+        },
+        {
+          "name": "PhotoCraft",
           "used_for": "Contact Sheet II: convert thumbnails into the sheet's mode through the CMS",
           "commit": "25e3474aad3031bdde28b3cef486c0ea001a2e15",
           "ours": "crates/pc-engine/src/automate_cmds.rs",
@@ -21553,6 +21567,20 @@
           "url": "https://github.com/storytold/lightcraft/commit/43f153b46de69b6c52ea17fb955678033a9bd262"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "Measurement Log: a selection's holes add nothing to its perimeter",
+          "commit": "33ce55b01e27ff77f032c54181abb13ecc068a11",
+          "ours": "crates/pc-engine/src/analysis_cmds.rs, crates/pc-engine/src/analysis_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/33ce55b01e27ff77f032c54181abb13ecc068a11"
+        },
+        {
           "name": "LightCraft",
           "used_for": "fix: a crop dragged from a turned angle still grows back (PR #1876 review)",
           "commit": "931374248ed261305b4cdef8095f5757d0b92bce",
@@ -21618,6 +21646,20 @@
             "licenses/photocraft-NOTICE"
           ],
           "url": "https://github.com/storytold/photocraft/commit/088bb819473bcad8d6b6439ce5adf7141e445590"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Measurement Log: the median of a float document comes from its actual samples (#16517)",
+          "commit": "73f36d2431a7c16c24e2e04860f97571e82fbd8c",
+          "ours": "crates/pc-engine/src/analysis_cmds.rs, crates/pc-engine/src/analysis_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/73f36d2431a7c16c24e2e04860f97571e82fbd8c"
         },
         {
           "name": "PhotoCraft",
@@ -27190,6 +27232,128 @@
             "licenses/craft-libs-NOTICE"
           ],
           "url": "https://github.com/storytold/craft-libs/commit/c58f543f1870e95b5c3e1dceef448f3ae04cccfb"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "LR-MASK-BRUSH: Flow as in Lightroom (process V8): coverage per brush radius travelled (adapted: a per-stroke by_stroke marker, set on newly painted strokes, stands in for the process version; stored and imported Lightroom strokes keep their look; no pen pressure here)",
+          "commit": "26a8f4e706ee52d1fb96448593356873e5f1f2ac",
+          "ours": "crates/lc-develop/src/settings.rs, crates/lc-develop/src/tests_ai.rs, crates/lc-pipeline/src/masks.rs, crates/lc-pipeline/src/masks/tests.rs, crates/lc-gpu/src/render.rs, crates/lc-gpu/src/wgsl/mask.wgsl, crates/lc-gpu/tests/it/equivalence.rs, crates/lc-engine/src/cmd/masks.rs, crates/lc-engine/src/crs_masks.rs, crates/lc-engine/src/tests_xmp.rs, crates/lc-engine/src/tests_xmp/brush_strokes.rs, crates/lc-ui-egui/src/brush_live.rs, crates/lc-ui-egui/src/lib.rs, crates/lc-ui-egui/src/panels/detail.rs, crates/lc-ui-egui/src/panels/detail/mask_tools.rs, crates/lc-ui-egui/src/tests_masking_canvas.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/26a8f4e706ee52d1fb96448593356873e5f1f2ac"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "LR-MASK-BRUSH: a brush stroke is feathered as one dab is (process V10) (adapted: the same by_stroke marker; the GPU flag reuses the stroke record's Flow word instead of adding a 13th)",
+          "commit": "368376552cb1409691a13f576062e4a64d4163de",
+          "ours": "crates/lc-develop/src/settings.rs, crates/lc-pipeline/src/masks.rs, crates/lc-pipeline/src/masks/tests.rs, crates/lc-gpu/src/render.rs, crates/lc-gpu/src/wgsl/mask.wgsl, crates/lc-gpu/tests/it/equivalence.rs, crates/lc-ui-egui/src/brush_live.rs, crates/lc-ui-egui/src/panels/detail/mask_tools.rs, crates/lc-ui-egui/src/tests_masking_canvas.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/368376552cb1409691a13f576062e4a64d4163de"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "LR-MASK-BRUSH: V10 review fixes (no-Flow dabs, stroke bounds, Auto Mask) (adapted: built into the port of the two commits above)",
+          "commit": "115bace396b3f3c460f6573362caca0958e49f8d",
+          "ours": "crates/lc-pipeline/src/masks.rs, crates/lc-pipeline/src/masks/tests.rs, crates/lc-gpu/src/wgsl/mask.wgsl, crates/lc-gpu/tests/it/equivalence.rs, crates/lc-ui-egui/src/brush_live.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/115bace396b3f3c460f6573362caca0958e49f8d"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "fix(ui): shape tools keep their own Fill and Stroke colours (#6695)",
+          "commit": "32c852cc46d047eed7a61bc59131a3c62508137a",
+          "ours": "crates/pc-ui-egui/src/preset_panels.rs, crates/pc-ui-egui/src/shared_tools.rs, crates/pc-ui-egui/src/state.rs, crates/pc-ui-egui/src/swatches_panel.rs, crates/pc-ui-egui/src/swatches_panel_tests.rs, crates/pc-ui-egui/src/vector_integration.rs, crates/pc-ui-egui/src/vector_integration/tests.rs, crates/pc-ui-egui/src/vector_ui.rs, crates/pc-ui-egui/src/vector_ui/tool_paint.rs, crates/pc-ui-egui/src/vector_ui/tool_paint/tests.rs, crates/pc-ui-egui/src/widgets.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/32c852cc46d047eed7a61bc59131a3c62508137a"
+        },
+        {
+          "name": "LightCraft",
+          "used_for": "Export: names of one batch that differ only in Unicode form never replace each other",
+          "commit": "94e5dfce497ae541d5a935e72de53e4b9f9ce0ef",
+          "ours": "crates/lc-engine/src/export.rs, crates/lc-engine/src/export/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/lightcraft-LICENSE-APACHE",
+            "licenses/lightcraft-LICENSE-MIT",
+            "licenses/lightcraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/lightcraft/commit/94e5dfce497ae541d5a935e72de53e4b9f9ce0ef"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Select and Mask: widen Feather at 0.5 to 4 px to the measured edge (#16715)",
+          "commit": "ac669e0f9267a95e3214309155d4138342362c0f",
+          "ours": "crates/li-matte/src/matting.rs, crates/pc-algo/src/matting.rs, crates/pc-engine/src/smartselect_cmds.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/ac669e0f9267a95e3214309155d4138342362c0f"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Merge to HDR Pro keeps the bracket's white balance",
+          "commit": "00ba48992a4396f068965da188843590ff6c659c",
+          "ours": "crates/lc-merge/src/editor/hdr.rs, crates/pc-algo/src/hdr_colour_cast_tests.rs, crates/pc-engine/src/photo_cmds/tests/hdr_white_balance.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/00ba48992a4396f068965da188843590ff6c659c"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Update Pen Tilt integration check for the across-lean axis",
+          "commit": "7fd457a2cf8965f196e64eaba979e4818cca7086",
+          "ours": "crates/pc-engine/src/brush_cmds/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/7fd457a2cf8965f196e64eaba979e4818cca7086"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Orient Pen Tilt brush angle across the lean",
+          "commit": "3c3c3f374570de4bcaa1adad5370c583bbf0efbe",
+          "ours": "crates/pc-paint/src/dynamics.rs, crates/pc-paint/src/pen_tilt_angle_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/3c3c3f374570de4bcaa1adad5370c583bbf0efbe"
         },
         {
           "name": "vkdt",

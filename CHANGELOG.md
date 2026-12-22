@@ -48,6 +48,17 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Masking brush: Flow and Feather now work as in Lightroom for strokes you paint from now on. Flow is
+  how much a stroke adds for each brush radius it travels, so a low Flow stays light however slowly
+  you drag, and a soft brush leaves the same soft edge along a stroke as it does with one click. Auto
+  Mask strokes use the new Flow and keep following edges as before. Masks you already have, and brush
+  masks imported from Lightroom, look exactly as they did; old and new strokes can share a mask.
+- The shape tools, and the Pen in Shape mode, keep their own Fill and Stroke colours, black and white
+  to start. Picking one in the options bar no longer changes the foreground or background colour, and
+  changing those no longer changes what the next shape looks like. Lines, arcs and grids have a single
+  Color. In the Vector persona, Fill and Stroke in the Color and Swatches panels are the shape tools'
+  while one of them is active and nothing is selected; with other tools they are the foreground and
+  background.
 - Select Subject, Remove Background, the Object Selection tool's click mode without SAM 2.1, and
   the Library's Subject and Background masks use one model, BiRefNet lite in half precision
   (115 MB), run on ONNX Runtime, on the GPU where ONNX Runtime has one. The Fast and Better Quality choice is gone,
@@ -176,6 +187,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- While you paint with the masking brush, the tint shows the stroke's real Flow and Feather and no
+  longer leaves gaps when you drag fast.
 - Two photos of one export whose names differ only in how an accent is encoded no longer replace or
   skip each other on macOS.
 - Renaming a photo to the same name with its accent encoded the other way works, Smart Sort keeps
