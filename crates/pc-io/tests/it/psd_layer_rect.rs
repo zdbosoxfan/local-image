@@ -23,8 +23,12 @@ fn margins_record() -> LayerRecord {
 }
 
 fn open() -> Document {
+    open_with(margins_record())
+}
+
+fn open_with(record: LayerRecord) -> Document {
     let mut f = testgen::small(Version::Psd, Compression::Raw);
-    f.layers_mut().push(margins_record());
+    f.layers_mut().push(record);
     import("x.psd", &f.to_bytes().expect("write psd")).expect("import").document
 }
 
@@ -62,4 +66,20 @@ fn a_huge_stored_rect_is_not_reused() {
     l.psd_rect = Some(photocraft_geom::Rect::new(-1, -1, 300_000, 300_000));
     // The save writes the pixels' own bounds, not the whole stored area.
     assert_eq!(saved_rect(&d), Rect::from_xywh(2, 1, 1, 1));
+}
+
+#[test]
+fn a_rect_read_without_pixels_is_not_reused() {
+    // Bounds with no channel data, and bounds wider than a layer can be: both open as an empty
+    // layer, without counting towards the import's memory limit.
+    let bare = LayerRecord { rect: Rect::from_xywh(0, 0, 20_000, 20_000), channels: Vec::new(), ..margins_record() };
+    let too_wide = LayerRecord { rect: Rect::from_xywh(0, 0, 400_000, 100), ..margins_record() };
+    for record in [bare, too_wide] {
+        let declared = record.rect;
+        let mut d = open_with(record);
+        let l = d.layers.iter_mut().find(|l| l.name == "Margins").expect("layer");
+        let LayerContent::Raster(s) = &mut l.content else { panic!("not a pixel layer") };
+        s.fill_rect(photocraft_geom::Rect::new(2, 1, 3, 2), &[1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(saved_rect(&d), Rect::from_xywh(2, 1, 1, 1), "{declared:?}");
+    }
 }

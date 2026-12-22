@@ -160,6 +160,11 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether the record holds data for a colour channel or the transparency.
+    fn has_pixel_channel(&self, rec: &LayerRecord) -> bool {
+        (0..self.cc as i16).chain([CHANNEL_TRANSPARENCY]).any(|id| rec.channel(id).is_some())
+    }
+
     fn record_surface(&mut self, rec: &LayerRecord, name: &str) -> Surface {
         let r = rec.rect;
         if r.is_empty() || r.size().is_err() || rec.channels.is_empty() {
@@ -168,7 +173,7 @@ impl Ctx<'_> {
         let (w, h) = r.size().unwrap_or((0, 0));
         // Only channel data justifies a buffer: a bare rectangle can declare 300000^2 pixels in a
         // few bytes (upstream #755), and a layer holding only mask channels has no pixels either.
-        if !(0..self.cc as i16).chain([CHANNEL_TRANSPARENCY]).any(|id| rec.channel(id).is_some()) {
+        if !self.has_pixel_channel(rec) {
             self.warn(format!("layer \"{name}\": no channel data for its {w}x{h} bounds; treated as empty"));
             return Surface::new(self.fmt);
         }
@@ -322,7 +327,10 @@ impl Ctx<'_> {
         l.blend_if = crate::blocks::blend_if_from_ranges(&rec.blending_ranges);
         l.psd_id = rec.layer_id();
         let r = rec.rect;
-        l.psd_rect = (!r.is_empty()).then(|| Rect::new(r.left, r.top, r.right, r.bottom));
+        // Bounds `record_surface` reads no pixels for are not kept: they were never charged, so a
+        // save that filled them could write a layer the next open refuses.
+        let stored = !r.is_empty() && r.size().is_ok() && self.has_pixel_channel(rec);
+        l.psd_rect = stored.then(|| Rect::new(r.left, r.top, r.right, r.bottom));
         let name = l.name.clone();
         l.mask = self.record_mask(rec, &name);
     }
