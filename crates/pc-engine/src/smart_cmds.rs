@@ -336,6 +336,7 @@ fn plain_image_surface(doc: &Document, fmt: PixelFormat, target: &Profile) -> Re
         surface: photocraft_algo::resample::crop_surface(&surface, doc.bounds()),
         bounds: doc.bounds(),
         profile: crate::color_cmds::document_profile(doc),
+        source: None,
     };
     // Reuse the bounded per-tile device conversion, without touching session clipboard state.
     let surface = pixels.converted(target, PixelFormat { alpha: true, ..fmt }, Intent::RelativeColorimetric, true)?;

@@ -212,6 +212,21 @@ mod tests {
         assert!((pixel(&app, 0)[0] - 0.21586).abs() < 0.0001);
     }
     #[test]
+    fn external_clipboard_paste_prefers_the_selection_to_the_view_center() {
+        let red = || Some((6, 4, [255u8, 0, 0, 255].repeat(24)));
+        let mut app = PhotocraftApp::new(Session::new(), Services { clipboard_get_image: Some(Box::new(red)), ..Default::default() });
+        app.session.execute("file.new", json!({"width": 64, "height": 64})).unwrap();
+        app.sync_views();
+        app.ui.views[0].center = [40.0, 20.0];
+        app.run("select.rect", json!({"x": 9, "y": 43, "width": 6, "height": 4})).unwrap();
+        let result = crate::menus::invoke(&mut app, &egui::Context::default(), "edit.paste", json!({})).unwrap();
+        assert_eq!(result["offset"], json!([9, 43]));
+        let st = app.session.active().unwrap();
+        let layer = st.doc.layer(st.active_layer.unwrap()).unwrap();
+        assert!(layer.mask.is_none());
+        assert_eq!(layer.surface().unwrap().rgba(14, 46), [1.0, 0.0, 0.0, 1.0]);
+    }
+    #[test]
     fn clipboard_colour_explicit_or_automation_policy_does_not_open_prompt() {
         for automation in [false, true] {
             let mut app = new_app();
