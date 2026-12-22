@@ -798,6 +798,41 @@ mod tests {
         assert!(c[0] > 0.4, "second spot should blend against the current output, preserving the first correction: {c:?}");
     }
 
+    #[test]
+    fn clone_picks_its_automatic_source_from_the_original_image() {
+        // Two equal bright discs on a dark ground, the right one with a black blemish. The left disc is the only clean
+        // match for the blemish's surroundings, and spot 1 paints it dark.
+        let (left, right) = ((43.0, 50.0), (60.0, 50.0));
+        let base = RgbFrame::from_fn(100, 100, |x, y| {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            if distance(p, right) < 2.0 {
+                [0.0; 3]
+            } else if distance(p, left) < 8.0 || distance(p, right) < 8.0 {
+                [0.6; 3]
+            } else {
+                [0.1; 3]
+            }
+        });
+        let frame = Frame::new(100, 100, &DevelopSettings::default(), true);
+        let ppl = frame.px_per_long(100);
+        let spot1 = Spot {
+            mode: SpotMode::Clone,
+            points: vec![Point::new(0.43, 0.50)],
+            size: 8.0 / 100.0,
+            feather: 0.0,
+            source_offset: Some(Point::new(-0.20, 0.0)),
+            ..Default::default()
+        };
+        let spot2 = Spot { points: vec![Point::new(0.60, 0.50)], size: 4.0 / 100.0, source_offset: None, ..spot1.clone() };
+        let mut first = base.clone();
+        apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);
+        let mut second = base.clone();
+        apply(&mut second, &[spot2, spot1], &frame, ppl);
+        assert!((first.get(43, 50)[0] - 0.1).abs() < 1e-5, "spot 1 painted the left disc dark: {:?}", first.get(43, 50));
+        assert!((first.get(60, 50)[0] - 0.6).abs() < 1e-5, "spot 2 covered the blemish from the left disc: {:?}", first.get(60, 50));
+        assert_eq!(first.data, second.data, "spot 2 chose its source on spot 1's output when spot 1 ran first");
+    }
+
     /// Deterministic textured test image: gradients, a hash noise grain and a few dark blemishes.
     fn synthetic(w: usize, h: usize) -> RgbFrame {
         RgbFrame::from_fn(w, h, |x, y| {
