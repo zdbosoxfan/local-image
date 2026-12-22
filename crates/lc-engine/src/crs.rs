@@ -268,7 +268,10 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     // An older process version's raw sharpening default (25) is an untouched photo's, like its
     // tone sliders' defaults above: the photo keeps our own raw default. (Rendered files defaulted
     // to 0 there, and 25 under the 2012 process is a choice: both are read as written.)
-    let old_default_sharpness = raw == Some(true) && !pv2012 && num(props, "crs:Sharpness") == Some(25.0);
+    // An explicit process version decides (2012 is 6.6 and later); a packet without one is older
+    // when it has no `…2012` fields.
+    let older = num(props, "crs:ProcessVersion").map_or(!pv2012, |v| v < 6.6);
+    let old_default_sharpness = raw == Some(true) && older && num(props, "crs:Sharpness") == Some(25.0);
     for (crs, path, lo, hi) in [
         ("Sharpness", "sharpen_amount", 0.0, 150.0),
         ("SharpenRadius", "sharpen_radius", 0.5, 3.0),
@@ -615,6 +618,10 @@ mod tests {
         assert_eq!(sharpening(old_process_packet("Medium Contrast", "50", ""), &raw, true), 50.0, "a changed amount is read");
         let current = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="11.0" crs:Contrast2012="0""#);
         assert_eq!(sharpening(current, &raw, true), 25.0, "25 under the 2012 process is a choice");
+        let sparse = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="11.0""#);
+        assert_eq!(sharpening(sparse, &raw, true), 25.0, "an explicit 2012 process version decides");
+        let older = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="5.7""#);
+        assert_eq!(sharpening(older, &raw, true), raw.detail.sharpen_amount, "and so does an older one");
         let rendered = DevelopSettings::default();
         assert_eq!(sharpening(old_process_packet("Medium Contrast", "25", ""), &rendered, false), 25.0, "a rendered file's old default was 0");
     }
