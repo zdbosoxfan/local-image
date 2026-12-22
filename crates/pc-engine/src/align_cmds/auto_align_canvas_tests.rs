@@ -256,7 +256,7 @@ fn a_background_grows_to_a_canvas_too_large_to_store_whole() {
     s.execute("file.new", json!({"width": 256, "height": 256, "background": "black"})).unwrap();
     let bg = s.active().unwrap().doc.layers[0].id;
     let p = Placement { shift: (0, 0), origin: (0, 0), size: (61_440, 61_440) };
-    s.edit("grow", |doc, _| place_aligned(doc, "layer.autoAlign", &[], &[], p)).unwrap();
+    s.edit("grow", |doc, _| place_aligned(doc, "edit.autoAlignLayers", &[], &[], p)).unwrap();
     assert_eq!(canvas(&s), (61_440, 61_440));
     let surf = s.active().unwrap().doc.layer(bg).unwrap().surface().unwrap();
     assert_eq!((surf.sample_channel(255, 255, 0), surf.sample_channel(61_439, 61_439, 0)), (0.0, 1.0));
