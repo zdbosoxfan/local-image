@@ -794,7 +794,7 @@ fn backup(path: &Path, stamp: &str) -> std::io::Result<PathBuf> {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&b) {
             Ok(mut f) => {
                 f.write_all(&bytes)?;
-                f.sync_all()?;
+                li_fs::sync_file(&f)?;
                 return Ok(b);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -1013,6 +1013,10 @@ impl ImportStems {
         if !best.is_empty() {
             for (path, kind, id) in library {
                 let Some(e) = best.get_mut(&stem_key(path)) else { continue };
+                // a deleted photo's own file, imported again, is not outranked by its old record
+                if e.1.as_ref().is_some_and(|(_, arriving)| *arriving == path.as_str()) {
+                    continue;
+                }
                 let rank = rank_of(path, *kind, *id);
                 if e.0.as_ref().is_none_or(|b| rank < *b) {
                     e.0 = Some(rank);

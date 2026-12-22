@@ -49,6 +49,30 @@ fn a_deleted_browse_record_still_counts_as_the_files_own() {
     let _ = std::fs::remove_dir_all(src);
 }
 
+/// Importing the file of a browse record in Recently Deleted brings the record back, into the library and with its
+/// edits; an import that leaves deleted photos alone leaves it there.
+#[test]
+fn importing_the_file_of_a_deleted_browse_record_restores_it_into_the_library() {
+    let src = temp_dir("browsed-deleted-import");
+    let f = src.join("a.png");
+    write_png(&f, 77);
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [f], "local": true})).unwrap();
+    let id = r["imported"][0].as_u64().unwrap();
+    s.execute("photo.rate", &json!({"ids": [id], "rating": 3})).unwrap();
+    s.execute("photo.delete", &json!({"ids": [id]})).unwrap();
+    let r = s.execute("library.import", &json!({"paths": [f], "onDeleted": "skip"})).unwrap();
+    assert_eq!(ids(&r, "imported"), 0, "{r}");
+    assert_eq!(r["duplicates"][0]["existingDeleted"], true, "{r}");
+    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().deleted, "skip leaves it in Recently Deleted");
+    let r = s.execute("library.import", &json!({"paths": [f]})).unwrap();
+    assert_eq!(r["restored"], json!([id]), "{r}");
+    assert_eq!(ids(&r, "imported"), 0, "{r}");
+    let p = s.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap();
+    assert!(p.in_library() && p.rating == 3, "in the library, edits kept");
+    let _ = std::fs::remove_dir_all(src);
+}
+
 /// Restoring a trashed library photo by the content of a browsed file doesn't relink it onto the
 /// path the browse record holds: that would leave two records on one file.
 #[test]

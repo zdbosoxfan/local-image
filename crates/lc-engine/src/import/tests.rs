@@ -98,12 +98,14 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
             path: source.join("waiting.png").to_string_lossy().into_owned(),
             info: info.clone(),
             sidecar: None,
+            restore: None,
         })),
         Entry::Copy(Box::new(PendingCopy {
             task: 1,
             path: source.join("copied.png").to_string_lossy().into_owned(),
             info: info.clone(),
             sidecar: None,
+            restore: None,
         })),
         Entry::Done(PreparedItem::Ready(Box::new(ReadyFile {
             path: placed.src.to_string_lossy().into_owned(),
@@ -111,6 +113,7 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
             info,
             sidecar: None,
             placed: Some(placed),
+            restore: None,
         }))),
     ];
     let mut prepared = Prepared { scanned: 3, items: Vec::new() };
@@ -134,4 +137,20 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
     session.close_library().unwrap();
     drop(session);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A raw copied as DNG is catalogued with the size of its DNG, which Find Missing Photos looks for, and the content
+/// hash of the raw, which importing the card again is compared with.
+#[test]
+fn a_raw_copied_as_dng_is_recorded_with_the_size_of_its_dng() {
+    let dng = std::env::temp_dir().join(format!("li-import-dng-size-{}.dng", uuid::Uuid::new_v4()));
+    std::fs::write(&dng, [0u8; 10]).unwrap();
+    let info = ProbeInfo { format: "CR3".into(), file_size: 1000, content_hash: Some("raw".into()), ..Default::default() };
+    let entries = vec![Entry::Copy(Box::new(PendingCopy { task: 0, path: "/card/IMG_1.CR3".into(), info, sidecar: None, restore: None }))];
+    let outcomes = [CopyOutcome::Copied { stored: dng.to_string_lossy().into_owned(), dng: true }];
+    let mut items = Vec::new();
+    append_completed_entries(entries, &outcomes, &mut HashMap::new(), &mut items);
+    let [PreparedItem::Ready(ready)] = items.as_slice() else { panic!("{items:?}") };
+    assert_eq!((ready.info.format.as_str(), ready.info.file_size, ready.info.content_hash.as_deref()), ("DNG", 10, Some("raw")));
+    std::fs::remove_file(dng).unwrap();
 }

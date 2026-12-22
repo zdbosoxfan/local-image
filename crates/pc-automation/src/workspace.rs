@@ -34,7 +34,7 @@ impl AtomicFs for CapFs<'_> {
         options.write(true).create_new(true);
         let mut file = self.dir.open_with(tmp, &options)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        li_fs::sync_file(&file.into_std())
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -59,7 +59,7 @@ impl AtomicFs for CapFs<'_> {
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
         #[cfg(unix)]
         {
-            self.dir.open(dir)?.sync_all()
+            li_fs::sync_file(&self.dir.open(dir)?.into_std())
         }
         #[cfg(not(unix))]
         {
@@ -108,8 +108,11 @@ impl AtomicFs for CapFs<'_> {
             })?;
         }
         #[cfg(not(unix))]
-        file.set_permissions(metadata.permissions())?;
-        file.sync_all()
+        let file = {
+            file.set_permissions(metadata.permissions())?;
+            file.into_std()
+        };
+        li_fs::sync_file(&file)
     }
 }
 

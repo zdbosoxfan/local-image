@@ -96,7 +96,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The stored content identity of a photo, without the `:dupN` suffix duplicates get.
-fn stored_hash(p: &Photo) -> Option<String> {
+pub(crate) fn stored_hash(p: &Photo) -> Option<String> {
     let id = p.content_hash.as_deref()?;
     Some(id.split(':').next().unwrap_or(id).to_string()).filter(|h| !h.is_empty())
 }
