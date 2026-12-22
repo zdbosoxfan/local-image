@@ -5,12 +5,21 @@
 //! shape's paint.
 
 use photocraft_doc::{Color, Fill, LayerId, ShapeLayer};
-use photocraft_engine::vector_packages::pen::Mode;
+use photocraft_engine::{
+    shared_tools::{Handler, handler},
+    vector_packages::pen::Mode,
+};
 use serde_json::{Value, json};
 
-use super::{active_shape, apply_shape_edit, dim, fill_control, key, stroke_color_control, stroke_width_control};
+use super::{active_shape, apply_shape_edit, dim, fill_control, is_shape_tool, key, stroke_color_control, stroke_width_control};
 use crate::PhotocraftApp;
 use crate::state::Tool;
+
+/// Whether the active tool draws with this paint rather than the foreground and background.
+pub(crate) fn in_use(app: &PhotocraftApp) -> bool {
+    let tool = app.ui.tool;
+    is_shape_tool(tool) || handler(&format!("{tool:?}")) == Some(Handler::Shape) || tool == Tool::Pen && app.ui.tool_options.vector_mode == "shape"
+}
 
 /// `stroke_only`: the tool draws lines, which have one colour.
 pub(crate) fn options(app: &mut PhotocraftApp, ui: &mut egui::Ui, stroke_only: bool) {
