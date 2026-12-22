@@ -94,5 +94,9 @@ pub(super) fn services(opens: Opens) -> Services {
         backup_library: None,
         restore_library: None,
         doc_layers: Some(Arc::new(crate::doc_layers::load)),
+        #[cfg(target_os = "macos")]
+        keep_awake: Some(crate::keep_awake::service()),
+        #[cfg(not(target_os = "macos"))]
+        keep_awake: None,
     }
 }

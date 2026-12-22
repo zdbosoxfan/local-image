@@ -218,7 +218,7 @@ pub struct ImportTask {
     /// Cancel was pressed: no further files are started; batches already readied are added.
     pub cancelled: bool,
     /// Auto Import (the watched folder): the selection stays as it is, a short toast when done.
-    auto: bool,
+    pub(crate) auto: bool,
     run: Option<ImportRun>,
 }
 

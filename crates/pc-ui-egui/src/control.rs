@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 
 use crate::PhotocraftApp;
 use crate::canvas::{ToolEvent, tool_event};
+use crate::file_open::{automation_disk_path, automation_request_path};
 use crate::state::{DialogKind, Tool};
 
 pub type ControlResponse = Value;
@@ -675,8 +676,10 @@ fn dispatch(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlRequest) 
         }
         "app.open" => match s("path") {
             Some(path) => {
+                let root = app.services.automation_read_root.clone();
+                let path = automation_request_path(root.as_deref(), path);
                 let opened = match app.services.automation_read.as_mut() {
-                    Some(read) => read(path),
+                    Some(read) => read(&path),
                     None => Err("automation read authority is not configured".into()),
                 };
                 wrap(opened.and_then(|(name, bytes)| {
@@ -684,7 +687,9 @@ fn dispatch(app: &mut PhotocraftApp, ctx: &egui::Context, req: &ControlRequest) 
                     let warnings = app.open_automation_bytes(&name, &bytes)?;
                     // Brushes/gradients go to the preset libraries: no document, no Open Recent entry.
                     if !crate::preset_files_ui::is_preset_file(&name) {
-                        app.opened_from(path);
+                        // With separate roots `app.save` cannot reach this file: the tab keeps the request path.
+                        let root = root.filter(|root| app.services.automation_write_root.as_ref() == Some(root));
+                        app.opened_from(&automation_disk_path(root.as_deref(), &path));
                     }
                     Ok(json!({"path": path, "name": name, "warnings": warnings}))
                 }))
