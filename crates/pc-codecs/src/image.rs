@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use crate::cicp::Cicp;
 use crate::error::CodecError;
 use crate::format::Format;
 use half::f16;
@@ -164,15 +165,20 @@ pub struct ColorHint {
     pub named: Option<li_color::NamedSpace>,
     pub to_xyz_d50: li_color::Mat3,
     pub trc: [li_color::Trc; 3],
-    /// The decoder rendered directly into this linear space (for JPEG XL).
+    /// The decoder rendered directly into this linear space (for JPEG XL, and for PQ and HLG).
     pub already_linear: bool,
 }
 
 impl ColorHint {
     pub fn linear_rec2020() -> Self {
+        Self::linear(li_color::NamedSpace::Rec2020)
+    }
+
+    /// Samples the decoder already made linear light on `space`'s primaries.
+    pub(crate) fn linear(space: li_color::NamedSpace) -> Self {
         Self {
-            named: Some(li_color::NamedSpace::Rec2020),
-            to_xyz_d50: li_color::NamedSpace::Rec2020.to_xyz_d50(),
+            named: Some(space),
+            to_xyz_d50: space.to_xyz_d50(),
             trc: [li_color::Trc::Linear, li_color::Trc::Linear, li_color::Trc::Linear],
             already_linear: true,
         }
@@ -293,6 +299,8 @@ pub struct Image {
     /// images built in memory. Encoders ignore it.
     pub warnings: Vec<DecodeWarning>,
     pub color_hint: Option<ColorHint>,
+    /// The file's own colour description of these samples (PNG `cICP`, HEIF `nclx`).
+    pub cicp: Option<Cicp>,
     /// Stored precision may differ from the expanded sample type (e.g. palette PNG/JXL).
     pub source_bit_depth: Option<u8>,
     pub source_float: Option<bool>,
@@ -330,6 +338,7 @@ impl Image {
             meta: Metadata::default(),
             warnings: Vec::new(),
             color_hint: None,
+            cicp: None,
             source_bit_depth: None,
             source_float: None,
             associated_alpha: false,
@@ -477,6 +486,7 @@ impl Image {
             meta: self.meta.clone(),
             warnings: self.warnings.clone(),
             color_hint: if layout.same_model(self.layout) { self.color_hint.clone() } else { None },
+            cicp: if layout.same_model(self.layout) { self.cicp } else { None },
             source_bit_depth: self.source_bit_depth,
             source_float: self.source_float,
             associated_alpha: self.associated_alpha,

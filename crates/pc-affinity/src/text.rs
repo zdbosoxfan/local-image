@@ -47,7 +47,8 @@ pub(crate) fn read(r: &mut Reader, id: ObjId, world: Affine) -> Option<Text> {
         _ => bounds.x0,
     };
     if !artistic {
-        if s.objs(frame, b"ColW").len() > 1 || matches!(s.field(frame, b"ColW"), Some(Value::Array(a)) if a.len() > 1) {
+        // The raw slot count, not a walk of the slots: a shared frame is read for every occurrence.
+        if s.array_len(frame, b"ColW") > 1 {
             r.warn("text frames with several columns (imported as one column)");
         }
         if s.class(id) == Some(crate::stream::Tag::of(b"TxtC")) {
@@ -199,6 +200,9 @@ pub(crate) fn table(r: &mut Reader, id: ObjId, world: Affine) -> Option<Table> {
     let vertical = edges(b"CEdg", (ncols + 1) * nrows);
     let horizontal = edges(b"REdg", ncols * (nrows + 1));
     if let Some(format) = s.obj(tabl, b"TFmt") {
+        if !r.charge_slots(s.array_len(format, b"Clls")) {
+            return None;
+        }
         let filled = s.objs(format, b"Clls").into_iter().filter_map(|c| s.obj(c, b"Fill")).any(|f| s.obj(f, b"FDeF").is_some_and(|d| !s.is(d, b"FilN")));
         if filled {
             r.warn("table cell fills (left out)");

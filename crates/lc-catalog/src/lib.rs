@@ -227,6 +227,33 @@ pub enum Op {
     },
 }
 
+/// The names Lightroom Classic's default colour label set gives the colours in German, French,
+/// Spanish and Italian, as it writes them into `xmp:Label`. The set takes the names in the interface
+/// language when it is chosen and keeps them, so a sidecar made in German says `Rot` for red.
+/// Observed, not derived: the Spanish and Italian names are feminine (`Roja`, `Rossa`). No name
+/// stands for two colours; Italian green is Spanish `Verde`.
+const LIGHTROOM_LABEL_NAMES: [(&str, ColorLabel); 19] = [
+    ("Rot", ColorLabel::Red),
+    ("Gelb", ColorLabel::Yellow),
+    ("Grün", ColorLabel::Green),
+    ("Blau", ColorLabel::Blue),
+    ("Lila", ColorLabel::Purple),
+    ("Rouge", ColorLabel::Red),
+    ("Jaune", ColorLabel::Yellow),
+    ("Vert", ColorLabel::Green),
+    ("Bleu", ColorLabel::Blue),
+    ("Violet", ColorLabel::Purple),
+    ("Roja", ColorLabel::Red),
+    ("Amarilla", ColorLabel::Yellow),
+    ("Verde", ColorLabel::Green),
+    ("Azul", ColorLabel::Blue),
+    ("Púrpura", ColorLabel::Purple),
+    ("Rossa", ColorLabel::Red),
+    ("Gialla", ColorLabel::Yellow),
+    ("Blu", ColorLabel::Blue),
+    ("Viola", ColorLabel::Purple),
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     photos: BTreeMap<PhotoId, Arc<Photo>>,
@@ -271,6 +298,15 @@ impl PartialEq for AlbumIndex {
 impl std::fmt::Debug for AlbumIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AlbumIndex")
+    }
+}
+
+/// `op` and, when it is a batch, the ops in it (nested batches too), each alone and in the order the
+/// batch lists them.
+fn unbatch(op: Op, out: &mut Vec<Op>) {
+    match op {
+        Op::Batch { ops } => ops.into_iter().for_each(|op| unbatch(op, out)),
+        op => out.push(op),
     }
 }
 
@@ -408,10 +444,18 @@ impl Catalog {
     pub fn custom_label_name(&self, l: ColorLabel) -> Option<&str> {
         self.label_names.get(&l).map(String::as_str)
     }
-    /// The label a name stands for: a custom name first, then a colour's own name (any case).
+    /// The label a name stands for: a custom name first, then a colour's own name, then the name
+    /// Lightroom's default label set gives it in another language (any case).
     pub fn label_from_name(&self, name: &str) -> Option<ColorLabel> {
         let name = name.trim();
-        self.label_names.iter().find(|(_, n)| n.trim().eq_ignore_ascii_case(name)).map(|(l, _)| *l).or_else(|| ColorLabel::parse(name))
+        // any case, accents included (Été / été)
+        let name_lower = name.to_lowercase();
+        self.label_names
+            .iter()
+            .find(|(_, n)| n.trim().to_lowercase() == name_lower)
+            .map(|(l, _)| *l)
+            .or_else(|| ColorLabel::parse(name))
+            .or_else(|| LIGHTROOM_LABEL_NAMES.iter().find(|(n, _)| n.to_lowercase() == name_lower).map(|(_, l)| *l))
     }
 
     // writes
@@ -664,8 +708,13 @@ impl Catalog {
                     match self.apply_inner(op) {
                         Ok(inv) => inverses.push(inv),
                         Err(e) => {
-                            // roll back what was applied
-                            for inv in inverses.into_iter().rev() {
+                            // Roll back what was applied, newest first. A batch among the inverses
+                            // (that of a nested batch that went through) goes op by op, in the order
+                            // it lists them: as a whole it would stop at the first op that cannot go
+                            // yet, and its later ops (the one that makes the first possible) never run.
+                            let mut todo = Vec::new();
+                            inverses.into_iter().rev().for_each(|inv| unbatch(inv, &mut todo));
+                            for inv in todo {
                                 let _ = self.apply_inner(inv);
                             }
                             return Err(e);

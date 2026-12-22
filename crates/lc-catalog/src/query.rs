@@ -1,5 +1,9 @@
 //! Filtering, search and sorting.
 
+use std::cmp::Ordering;
+use std::iter::Peekable;
+use std::str::Chars;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, Photo, PhotoId};
@@ -387,7 +391,7 @@ impl Catalog {
             // lower-case each name once, not once per comparison
             let mut keyed: Vec<(String, PhotoId)> = v.into_iter().map(|p| (p.file_name.to_lowercase(), p.id)).collect();
             keyed.sort_unstable_by(|a, b| {
-                let o = a.cmp(b);
+                let o = cmp_name(&a.0, &b.0).then(a.1.cmp(&b.1));
                 if sort.ascending { o } else { o.reverse() }
             });
             return keyed.into_iter().map(|(_, id)| id).collect();
@@ -580,6 +584,55 @@ pub fn merged_kind(file_name: &str) -> Option<&'static str> {
     }
 }
 
+/// The order of two lower-cased file names: a run of digits counts as one number, so `img_2.jpg`
+/// comes before `img_10.jpg`. Numbers of any length compare, as no run is parsed into an integer.
+/// Where two names differ only in leading zeros (`a1`, `a01`), the one with fewer comes first.
+fn cmp_name(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    // the first difference in leading zeros, said only when the names are otherwise the same
+    let mut zeros = Ordering::Equal;
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return zeros,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let (by_value, by_zeros) = cmp_number(&mut x, &mut y);
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+                zeros = zeros.then(by_zeros);
+            }
+            (Some(c), Some(d)) => {
+                if c != d {
+                    return c.cmp(&d);
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// Compare the runs of ASCII digits at the front of `x` and `y`, consuming both: → (by value, by
+/// leading zeros, fewer first).
+fn cmp_number(x: &mut Peekable<Chars<'_>>, y: &mut Peekable<Chars<'_>>) -> (Ordering, Ordering) {
+    fn leading_zeros(it: &mut Peekable<Chars<'_>>) -> usize {
+        std::iter::from_fn(|| it.next_if_eq(&'0')).count()
+    }
+    let by_zeros = leading_zeros(x).cmp(&leading_zeros(y));
+    // a longer run of significant digits is the larger number; at equal length the first digit that differs decides
+    let mut first_difference = Ordering::Equal;
+    loop {
+        match (x.next_if(char::is_ascii_digit), y.next_if(char::is_ascii_digit)) {
+            (Some(c), Some(d)) => first_difference = first_difference.then(c.cmp(&d)),
+            (Some(_), None) => return (Ordering::Greater, by_zeros),
+            (None, Some(_)) => return (Ordering::Less, by_zeros),
+            (None, None) => return (first_difference, by_zeros),
+        }
+    }
+}
+
 #[cfg(test)]
 mod search_tests {
     use super::*;
@@ -628,6 +681,57 @@ mod search_tests {
         assert_eq!(sorted(true), vec![PhotoId(2), PhotoId(3), PhotoId(1), PhotoId(4)]);
         assert_eq!(sorted(false), vec![PhotoId(4), PhotoId(1), PhotoId(3), PhotoId(2)]);
     }
+
+    /// Sorted by file name, numbered files follow their numbers, not their characters: `example2`
+    /// comes before `example10`, in both directions.
+    #[test]
+    fn file_name_sort_orders_numbers_by_value() {
+        let mut c = Catalog::new();
+        for name in ["example10.jpg", "example2.jpg", "Example1.jpg", "example100.jpg", "example9.jpg"] {
+            let id = c.alloc_photo_id();
+            c.apply(crate::Op::AddPhoto { photo: Box::new(Photo::new(id, crate::Source::Demo { scene: 0 }, name, "JPEG", 4, 3, "2026-01-01")) })
+                .unwrap();
+        }
+        let sorted = |ascending| c.query(&Filter::default(), &Sort { key: SortKey::FileName, ascending, ..Default::default() });
+        assert_eq!(sorted(true), vec![PhotoId(3), PhotoId(2), PhotoId(5), PhotoId(1), PhotoId(4)]);
+        assert_eq!(sorted(false), vec![PhotoId(4), PhotoId(1), PhotoId(5), PhotoId(2), PhotoId(3)]);
+    }
+
+    /// The edges of comparing numbers inside names: leading zeros, runs too long for any integer,
+    /// numbers in several places, and digits against letters.
+    #[test]
+    fn cmp_name_compares_digit_runs_as_numbers() {
+        use Ordering::{Greater, Less};
+        // a padded camera counter keeps its order, also against an unpadded one
+        assert_eq!(cmp_name("dsc_0009", "dsc_0010"), Less);
+        assert_eq!(cmp_name("img_9", "img_0010"), Less);
+        // the same number padded differently: never Equal, the shorter padding first
+        assert_eq!(cmp_name("a1", "a01"), Less);
+        assert_eq!(cmp_name("a01", "a1"), Greater);
+        // a later difference outweighs padding seen earlier
+        assert_eq!(cmp_name("a01b", "a1c"), Less);
+        // longer than u64 or u128, compared digit by digit
+        assert_eq!(cmp_name("x99999999999999999999999999999999999999999", "x100000000000000000000000000000000000000000"), Less);
+        // each number in a name counts on its own
+        assert_eq!(cmp_name("day2-shot10", "day2-shot9"), Greater);
+        assert_eq!(cmp_name("day10-shot1", "day2-shot9"), Greater);
+        // a name that stops where another goes on comes first
+        assert_eq!(cmp_name("photo", "photo2"), Less);
+        assert_eq!(cmp_name("photo2", "photo2a"), Less);
+    }
+
+    proptest::proptest! {
+        /// `cmp_name` is a total order (the standard sort may panic on one that isn't): reversing the
+        /// arguments reverses the answer, and it is transitive, on names mixing padding and digits.
+        #[test]
+        fn cmp_name_is_a_total_order(a in "[ab0-9_.]{0,8}", b in "[ab0-9_.]{0,8}", c in "[ab0-9_.]{0,8}") {
+            proptest::prop_assert_eq!(cmp_name(&a, &b), cmp_name(&b, &a).reverse());
+            if cmp_name(&a, &b).is_le() && cmp_name(&b, &c).is_le() {
+                proptest::prop_assert!(cmp_name(&a, &c).is_le(), "{a} <= {b} <= {c}");
+            }
+        }
+    }
+
     #[test]
     fn fractional_aperture_and_focal_search_match_at_stored_precision() {
         let mut p = Photo::new(PhotoId(1), crate::Source::Demo { scene: 0 }, "a.jpg", "JPEG", 1, 1, "2026-01-01");

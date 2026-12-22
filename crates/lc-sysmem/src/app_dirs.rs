@@ -260,6 +260,56 @@ mod tests {
     }
 
     #[test]
+    fn override_accepts_a_relative_path() {
+        let custom = Path::new("custom/config");
+        let env = env_of(&[("LOCAL_IMAGE_CONFIG_DIR", custom), ("XDG_CONFIG_HOME", Path::new("/config")), ("HOME", Path::new("/home/test"))]);
+        let d = resolve(env, None);
+        assert_eq!((d.mode, d.dir), (Mode::Override, Some(custom.to_path_buf())));
+        assert!(d.warning.is_none());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn relative_xdg_config_home_is_ignored() {
+        for xdg in ["relative/config", ".", "~/config"] {
+            for (home, expected) in [(Some("/home/test"), Some("/home/test/.config/local-image")), (None, None), (Some(""), None)] {
+                let env = |key: &str| {
+                    match key {
+                        "HOME" => home,
+                        "XDG_CONFIG_HOME" => Some(xdg),
+                        _ => None,
+                    }
+                    .map(OsString::from)
+                };
+                assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn absolute_and_default_xdg_config_home_still_work() {
+        for (xdg, home, expected) in [
+            (Some("/config"), Some("/home/test"), Some("/config/local-image")),
+            (Some("/config"), None, Some("/config/local-image")),
+            (None, Some("/home/test"), Some("/home/test/.config/local-image")),
+            (Some(""), Some("/home/test"), Some("/home/test/.config/local-image")),
+            (None, None, None),
+            (Some(""), None, None),
+        ] {
+            let env = |key: &str| {
+                match key {
+                    "HOME" => home,
+                    "XDG_CONFIG_HOME" => xdg,
+                    _ => None,
+                }
+                .map(OsString::from)
+            };
+            assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+        }
+    }
+
+    #[test]
     fn missing_exe_dir_or_env_never_panics() {
         let d = resolve(|_| None, None);
         assert_eq!((d.mode, d.dir), (Mode::Platform, None));

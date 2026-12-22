@@ -41,6 +41,7 @@ fn err(e: photocraft_heif::Error) -> CodecError {
 
 #[cfg(feature = "heif")]
 pub(crate) fn decode(bytes: &[u8], limits: &Limits, keep_orientation: bool) -> Result<Image, CodecError> {
+    use crate::cicp::Cicp;
     use crate::image::{ChannelLayout, Metadata, SampleType};
 
     // The container alone: the declared size is checked before any pixel is decoded.
@@ -88,6 +89,9 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits, keep_orientation: bool) -> R
     };
     let mut img = Image::from_raw(decoded.width, decoded.height, layout, sample, data)?;
     img.icc = decoded.icc;
+    img.cicp = Some(Cicp { primaries: decoded.colour.primaries, transfer: decoded.colour.transfer });
+    img.source_bit_depth = Some(decoded.bit_depth);
+    img.source_float = Some(false);
     img.meta = Metadata {
         exif: decoded.exif.map(|e| if keep_orientation { e } else { lightcraft_tiff::exif::upright(&e).into_owned() }),
         xmp: decoded.xmp.map(|x| if keep_orientation { x } else { lightcraft_meta::upright_xmp(&x).into_owned() }),
@@ -143,6 +147,26 @@ mod tests {
         let with = |max_alloc| crate::decode_with(bytes, &crate::DecodeOptions { limits: Limits { max_alloc, ..Default::default() }, ..Default::default() });
         assert!(matches!(with(peak - 1), Err(CodecError::LimitExceeded(_))));
         assert_eq!(with(peak).unwrap().dimensions(), (64, 64));
+    }
+
+    /// A 10-bit HLG HEIF (a camera's "HDR HEIF") is linear Rec. 2020 light for the Library: BT.2408's
+    /// 75 % reference white is 1.0 and the signal above it stays above 1.0. An SDR profile beside
+    /// the `nclx` describes the encoded samples, so it is not kept.
+    #[cfg(feature = "heif")]
+    #[test]
+    fn an_hlg_heif_is_linear_rec2020_for_the_library() {
+        use photocraft_heif::testdata::{Prop, Spec, build};
+        // BT.2020 primaries, HLG transfer, BT.2020 matrix, full range; a neutral ramp
+        for props in [vec![Prop::Nclx(9, 18, 9, true)], vec![Prop::Icc(b"SDR profile".to_vec()), Prop::Nclx(9, 18, 9, true)]] {
+            let bytes = build(&Spec { bit_depth: 10, props, ..Spec::new(64, 8, &|x, _| [(x * 16) as u16, 512, 512]) });
+            let img = crate::decode_as_for_color(F, &bytes, &Limits::default()).unwrap();
+            assert_eq!(img.color_hint, Some(crate::ColorHint::linear_rec2020()));
+            assert_eq!(img.icc, None);
+            assert_eq!((img.source_bit_depth, img.source_float), (Some(10), Some(false)), "the file's sample format");
+            // 768 / 1023 is HLG's reference white
+            assert!((img.get(48, 0, 1) - 1.0).abs() < 0.05, "{}", img.get(48, 0, 1));
+            assert!(img.get(63, 0, 1) > 1.5, "highlights are kept: {}", img.get(63, 0, 1));
+        }
     }
 
     #[cfg(feature = "heif")]
