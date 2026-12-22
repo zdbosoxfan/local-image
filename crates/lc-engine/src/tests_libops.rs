@@ -561,8 +561,6 @@ fn random_sort_applies_to_albums_too() {
     let mut s = Session::with_demo();
     s.execute("library.sort", &json!({"key": "random", "seed": 5})).unwrap();
     let all = s.visible_cloned();
-    // manual order shows newest-first (descending), i.e. the reverse of this insertion order, so it
-    // differs from the shuffle unless Random really overrides it
     let ids: Vec<u64> = all.iter().take(12).map(|i| i.0).collect();
     let album = s.execute("album.create", &json!({"name": "Shuffled"})).unwrap()["id"].as_u64().unwrap();
     s.execute("album.addPhotos", &json!({"id": album, "ids": ids})).unwrap();
@@ -570,7 +568,7 @@ fn random_sort_applies_to_albums_too() {
     let in_album = s.visible_cloned();
     assert_eq!(in_album.len(), 12);
     let expect: Vec<_> = all.iter().filter(|i| in_album.contains(i)).copied().collect();
-    assert_eq!(in_album, expect, "the album shows its photos in the shuffle's order, not manual order");
+    assert_eq!(in_album, expect, "the album shows its photos in the shuffle's order");
 }
 
 /// A regular album sorted by Capture Date lists its photos by capture date, as All Photos does,
