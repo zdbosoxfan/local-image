@@ -1189,6 +1189,26 @@ mod tests {
     }
 
     #[test]
+    fn a_style_refused_on_a_lock_all_layer_leaves_the_blending_options_alone() {
+        let mut s = session();
+        let st = s.active().unwrap();
+        let id = st.active_layer.unwrap();
+        let mut f = initial_fields(st.doc.layer(id).unwrap(), Some("stroke"), st.doc.global_light.angle);
+        set_param(&mut f, BLENDING, "opacity", json!(40));
+        s.execute("layer.lockLayers", json!({"all": true})).unwrap();
+        let state = |s: &photocraft_engine::Session| {
+            let d = s.active().unwrap();
+            (d.doc.layer(id).unwrap().opacity, d.history.past_len())
+        };
+        let before = state(&s);
+
+        let err = apply(&f, |cmd, p| s.execute(cmd, p).map_err(|e| e.to_string())).unwrap_err();
+
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(state(&s), before, "neither the opacity nor the history moved");
+    }
+
+    #[test]
     fn body_keeps_invalid_params_and_renders_without_panicking() {
         let ctx = egui::Context::default();
         PhotocraftApp::setup_context(&ctx, crate::theme::ThemeKind::ALL[0]);
