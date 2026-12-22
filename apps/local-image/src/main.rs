@@ -389,7 +389,7 @@ fn main() -> eframe::Result {
     let app_created = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let created_in_callback = app_created.clone();
     let started_sentinel = sentinel.clone();
-    let result = eframe::run_native(
+    let started = run_window(
         "Local Image",
         options,
         Box::new(move |cc| {
@@ -500,7 +500,7 @@ fn main() -> eframe::Result {
                 } else {
                     // The window still draws with wgpu: record its errors instead of panicking,
                     // and notice when the device is lost.
-                    app.watch_window_device(&rs.device);
+                    app.watch_window_device(&rs);
                 }
             }
             let fallback_reason = startup_failure.clone().or_else(|| {
@@ -590,17 +590,26 @@ fn main() -> eframe::Result {
             Ok(Box::new(host))
         }),
     );
+    let app_created = app_created.load(std::sync::atomic::Ordering::Relaxed);
+    let window_lost = if app_created { gpu_startup::window_lost(&started) } else { None };
+    let result = match started {
+        Ok(result) => result,
+        Err(_) if window_lost.is_some() => Err(eframe::Error::AppCreation("the window's graphics device was lost".into())),
+        Err(panic) => std::panic::resume_unwind(panic),
+    };
     // Release the shared service before native driver exit handlers, after workers/queue drain.
     if lightcraft_gpu::shutdown(std::time::Duration::from_secs(3)) {
         li_gpu::device::release_window();
     }
-    if let Err(e) = &result {
-        log::error!("the window couldn't start: {e}");
+    match (&window_lost, &result) {
+        (Some(reason), _) => log::error!("the window closed because its graphics device was lost ({reason})"),
+        (None, Err(e)) => log::error!("the window couldn't start: {e}"),
+        (None, Ok(())) => {}
     }
     // Retry in a fresh process: winit event loops cannot be recreated reliably in-process.
-    // Only renderer initialization failures qualify; never restart after editing has begun.
+    // Only renderer initialization failures qualify; a device lost later is handled below.
     // Linux tries the compatible GPU set first (`gpu_startup::after_init_failure`), then the CPU.
-    if retry_cpu && !app_created.load(std::sync::atomic::Ordering::Relaxed) && matches!(&result, Err(eframe::Error::Wgpu(_))) {
+    if retry_cpu && !app_created && matches!(&result, Err(eframe::Error::Wgpu(_))) {
         let error = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
         // The whole chain's reasons, so the CPU-mode notice says what each step hit.
         let reason = match retry_reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
@@ -611,14 +620,7 @@ fn main() -> eframe::Result {
             s.finish();
         }
         if let Ok(exe) = std::env::current_exe() {
-            let mut command = std::process::Command::new(exe);
-            command
-                .args(std::env::args_os().skip(1))
-                .env_remove("WGPU_BACKEND")
-                .env_remove(gpu_startup::RETRY_ENV)
-                .env_remove(gpu_startup::RETRY_REASON_ENV)
-                .env(app_log::APPEND_ENV, "1");
-            clear_gpu_retry_environment(&mut command);
+            let mut command = relaunch_command(exe, std::env::args_os().skip(1));
             match next_after_failure {
                 Some(b) => {
                     log::warn!("the renderer couldn't start on {}; retrying with {}", planned_backend.name(), gpu_startup::describe(b, os));
@@ -633,6 +635,22 @@ fn main() -> eframe::Result {
                 Ok(_) => return Ok(()),
                 Err(error) => log::error!("could not re-launch after the GPU start-up failure: {error}"),
             }
+        }
+    }
+    // The window lost its graphics device while the app ran: start again on the CPU renderer. That
+    // start has `--safe-gpu`, so it can't come back here and restart in a loop.
+    if retry_cpu && let Some(reason) = &window_lost {
+        if let Some(s) = sentinel.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            s.finish();
+        }
+        log::warn!("starting again in CPU compatibility mode");
+        let restarted = std::env::current_exe().and_then(|exe| {
+            let mut command = relaunch_command(exe, gpu_startup::restart_args(std::env::args_os().skip(1)));
+            command.arg("--safe-gpu").env("LOCAL_IMAGE_GPU_STARTUP_FAILURE", reason).spawn()
+        });
+        match restarted {
+            Ok(_) => return Ok(()),
+            Err(error) => log::error!("could not start again after the graphics device was lost: {error}"),
         }
     }
     // The start returned rather than crashed: what it leaves for the next one.
@@ -701,6 +719,20 @@ mod tests {
 
 /// Set to run long commands and file opens inline instead of as background jobs.
 const INLINE_JOBS_ENV: &str = "LOCAL_IMAGE_INLINE_JOBS";
+
+/// Runs the window until it closes. A panic that escapes it (the renderer on a lost graphics
+/// device) is returned, so the caller can start the app again.
+fn run_window(app_name: &str, options: eframe::NativeOptions, create: eframe::AppCreator<'_>) -> std::thread::Result<eframe::Result> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| eframe::run_native(app_name, options, create)))
+}
+
+/// This program again with `args`, without this start's GPU overrides and retry state.
+fn relaunch_command(exe: std::path::PathBuf, args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command.args(args).env_remove("WGPU_BACKEND").env_remove(gpu_startup::RETRY_ENV).env_remove(gpu_startup::RETRY_REASON_ENV).env(app_log::APPEND_ENV, "1");
+    clear_gpu_retry_environment(&mut command);
+    command
+}
 
 fn clear_gpu_retry_environment(command: &mut std::process::Command) {
     command.env_remove("LOCAL_IMAGE_GPU_STARTUP_FAILURE");

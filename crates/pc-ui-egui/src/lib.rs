@@ -722,8 +722,8 @@ pub struct PhotocraftApp {
     /// GPU canvas renderer, when running on the wgpu backend (see [`Self::set_wgpu`]). Dropped
     /// for the rest of the session when the device is lost (see `gpu_status`).
     gpu: Option<gpu_canvas::GpuCanvas>,
-    /// The device the window itself draws with, and its health flag: the GPU canvas's, or one
-    /// watched for the CPU canvas (see `gpu_status::check_window`).
+    /// The device the window itself draws with, and its health flag: the shared device's, with the
+    /// GPU canvas or without (see `gpu_status::check_window`).
     window_device: Option<(eframe::wgpu::Device, li_gpu::health::DeviceHealth)>,
     /// That device was lost: frames draw nothing and the app closes once its work is saved.
     window_lost: bool,
@@ -938,7 +938,7 @@ impl PhotocraftApp {
                 self.perf.gpu_info.canvas = "cpu".into();
                 self.perf.gpu_info.fallback = Some(detail.clone());
                 gpu_status::queue_fallback_notice(self, detail);
-                self.watch_window_device(&rs.device);
+                self.watch_window_device(&rs);
                 return;
             }
         };
@@ -965,9 +965,11 @@ impl PhotocraftApp {
     }
 
     /// Watch the device the window draws with when the GPU canvas doesn't (the CPU canvas), so
-    /// its loss is handled like the GPU canvas's (see `gpu_status::check_window`).
-    pub fn watch_window_device(&mut self, device: &eframe::wgpu::Device) {
-        self.window_device = Some((device.clone(), li_gpu::health::DeviceHealth::watch(device)));
+    /// its loss is handled like the GPU canvas's (see `gpu_status::check_window`). Uses the shared
+    /// device's health: a device has one lost callback, and the desktop app reads that flag too.
+    pub fn watch_window_device(&mut self, rs: &eframe::egui_wgpu::RenderState) {
+        let shared = li_gpu::install_window(&rs.instance, &rs.adapter, &rs.device, &rs.queue);
+        self.window_device = Some((rs.device.clone(), shared.health.clone()));
     }
 
     /// Whether the window's graphics device was lost, so the app saves its documents for

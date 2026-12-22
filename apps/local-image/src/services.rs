@@ -758,7 +758,8 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
             photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &EncodeOptions::default()).map_err(|e| e.to_string())
         })),
         inbox: None,
-        open_url: Some(Box::new(|url: &str| open::that(url).map_err(|e| e.to_string()))),
+        // Detached: some `xdg-open` set-ups stay attached until the browser closes.
+        open_url: Some(Box::new(|url: &str| open::that_detached(url).map_err(|e| e.to_string()))),
         clipboard_set_image: Some({
             let clip = clip.clone();
             Box::new(move |w: u32, h: u32, px: &[u8]| {

@@ -119,6 +119,19 @@ fn app_switches_to_the_cpu_canvas_and_keeps_the_documents() {
 }
 
 #[test]
+fn a_window_with_the_cpu_canvas_reports_its_loss_on_the_shared_device() {
+    let _gpu = gpu_lock();
+    let rs = render_state();
+    let shared = li_gpu::install_window(&rs.instance, &rs.adapter, &rs.device, &rs.queue);
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), photocraft_ui_egui::Services::default());
+    app.watch_window_device(&rs);
+    assert!(app.destroy_window_device());
+    gpu_status::check_window(&mut app, &egui::Context::default());
+    assert!(app.window_lost());
+    assert!(shared.health.device_lost(), "the desktop app restarts from this flag");
+}
+
+#[test]
 fn started_hook_runs_once_after_the_first_frames() {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), photocraft_ui_egui::Services::default());
     let runs = std::rc::Rc::new(std::cell::Cell::new(0));

@@ -23,6 +23,8 @@ pub(super) fn library_dialog(request: FileDialogRequest) -> FileDialogSpec {
     }
 }
 
+/// Files, folders and links open detached: some `xdg-open` set-ups stay attached until the application
+/// that opened them closes, and these services run on the UI thread.
 pub(super) fn services(opens: Opens) -> Services {
     Services {
         trash_file: li_fs::trash::available()
@@ -56,7 +58,7 @@ pub(super) fn services(opens: Opens) -> Services {
         })),
         open_with: Some(Box::new(move |path: &str, app: &str| {
             if app == lightcraft_ui_egui::SYSTEM_DEFAULT_APP {
-                return open::that(path).map_err(|e| e.to_string());
+                return open::that_detached(path).map_err(|e| e.to_string());
             }
             let app = app.trim();
             // No other editor chosen: Local Image's own editor, in this window.
@@ -77,12 +79,12 @@ pub(super) fn services(opens: Opens) -> Services {
             if !url.starts_with("https://") {
                 return Err("only https links are opened".into());
             }
-            open::that(url).map_err(|e| e.to_string())
+            open::that_detached(url).map_err(|e| e.to_string())
         })),
         reveal: Some(Box::new(|path: &str| {
             let p = std::path::Path::new(path);
             let target = if cfg!(target_os = "linux") { p.parent().unwrap_or(p) } else { p };
-            open::that(target).map_err(|e| e.to_string())
+            open::that_detached(target).map_err(|e| e.to_string())
         })),
         write_shared: Some(Arc::new(lightcraft_engine::export::write_file)),
         write: Some(Box::new(lightcraft_engine::export::write_file)),
