@@ -563,9 +563,9 @@ impl Session {
                         exclude: exclude.clone(),
                         boxes: boxes.clone(),
                     };
-                    self.segment_transferred_later(picks)
+                    self.segment_transferred_later(picks, &input_settings)
                 } else {
-                    self.segment_clicks(id, &crate::segment::clicks_of(hint, exclude), boxes).map(|s| *seg = Some(s))
+                    self.segment_clicks(id, Some(&input_settings), &crate::segment::clicks_of(hint, exclude), boxes).map(|s| *seg = Some(s))
                 };
                 if let Err(why) = done {
                     log::warn!("{QUICK_LABEL}: {why}");

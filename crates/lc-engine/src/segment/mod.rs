@@ -17,7 +17,7 @@
 mod worker;
 
 use lightcraft_catalog::PhotoId;
-use lightcraft_develop::{MaskShape, SegMask};
+use lightcraft_develop::{DevelopSettings, MaskShape, SegMask};
 use lightcraft_geom::Point;
 
 use crate::Session;
@@ -163,9 +163,13 @@ pub(crate) fn clicks_of(include: &[Point], exclude: &[Point]) -> Vec<Click> {
 impl Session {
     /// The key and settings of photo `id` as the model sees it: its look without masks and before
     /// Remove ([`lightcraft_develop::SegMask`]), uncropped.
-    pub(crate) fn segment_key(&self, id: PhotoId) -> Option<(u64, lightcraft_develop::DevelopSettings)> {
-        let p = self.catalog.photo(id)?;
-        let mut d = (*p.develop).clone();
+    pub(crate) fn segment_key(&self, id: PhotoId) -> Option<(u64, DevelopSettings)> {
+        self.segment_key_with(id, &self.catalog.photo(id)?.develop)
+    }
+
+    /// [`Session::segment_key`] of photo `id` developed with `settings` instead of its own.
+    fn segment_key_with(&self, id: PhotoId, settings: &DevelopSettings) -> Option<(u64, DevelopSettings)> {
+        let mut d = settings.clone();
         d.masks.clear();
         d.spots.clear();
         Some((self.look_key(id, &d)?, d))
@@ -173,7 +177,7 @@ impl Session {
 
     /// The key of photo `id` seen with settings `d` (its masks and Remove left out): what the
     /// models' kept results of a photo are known by.
-    pub(crate) fn look_key(&self, id: PhotoId, d: &lightcraft_develop::DevelopSettings) -> Option<u64> {
+    pub(crate) fn look_key(&self, id: PhotoId, d: &DevelopSettings) -> Option<u64> {
         let content = crate::media::content_key(self.catalog.photo(id)?);
         let mut h = mix(0xcbf2_9ce4_8422_2325, d.hash64());
         h = mix(h, id.0);
@@ -203,17 +207,23 @@ impl Session {
         self.object_model().map(drop)
     }
 
-    /// A worker request about photo `id` (the render job for its model input goes along; the
-    /// worker runs it only when it doesn't hold the photo already).
+    /// A worker request about photo `id` as developed with `settings` (`None`: its own). The render
+    /// job for its model input goes along; the worker runs it only when it doesn't hold the photo
+    /// already.
     fn segment_job(
         &mut self,
         id: PhotoId,
+        settings: Option<&DevelopSettings>,
         kind: worker::Kind,
         tag: Tag,
         reply: std::sync::mpsc::Sender<worker::Outcome>,
     ) -> Result<worker::Job, String> {
         let model = self.object_model()?;
-        let (key, d) = self.segment_key(id).ok_or("no such photo")?;
+        let seen = match settings {
+            Some(settings) => self.segment_key_with(id, settings),
+            None => self.segment_key(id),
+        };
+        let (key, d) = seen.ok_or("no such photo")?;
         let p = self.catalog.photo(id).ok_or("no such photo")?;
         let missing = match &p.source {
             lightcraft_catalog::Source::File { path } if !std::path::Path::new(path).exists() => Some(path.clone()),
@@ -224,9 +234,9 @@ impl Session {
     }
 
     /// Send a request and wait for its result (CLI, MCP, tests; or when not in background mode).
-    fn segment_wait(&mut self, id: PhotoId, kind: worker::Kind) -> Result<Option<SegMask>, String> {
+    fn segment_wait(&mut self, id: PhotoId, settings: Option<&DevelopSettings>, kind: worker::Kind) -> Result<Option<SegMask>, String> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let job = self.segment_job(id, kind, Tag::Wait, tx)?;
+        let job = self.segment_job(id, settings, kind, Tag::Wait, tx)?;
         self.segmenter.worker.submit(job)?;
         match rx.recv_timeout(WAIT) {
             Ok(o) => o.result,
@@ -235,9 +245,9 @@ impl Session {
     }
 
     /// Send a request whose result [`Session::segment_poll`] applies.
-    fn segment_queue(&mut self, id: PhotoId, kind: worker::Kind, tag: Tag) -> Result<(), String> {
+    fn segment_queue(&mut self, id: PhotoId, settings: Option<&DevelopSettings>, kind: worker::Kind, tag: Tag) -> Result<(), String> {
         let reply = self.segmenter.results.0.clone();
-        let job = self.segment_job(id, kind, tag, reply)?;
+        let job = self.segment_job(id, settings, kind, tag, reply)?;
         self.segmenter.worker.submit(job)
     }
 
@@ -245,18 +255,25 @@ impl Session {
     /// first click is fast. In background mode it returns at once.
     pub fn segment_prepare(&mut self, id: PhotoId) -> Result<(), String> {
         if self.segmenter.background {
-            return self.segment_queue(id, worker::Kind::Prepare, Tag::Prepare);
+            return self.segment_queue(id, None, worker::Kind::Prepare, Tag::Prepare);
         }
-        self.segment_wait(id, worker::Kind::Prepare).map(drop)
+        self.segment_wait(id, None, worker::Kind::Prepare).map(drop)
     }
 
-    /// Segment the object `clicks` and `boxes` pick on photo `id`, waiting for the model.
-    pub fn segment_clicks(&mut self, id: PhotoId, clicks: &[Click], boxes: &[[Point; 2]]) -> Result<SegMask, String> {
+    /// Segment the object `clicks` and `boxes` pick on photo `id` as developed with `settings`
+    /// (`None`: its own), waiting for the model.
+    pub fn segment_clicks(
+        &mut self,
+        id: PhotoId,
+        settings: Option<&DevelopSettings>,
+        clicks: &[Click],
+        boxes: &[[Point; 2]],
+    ) -> Result<SegMask, String> {
         self.object_model()?;
         if boxes.is_empty() && !clicks.iter().any(|c| c.include) {
             return Err("click the object to include it first".into());
         }
-        self.segment_wait(id, worker::Kind::Prompts(prompts(clicks, boxes)))?.ok_or_else(|| "nothing was selected".to_string())
+        self.segment_wait(id, settings, worker::Kind::Prompts(prompts(clicks, boxes)))?.ok_or_else(|| "nothing was selected".to_string())
     }
 
     /// Background mode: queue Object clicks and boxes for component `comp` of mask `mask`; the
@@ -278,18 +295,18 @@ impl Session {
         let (mask, comp) = at;
         let kind = worker::Kind::Prompts(prompts(&clicks_of(&hint, &exclude), &boxes));
         let tag = Tag::Clicks { photo: id, mask, comp, hint: hint.clone(), exclude: exclude.clone(), boxes: boxes.clone(), live };
-        self.segment_queue(id, kind, tag)?;
+        self.segment_queue(id, None, kind, tag)?;
         self.segmenter.pending = Some(PendingClicks { photo: id, mask, comp, hint, exclude, boxes });
         Ok(())
     }
 
-    /// Background mode: queue the Object `picks` pasted, synced or applied from a preset; the
-    /// selection is filled in by [`Session::segment_poll`] (one "AI Mask" step), so the app's
-    /// thread never waits for the model.
-    pub(crate) fn segment_transferred_later(&mut self, picks: PendingClicks) -> Result<(), String> {
+    /// Background mode: queue the Object `picks` pasted, synced or applied from a preset with the
+    /// photo's incoming `settings`; the selection is filled in by [`Session::segment_poll`] (one
+    /// "AI Mask" step), so the app's thread never waits for the model.
+    pub(crate) fn segment_transferred_later(&mut self, picks: PendingClicks, settings: &DevelopSettings) -> Result<(), String> {
         self.object_model()?;
         let kind = worker::Kind::Prompts(prompts(&clicks_of(&picks.hint, &picks.exclude), &picks.boxes));
-        self.segment_queue(picks.photo, kind, Tag::Transferred(picks))
+        self.segment_queue(picks.photo, Some(settings), kind, Tag::Transferred(picks))
     }
 
     /// Apply finished background requests (to masks that haven't changed since) and collect

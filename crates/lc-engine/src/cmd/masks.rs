@@ -190,7 +190,7 @@ fn resolve_ai(s: &mut Session, shape: &mut MaskShape, c: &str) -> Result<Later> 
             return Ok(Later::Clicks(std::mem::take(hint), std::mem::take(exclude), std::mem::take(boxes)));
         }
         MaskShape::Object { hint, exclude, boxes, seg, .. } if !hint.is_empty() || !boxes.is_empty() => {
-            *seg = Some(s.segment_clicks(id, &clicks_of(hint, exclude), boxes).map_err(ai_err)?);
+            *seg = Some(s.segment_clicks(id, None, &clicks_of(hint, exclude), boxes).map_err(ai_err)?);
         }
         MaskShape::Object { .. } => {
             // the clicks come later: refuse an Object mask that could never be computed (no
@@ -321,7 +321,7 @@ fn pick_object(s: &mut Session, o: crate::segment::PendingClicks, live: bool, mu
         out["pending"] = json!(true);
         return Ok(out);
     }
-    let seg = if picked { Some(s.segment_clicks(id, &clicks_of(&o.hint, &o.exclude), &o.boxes).map_err(ai_err)?) } else { None };
+    let seg = if picked { Some(s.segment_clicks(id, None, &clicks_of(&o.hint, &o.exclude), &o.boxes).map_err(ai_err)?) } else { None };
     masks_edit(s, c, crate::segment::OBJECT_LABEL, |masks, _| {
         let i = find(masks, at.0, c)?;
         if let Some(MaskShape::Object { edge, .. }) = masks[i].components.get(at.1).map(|x| x.shape.clone()) {
