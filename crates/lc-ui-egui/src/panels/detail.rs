@@ -297,6 +297,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let draft = interacting && !app.renderer.drafts_on_gpu(Slot::Main);
     let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, draft);
     let (rw, rh) = if aspect >= 1.0 { (want, (want as f32 / aspect) as usize) } else { ((want as f32 * aspect) as usize, want) };
+    app.renderer.retry_found_file(Slot::Main, &photo, &app.session.media.availability);
     if let Some(job) = app.session.loupe_job(id, rw.max(8), rh.max(8), !crop_tool) {
         let job = if interacting { job.draft() } else { job };
         let job = loupe_look(app, &d, job);

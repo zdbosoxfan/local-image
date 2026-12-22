@@ -474,10 +474,11 @@ pub fn request_thumb(app: &mut LightcraftApp, id: PhotoId, size: usize, priority
         return;
     }
     let bucket = lightcraft_engine::media::thumb_bucket(size);
-    if let Some(photo) = app.session.catalog.photo(id)
-        && app.renderer.thumb_current(photo, bucket, priority)
-    {
-        return;
+    if let Some(photo) = app.session.catalog.photo(id) {
+        app.renderer.retry_found_file(Slot::Thumb(id), photo, &app.session.media.availability);
+        if app.renderer.thumb_current(photo, bucket, priority) {
+            return;
+        }
     }
     let Some(mut job) = app.session.thumb_job(id, size) else { return };
     #[cfg(test)]
