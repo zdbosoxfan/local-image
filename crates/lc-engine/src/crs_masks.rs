@@ -28,9 +28,7 @@ fn text<'a>(v: &'a XmpValue, k: &str) -> Option<&'a str> {
 }
 
 fn num(v: &XmpValue, k: &str) -> Option<f64> {
-    let s = text(v, k)?;
-    let s = s.strip_prefix('+').unwrap_or(s);
-    s.parse::<f64>().ok().filter(|x| x.is_finite())
+    crate::crs::parse_num(text(v, k)?)
 }
 
 fn flag(v: &XmpValue, k: &str) -> Option<bool> {
@@ -178,8 +176,8 @@ fn component(m: &XmpValue, container: &str, aspect: f64) -> Result<Value, String
                 .iter()
                 .filter_map(XmpValue::text)
                 .filter_map(|d| {
-                    let mut it = d.split_whitespace().skip(1).filter_map(|v| v.parse::<f64>().ok());
-                    Some(pt(it.next()?, it.next()?))
+                    let mut it = d.split_whitespace().skip(1);
+                    Some(pt(crate::crs::parse_num(it.next()?)?, crate::crs::parse_num(it.next()?)?))
                 })
                 .collect();
             if pts.is_empty() {
@@ -204,13 +202,23 @@ fn component(m: &XmpValue, container: &str, aspect: f64) -> Result<Value, String
             let r = m.field("crs:CorrectionRangeMask").unwrap_or(m);
             match text(r, "crs:Type") {
                 Some("2") => {
-                    let q: Vec<f64> = text(r, "crs:LumRange").unwrap_or("0 0 1 1").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                    let q: Vec<f64> = text(r, "crs:LumRange")
+                        .unwrap_or("0 0 1 1")
+                        .split_whitespace()
+                        .map(crate::crs::parse_num)
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| "luminance range".to_string())?;
                     let [a, b, c, d] = q[..] else { return Err("luminance range".into()) };
                     let (a, b, c, d) = (lightness_to_range(a), lightness_to_range(b), lightness_to_range(c), lightness_to_range(d));
                     json!({"kind": "luminanceRange", "lo": b, "hi": c, "lo_feather": (b - a).max(0.0), "hi_feather": (d - c).max(0.0)})
                 }
                 Some("3") => {
-                    let q: Vec<f64> = text(r, "crs:DepthRange").unwrap_or("0 0 1 1").split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                    let q: Vec<f64> = text(r, "crs:DepthRange")
+                        .unwrap_or("0 0 1 1")
+                        .split_whitespace()
+                        .map(crate::crs::parse_num)
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| "depth range".to_string())?;
                     let [a, b, c, _] = q[..] else { return Err("depth range".into()) };
                     json!({"kind": "depthRange", "lo": b, "hi": c, "feather": (b - a).max(0.0)})
                 }
@@ -343,6 +351,25 @@ mod tests {
         let d = lightcraft_meta::parse_xmp(PACKET).unwrap();
         let (partial, unmapped) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
         (DevelopSettings::default().merged(&partial).expect("valid settings"), unmapped)
+    }
+
+    #[test]
+    fn deferred_local_numbers_are_dropped_before_scaling() {
+        let packet = PACKET.replace(r#"crs:LocalExposure2012="-0.25""#, r#"crs:LocalExposure2012="-999999""#);
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        let (partial, _) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
+        assert!(partial["masks"][0]["adjust"].get("exposure").is_none(), "{partial}");
+        assert_eq!(partial["masks"][0]["adjust"]["saturation"], 30.0);
+    }
+
+    #[test]
+    fn deferred_compound_numbers_do_not_become_coordinates() {
+        let packet = PACKET.replace("0.4 0.5 0.8 0.9", "-999999 0.5 0.8 0.9").replace("d 0.1 0.2", "d -999999 0.2");
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        let (partial, skipped) = crate::crs::to_partial_report(&d.properties, Some(&d.values), None, 1.5);
+        assert!(skipped.iter().any(|s| s == "Mask: luminance range"), "{skipped:?}");
+        assert_eq!(partial["masks"][1]["components"].as_array().unwrap().len(), 1);
+        assert_eq!(partial["masks"][2]["components"][0]["shape"]["strokes"][0]["points"], json!([{"x": 0.15, "y": 0.22}]));
     }
 
     #[test]

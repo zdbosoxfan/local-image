@@ -158,6 +158,9 @@ the set of the photo's process version and ignores the other. So do we: under `c
 | `HasCrop`, `CropLeft/Top/Right/Bottom`, `CropAngle` | `crop.geometry` | normalized edges → rect; angle in degrees; `HasCrop="False"` → no crop |
 
 Values pass through our control specs, so anything outside our slider ranges gets clamped.
+Lightroom's deferred numeric value `-999999` is omitted before mapping or clamping, including in
+white-balance conversions, numeric modes, curves and local adjustments. Unread global fields are
+included in the preset import report; an invalid crop leaves existing geometry unchanged.
 
 **Not mapped:** camera profiles and looks (`CameraProfile`, `Look`; we have our own profile set), local adjustments
 (masks, gradients, brushes), spot removal, red eye, lens blur, process-version 2010 field names, and AI features.
