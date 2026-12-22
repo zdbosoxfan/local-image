@@ -144,7 +144,9 @@ pub fn params_for(id: &str, p: &Value) -> Option<FilterParams> {
             vertical: f(p, "vertical", 10.0).clamp(-999.0, 999.0),
             stretch: s(p, "fit", "stretch") != "tile",
             undefined: undefined(p, "repeat"),
+            // An embedded map is 8-bit; one resolved later follows its document's depth.
             map: photocraft_io::smart_map::displace_embedded_map(p),
+            map_8bit: true,
         },
         "filter.distort.shear" => FilterParams::Shear {
             points: list::<[f32; 2]>(p, "points").unwrap_or_else(|| {
@@ -407,8 +409,8 @@ pub(crate) fn prepare(s: &Session, id: &str, p: &Value) -> Value {
     out
 }
 
-/// A flattened document (or one of its layers) as an RGBA map image.
-fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<algo::Image> {
+/// A flattened document (or one of its layers) as an RGBA map image, and whether it is 8-bit.
+fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<(algo::Image, bool)> {
     let layer = layer.and_then(|l| doc.layer(photocraft_doc::LayerId(l)));
     let buf = match layer {
         Some(l) => photocraft_compose::render_layer(l, map_bounds(doc, layer)),
@@ -417,7 +419,8 @@ fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<algo::Image> 
     if buf.rect.is_empty() {
         return None;
     }
-    Some(algo::Image { rect: buf.rect, ch: 4, data: buf.px.iter().flatten().copied().collect() })
+    let img = algo::Image { rect: buf.rect, ch: 4, data: buf.px.iter().flatten().copied().collect() };
+    Some((img, doc.depth == photocraft_doc::SampleType::U8))
 }
 
 fn map_bounds(doc: &Document, layer: Option<&Layer>) -> Rect {
@@ -436,7 +439,7 @@ fn map_document_source<'a>(s: &'a Session, selector: &Value) -> Result<&'a Docum
 /// Resolves inputs that live outside the target layer: Displace's map (`mapPath`, or
 /// `mapDocument` index with optional `mapLayer` id).
 pub(crate) fn resolve(s: &Session, fp: &mut FilterParams, p: &Value) -> Result<()> {
-    let FilterParams::Displace { map, .. } = fp else { return Ok(()) };
+    let FilterParams::Displace { map, map_8bit, .. } = fp else { return Ok(()) };
     if map.is_some() {
         return Ok(());
     }
@@ -448,7 +451,8 @@ pub(crate) fn resolve(s: &Session, fp: &mut FilterParams, p: &Value) -> Result<(
     } else {
         return Err(EngineError::Other("Displace needs a displacement map: pass `mapPath` or `mapDocument`".into()));
     };
-    *map = Some(Arc::new(img.ok_or_else(|| EngineError::Other("the displacement map is empty".into()))?));
+    let (img, levels) = img.ok_or_else(|| EngineError::Other("the displacement map is empty".into()))?;
+    (*map, *map_8bit) = (Some(Arc::new(img)), levels);
     Ok(())
 }
 
@@ -464,14 +468,15 @@ fn check_displace_embed_size(width: u32, height: u32) -> Result<()> {
 
 /// Resolve a Smart Filter's map with its embedding budget checked before dense rendering.
 pub(crate) fn resolve_for_embedding(s: &Session, fp: &mut FilterParams, p: &Value) -> Result<()> {
-    let FilterParams::Displace { map, .. } = fp else { return Ok(()) };
+    let FilterParams::Displace { map, map_8bit, .. } = fp else { return Ok(()) };
     if map.is_some() {
         return Ok(());
     }
     let layer = p.get("mapLayer").and_then(Value::as_u64);
     if let Some(path) = map_path(p) {
         let img = map_for_embedding_from_path(path, layer)?;
-        *map = Some(Arc::new(img.ok_or_else(|| EngineError::Other("the displacement map is empty".into()))?));
+        let (img, levels) = img.ok_or_else(|| EngineError::Other("the displacement map is empty".into()))?;
+        (*map, *map_8bit) = (Some(Arc::new(img)), levels);
         return Ok(());
     }
     if let Some(selector) = map_document(p) {
@@ -523,7 +528,7 @@ pub(crate) fn displace_settle(p: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn map_for_embedding_from_path(path: &str, layer: Option<u64>) -> Result<Option<algo::Image>> {
+fn map_for_embedding_from_path(path: &str, layer: Option<u64>) -> Result<Option<(algo::Image, bool)>> {
     let bytes = crate::file_cmds::read_file(path).map_err(|e| EngineError::Other(format!("cannot read displacement map: {e}")))?;
     if layer.is_none()
         && let Some(format) = photocraft_codecs::detect(&bytes)
@@ -542,7 +547,7 @@ fn map_for_embedding_from_path(path: &str, layer: Option<u64>) -> Result<Option<
     Ok(map_from_document(doc, layer))
 }
 
-fn map_from_path(path: &str, layer: Option<u64>) -> Result<Option<algo::Image>> {
+fn map_from_path(path: &str, layer: Option<u64>) -> Result<Option<(algo::Image, bool)>> {
     let bytes = crate::file_cmds::read_file(path).map_err(|e| EngineError::Other(format!("cannot read displacement map: {e}")))?;
     let imported = photocraft_io::import(path, &bytes).map_err(|e| EngineError::Other(format!("cannot open displacement map `{path}`: {e}")))?;
     Ok(map_from_document(&imported.document, layer))
