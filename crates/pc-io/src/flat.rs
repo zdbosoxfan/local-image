@@ -595,7 +595,7 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
     let mut img = document_to_image_for(doc, &mut warnings, cmyk_target, format.caps().layouts.iter().any(|l| l.is_lab()))?;
     if format == Format::Tiff && doc.mode != ColorMode::Multichannel {
         // A Multichannel document's channels are the image itself.
-        warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len()));
+        warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len() + usize::from(doc.quick_mask.is_some())));
     }
     if format == Format::Tiff && crate::tiff_layers::has_paths(doc) {
         warnings.push("the document's paths are not written to a flat TIFF".into());

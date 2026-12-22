@@ -142,6 +142,9 @@ fn a_background_does_not_lose_saved_selections_or_paths_silently() {
     selected.channels.push(AlphaChannel::new("Alpha 1", Surface::new(PixelFormat::GRAY8)));
     let warnings = tiff(&selected, true).warnings;
     assert!(warnings.iter().any(|w| w.contains("1 alpha channel(s) are not written")), "{warnings:?}");
+    selected.quick_mask = selected.channels.pop();
+    let warnings = tiff(&selected, true).warnings;
+    assert!(warnings.iter().any(|w| w.contains("1 alpha channel(s) are not written")), "{warnings:?}");
 
     let mut outlined = photo;
     let path = Path::new(vec![Subpath::polygon(&[(2.0, 2.0), (6.0, 2.0), (6.0, 6.0)])]);

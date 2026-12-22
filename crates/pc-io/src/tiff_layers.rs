@@ -43,7 +43,8 @@ pub fn drops_paths(doc: &Document) -> bool {
     has_paths(doc) && !(would_write_layers(doc) && layered_mode(doc))
 }
 
-/// The warning for `count` alpha channels a TIFF save leaves out; `None` when there are none.
+/// The warning for `count` alpha channels (a Quick Mask is one) a TIFF save leaves out; `None`
+/// when there are none.
 pub(crate) fn channels_left_out(count: usize) -> Option<String> {
     (count > 0).then(|| format!("{count} alpha channel(s) are not written to TIFF (one transparency channel only)"))
 }
