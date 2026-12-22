@@ -180,7 +180,7 @@ fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: 
     let name_color = if applied { t.text } else { t.text_label };
     painter.text(pos2(cell.left() + 2.0, thumb.bottom() + 12.0), Align2::LEFT_CENTER, &p.name, t.font(12.0), name_color);
     // favourite star (always shown when set, on hover otherwise)
-    let fav = app.session.profile_favorites.iter().any(|f| f == p.id);
+    let fav = app.session.profile_favorites.contains(&p.id);
     let star = Rect::from_center_size(pos2(thumb.right() - 13.0, thumb.top() + 13.0), vec2(20.0, 20.0));
     register(ui.ctx(), format!("profileStar:{}{}", if tag.is_empty() { "" } else { "fav:" }, p.id), star);
     let over_star = resp.hover_pos().is_some_and(|q| star.contains(q));
