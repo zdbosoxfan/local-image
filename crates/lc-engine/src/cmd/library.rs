@@ -1145,25 +1145,43 @@ fn merge_rules(base: &lightcraft_catalog::Filter, patch: &Value, c: &str) -> Res
 /// The current view (source + filter) as smart-album rules. Viewing a smart album starts from
 /// its rules with the filter bar's settings on top.
 fn view_rules(s: &Session) -> lightcraft_catalog::Filter {
-    use lightcraft_catalog::Filter;
+    use lightcraft_catalog::{Filter, Match, RatingOp, Rule, RuleSet};
     let smart = match s.source {
         LibrarySource::Album(a) => s.catalog.album(a).and_then(|a| a.smart.as_deref().cloned()),
         _ => None,
     };
     let mut filter = match smart {
         Some(base) => {
+            // the unrated photos of an album whose own stars leave them out: the view is empty
+            let no_match = s.filter.rating == 0 && s.filter.rating_filters() && base.rating > 0 && base.rating_op != RatingOp::AtMost;
             // overlay the fields the filter bar changed
             let cur = serde_json::to_value(&s.filter).unwrap_or_default();
             let def = serde_json::to_value(Filter::default()).unwrap_or_default();
             let mut patch = serde_json::Map::new();
             if let (Some(c), Some(d)) = (cur.as_object(), def.as_object()) {
                 for (k, v) in c {
+                    if no_match && matches!(k.as_str(), "rating" | "ratingOp") {
+                        continue;
+                    }
                     if d.get(k) != Some(v) {
                         patch.insert(k.clone(), v.clone());
                     }
                 }
             }
-            merge_rules(&base, &Value::Object(patch), "").unwrap_or(base)
+            // the rating rule is its stars and operator together: "= no stars" (the unrated
+            // photos) has the default stars, which alone would leave the album's own with "="
+            if !no_match && s.filter.rating_filters() {
+                patch.insert("rating".into(), cur["rating"].clone());
+                patch.insert("ratingOp".into(), cur["ratingOp"].clone());
+            }
+            let mut saved = merge_rules(&base, &Value::Object(patch), "").unwrap_or(base);
+            if no_match {
+                // both rating rules, so the saved album is as empty as the view
+                let mut rules = vec![Rule::Field { field: "rating".into(), op: "is".into(), value: json!(0) }];
+                rules.extend(saved.rule_set.take().map(|group| Rule::Group { group }));
+                saved.rule_set = Some(RuleSet { mode: Match::All, rules });
+            }
+            saved
         }
         None => {
             let mut f = s.source.to_filter(&s.filter, &s.catalog);

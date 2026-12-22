@@ -140,6 +140,23 @@ fn shelved_keyword_follows_rename_merge_and_deletion_without_losing_other_criter
 }
 
 #[test]
+fn exactly_or_at_most_no_stars_put_aside_comes_back_when_the_keyword_goes() {
+    for op in ["exactly", "atMost"] {
+        let mut s = session();
+        s.execute("photo.rate", &json!({"ids":[2],"rating":0})).unwrap();
+        s.execute("photo.setMeta", &json!({"ids":[1,2],"addKeywords":["Hall"]})).unwrap();
+        s.execute("library.filter", &json!({"keyword":"Hall","ratingOp":op})).unwrap();
+        s.execute("library.toggleFilters", &json!({})).unwrap();
+        assert!(s.filters_off());
+        s.execute("keyword.delete", &json!({"keyword":"Hall"})).unwrap();
+        assert!(s.filters_off(), "{op} no stars is still put aside");
+        assert_eq!(s.execute("library.toggleFilters", &json!({})).unwrap(), json!({"enabled":true,"count":1}), "{op}");
+        assert_eq!(s.filter.keyword, None, "{op}");
+        assert_eq!(s.visible_cloned(), vec![PhotoId(2)], "{op}: only the unrated photo shows");
+    }
+}
+
+#[test]
 fn shelved_folder_follows_component_paths_even_when_browse_is_elsewhere() {
     let mut s = session();
     for (path, moved) in [("/shoot/a/inside", "/archive/b/inside"), ("/shoot/ab", "/shoot/ab")] {

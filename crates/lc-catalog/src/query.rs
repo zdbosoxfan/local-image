@@ -178,10 +178,16 @@ fn has_person(p: &Photo, name: &str) -> bool {
 }
 
 impl Filter {
+    /// Whether the rating rule narrows the view. Only "at least no stars" lets every photo through:
+    /// "exactly" or "at most" no stars shows the unrated photos, as in Lightroom's filter bar.
+    pub fn rating_filters(&self) -> bool {
+        self.rating > 0 || self.rating_op != RatingOp::AtLeast
+    }
+
     /// Human-readable summary of the active rules (smart album tooltips, `album.list`).
     pub fn describe(&self) -> String {
         let mut v: Vec<String> = Vec::new();
-        if self.rating > 0 {
+        if self.rating_filters() {
             let op = match self.rating_op {
                 RatingOp::AtLeast => "≥",
                 RatingOp::Exactly => "=",
@@ -264,7 +270,7 @@ impl Filter {
                 }
             }
         }
-        if self.rating > 0 {
+        if self.rating_filters() {
             let ok = match self.rating_op {
                 RatingOp::AtLeast => p.rating >= self.rating,
                 RatingOp::Exactly => p.rating == self.rating,
