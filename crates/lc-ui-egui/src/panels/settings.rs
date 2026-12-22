@@ -386,8 +386,11 @@ fn import_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens) {
             "Read your DCP camera and LCP lens profiles here, including subfolders. Adobe install folders are detected automatically.",
         ),
     );
-    if crate::widgets::text_button(ui, "profilesReload", "Reload Profiles", false).clicked() {
-        let _ = app.run("library.preferences", json!({"reloadProfiles":true}));
+    if crate::widgets::text_button(ui, "profilesReload", "Reload Profiles", false).clicked()
+        && app.run("library.preferences", json!({"reloadProfiles":true})).is_ok()
+    {
+        // A render's key leaves out the camera-profiles folder, so photos on screen would keep the old look.
+        app.renderer.forget_all();
     }
     let (camera, lens, skipped) = lightcraft_engine::dcp_profiles::counts();
     hint(
