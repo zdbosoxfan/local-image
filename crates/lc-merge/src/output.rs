@@ -176,5 +176,6 @@ mod tests {
         let raw16 = lightcraft_raw::decode(&u16).unwrap();
         assert_eq!((raw16.width, raw16.height, raw16.cpp), (80, 60, 3));
         assert!(matches!(raw16.data, lightcraft_raw::RawData::U16(_)));
+        assert!(u16.windows(4).any(|b| b == [0xff, 0xd8, 0xff, 0xc3]), "integer samples are lossless JPEG tiles");
     }
 }
