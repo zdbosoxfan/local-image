@@ -28,6 +28,8 @@ mod tests_crop_clip;
 mod tests_film_label;
 #[cfg(test)]
 mod tests_guided_guides;
+#[cfg(test)]
+mod tests_spot_stroke;
 
 /// An in-progress on-canvas gesture.
 #[derive(Clone, Debug)]
@@ -1210,6 +1212,14 @@ pub(super) fn pin(p: &egui::Painter, c: Pos2, sel: bool) {
 /// (or over) an earlier spot always paints.
 const PIN_HIT: f32 = 8.0;
 
+/// Whether a pointer at `q` adds a point to a stroke of radius `r` whose last point is `last` (screen points): one
+/// every `r / 4` (at least 2 points), so a held or slowly dragged pointer stores nothing more. On release (`end`)
+/// the stroke only has to reach `q` within `r / 8`.
+fn adds_point(last: Pos2, q: Pos2, r: f32, end: bool) -> bool {
+    let d = last.distance(q);
+    d > 0.0 && d >= if end { r / 8.0 } else { (r / 4.0).max(2.0) }
+}
+
 /// The outline of the union of discs of radius `r` around `centres` (screen points), as polylines:
 /// a brushed spot shows as one clean contour, not a circle per dab.
 fn disc_union_outline(centres: &[Pos2], r: f32) -> Vec<Vec<Pos2>> {
@@ -1397,13 +1407,21 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
         let _ = app.run("spot.select", json!({"index": spot}));
         return;
     }
+    let painting = resp.drag_started() || resp.dragged() || resp.clicked();
     if let Some(q) = resp.interact_pointer_pos()
-        && (resp.drag_started() || resp.dragged() || resp.clicked())
+        && (painting || resp.drag_stopped())
     {
         let n = map.norm(q);
         match &mut app.gesture {
-            Some(Gesture::Spot { points }) => points.push(n),
-            _ => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            Some(Gesture::Spot { points }) => {
+                // a lasso keeps every step of its outline
+                let adds = if lasso { painting } else { points.last().is_none_or(|l| adds_point(map.screen(*l), q, r, resp.drag_stopped())) };
+                if adds {
+                    points.push(n);
+                }
+            }
+            _ if painting => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            _ => {}
         }
     }
     // AI mode: what is painted but not removed yet, as removals being generated look
@@ -1421,13 +1439,17 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
     }
     if let Some(Gesture::Spot { points }) = &app.gesture {
         let alt = ui.input(|i| i.modifiers.alt) && ai;
-        let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+        let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
         if lasso {
-            let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
             p.add(egui::Shape::line(pts, Stroke::new(1.5, if alt { Color32::from_rgb(255, 120, 120) } else { Color32::WHITE })));
+        } else if ai {
+            let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+            for q in pts {
+                p.circle_filled(q, r, col);
+            }
         } else {
-            for q in points {
-                p.circle_filled(map.screen(*q), r, col);
+            for line in disc_union_outline(&pts, r) {
+                p.add(egui::Shape::line(line, Stroke::new(1.5, Color32::from_white_alpha(230))));
             }
         }
     }
