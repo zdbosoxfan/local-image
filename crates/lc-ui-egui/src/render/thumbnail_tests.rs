@@ -168,6 +168,24 @@ fn unchanged_queued_frames_build_no_jobs() {
     assert_eq!(app.renderer.queue.len(), 1);
 }
 
+/// Browsing a shoot in the loupe never shows the grid, so the filmstrip itself lets go of the
+/// thumbnails it scrolled past.
+#[test]
+fn a_loupe_frame_drops_thumbnails_the_filmstrip_scrolled_past() {
+    use crate::headless::HeadlessView;
+    let (mut app, _, _) = fixture();
+    app.session.execute("library.select", &serde_json::json!({"ids": [1], "active": 1})).unwrap();
+    let mut view = HeadlessView::new();
+    let texture = view.ctx.load_texture("thumb", egui::ColorImage::filled([1, 1], egui::Color32::GRAY), Default::default());
+    for id in (1..=601).map(PhotoId) {
+        app.renderer.textures.insert(Slot::Thumb(id), Tex::uploaded(0, id, texture.clone(), [1, 1], None));
+    }
+    let raw = HeadlessView::raw_input(egui::vec2(1200.0, 800.0), 1.0, 0.0, vec![]);
+    view.run(raw, |ui| crate::panels::detail::show(&mut app, ui));
+    assert!(app.renderer.thumb(PhotoId(1)).is_some(), "the photo on screen keeps its thumbnail");
+    assert_eq!(app.renderer.thumb_textures(), 1, "the 600 photos off screen give theirs up");
+}
+
 /// A full-size render waits for a heavy-job permit while exports or preview builds hold them
 /// all, and a cancel (the loupe left 100%, the photo was edited) stops it before it decodes.
 #[test]
