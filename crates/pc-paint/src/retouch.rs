@@ -114,8 +114,8 @@ pub fn stroke_coverage(stroke: &Stroke) -> (Rect, Vec<f32>) {
 /// stroke covers more than `max_pixels`.
 ///
 /// Two gates, because the precise one cannot come first. The stroke's points are checked against
-/// the budget before anything is drawn: their box is a lower bound on where the dabs land, so a
-/// stroke already too wide there cannot fit however it renders. Only then is it rendered, and the
+/// the budget before anything is drawn: their box estimates the least the dabs cover, and a stroke
+/// already too wide there is refused. Only then is it rendered, and the
 /// bounds read from the tiles, after tips, dynamics and scattering have placed every dab, so the
 /// decision is made on the stroke's real extent rather than on an estimate. Only then is the
 /// `width × height` buffer allocated.
@@ -143,7 +143,7 @@ pub fn stroke_coverage_within(stroke: &Stroke, max_pixels: u64) -> Option<(Rect,
 }
 
 /// Pixels the stroke's own points span, as an estimate of the least its dabs will cover: a dab is
-/// centred on the path through the points, and only scattering can move the end dabs inside it.
+/// centred on the path through the points; scattering or a wide spacing can leave it smaller.
 /// An empty stroke spans nothing. Saturating throughout: the points are input-derived and may be
 /// far apart, and this must answer rather than overflow.
 fn points_extent(stroke: &Stroke) -> u64 {

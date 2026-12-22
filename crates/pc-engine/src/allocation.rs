@@ -65,8 +65,8 @@ pub(crate) fn check_layer(area: photocraft_geom::Rect, bytes_per_px: u64, purpos
     check_dense_within(area, bytes_per_px, MAX_LAYER_BYTES, purpose)
 }
 
-/// [`check_dense`] against a `limit` in bytes, for an operation whose one buffer must stay below
-/// what the allocator can be expected to give, not only below the budget of the whole command.
+/// [`check_dense`] against a `limit` in bytes other than the budget of the whole command: lower for
+/// one contiguous buffer, higher for a layer stored in tiles.
 pub(crate) fn check_dense_within(area: photocraft_geom::Rect, bytes_per_px: u64, limit: u64, purpose: &str) -> Result<()> {
     let px = u64::from(area.width()).saturating_mul(u64::from(area.height()));
     let bytes = px.saturating_mul(bytes_per_px);
