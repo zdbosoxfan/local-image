@@ -480,6 +480,25 @@ fn proof_render_all_depths_matches_finished_float_edit() {
     println!("complete float edit→CMYK proof: 288 pixels × 3 depths; max linear-float error {max_float_error}");
 }
 
+/// Paint covers a corner with a flat tone of its own, 8 % off black or white, where the other
+/// vignette styles scale the corner's colour.
+#[test]
+fn a_painted_vignette_corner_settles_on_the_paint() {
+    let corner = |colour: [f32; 3], amount: f64| {
+        let mut s = DevelopSettings::default();
+        s.vignette.amount = amount;
+        s.vignette.midpoint = 0.0;
+        s.vignette.style = lightcraft_develop::VignetteStyle::PaintOverlay;
+        render(&RgbFrame::filled(16, 16, colour), &SourceInfo::default(), &s, &RenderRequest::fit(16, 16)).image.data[0]
+    };
+    // 0.08 and 0.92 sRGB-encoded
+    for (amount, paint) in [(-100.0, 80u8), (100.0, 246)] {
+        let got = corner([0.1, 0.02, 0.01], amount);
+        assert!(got[..3].iter().all(|c| c.abs_diff(paint) <= 1), "amount {amount}: {got:?}");
+    }
+    assert_eq!(corner([64.0; 3], 100.0), corner([64.0; 3], 0.0), "lightening leaves a corner brighter than the paint");
+}
+
 /// A crop a hair wide (or of no size, as a command or a sidecar can set) shown to fit made the
 /// tone, clarity and dehaze stages blur with sigmas of millions of pixels (infinite for no size):
 /// the box width's square overflowed (a panic in debug builds, a radius of billions of pixels and

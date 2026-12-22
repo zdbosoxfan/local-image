@@ -822,17 +822,21 @@ fn apply_vignette(c0:vec3<f32>,x:u32,y:u32)->vec3<f32>{
         let t = sstep(start, start + ff(F_VIG_WIDTH), dist);
         if (t > 0.0) {
             let lum = clamp(lum2020(d), 0.0, 1.0);
-            if (amount < 0.0) {
+            let style = fu(F_VIG_STYLE);
+            if (style == 2u) {
+                let k = abs(amount) * t;
+                if (amount < 0.0) {
+                    d = d + (VIG_PAINT_LEVEL - d) * k;
+                } else {
+                    // never darkens a pixel brighter than the paint
+                    d = d + max(1.0 - VIG_PAINT_LEVEL - d, vec3<f32>(0.0)) * k;
+                }
+            } else if (amount < 0.0) {
                 var f = 1.0 + amount * t;
-                let style = fu(F_VIG_STYLE);
                 if (style == 1u) {
                     f += (1.0 - f) * ff(F_VIG_HL) * sstep(0.4, 1.0, lum);
                 }
-                if (style == 2u) {
-                    d = d * (1.0 - (-amount) * t) + 0.0;
-                } else {
-                    d = d * f;
-                }
+                d = d * f;
             } else {
                 d = d + (1.0 - d) * amount * t * 0.85;
             }

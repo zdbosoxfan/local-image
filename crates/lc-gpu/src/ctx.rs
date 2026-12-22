@@ -469,7 +469,7 @@ impl Drop for Gpu {
 
 /// WGSL constants shared by every module (generated from the CPU pipeline's values).
 fn constants() -> String {
-    use lightcraft_pipeline::finish::{GRAIN_HASH, MASK_SUMS, MASK_TERMS, SRGB_LUT_N};
+    use lightcraft_pipeline::finish::{GRAIN_HASH, MASK_SUMS, MASK_TERMS, SRGB_LUT_N, VIG_PAINT_LEVEL};
     use lightcraft_pipeline::tone::{CHROMA_N, LUT_MAX_EV, LUT_MIN_EV, LUT_N};
     let mut s = String::new();
     let [to_lms, from_lms, to_lab, from_lab] = li_color::perceptual::oklab_matrices();
@@ -558,6 +558,7 @@ fn constants() -> String {
     for (name, v) in [("AGX_LUMA", lightcraft_pipeline::agx::LUMA_2020), ("AGX_SHADOWS_X", [shadows.x0, shadows.x1, shadows.x2])] {
         s += &format!("const {name} = vec3<f32>({:?}, {:?}, {:?});\n", v[0], v[1], v[2]);
     }
+    s += &format!("const VIG_PAINT_LEVEL: f32 = {VIG_PAINT_LEVEL:?};\n");
     for (i, h) in GRAIN_HASH.iter().enumerate() {
         s += &format!("const GRAIN_H{i}: u32 = {h}u;\n");
     }
