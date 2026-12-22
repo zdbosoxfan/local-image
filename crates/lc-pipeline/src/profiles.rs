@@ -42,14 +42,15 @@ fn fade(pts: &mut Vec<Point>, black: f64, white: f64, k: f64) {
     }
 }
 
-/// The settings the pipeline actually renders: user settings plus the profile's look.
+/// The settings the pipeline actually renders: the user's, without the sections switched off
+/// ([`DevelopSettings::effective`]), plus the profile's look.
 pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
     let k = (s.profile.amount / 100.0).clamp(0.0, 2.0);
     let id = s.profile.id.as_str();
     if id == "lc.color" || id.is_empty() || k == 0.0 {
-        return Cow::Borrowed(s);
+        return s.effective();
     }
-    let mut e = s.clone();
+    let mut e = s.effective().into_owned();
     let add = |v: &mut f64, d: f64| *v = (*v + d * k).clamp(-100.0, 100.0);
     match id {
         // Basic
@@ -294,7 +295,7 @@ pub fn effective(s: &DevelopSettings) -> Cow<'_, DevelopSettings> {
             wheel(&mut e.grading.shadows, 28.0, 18.0, 0.0, k);
             wheel(&mut e.grading.highlights, 45.0, 14.0, 0.0, k);
         }
-        _ => return Cow::Borrowed(s),
+        _ => return s.effective(),
     }
     Cow::Owned(e)
 }

@@ -608,9 +608,10 @@ fn hash_of(parts: impl std::hash::Hash) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(parts)
 }
 
-/// What a render resolves to before any pixel work: the effective settings (profile and Upright
-/// applied), the geometric frame, the output size and the stage-cache keys. Shared by the CPU
-/// renderer and the GPU renderer (`lightcraft-gpu`), so both key their caches identically.
+/// What a render resolves to before any pixel work: the effective settings (section switches,
+/// profile and Upright applied), the geometric frame, the output size and the stage-cache keys.
+/// Shared by the CPU renderer and the GPU renderer (`lightcraft-gpu`), so both key their caches
+/// identically.
 #[derive(Clone)]
 pub struct Plan<'a> {
     pub settings: Cow<'a, DevelopSettings>,
@@ -1058,8 +1059,8 @@ pub fn color_range_sample(
     if cx < 0 || cy < 0 || cx >= plan.w as i64 || cy >= plan.h as i64 {
         return None;
     }
-    let gain = (s.light.exposure as f32).exp2();
-    let tone = masks::selection_tone(s, info);
+    let gain = (plan.settings.light.exposure as f32).exp2();
+    let tone = masks::selection_tone(&plan.settings, info);
     let mut acc = [0f64; 3];
     let mut n = 0.0;
     for y in (cy - 1).max(0)..=(cy + 1).min(plan.h as i64 - 1) {
@@ -1112,7 +1113,7 @@ pub fn skin_reference_sample(
             n += 1.;
         }
     }
-    let g = (settings.light.exposure as f32).exp2();
+    let g = (plan.settings.light.exposure as f32).exp2();
     let c = ucs::xyy_to_jch(ucs::xyz_to_xyy(ucs::mul(&ucs::mats().rgb_to_xyz, rgb.map(|v| v * g / n))), ucs::y_to_l_star(1.));
     Some([c[0] as f64, c[1] as f64, c[2].to_degrees().rem_euclid(360.) as f64])
 }

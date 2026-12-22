@@ -69,7 +69,9 @@ impl SettingsHashes {
 // `look` out at its default, so a raw with a picked DCP that carries a curve keeps its hash while it
 // now renders differently.
 // The Camera look follows a DNG's own profile curve under Automatic.
-pub const RENDER_CACHE_VERSION: u64 = 27;
+// 28: Basic and Color switched off are left out of the render. The switches were in the settings
+// before, so such a photo keeps its hash while it now renders differently.
+pub const RENDER_CACHE_VERSION: u64 = 28;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];

@@ -425,9 +425,10 @@ impl RawOptions {
     /// capture sharpening; the highlight mode belongs to the Rendering block and stays.
     pub fn of(s: &lightcraft_develop::DevelopSettings) -> RawOptions {
         let r = &s.raw;
-        let white = match s.wb.mode {
+        let wb = s.effective().wb;
+        let white = match wb.mode {
             lightcraft_develop::WbMode::AsShot => None,
-            m => Some(m.preset().unwrap_or((s.wb.temp, s.wb.tint))),
+            m => Some(m.preset().unwrap_or((wb.temp, wb.tint))),
         };
         if !s.section_enabled("raw") {
             return RawOptions {

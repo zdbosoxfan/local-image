@@ -33,6 +33,7 @@ fn percentile(sorted: &[f32], q: f32) -> f32 {
 
 /// Compute auto tone values for `src` under the current white balance (ignores current tone values).
 pub fn auto_tone(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> AutoTone {
+    let s = s.effective();
     let mut img = src.fit(512, 512, li_raster::resample::Filter::Box);
     let mut base = DevelopSettings { wb: s.wb, negative: s.negative, disabled_sections: s.disabled_sections.clone(), ..DevelopSettings::default() };
     base.light.exposure = 0.0;
@@ -67,6 +68,7 @@ pub fn auto_tone(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> Auto
 /// differ only in colour stay apart in grey. Bands with almost no colourful pixels stay at 0.
 pub fn auto_bw_mix(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> [f64; 8] {
     use li_color::perceptual::{lab_to_lch, oklab_from_2020};
+    let s = s.effective();
     let mut img = src.fit(512, 512, li_raster::resample::Filter::Box);
     let base = DevelopSettings {
         wb: s.wb,
