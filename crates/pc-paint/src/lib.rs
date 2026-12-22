@@ -355,6 +355,8 @@ mod brush_spacing_fade_size_tests;
 mod brush_tests;
 #[cfg(test)]
 mod mixer_load_supply_tests;
+#[cfg(test)]
+mod smoothing_lag_tests;
 
 #[cfg(debug_assertions)]
 pub mod profiling;
