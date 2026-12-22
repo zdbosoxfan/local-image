@@ -209,6 +209,36 @@ fn a_source_picked_for_a_stroke_running_into_an_edge_stays_inside_the_photo() {
 }
 
 #[test]
+fn a_source_picked_for_a_long_stroke_stays_off_the_stroke() {
+    // a dark thin diagonal line on plain grey, brushed over end to end
+    let (w, h) = (512usize, 384usize);
+    let (a, b) = ((60.0f32, 50.0f32), (330.0f32, 320.0f32));
+    let img = RgbFrame::from_fn(w, h, |x, y| {
+        let (px, py) = (x as f32 - a.0, y as f32 - a.1);
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let t = ((px * vx + py * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+        let d = ((px - vx * t).powi(2) + (py - vy * t).powi(2)).sqrt();
+        let v = if d < 1.5 { 0.1 } else { 0.5 + 0.01 * (x as f32 * 0.3).sin() * (y as f32 * 0.2).cos() };
+        [v; 3]
+    });
+    let points: Vec<Point> = (0..48)
+        .map(|i| {
+            let t = 0.05 + 0.9 * i as f64 / 47.0;
+            Point::new((a.0 as f64 + (b.0 - a.0) as f64 * t) / w as f64, (a.1 as f64 + (b.1 - a.1) as f64 * t) / h as f64)
+        })
+        .collect();
+    let spot = make_spot(SpotMode::Clone, points, 0.024, 50.0, None);
+    let off = assert_source_stays_inside(&img, &spot);
+    let (rx, ry) = (spot.size, spot.size * w as f64 / h as f64);
+    for p in &spot.points {
+        for q in &spot.points {
+            let gap = ((p.x + off.x - q.x) / rx).hypot((p.y + off.y - q.y) / ry);
+            assert!(gap >= 1.8, "the shifted stroke comes within {gap:.2} radii of the stroke itself");
+        }
+    }
+}
+
+#[test]
 fn clone_with_opacity_zero_leaves_image_unchanged() {
     let mut img = synthetic(80, 60);
     let original = img.clone();

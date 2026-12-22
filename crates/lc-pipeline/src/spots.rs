@@ -107,6 +107,85 @@ fn candidates(r: f32) -> impl Iterator<Item = (f32, f32)> {
     })
 }
 
+/// The most dabs of a stroke a source is scored on.
+const SCORED_DABS: usize = 16;
+/// The most points a stroke's path is sampled at to find where a source overlaps it.
+const PATH_SAMPLES: usize = 256;
+
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// The path through `dabs` as points at most half a radius apart along it (fewer, further apart, for a path longer
+/// than [`PATH_SAMPLES`] half radii), so its cost stays bounded however many dabs it has.
+fn path_samples(dabs: &[(f32, f32)], r: f32) -> Vec<(f32, f32)> {
+    let len: f32 = dabs.windows(2).map(|w| distance(w[0], w[1])).sum();
+    let n = ((len / (r * 0.5)).ceil() as usize).clamp(1, PATH_SAMPLES - 1);
+    let step = len / n as f32;
+    let mut out: Vec<(f32, f32)> = dabs.first().copied().into_iter().collect();
+    let (mut walked, mut next) = (0.0f32, step);
+    for w in dabs.windows(2) {
+        let seg = distance(w[0], w[1]);
+        while out.len() <= n && next <= walked + seg && seg > 0.0 {
+            let f = (next - walked) / seg;
+            out.push((w[0].0 + (w[1].0 - w[0].0) * f, w[0].1 + (w[1].1 - w[0].1) * f));
+            next += step;
+        }
+        walked += seg;
+    }
+    // rounding can leave the end short of the last step
+    if out.len() <= n {
+        out.extend(dabs.last());
+    }
+    out
+}
+
+/// Whether `path` shifted by `d` comes within two radii of `path` (its segments, so a path sampled sparsely still
+/// counts as the line it is).
+fn overlaps_itself(path: &[(f32, f32)], d: (f32, f32), r: f32) -> bool {
+    let to_segment = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| {
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = vx * vx + vy * vy;
+        let t = if len2 > 0.0 { (((p.0 - a.0) * vx + (p.1 - a.1) * vy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        distance(p, (a.0 + vx * t, a.1 + vy * t))
+    };
+    path.iter().any(|q| path.windows(2).any(|w| to_segment((q.0 + d.0, q.1 + d.1), w[0], w[1]) < 2.0 * r))
+}
+
+/// The source offsets tried for a stroke too long for the rings around its first point to clear it: 16 directions at
+/// its extent (the furthest `path` gets from its first point) plus 2.4 and plus 4.2 radii.
+fn far_candidates(r: f32, path: &[(f32, f32)]) -> impl Iterator<Item = (f32, f32)> {
+    let first = path.first().copied().unwrap_or_default();
+    let extent = path.iter().map(|p| distance(*p, first)).fold(0.0f32, f32::max);
+    [2.4f32, 4.2].into_iter().flat_map(move |ring| {
+        (0..16).map(move |i| {
+            let ang = i as f32 / 16.0 * std::f32::consts::TAU;
+            (ang.cos() * (extent + r * ring), ang.sin() * (extent + r * ring))
+        })
+    })
+}
+
+/// The one of `offsets` that keeps the stroke two radii off itself (`path`: [`path_samples`] of its `dabs`) and
+/// matches best, on average over up to [`SCORED_DABS`] dabs spread along it (the first and the last among them).
+fn best_along_stroke(
+    img: &RgbFrame,
+    r: f32,
+    dabs: &[(f32, f32)],
+    path: &[(f32, f32)],
+    offsets: impl Iterator<Item = (f32, f32)>,
+) -> Option<(f32, f32)> {
+    let m = dabs.len().min(SCORED_DABS);
+    let scored: Vec<(f32, f32)> = (0..m).map(|k| dabs[k * (dabs.len() - 1) / (m - 1).max(1)]).collect();
+    offsets
+        .filter(|d| !overlaps_itself(path, *d, r))
+        .filter_map(|d| {
+            let scores: Vec<f32> = scored.iter().map(|p| score_partial(img, *p, (p.0 + d.0, p.1 + d.1), r)).filter(|s| *s < f32::MAX).collect();
+            (!scores.is_empty()).then(|| (scores.iter().sum::<f32>() / scores.len() as f32, d))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d)
+}
+
 /// Candidate source offsets (output pixels) for a spot of radius `r` at `target`, best first
 /// (candidates reaching outside the image are left out).
 pub fn ranked_sources(img: &RgbFrame, target: (f32, f32), r: f32) -> Vec<(f32, f32)> {
@@ -127,8 +206,9 @@ pub fn auto_source(img: &RgbFrame, target: (f32, f32), r: f32) -> (f32, f32) {
 /// A source offset (normalized, as [`Spot::source_offset`]) for `spot` on `src` developed with
 /// `s`: the best match, or with `avoid` (the current offset) the best one at least a spot radius
 /// away from it ("refresh source"). Unlike [`auto_source`], which a saved Clone spot without a source renders with, this
-/// takes the whole stroke into account, so the source stays inside the photo where it can. `None` when no candidate
-/// has even its centre there.
+/// takes the whole stroke into account: the source stays inside the photo where it can, keeps off the stroke's own
+/// path, and is matched along the stroke, not only at its start. `None` when no candidate has even its centre inside
+/// the photo.
 ///
 /// The candidates are scored on the photo with `s`'s AI removals and heals composited
 /// ([`crate::patches::apply_spots`]), so a source is never taken from what one of them removed.
@@ -179,7 +259,17 @@ pub fn pick_source(
         let over = (-(x0 + dx)).max(-(y0 + dy)).max(x1 + dx - pw).max(y1 + dy - ph);
         if over < 1e-3 { 0.0 } else { over }
     };
-    if let Some(d) = ranked_sources(&img, (first.x as f32, first.y as f32), r).into_iter().find(|d| far(d) && overrun(d) == 0.0) {
+    let fits = |d: &(f32, f32)| far(d) && overrun(d) == 0.0;
+    if pts.len() > 1 {
+        let dabs: Vec<(f32, f32)> = pts.iter().map(|p| (p.x as f32, p.y as f32)).collect();
+        let path = path_samples(&dabs, r);
+        let along = best_along_stroke(&img, r, &dabs, &path, candidates(r).filter(fits))
+            .or_else(|| best_along_stroke(&img, r, &dabs, &path, far_candidates(r, &path).filter(fits)));
+        if let Some(d) = along {
+            return Some(offset(d));
+        }
+    }
+    if let Some(d) = ranked_sources(&img, (first.x as f32, first.y as f32), r).into_iter().find(fits) {
         return Some(offset(d));
     }
     // Near an edge: the candidate that passes the photo least, then matches best on what both it and the target have
