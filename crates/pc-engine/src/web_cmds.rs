@@ -745,11 +745,16 @@ fn save_for_web(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export.saveForWebLegacy";
     let st = WebSettings::from_params(p, cmd)?;
     let d = s.active().ok_or(EngineError::NoDocument)?;
-    let doc = d.doc.clone();
+    let mut doc = d.doc.clone();
+    if st.embed_icc && !st.convert_to_srgb && doc.icc_profile.is_none() && doc.mode == photocraft_color::ColorMode::Rgb {
+        // Colours kept as they are stay in the working space that gives untagged RGB its meaning.
+        let profile = crate::color_cmds::export_working_profile(s, doc.mode)?.to_bytes();
+        std::sync::Arc::make_mut(&mut doc).icc_profile = Some(profile);
+    }
     let (wdoc, sx, sy) = web_document(&doc, p, &st)?;
     let buf = photocraft_compose::flatten(&wdoc);
     let bw = wdoc.size.width as usize;
-    // An untagged document is treated as sRGB (see [`web_document`]); with Embed Color Profile
+    // Any other untagged image is treated as sRGB (see [`web_document`]); with Embed Color Profile
     // on, the file says so, as Photoshop's does (#9325).
     let srgb = (st.embed_icc && wdoc.icc_profile.is_none()).then(|| photocraft_cms::Builtin::Srgb.profile().to_bytes());
     let icc = wdoc.icc_profile.as_deref().map(|v| v.as_slice()).or(srgb.as_deref().map(Vec::as_slice));
@@ -964,6 +969,10 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
             // WebP has no legacy Save for Web optimiser: write it through the regular exporter.
             let st = WebSettings::from_params(&Value::Object(o), cmd)?;
             let (mut wdoc, _, _) = web_document(&doc, &json!({}), &st)?;
+            if !st.convert_to_srgb && doc.icc_profile.is_none() && doc.mode == photocraft_color::ColorMode::Rgb {
+                // That exporter always embeds a profile and takes untagged RGB for sRGB.
+                wdoc.icc_profile = Some(crate::color_cmds::export_working_profile(s, doc.mode)?.to_bytes());
+            }
             // That exporter embeds the document's XMP and EXIF whole: hand it only what the
             // metadata choice keeps. EXIF holds the camera and GPS fields, so only "all" keeps it.
             wdoc.metadata.xmp = web_xmp(&doc, st.metadata);
