@@ -346,9 +346,11 @@ pub(crate) fn polygon_selection(s: &mut Session, cmd: &str, label: &str, pts: &[
     let canvas = s.active().ok_or(EngineError::NoDocument)?.doc.bounds();
     let anti_alias = b(p, "antiAlias", true);
     if feather > 0.0 {
+        check_edge_samples(cmd, pts, canvas, anti_alias)?;
         let mask = sel::feather(&sel::polygon(pts, canvas, anti_alias), canvas.width() as usize, canvas.height() as usize, feather);
         return set_selection(s, label, canvas, mask, mode(p));
     }
+    check_edge_samples(cmd, pts, lasso_area(pts, canvas), anti_alias)?;
     let (band, mask) = lasso_mask(pts, canvas, anti_alias);
     let m = mode(p);
     let selected = s.edit(label, |doc, _| {
@@ -356,6 +358,16 @@ pub(crate) fn polygon_selection(s: &mut Session, cmd: &str, label: &str, pts: &[
         Ok(doc.selection.is_some())
     })?;
     Ok(json!({ "selected": selected }))
+}
+
+/// Refuses a polygon whose rasterization over `area` would visit more than
+/// [`sel::MAX_EDGE_SAMPLES`] edge samples.
+fn check_edge_samples(cmd: &str, pts: &[(f32, f32)], area: Rect, anti_alias: bool) -> Result<()> {
+    if sel::polygon_edge_samples(pts, area, anti_alias) > sel::MAX_EDGE_SAMPLES {
+        let msg = "the outline has too many edges over too many rows to rasterize; simplify it".into();
+        return Err(EngineError::BadParams { cmd: cmd.into(), msg });
+    }
+    Ok(())
 }
 
 /// The coverage of the polygon `pts` over the rows it spans, within [`lasso_area`].
@@ -927,5 +939,16 @@ mod tests {
         assert!(b.x0 < 0 && b.y0 < 0 && b.x1 > 200 && b.y1 > 100, "past every edge: {b:?}");
         let limit = Rect::new(0, 0, 200, 100).inflate(LASSO_REACH_MAX);
         assert!(limit.contains_rect(&b), "{b:?} inside {limit:?}");
+    }
+
+    /// An outline whose rows x edges work passes the limit is refused before anything is rasterized.
+    #[test]
+    fn lasso_refuses_too_many_edge_samples() {
+        let mut s = blank(64, 1000);
+        let zigzag: Vec<[u32; 2]> = (0..80_000).map(|i| if i % 2 == 0 { [1, 0] } else { [2, 999] }).collect();
+        let e = s.execute("select.lasso", json!({"points": zigzag})).unwrap_err().to_string();
+        assert!(e.contains("too many edges"), "{e}");
+        assert!(s.active().unwrap().doc.selection.is_none());
+        assert!(s.execute("select.lasso", json!({"points": [[0, 0], [20, 0], [0, 20]]})).is_ok());
     }
 }
