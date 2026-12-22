@@ -699,16 +699,53 @@ fn capture_time_partly_readable_anchor_is_refused() {
     assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "each repairs it");
 }
 
+/// A library of one selected photo (id 1) whose stored capture time is `raw`.
+fn capture_time_session(raw: &str) -> Session {
+    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
+    let mut s = Session::new();
+    let id = PhotoId(1);
+    let mut p = Photo::new(id, Source::Demo { scene: 0 }, "one.jpg", "JPEG", 4, 3, "2026-04-01T00:00:00");
+    p.captured = Some(raw.to_string());
+    s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    s.selection = crate::Selection::single(id);
+    s
+}
+
+#[test]
+fn capture_time_repairs_a_single_impossible_date() {
+    let raw = "2026-02-30T12:00:00";
+    let replacement = "2026-02-28T12:00:00";
+    for mut params in [json!({}), json!({"ids": [1]})] {
+        let mut s = capture_time_session(raw);
+        if params.get("ids").is_some() {
+            s.selection.active = None;
+        }
+        params["time"] = json!(replacement);
+        let result = s.execute("photo.setCaptureTime", &params).unwrap();
+        assert_eq!(result["captured"], json!([replacement]));
+        assert_eq!(result["unreadable"], 0);
+        assert_eq!(captured(&s, 1).as_deref(), Some(replacement));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(captured(&s, 1).as_deref(), Some(raw));
+        s.execute("edit.redo", &json!({})).unwrap();
+        assert_eq!(captured(&s, 1).as_deref(), Some(replacement));
+    }
+}
+
+#[test]
+fn capture_time_keeps_the_fraction_and_zone_of_a_readable_single_photo() {
+    let mut s = capture_time_session("2026-02-28T12:00:00.25+02:00");
+    s.execute("photo.setCaptureTime", &json!({"time": "2026-03-01T10:15:00"})).unwrap();
+    assert_eq!(captured(&s, 1).as_deref(), Some("2026-03-01T10:15:00.25+02:00"));
+}
+
 /// Upstream LightCraft 4266b0a: an impossible calendar date on the anchor photo (2026-02-30) can't
 /// anchor a Set capture time for the others; nothing changes, undo/redo history is untouched.
 #[test]
 fn capture_time_invalid_calendar_anchor_changes_nothing() {
     use lightcraft_catalog::{Op, Photo, PhotoId, Source};
     for raw in ["2026-02-30T12:00:00", "2026x03x01T12:00:00"] {
-        let mut s = Session::new();
-        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "one.jpg", "JPEG", 4, 3, "2026-04-01T00:00:00");
-        p.captured = Some(raw.to_string());
-        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        let mut s = capture_time_session(raw);
         let peer = PhotoId(2);
         let mut p = Photo::new(peer, Source::Demo { scene: 0 }, "peer.jpg", "JPEG", 4, 3, "2026-10-09T00:00:00");
         p.captured = Some("2026-03-01T12:00:00.25+02:00".into());
