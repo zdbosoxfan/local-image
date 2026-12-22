@@ -174,9 +174,26 @@ fn a_demoted_packet_stays_with_its_photo_on_the_next_rename() {
 fn undo_returns_a_lone_photos_stem_sidecar_from_beside_a_raw() {
     let (dir, mut s) = library("stem-share-undo-alone", &[("a.jpg", "jpeg"), ("a.xmp", "jpeg edits"), ("b.dng", "raw")], &["a.jpg", "b.dng"]);
     rename(&mut s, &[1], "b");
-    assert!(has(&dir, "b.xmp", "jpeg edits"));
+    assert!(has(&dir, "b.jpg.xmp", "jpeg edits"));
     undo(&mut s);
     assert!(has(&dir, "a.jpg", "jpeg") && has(&dir, "a.xmp", "jpeg edits"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A photo alone with its stem in the library, renamed beside a raw of the new name, takes its stem sidecar under its own
+/// name; one that another file on disk (`a.tif`, not in the library) still shares is copied, not taken away.
+#[test]
+fn a_lone_photo_copies_a_stem_sidecar_a_disk_sibling_shares_when_demoted() {
+    let on_disk = [("a.jpg", "jpeg"), ("a.tif", "tiff"), ("a.xmp", "shared edits"), ("b.dng", "raw")];
+    let (dir, mut s) = library("stem-share-lone-copy", &on_disk, &["a.jpg", "b.dng"]);
+    rename(&mut s, &[1], "b");
+    assert_eq!(
+        listing(&dir),
+        files(&[("a.tif", "tiff"), ("a.xmp", "shared edits"), ("b.dng", "raw"), ("b.jpg", "jpeg"), ("b.jpg.xmp", "shared edits")])
+    );
+    undo(&mut s);
+    assert!(has(&dir, "a.jpg", "jpeg") && has(&dir, "a.xmp", "shared edits"));
+    assert!(!dir.join("b.jpg").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -190,7 +207,7 @@ fn a_merged_undo_step_moves_the_stem_sidecar_as_the_first_rename_did() {
     rename(&mut s, &[1], "c");
     s.merge_undo(2, "Rename Photo");
     let after = listing(&dir);
-    assert!(has(&dir, "c.xmp", "jpeg edits"), "{after:?}");
+    assert!(has(&dir, "c.jpg.xmp", "jpeg edits"), "{after:?}");
     undo(&mut s);
     assert_eq!(listing(&dir), before);
     redo(&mut s);
@@ -211,7 +228,7 @@ fn a_merged_undo_step_takes_each_photos_own_first_decision() {
         rename(&mut s, &[id], template);
     }
     s.merge_undo(4, "Rename Photos");
-    assert!(has(&dir, "b.xmp", "jpeg edits"));
+    assert!(has(&dir, "b.jpg.xmp", "jpeg edits"));
     undo(&mut s);
     assert_eq!(listing(&dir), before);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -227,7 +244,7 @@ fn a_twice_merged_undo_step_moves_the_stem_sidecar_as_the_first_rename_did() {
     s.merge_undo(2, "Rename Photo");
     rename(&mut s, &[1], "d");
     s.merge_undo(2, "Rename Photo");
-    assert!(has(&dir, "d.xmp", "jpeg edits"));
+    assert!(has(&dir, "d.jpg.xmp", "jpeg edits"));
     undo(&mut s);
     assert_eq!(listing(&dir), before);
     std::fs::remove_dir_all(&dir).unwrap();

@@ -495,7 +495,10 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
         return Err(fail(format!("{to} already exists")));
     }
     // a demoted file's stem sidecar and its own one would both become `<file>.xmp`, and one of them would stay behind
-    if share == StemShare::Demoted && has_packet(fs, from, SidecarNaming::Stem) && has_packet(fs, from, SidecarNaming::Full) {
+    if matches!(share, StemShare::Demoted | StemShare::DemotedAlone)
+        && has_packet(fs, from, SidecarNaming::Stem)
+        && has_packet(fs, from, SidecarNaming::Full)
+    {
         return Err(fail(format!(
             "rename {from}: its stem sidecar and its own sidecar would both become the sidecar of {to}; move one of them aside first"
         )));
@@ -515,7 +518,7 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
         }
         // a demoted file's stem packet is named for the file, and a promoted file's own packet for the stem
         let dst_naming = match (share, naming) {
-            (StemShare::Demoted, SidecarNaming::Stem) => SidecarNaming::Full,
+            (StemShare::Demoted | StemShare::DemotedAlone, SidecarNaming::Stem) => SidecarNaming::Full,
             (StemShare::Promoted, SidecarNaming::Full) => SidecarNaming::Stem,
             _ => naming,
         };

@@ -19,15 +19,18 @@ pub(crate) enum StemShare {
     /// Another catalogued file has this stem, and this file owns the stem sidecar: it moves with this file, so the file
     /// left behind doesn't read a copy of it.
     Owner,
-    /// Another catalogued file has this stem and owns the stem sidecar: it stays, and no copy of it goes along under
-    /// the new name.
+    /// Another catalogued file has this stem and owns the stem sidecar (or another one owns the stem sidecar of the new
+    /// name, and this file has none to take there): it stays, and no copy of it goes along under the new name.
     Sibling,
     /// This file owns the stem sidecar of its stem, and at the new name another catalogued file (a raw of that name)
     /// owns the stem sidecar there: the packet goes along under this file's own `<file>.xmp` name, so it neither lands
     /// in that file's sidecar nor loses its file the next time this one moves.
     Demoted,
-    /// The move back of a [`StemShare::Demoted`] one: the stem sidecar at the old name is another file's and stays, and
-    /// the file's own `<file>.xmp` becomes the stem sidecar again.
+    /// [`StemShare::Alone`] at the old name and [`StemShare::Demoted`] at the new one: the packet goes along under this
+    /// file's own `<file>.xmp` name, but a stem sidecar that another file on disk still shares is copied, not taken away.
+    DemotedAlone,
+    /// The move back of a [`StemShare::Demoted`] or [`StemShare::DemotedAlone`] one: the stem sidecar at the old name is
+    /// another file's and stays, and the file's own `<file>.xmp` becomes the stem sidecar again.
     Promoted,
 }
 
@@ -35,7 +38,7 @@ impl StemShare {
     /// The share of the move from `b` to `a`, given the share of the move from `a` to `b`.
     fn reversed(self) -> StemShare {
         match self {
-            StemShare::Demoted => StemShare::Promoted,
+            StemShare::Demoted | StemShare::DemotedAlone => StemShare::Promoted,
             StemShare::Promoted => StemShare::Demoted,
             StemShare::Alone | StemShare::Owner | StemShare::Sibling => self,
         }
@@ -102,9 +105,13 @@ impl Session {
         let mut shares = StemShares::new();
         for (a, b) in moves {
             let Some((mut share, _)) = by_path.get(a.as_str()).copied() else { continue };
-            if share == StemShare::Owner && !same_stem(a, b) && at_destination.as_ref().is_some_and(|stems| !stems.owns(b)) {
-                // with no stem sidecar to take along there is nothing to demote, and nothing for undo to promote
-                share = if has_packet(fs, a, SidecarNaming::Stem) { StemShare::Demoted } else { StemShare::Sibling };
+            if share != StemShare::Sibling && !same_stem(a, b) && at_destination.as_ref().is_some_and(|stems| !stems.owns(b)) {
+                share = match share {
+                    // with no stem sidecar to take along there is nothing to demote, and nothing for undo to promote
+                    _ if !has_packet(fs, a, SidecarNaming::Stem) => StemShare::Sibling,
+                    StemShare::Owner => StemShare::Demoted,
+                    _ => StemShare::DemotedAlone,
+                };
             }
             shares.insert(share_key(a, b), share);
         }
@@ -125,7 +132,8 @@ impl Session {
     /// The stem shares of the undo steps `steps` (oldest first) merged into one. The merged step moves each photo once,
     /// from its path before the first of the steps that moved it to its path now, and that move takes the decision
     /// that first step took for that photo, read from that step alone: another photo's step can have moved between the
-    /// same two paths. A packet that a later step took under the file's own name stays a demoted one.
+    /// same two paths. A packet that a later step took under the file's own name stays a demoted one, moved or copied as
+    /// the photo stood to it at its first path.
     pub(crate) fn merged_stem_shares(&self, steps: &[UndoEntry]) -> StemShares {
         // per photo: each step that sets its path, in order, with the path it had before
         let mut paths: HashMap<PhotoId, Vec<(&UndoEntry, String)>> = HashMap::new();
@@ -146,15 +154,22 @@ impl Session {
             let afters = befores.iter().skip(1).map(|(_, path)| path).chain(std::iter::once(now));
             let mut first: Option<StemShare> = None;
             let mut carried: Option<StemShare> = None;
+            let mut owned_at_start: Option<bool> = None;
             for ((step, before), after) in befores.iter().zip(afters).filter(|((_, before), after)| before != *after) {
-                match share_of(&step.stem_shares, before, after) {
-                    Some(share @ (StemShare::Demoted | StemShare::Promoted)) => {
+                let Some(share) = share_of(&step.stem_shares, before, after) else { continue };
+                let owned = *owned_at_start.get_or_insert(matches!(share, StemShare::Owner | StemShare::Demoted));
+                match share {
+                    StemShare::Demoted | StemShare::DemotedAlone | StemShare::Promoted => {
+                        let share = match share {
+                            StemShare::Promoted => share,
+                            _ if owned => StemShare::Demoted,
+                            _ => StemShare::DemotedAlone,
+                        };
                         carried = if carried.is_some_and(|c| c != share) { None } else { Some(share) };
                     }
-                    Some(share) => {
+                    StemShare::Alone | StemShare::Owner | StemShare::Sibling => {
                         first.get_or_insert(share);
                     }
-                    None => {}
                 }
             }
             if let Some(share) = carried.or(first) {
