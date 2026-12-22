@@ -26,14 +26,18 @@
 //! written back as BYTE / UNDEFINED tags. The encoder writes files in the native byte order
 //! (see [`writes_little_endian`]), which the layer data must match.
 
+mod image_dir;
+
 use std::borrow::Cow;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use half::f16;
 use tiff::decoder::{ChunkType, Decoder};
 use tiff::encoder::colortype::{self, ColorType as TiffColorType};
-use tiff::encoder::{Rational, TiffEncoder, TiffKind, TiffKindBig, TiffKindStandard, TiffValue};
-use tiff::tags::{PhotometricInterpretation, ResolutionUnit, SampleFormat, Tag, Type};
+use tiff::encoder::{Compression, Predictor, TiffEncoder, TiffKind, TiffKindBig, TiffKindStandard};
+use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};
+
+use image_dir::write_one;
 
 use super::tiff_ifd::{self as ifd, File, Ifd};
 use super::{tiff_exif, tiff_ycbcr};
@@ -120,7 +124,8 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<Image, CodecError>
 
 /// Decodes page `page` of [`ifd::tiff_info`]'s list (`None`: the default page). The image
 /// carries the page's metadata, a [`DecodeWarning::MorePages`] when the file holds more
-/// full-resolution pages, and a [`DecodeWarning::Truncated`] when image data is cut off.
+/// full-resolution pages, a [`DecodeWarning::ExtraChannels`] when it has samples the image
+/// leaves out, and a [`DecodeWarning::Truncated`] when image data is cut off.
 pub(crate) fn decode_page(bytes: &[u8], page: Option<usize>, limits: &Limits) -> Result<Image, CodecError> {
     decode_page_with(bytes, page, limits, false)
 }
@@ -183,7 +188,8 @@ pub struct TiffBands<'a> {
     cap: u64,
     pub icc: Option<Vec<u8>>,
     pub meta: Metadata,
-    /// What the decoder noticed: more pages, and after [`TiffBands::decode`] data cut off.
+    /// What the decoder noticed: more pages, channels left out, and after
+    /// [`TiffBands::decode`] data cut off.
     pub warnings: Vec<DecodeWarning>,
 }
 
@@ -206,7 +212,8 @@ impl<'a> TiffBands<'a> {
             let mut icc = None;
             let meta = metadata(&file, &dir, &mut icc);
             let stored = ifd::orientation_of(&file, &dir);
-            Ok(TiffBands { b: bytes, p, stored, turn: 1, cap: limits.max_alloc, icc, meta, warnings: more.into_iter().collect() })
+            let warnings = p.extra_channels.into_iter().chain(more).collect();
+            Ok(TiffBands { b: bytes, p, stored, turn: 1, cap: limits.max_alloc, icc, meta, warnings })
         })
     }
 
@@ -580,6 +587,8 @@ struct Prepared {
     bits: u64,
     float: bool,
     associated: bool,
+    /// The [`DecodeWarning::ExtraChannels`] for the samples the output leaves out.
+    extra_channels: Option<DecodeWarning>,
 }
 
 impl Prepared {
@@ -618,6 +627,7 @@ fn decode_ifd(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool) -
     if tally.missing > 0 {
         img.warnings.push(DecodeWarning::Truncated { format: F });
     }
+    img.warnings.extend(p.extra_channels);
     Ok(img)
 }
 
@@ -938,6 +948,8 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
     let per_worker = (scratch as u64).saturating_add(jpeg_copy).saturating_add(tables);
     let ycbcr = ycbcr.then(|| tiff_ycbcr::YCbCr::of(f, dir, compression, if out == SampleType::U16 { 65535.0 } else { 255.0 }));
     let associated = keep_associated && out_layout.has_alpha() && alpha_kind == Some(1);
+    // A palette image has fewer samples than output channels and leaves nothing out.
+    let left_out = (spp as usize).saturating_sub(out_layout.channels());
     Ok(Prepared {
         w,
         h,
@@ -951,6 +963,7 @@ fn prepare(f: &File<'_>, dir: &Ifd, limits: &Limits, keep_associated: bool, whol
         bits,
         float: format == 3,
         associated,
+        extra_channels: (left_out > 0).then_some(DecodeWarning::ExtraChannels { count: left_out }),
     })
 }
 
@@ -1306,20 +1319,6 @@ fn finish_band(lay: &Layout, band: &mut [u8]) {
 
 // Encoding
 
-/// Bytes written with TIFF type UNDEFINED (7), as required for ICC.
-struct Undefined<'a>(&'a [u8]);
-
-impl TiffValue for Undefined<'_> {
-    const BYTE_LEN: u8 = 1;
-    const FIELD_TYPE: Type = Type::UNDEFINED;
-    fn count(&self) -> usize {
-        self.0.len()
-    }
-    fn data(&self) -> Cow<'_, [u8]> {
-        Cow::Borrowed(self.0)
-    }
-}
-
 macro_rules! custom_colortype {
     ($name:ident, $inner:ty, $photo:expr, $bits:expr, $fmt:expr, int) => {
         struct $name;
@@ -1391,6 +1390,9 @@ fn convert_ab(data: &mut [u8], channels: usize, sample: SampleType, signed: bool
 }
 
 struct TagSet<'a> {
+    /// What the encoder was created with.
+    compression: Compression,
+    predictor: Predictor,
     exif: Option<lightcraft_tiff::IfdBuilder>,
     icc: Option<&'a [u8]>,
     xmp: Option<&'a [u8]>,
@@ -1401,68 +1403,6 @@ struct TagSet<'a> {
     photoshop_layers: Option<&'a [u8]>,
     /// An image pyramid level: written with `NewSubfileType` 1 (reduced resolution).
     reduced: bool,
-}
-
-/// Canonical DPI fraction: integer resolutions use n/1; fractional values retain 0.001 dpi.
-fn dpi_rational(dpi: f32) -> Rational {
-    let n = (dpi * 1000.0).round() as u32;
-    let (mut a, mut b) = (n, 1000);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    Rational { n: n / a, d: 1000 / a }
-}
-
-/// Writes one image directory. (The `tiff` encoder only compresses through `write_data`, which
-/// takes every sample at once.)
-fn write_one<C, K>(enc: &mut TiffEncoder<&mut Cursor<Vec<u8>>, K>, w: u32, h: u32, data: &[C::Inner], tags: &TagSet<'_>) -> tiff::TiffResult<()>
-where
-    C: TiffColorType,
-    [C::Inner]: TiffValue,
-    K: TiffKind,
-{
-    let mut pointers = Vec::new();
-    if let Some(exif) = &tags.exif {
-        for (&tag, fields) in &exif.children {
-            pointers.push((tag, tiff_exif::write_directory(enc, fields)?));
-        }
-    }
-    let mut im = enc.new_image::<C>(w, h)?;
-    if let Some((x, y)) = tags.dpi {
-        im.resolution_unit(ResolutionUnit::Inch);
-        im.x_resolution(dpi_rational(x));
-        im.y_resolution(dpi_rational(y));
-    }
-    let d = im.encoder();
-    if tags.reduced {
-        d.write_tag(Tag::Unknown(ifd::TAG_NEW_SUBFILE_TYPE), 1u32)?;
-    }
-    if tags.alpha {
-        // 2 = unassociated alpha
-        d.write_tag(Tag::ExtraSamples, &[2u16][..])?;
-    }
-    if let Some(icc) = tags.icc {
-        d.write_tag(Tag::IccProfile, Undefined(icc))?;
-    }
-    if let Some(xmp) = tags.xmp {
-        d.write_tag(Tag::Unknown(TAG_XMP), xmp)?;
-    }
-    for (tag, s) in &tags.text {
-        d.write_tag(*tag, *s)?;
-    }
-    if let Some(exif) = &tags.exif {
-        tiff_exif::write_fields(d, exif, |tag| !tags.text.iter().any(|(t, _)| t.to_u16() == tag))?;
-    }
-    for (tag, offset) in pointers {
-        d.write_tag(Tag::Unknown(tag), offset)?;
-    }
-    if let Some(r) = tags.photoshop_resources {
-        d.write_tag(Tag::Unknown(TAG_PHOTOSHOP), r)?;
-    }
-    if let Some(l) = tags.photoshop_layers {
-        d.write_tag(Tag::Unknown(TAG_IMAGE_SOURCE_DATA), Undefined(l))?;
-    }
-    im.write_data(data)
 }
 
 /// Writes the image with the colour type matching its layout and sample type.
@@ -1641,15 +1581,15 @@ fn estimated_size(img: &Image, tags: &TagSet<'_>) -> u64 {
 pub(crate) fn encode(src: &Image, plan: Plan, opts: &EncodeOptions) -> Result<Vec<u8>, CodecError> {
     let img = src.converted(plan.layout, plan.sample);
     let compression = match opts.tiff_compression {
-        TiffCompression::None => tiff::encoder::Compression::Uncompressed,
-        TiffCompression::Lzw => tiff::encoder::Compression::Lzw,
-        TiffCompression::Deflate => tiff::encoder::Compression::Deflate(tiff::encoder::DeflateLevel::Balanced),
-        TiffCompression::PackBits => tiff::encoder::Compression::Packbits,
+        TiffCompression::None => Compression::Uncompressed,
+        TiffCompression::Lzw => Compression::Lzw,
+        TiffCompression::Deflate => Compression::Deflate(tiff::encoder::DeflateLevel::Balanced),
+        TiffCompression::PackBits => Compression::Packbits,
     };
     let predictor = if !img.sample_type().is_float() && matches!(opts.tiff_compression, TiffCompression::Lzw | TiffCompression::Deflate) {
-        tiff::encoder::Predictor::Horizontal
+        Predictor::Horizontal
     } else {
-        tiff::encoder::Predictor::None
+        Predictor::None
     };
     let text: Vec<(Tag, &str)> = if opts.embed_metadata {
         img.meta
@@ -1664,6 +1604,8 @@ pub(crate) fn encode(src: &Image, plan: Plan, opts: &EncodeOptions) -> Result<Ve
     // TIFF writes no Orientation tag (= 1): keep the XMP from contradicting it.
     let xmp = if opts.embed_metadata { img.meta.xmp.as_deref().map(|x| crate::orientation::encoded_xmp(x, opts.keep_orientation)) } else { None };
     let tags = TagSet {
+        compression,
+        predictor,
         exif: if opts.embed_metadata { img.meta.exif.as_deref().and_then(tiff_exif::read) } else { None },
         icc: if opts.embed_icc { img.icc.as_deref() } else { None },
         xmp: xmp.as_deref().map(str::as_bytes),
@@ -1677,6 +1619,8 @@ pub(crate) fn encode(src: &Image, plan: Plan, opts: &EncodeOptions) -> Result<Ve
     };
     // A pyramid level holds the colour and alpha only, with the profile so it shows the same.
     let level_tags = TagSet {
+        compression,
+        predictor,
         exif: None,
         icc: tags.icc,
         xmp: None,

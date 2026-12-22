@@ -1,6 +1,7 @@
 //! Formats delegated to the `image` crate (pure-Rust features only):
 //! GIF, BMP, TGA, ICO, QOI and Radiance HDR. AVIF uses the shared native encoder.
 
+use std::borrow::Cow;
 use std::io::{Cursor, Read};
 
 use image::{DynamicImage, ImageDecoder, ImageFormat};
@@ -9,7 +10,7 @@ use crate::Format;
 use crate::error::CodecError;
 use crate::fidelity::Plan;
 use crate::image::{ChannelLayout, DecodeWarning, Image, SampleType};
-use crate::options::{EncodeOptions, Limits};
+use crate::options::{EncodeOptions, Limits, alloc_zeroed};
 
 fn image_format(f: Format) -> Option<ImageFormat> {
     Some(match f {
@@ -37,11 +38,13 @@ pub(crate) fn dimensions(f: Format, bytes: &[u8]) -> Result<(u32, u32), CodecErr
     if f == Format::Ico {
         ico_png_profiles_fit(bytes, u64::MAX)?;
     }
+    let bytes = &*zero_planes_as_one(f, bytes)?;
     image::ImageReader::with_format(Cursor::new(bytes), fmt).into_dimensions().map_err(|e| map_err(f, e))
 }
 
 pub(crate) fn decode(f: Format, bytes: &[u8], limits: &Limits) -> Result<Image, CodecError> {
     let fmt = image_format(f).ok_or_else(|| CodecError::unsupported(f, "not handled by image backend"))?;
+    let bytes = &*zero_planes_as_one(f, bytes)?;
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), fmt);
     let mut il = image::Limits::default();
     il.max_image_width = Some(limits.max_width);
@@ -99,6 +102,26 @@ fn gif_plausible(bytes: &[u8], w: u32, h: u32, bpp: u64) -> Result<(), CodecErro
         None => declared,
     };
     Limits::check_plausible(declared, bytes.len(), 1 << 14)
+}
+
+/// `bytes`, with a BMP plane count of 0 changed to 1: the decoder refuses any count but 1, while
+/// other readers take 0 as the one plane a BMP always has. Any other count is left to be refused.
+fn zero_planes_as_one(f: Format, bytes: &[u8]) -> Result<Cow<'_, [u8]>, CodecError> {
+    let header = bytes.get(14..18).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes);
+    // The count follows the image's size: two 16-bit fields in the 12-byte `BITMAPCOREHEADER`,
+    // two 32-bit ones from `BITMAPINFOHEADER` (40 bytes) on.
+    let at = match header {
+        Some(12) if f == Format::Bmp => 22,
+        Some(40..) if f == Format::Bmp => 26,
+        _ => return Ok(Cow::Borrowed(bytes)),
+    };
+    if bytes.get(at..at + 2) != Some(&[0u8, 0][..]) {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    let mut fixed = alloc_zeroed(bytes.len())?;
+    fixed.copy_from_slice(bytes);
+    fixed[at] = 1;
+    Ok(Cow::Owned(fixed))
 }
 
 /// Whether a BMP's `biCompression` is RLE8 or RLE4 (only headers of 40 bytes or more have one).

@@ -66,6 +66,13 @@ fn import_layered_tiff(name: &str, bytes: &[u8], page: Option<usize>) -> Result<
     if orientation != 1 {
         r.warnings.push("the TIFF's orientation tag was ignored so the layers stay aligned with the image".to_string());
     }
+    // Saved selections are extra samples of the composite, which the layer data doesn't repeat.
+    let extra = img.warnings.iter().find(|w| matches!(w, codecs::DecodeWarning::ExtraChannels { .. })).map(ToString::to_string);
+    if let Some(w) = extra
+        && !r.warnings.contains(&w)
+    {
+        r.warnings.push(w);
+    }
     Ok(r)
 }
 
@@ -619,6 +626,13 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
     let mut warnings = Vec::new();
     let cmyk_target = format.caps().layouts.iter().any(|layout| layout.is_cmyk());
     let mut img = document_to_image_for(doc, &mut warnings, cmyk_target, format.caps().layouts.iter().any(|l| l.is_lab()))?;
+    if format == Format::Tiff && doc.mode != ColorMode::Multichannel {
+        // A Multichannel document's channels are the image itself.
+        warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len() + usize::from(doc.quick_mask.is_some())));
+    }
+    if format == Format::Tiff && crate::tiff_layers::has_paths(doc) {
+        warnings.push("the document's paths are not written to a flat TIFF".into());
+    }
     if opts.xmp == XmpEmbed::None {
         // Export As's Metadata: None: the packet lists the text of every type layer and one id
         // per placed document (#647).

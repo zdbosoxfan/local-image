@@ -117,6 +117,13 @@ impl Ctx<'_> {
         true
     }
 
+    /// Gives back the scratch [`Self::charge`] took for `cost` bytes once `surface` holds the
+    /// result: only the tiles it keeps stay charged.
+    fn refund_scratch(&mut self, cost: usize, surface: &Surface) {
+        let kept = surface.tile_count().saturating_mul((TILE_SIZE * TILE_SIZE) as usize).saturating_mul(surface.format().bytes_per_pixel());
+        self.remaining = self.remaining.saturating_add(cost.saturating_sub(kept));
+    }
+
     fn padded_cost(&self, w: usize, h: usize, channels: usize) -> usize {
         w.saturating_add(128).saturating_mul(h.saturating_add(128)).saturating_mul(channels).saturating_mul(self.fmt.sample.bytes()).saturating_mul(3)
     }
@@ -198,6 +205,7 @@ impl Ctx<'_> {
         }
         let mut surf = Surface::from_interleaved(self.fmt, Rect::new(r.left, r.top, r.right, r.bottom), &bytes);
         surf.prune();
+        self.refund_scratch(self.padded_cost(w, h, self.cc + 1), &surf);
         surf
     }
 
@@ -219,6 +227,7 @@ impl Ctx<'_> {
             let bytes = be_to_ne_plane(&plane, self.mask_fmt.sample, w * h);
             surface.write_interleaved(Rect::new(rect.left, rect.top, rect.right, rect.bottom), &bytes);
             surface.prune();
+            self.refund_scratch(self.padded_cost(w, h, 1), &surface);
         }
         let params = m.parameters;
         Some(LayerMask {
@@ -1149,6 +1158,34 @@ mod file_input_regressions {
                 );
             }
             assert_eq!(crate::import("complete.psd", &file.to_bytes().unwrap()).unwrap().document.layers.len(), 2);
+        }
+    }
+
+    /// One pixel in two opposite corners makes a layer's bounds span the canvas while it keeps
+    /// two tiles: the budget has to fit every kept tile and one layer's scratch, not all scratch.
+    #[test]
+    fn sparse_canvas_sized_layers_are_charged_the_tiles_they_keep() {
+        let mut doc = Document::new("sparse", Size::new(512, 512), ColorMode::Rgb, SampleType::U8);
+        for name in ["bottom", "middle", "top"] {
+            let mut surface = Surface::new(doc.pixel_format());
+            let mut mask = LayerMask::reveal_all();
+            for corner in [0, 511] {
+                surface.write_pixel(corner, corner, &[1.0, 0.0, 0.0, 1.0]);
+                mask.surface.write_pixel(corner, corner, &[0.0]);
+            }
+            let mut layer = Layer::new(name, LayerContent::Raster(surface));
+            layer.mask = Some(mask);
+            doc.layers.push(layer);
+        }
+        let file = parsed_file(&doc, false);
+        let layer_scratch = (512 + 128) * (512 + 128) * 4 * 3;
+        let kept_tiles = 3 * 2 * 256 * 256 * (4 + 1);
+        let (opened, _) = psd_to_document_with_budget(&file, &lightcraft_sysmem::jobs::Interrupt::NONE, layer_scratch + kept_tiles).unwrap();
+        assert_eq!(opened.layers.len(), 3);
+        for (loaded, layer) in opened.layers.iter().zip(&doc.layers) {
+            assert_eq!(loaded.surface().unwrap().to_interleaved(doc.bounds()), layer.surface().unwrap().to_interleaved(doc.bounds()));
+            let pixels = |l: &Layer| l.mask.as_ref().unwrap().surface.to_interleaved(doc.bounds());
+            assert_eq!(pixels(loaded), pixels(layer));
         }
     }
 

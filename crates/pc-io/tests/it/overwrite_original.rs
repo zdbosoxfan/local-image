@@ -101,6 +101,41 @@ fn overwrite_original_refuses_a_lab_tiff() {
     assert!(error.contains("Lab originals can't be overwritten"), "{error}");
 }
 
+/// Photoshop stores a saved selection or spot plate as an extra sample of the TIFF. It is not
+/// imported, so opening says so and the file can't be overwritten without it.
+#[test]
+fn a_tiff_with_a_saved_channel_warns_on_open_and_is_not_overwritten() {
+    use lightcraft_tiff::{IfdBuilder, ImageData, TiffWriter, Value};
+    use photocraft_psd::tiff::{ByteOrder, ImageSourceData};
+    let rgb = Image::from_u8(2, 1, ChannelLayout::Rgb, vec![200, 100, 50, 20, 40, 60]).unwrap();
+    let png = photocraft_codecs::encode(&rgb, Format::Png, &EncodeOptions::default()).unwrap();
+    let doc = photocraft_io::import("composite", &png).unwrap().document;
+    let mut two_layers = doc.clone();
+    two_layers.layers.push(photocraft_doc::Layer::new("second", doc.layers[0].content.clone()));
+    let (layer_data, _) = ImageSourceData::from_psd(&photocraft_io::document_to_psd(&two_layers)).to_bytes(ByteOrder::Little).unwrap();
+    for layered in [false, true] {
+        // RGB and one unspecified extra sample (ExtraSamples 0), little-endian.
+        let mut ifd = IfdBuilder::new()
+            .with(256, Value::Long(vec![2]))
+            .with(257, Value::Long(vec![1]))
+            .with(258, Value::Short(vec![8; 4]))
+            .with(259, Value::Short(vec![1]))
+            .with(262, Value::Short(vec![2]))
+            .with(277, Value::Short(vec![4]))
+            .with(338, Value::Short(vec![0]));
+        if layered {
+            ifd = ifd.with(37724, Value::Undefined(layer_data.clone()));
+        }
+        ifd.set_image(ImageData::Strips { rows_per_strip: 1, strips: vec![vec![200, 100, 50, 255, 20, 40, 60, 0]] });
+        let original = TiffWriter::default().write(&[ifd]).unwrap();
+        let opened = photocraft_io::import("photo.tif", &original).unwrap();
+        assert_eq!(opened.document.layers.len(), if layered { 2 } else { 1 });
+        assert_eq!(opened.warnings.iter().filter(|w| w.contains("1 extra channel")).count(), 1, "layered {layered}: {:?}", opened.warnings);
+        let error = photocraft_io::export_over_original(&doc, &original, 85).unwrap_err().to_string();
+        assert!(error.contains("extra channels"), "layered {layered}: {error}");
+    }
+}
+
 #[test]
 fn overwrite_original_removes_stale_embedded_jpeg_thumbnail() {
     let red = Image::from_u8(4, 3, ChannelLayout::Rgb, [255, 0, 0].repeat(12)).unwrap();
