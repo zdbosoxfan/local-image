@@ -634,7 +634,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     }
                     Dialog::Merge { .. } => "Merge",
                     Dialog::Export { .. } => {
-                        let n = crate::control::export_targets(app).len();
+                        let n = crate::panels::export_dialog::dialog_targets(app, &dlg).len();
                         add_label = format!("{} {n} {}", li_i18n::library::t("Export"), li_i18n::library::t(if n == 1 { "Photo" } else { "Photos" }));
                         add_label.as_str()
                     }
@@ -1027,8 +1027,14 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         Dialog::CopySettings { groups } => app.run("develop.copy", json!({"groups": groups})),
         Dialog::SyncSettings { groups } => app.run("develop.sync", json!({"groups":groups})),
         Dialog::PasteSettings { groups } => app.run("develop.paste", json!({"groups": groups})),
-        Dialog::Export { dir, .. } => {
+        Dialog::Export { dir, photos, .. } => {
             let mut p = crate::panels::export_dialog::export_dialog_params(dlg);
+            if let Some((library, ids)) = photos {
+                if *library != app.session.library_generation {
+                    return Err(li_i18n::library::t("Another library was opened before the photos could be exported").to_string());
+                }
+                p["ids"] = json!(ids);
+            }
             p["dir"] = json!(dir);
             p["background"] = json!(true);
             app.run("app.export", p)
