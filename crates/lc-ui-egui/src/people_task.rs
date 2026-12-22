@@ -18,6 +18,8 @@ use std::sync::{
 enum Event {
     Model(Arc<dyn FaceTagger>),
     Row(PhotoId, String, Result<Vec<StoredFace>, String>),
+    /// Every row of one batch was sent; saving here keeps an interrupted run from starting over.
+    BatchDone,
     Seeds(PeopleData, Vec<(String, Vec<StoredFace>)>, usize),
     Done(Result<(), String>),
 }
@@ -126,6 +128,7 @@ pub fn start(app: &mut LightcraftApp, ids: &[PhotoId], headshots: Option<String>
                             c.add_step(1);
                         })
                     });
+                    let _ = tx.send(Event::BatchDone);
                 }
             }
             Ok(())
@@ -150,22 +153,29 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
     let Some(mut task) = app.people_task.take() else { return };
     // Opt-out or clearing data invalidates pending inference rather than recreating the cache.
     if !app.session.smart.prefs.faces_enabled || app.session.smart.people.data.model != task.model {
+        // The list has none of the rows this run already added.
+        app.ui.people.refresh = true;
         return;
     }
     let mut done = false;
-    let mut changed = false;
+    let mut seeded = false;
     loop {
         match task.rx.try_recv() {
             Ok(Event::Model(model)) => app.session.smart.people.tagger = Some(model),
-            Ok(Event::Row(id, key, row)) => match row.and_then(|faces| app.session.smart.people.store.insert(&task.model, key, faces)) {
-                Ok(()) => changed = true,
-                Err(e) => {
+            Ok(Event::Row(id, key, row)) => {
+                if let Err(e) = row.and_then(|faces| app.session.smart.people.store.insert(&task.model, key, faces)) {
                     app.ui.people.error = e.clone();
                     if let Some(Dialog::SmartSort { state }) = &mut app.ui.dialog {
                         state.failed.push((id, e));
                     }
                 }
-            },
+            }
+            Ok(Event::BatchDone) => {
+                if let Err(e) = app.session.smart.people.store.save() {
+                    app.ui.people.error = e.to_string();
+                    task.failed = true;
+                }
+            }
             Ok(Event::Seeds(seeds, records, skipped)) => {
                 let result = (|| {
                     for (key, faces) in records {
@@ -207,7 +217,7 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
                 app.ui.people.names.clear();
                 app.ui.people.notice =
                     if skipped == 0 { String::new() } else { li_i18n::tr_format!("Skipped {n} headshots without exactly one face", n = skipped) };
-                changed = true;
+                seeded = true;
             }
             Ok(Event::Done(result)) => {
                 if let Err(e) = result {
@@ -226,7 +236,8 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
             }
         }
     }
-    if changed || done {
+    // This pass covers the whole library and adds an undo step, so it waits for the end of a run.
+    if seeded || done {
         let result = (|| {
             app.session.smart.people.store.save().map_err(|e| e.to_string())?;
             let mut data = app.session.smart.people.data.clone();
