@@ -675,6 +675,9 @@ pub(crate) fn font_entry(name: &str) -> E {
     E::Dict(vec![("Name".into(), E::String(name.into())), ("Script".into(), E::Int(0)), ("FontType".into(), E::Int(1)), ("Synthetic".into(), E::Int(0))])
 }
 
+/// The largest EngineData `AntiAlias` number a platform-mode file keeps; the named modes are 0-4.
+const MAX_PLATFORM_ANTIALIAS: f64 = 255.0;
+
 /// Updates (or creates) an EngineData tree for `layer`.
 pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E {
     let k = 72.0 / if dpi.is_finite() && dpi > 0.0 { dpi } else { 72.0 };
@@ -707,6 +710,7 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
     };
     let old_style = template_runs(&e, "StyleRun");
     let old_para = template_runs(&e, "ParagraphRun");
+    let shift = OffsetMap::new(e.path(&["EngineDict", "Editor", "Text"]).and_then(E::as_str), &ed_text);
     // The template's starts are offsets in the old text: one inside a surrogate pair of the new
     // text can't be a cut, or the importer would read that run as a whole character.
     let mut pair_halves = Vec::new();
@@ -730,11 +734,21 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
         // place had them, so a model run splits where the template's runs do; an OpenType key the
         // model leaves out means off, so it goes.
         let end = at16 + n as i64;
-        let first = old_style.partition_point(|(start, _)| *start <= at16);
-        let cuts = old_style[first..].iter().map(|(start, _)| *start).take_while(|s| *s < end).filter(|s| pair_halves.binary_search(s).is_err());
+        let (old_at, old_end) = (shift.old_of(at16), shift.old_of(end));
+        let first = old_style.partition_point(|(start, _)| *start <= old_at);
+        let cuts = old_style[first..]
+            .iter()
+            .map(|(start, _)| *start)
+            .take_while(|s| *s < old_end)
+            .map(|s| shift.new_of(s))
+            .filter(|s| *s > at16 && *s < end && pair_halves.binary_search(s).is_err());
         let mut from = at16;
         for to in cuts.chain([end]) {
-            let old = run_at(&old_style, from).and_then(|r| r.path(&["StyleSheet", "StyleSheetData"]));
+            // Starts in a middle the edit shortened can map to one place.
+            if to <= from {
+                continue;
+            }
+            let old = run_at(&old_style, shift.old_of(from)).and_then(|r| r.path(&["StyleSheet", "StyleSheetData"]));
             let data = over(old, data.clone(), &OPENTYPE_KEYS.map(|(key, _)| key));
             let run = E::Dict(vec![("StyleSheet".into(), E::Dict(vec![("StyleSheetData".into(), data)]))]);
             match (sruns.last(), slens.last_mut()) {
@@ -760,8 +774,8 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
             n += 1;
         }
         // Spacing, hyphenation zones, composer, kinsoku and `LeadingType` aren't in the model: the
-        // paragraph at the same place keeps them.
-        let old = run_at(&old_para, at16).and_then(|r| r.path(&["ParagraphSheet", "Properties"]));
+        // paragraph the text came from keeps them.
+        let old = run_at(&old_para, shift.old_of(at16)).and_then(|r| r.path(&["ParagraphSheet", "Properties"]));
         let mut props = paragraph_properties(&p.style, k);
         // `LeadingType` 0 is only our default for a paragraph that has none.
         if let (E::Dict(items), Some(_)) = (&mut props, old.and_then(|o| o.get("LeadingType"))) {
@@ -804,7 +818,7 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
         // carries the exact mode. A platform-mode file keeps its own number (7 in files seen);
         // otherwise Smooth is the closest.
         AntiAlias::Windows | AntiAlias::WindowsLcd => {
-            dict.get("AntiAlias").and_then(E::as_f64).filter(|n| engine_antialias(*n).is_none()).map_or(3, |n| n as i64)
+            dict.get("AntiAlias").and_then(E::as_f64).filter(|n| n.fract() == 0.0 && (5.0..=MAX_PLATFORM_ANTIALIAS).contains(n)).map_or(3, |n| n as i64)
         }
     };
     dict.set("AntiAlias", E::Int(antialias));
@@ -880,20 +894,66 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
     e
 }
 
-/// The template's runs of `EngineDict/<key>`, each with its UTF-16 start offset.
+/// The template's runs of `EngineDict/<key>`, each with its UTF-16 start offset. A template
+/// whose lengths don't pair up with its runs (missing, short, not numbers or not positive) gives
+/// no runs: its starts can't be trusted to say which run covers a place.
 fn template_runs(e: &E, key: &str) -> Vec<(i64, E)> {
-    let runs = e.path(&["EngineDict", key, "RunArray"]).and_then(E::as_array).map(<[E]>::to_vec).unwrap_or_default();
-    let lens = arr_f(e.path(&["EngineDict", key, "RunLengthArray"]));
+    let runs = e.path(&["EngineDict", key, "RunArray"]).and_then(E::as_array).unwrap_or_default();
+    let lens = e.path(&["EngineDict", key, "RunLengthArray"]).and_then(E::as_array).unwrap_or_default();
+    if runs.len() != lens.len() {
+        return Vec::new();
+    }
     let mut at = 0i64;
-    runs.into_iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let start = at;
-            let n = lens.get(i).copied().filter(|n| *n > 0.0).unwrap_or(0.0);
-            at = at.saturating_add(n as i64);
-            (start, r)
-        })
-        .collect()
+    let mut out = Vec::with_capacity(runs.len());
+    for (r, n) in runs.iter().zip(lens) {
+        let Some(n) = n.as_f64().filter(|n| *n >= 1.0) else {
+            return Vec::new();
+        };
+        out.push((at, r.clone()));
+        at = at.saturating_add(n as i64);
+    }
+    out
+}
+
+/// Maps UTF-16 offsets between the template's text and the new text, which differ by one edit:
+/// the common prefix and suffix line up, and the changed middle maps position by position
+/// (clamped to the other side's middle).
+struct OffsetMap {
+    prefix: i64,
+    suffix: i64,
+    old_len: i64,
+    new_len: i64,
+}
+
+impl OffsetMap {
+    /// A template without text maps every offset to itself.
+    fn new(old: Option<&str>, new: &str) -> Self {
+        let new: Vec<u16> = new.encode_utf16().collect();
+        let old: Vec<u16> = old.map_or_else(|| new.clone(), |o| o.encode_utf16().collect());
+        let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+        let room = old.len().min(new.len()) - prefix;
+        let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
+        Self { prefix: prefix as i64, suffix: suffix as i64, old_len: old.len() as i64, new_len: new.len() as i64 }
+    }
+
+    fn old_of(&self, new: i64) -> i64 {
+        Self::shifted(new, self.prefix, self.suffix, self.new_len, self.old_len)
+    }
+
+    fn new_of(&self, old: i64) -> i64 {
+        Self::shifted(old, self.prefix, self.suffix, self.old_len, self.new_len)
+    }
+
+    /// `at` in a text of `from_len` units, as an offset in the other text, of `to_len` units.
+    fn shifted(at: i64, prefix: i64, suffix: i64, from_len: i64, to_len: i64) -> i64 {
+        if at >= from_len - suffix {
+            at + to_len - from_len
+        } else if at <= prefix {
+            at
+        } else {
+            prefix + (at - prefix).min(to_len - prefix - suffix)
+        }
+    }
 }
 
 /// The template run covering UTF-16 offset `at` (the last one past the old text's end).
