@@ -1,7 +1,7 @@
 //! The left "Catalog" panel: library sources, albums tree, and date groups.
 
 use egui::{Align2, Rect, Sense, pos2, vec2};
-use lightcraft_catalog::{Album, AlbumId, KeywordNode};
+use lightcraft_catalog::{Album, AlbumId, KeywordNode, PhotoId};
 use lightcraft_engine::LibrarySource;
 use serde_json::{Value, json};
 
@@ -645,6 +645,8 @@ fn drop_target(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_stroke(resp.rect.shrink2(vec2(8.0, 1.0)), 4.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
     if ui.input(|i| i.pointer.any_released()) {
+        // a collapsed stack dragged by its top photo brings all its photos
+        let ids = app.session.catalog.with_collapsed_stacks(&ids.into_iter().map(PhotoId).collect::<Vec<_>>());
         let n = ids.len();
         match app.run("album.addPhotos", json!({"id": a.id.0, "ids": ids})) {
             Ok(_) => app.toast(ui.ctx(), li_i18n::tr_format!("Added {n} photo{} to “{}”", if n == 1 { "" } else { "s" }, a.name, n = n)),

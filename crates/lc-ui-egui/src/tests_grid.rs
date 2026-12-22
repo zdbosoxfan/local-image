@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lightcraft_catalog::{Op, Photo, PhotoId, Source, Stack, StackId};
+use lightcraft_catalog::{AlbumId, Op, Photo, PhotoId, Source, Stack, StackId};
 use lightcraft_engine::Session;
 use serde_json::json;
 
@@ -161,4 +161,23 @@ fn selected_and_active_photos_get_an_accent_ring_in_both_grids() {
         assert_eq!(rings(&h, cell(other), accent.gamma_multiply(0.55), 2.0), 1, "{view:?}: selected ring");
         assert_eq!(rings(&h, cell(vis[2]), accent, 3.0) + rings(&h, cell(vis[2]), accent.gamma_multiply(0.55), 2.0), 0, "{view:?}: unselected");
     }
+}
+
+/// A collapsed stack dragged onto an album by its top photo adds every photo of the stack.
+#[test]
+fn dragging_a_collapsed_stack_onto_an_album_adds_all_its_photos() {
+    let app = LightcraftApp::new(Session::with_demo(), Services { png: None, ..Default::default() });
+    let mut h = Headless::new(app, [1300.0, 900.0], 1.0);
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.app.ui.left_panel = true;
+    let album = h.app.run("album.create", json!({"name": "Stack Target"})).unwrap()["id"].as_u64().unwrap();
+    let stack = h.app.session.visible()[..2].to_vec();
+    h.app.run("stack.group", json!({"ids": stack, "top": stack[0]})).unwrap();
+    h.settle(SETTLE);
+    let from = widget(&h, &format!("thumb:{}", stack[0].0)).expect("the stack's top is shown").center();
+    let to = widget(&h, &format!("source:album:{album}")).expect("the album's row is shown").center();
+    let r = h.request("ui.drag", json!({"x": from.x, "y": from.y, "toX": to.x, "toY": to.y, "steps": 12}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
+    assert_eq!(h.app.session.catalog.album(AlbumId(album)).unwrap().photos, stack);
 }

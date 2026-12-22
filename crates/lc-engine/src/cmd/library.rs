@@ -126,6 +126,12 @@ fn album_targets(s: &Session, targets: Vec<PhotoId>) -> Vec<PhotoId> {
     targets.into_iter().filter(|id| s.catalog.photo(*id).is_some()).collect()
 }
 
+/// The selection as commands that add to an album take it by default: a collapsed stack shows as one
+/// photo, but the stack is what was picked, so it comes whole. Ids named outright stay as they are.
+fn selection_with_stacks(s: &Session) -> Vec<PhotoId> {
+    s.catalog.with_collapsed_stacks(&s.selected())
+}
+
 fn album_param(p: &Value, key: &str, c: &str) -> Result<AlbumId> {
     p.get(key).and_then(Value::as_u64).map(AlbumId).ok_or_else(|| bad(c, format!("missing album `{key}`")))
 }
@@ -732,22 +738,30 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         // albums
-        cmd!("album.create", "New Album", ["File"], None, "{name, parent?: folderId, folder?: bool, addSelected?: bool}", always, |s, p| {
-            let name = str_param(p, "name").unwrap_or("Untitled Album").trim().to_string();
-            if name.is_empty() {
-                return Err(bad("album.create", "empty name"));
+        cmd!(
+            "album.create",
+            "New Album",
+            ["File"],
+            None,
+            "{name, parent?: folderId, folder?: bool, addSelected?: bool (a collapsed stack brings all its photos)}",
+            always,
+            |s, p| {
+                let name = str_param(p, "name").unwrap_or("Untitled Album").trim().to_string();
+                if name.is_empty() {
+                    return Err(bad("album.create", "empty name"));
+                }
+                let folder = bool_or(p, "folder", false);
+                let parent = p.get("parent").and_then(Value::as_u64).map(AlbumId);
+                let photos = if !folder && bool_or(p, "addSelected", false) { album_targets(s, selection_with_stacks(s)) } else { vec![] };
+                let id = s.catalog.alloc_album_id();
+                let cover = photos.first().copied();
+                s.commit(
+                    if folder { "New Folder" } else { "New Album" },
+                    Op::AddAlbum { album: Album { id, name, parent, folder, photos, cover, smart: None, quick: false } },
+                )?;
+                Ok(json!({"id": id.0}))
             }
-            let folder = bool_or(p, "folder", false);
-            let parent = p.get("parent").and_then(Value::as_u64).map(AlbumId);
-            let photos = if !folder && bool_or(p, "addSelected", false) { album_targets(s, s.selected()) } else { vec![] };
-            let id = s.catalog.alloc_album_id();
-            let cover = photos.first().copied();
-            s.commit(
-                if folder { "New Folder" } else { "New Album" },
-                Op::AddAlbum { album: Album { id, name, parent, folder, photos, cover, smart: None, quick: false } },
-            )?;
-            Ok(json!({"id": id.0}))
-        }),
+        ),
         cmd!(
             "album.createSmart",
             "New Smart Album…",
@@ -832,38 +846,46 @@ pub fn specs() -> Vec<CommandSpec> {
             s.commit("Move Album", Op::MoveAlbum { id, parent })?;
             ok()
         }),
-        cmd!("album.addPhotos", "Add to Album", ["Photo"], None, "{id: albumId, ids?: [photoIds]} (default: selection)", has_selection, |s, p| {
-            let id = album_param(p, "id", "album.addPhotos")?;
-            let targets = album_targets(s, super::photo_ids(p, "album.addPhotos")?.unwrap_or_else(|| s.selected()));
-            let al = s.catalog.album(id).ok_or_else(|| bad("album.addPhotos", "no such album"))?;
-            if al.is_smart() || al.folder {
-                return Err(bad("album.addPhotos", "smart albums and folders can't hold photos"));
-            }
-            let mut photos = al.photos.clone();
-            let before = photos.len();
-            for t in targets {
-                if !photos.contains(&t) {
-                    photos.push(t);
+        cmd!(
+            "album.addPhotos",
+            "Add to Album",
+            ["Photo"],
+            None,
+            "{id: albumId, ids?: [photoIds]} (default: selection, where a collapsed stack brings all its photos)",
+            has_selection,
+            |s, p| {
+                let id = album_param(p, "id", "album.addPhotos")?;
+                let targets = album_targets(s, super::photo_ids(p, "album.addPhotos")?.unwrap_or_else(|| selection_with_stacks(s)));
+                let al = s.catalog.album(id).ok_or_else(|| bad("album.addPhotos", "no such album"))?;
+                if al.is_smart() || al.folder {
+                    return Err(bad("album.addPhotos", "smart albums and folders can't hold photos"));
                 }
+                let mut photos = al.photos.clone();
+                let before = photos.len();
+                for t in targets {
+                    if !photos.contains(&t) {
+                        photos.push(t);
+                    }
+                }
+                let added = photos.len() - before;
+                // every photo was in already, or none was left: no undo step, and redo stays
+                if added == 0 {
+                    return Ok(json!({"added": 0}));
+                }
+                let cover = al.cover.or(photos.first().copied());
+                s.commit("Add to Album", Op::Batch { ops: vec![Op::SetAlbumPhotos { id, photos }, Op::SetAlbumCover { id, cover }] })?;
+                Ok(json!({"added": added}))
             }
-            let added = photos.len() - before;
-            // every photo was in already, or none was left: no undo step, and redo stays
-            if added == 0 {
-                return Ok(json!({"added": 0}));
-            }
-            let cover = al.cover.or(photos.first().copied());
-            s.commit("Add to Album", Op::Batch { ops: vec![Op::SetAlbumPhotos { id, photos }, Op::SetAlbumCover { id, cover }] })?;
-            Ok(json!({"added": added}))
-        }),
+        ),
         cmd!(
             "album.toggleTarget",
             "Add to Target Album",
             [],
             None,
-            "{ids?} — B: adds the photos to the target album (the Quick Collection unless one is set), or removes them when they're all in it → {album, added}; ids the library doesn't have are dropped (none left: nothing changes and `added` is null)",
+            "{ids?} (default: selection, where a collapsed stack brings all its photos) — B: adds the photos to the target album (the Quick Collection unless one is set), or removes them when they're all in it → {album, added}; ids the library doesn't have are dropped (none left: nothing changes and `added` is null)",
             has_selection,
             |s, p| {
-                let targets = album_targets(s, super::photo_ids(p, "album.toggleTarget")?.unwrap_or_else(|| s.selected()));
+                let targets = album_targets(s, super::photo_ids(p, "album.toggleTarget")?.unwrap_or_else(|| selection_with_stacks(s)));
                 let target = s.target_album.filter(|a| s.catalog.album(*a).is_some_and(|al| !al.is_smart() && !al.folder));
                 // nothing left to toggle: no album is made or changed
                 if targets.is_empty() {
