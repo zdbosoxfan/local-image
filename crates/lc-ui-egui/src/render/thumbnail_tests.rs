@@ -68,8 +68,10 @@ fn failures_retry_after_revision_and_quick_only_is_not_final() {
     r.remember_thumb(&p, 384, 77, false);
     r.pending.insert(Slot::ThumbQuick(p.id), (77, 11));
     assert!(!r.thumb_current(&p, 384, 10));
-    r.failed.insert(slot, (77, "no decoder".into(), 0));
+    r.failed.insert(slot, (77, "no decoder".into(), 0, Some(p.id)));
     assert!(r.thumb_current(&p, 384, 10));
+    assert_eq!(r.failure_of(slot, p.id), Some("no decoder"));
+    assert_eq!(r.failure_of(slot, PhotoId(p.id.0 + 1)), None, "another photo's error");
     r.catalog_rev = 1;
     assert!(!r.thumb_current(&p, 384, 10));
 }

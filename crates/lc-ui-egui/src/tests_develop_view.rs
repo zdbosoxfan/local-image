@@ -14,6 +14,7 @@ use serde_json::json;
 
 use crate::LightcraftApp;
 use crate::headless::Headless;
+use crate::panels::detail::before_view::stand_in_shows;
 use crate::panels::detail::{fit_rect, native_px, pixel_rect};
 use crate::render::Slot;
 use crate::state::{BeforeAfter, Zoom};
@@ -328,6 +329,82 @@ fn a_split_wipe_keeps_both_halves_and_the_overlays_in_register() {
         assert!(mid.0.abs() < 1e-3 && mid.1.abs() < 1e-3, "{case}: the before half ends at the after view's middle");
         let canvas = h.app.widgets.iter().find(|(w, _)| w == "canvas:image").map(|(_, r)| *r);
         assert!(canvas.is_some_and(|c| (c.min - after.min).length() < 1e-3 && (c.max - after.max).length() < 1e-3), "{case}: canvas {canvas:?}");
+    }
+}
+
+/// Settings with an edit that a Before view must not show.
+fn brighter() -> DevelopSettings {
+    let mut edited = DevelopSettings::default();
+    edited.light.exposure = 1.5;
+    edited
+}
+
+/// The part of the canvas a Before view has to itself in `mode`, at Fit.
+fn before_area(h: &Headless, mode: BeforeAfter) -> Rect {
+    let mut area = h.app.canvas_rect.unwrap();
+    match mode {
+        BeforeAfter::SideBySide => area.max.x = area.center().x,
+        BeforeAfter::TopBottom => area.max.y = area.center().y,
+        _ => {}
+    }
+    area
+}
+
+/// Whether the last frame says `text` within `area`.
+fn says(h: &Headless, text: &str, area: Rect) -> bool {
+    h.view
+        .shapes()
+        .iter()
+        .any(|c| matches!(&c.shape, egui::epaint::Shape::Text(t) if t.galley.text() == text && area.contains(t.visual_bounding_rect().center())))
+}
+
+/// Until the Before render of a photo arrives, its preview and thumbnail (which show the current,
+/// edited settings) don't stand in for it, so switching photos with Before on never flashes the
+/// edits first. They still stand in for the After view, and for Before when the photo's settings are
+/// its before settings (nothing to tell apart).
+#[test]
+fn an_edited_photo_shows_no_edited_stand_in_for_before() {
+    let (mut h, _work) = loupe_of([600, 400], [600, 400], DevelopSettings::default(), Zoom::Fit, 1.0);
+    let id = PhotoId(1);
+    h.app.session.execute("beforeAfter.setBefore", &json!({"source": "current"})).unwrap();
+    assert!(stand_in_shows(&h.app, id, Slot::Before), "settings = before settings: the stand-in looks the same");
+    h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+    assert!(!stand_in_shows(&h.app, id, Slot::Before), "edited: the stand-in would show the edits");
+    assert!(stand_in_shows(&h.app, id, Slot::Main), "the After view still uses the stand-in");
+    assert!(stand_in_shows(&h.app, id, Slot::Preview));
+}
+
+/// With no stand-in for an edited photo's Before view, the view says why it is empty while its
+/// render is on its way, as the After view does, instead of a blank frame.
+#[test]
+fn an_empty_before_view_says_it_is_rendering() {
+    let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+    h.app.ui.before_after = BeforeAfter::Original;
+    h.step();
+    let area = before_area(&h, BeforeAfter::Original);
+    assert!(says(&h, "Rendering…", area), "the empty Before view says it is rendering");
+    work.finish(&mut h, Slot::Before, false);
+    assert!(!says(&h, "Rendering…", area), "gone once the render lands");
+}
+
+/// A Before render that fails while the After one succeeds shows its error in the Before pane, and
+/// no edited stand-in takes its place. There and in the Before view alone, the photo opens fine, so
+/// the error comes without the "can't be opened" heading.
+#[test]
+fn a_failed_before_render_says_so_in_its_pane() {
+    const ERROR: &str = "the test's Before render fails";
+    for mode in [BeforeAfter::SideBySide, BeforeAfter::TopBottom, BeforeAfter::Original] {
+        let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+        h.app.ui.before_after = mode;
+        h.step();
+        work.finish(&mut h, Slot::Main, false);
+        let job = work.last(Slot::Before).expect("a Before render");
+        work.1.borrow_mut().push((Slot::Before, RenderResult { rendered: Err(ERROR.into()), ..job.cancelled() }, 1.0));
+        h.step();
+        h.step();
+        assert!(says(&h, ERROR, before_area(&h, mode)), "{mode:?}: the Before pane shows its error");
+        let canvas = h.app.canvas_rect.unwrap();
+        assert!(!says(&h, "This photo can't be opened", canvas), "{mode:?}: no \"can't be opened\" for a photo that opens");
     }
 }
 

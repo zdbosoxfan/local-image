@@ -16,6 +16,7 @@ use crate::state::{BeforeAfter, RightPanel, Zoom};
 use crate::theme::Tokens;
 use crate::widgets::register;
 
+pub(crate) mod before_view;
 pub(crate) mod guided;
 mod loupe_labels;
 pub(crate) mod mask_tools;
@@ -398,12 +399,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         app.renderer.request(Slot::Before, job, 90);
     }
     let p = ui.painter_at(canvas);
-    // what a view slot shows: its own render of this photo, else the stand-ins (no blank frame
-    // between photos, and the full render replaces them in place); and where its pixels went
+    // what a view slot shows: its own render of this photo, else the stand-ins it may show (no blank
+    // frame between photos, and the full render replaces them in place); and where its pixels went
     let draw = |slot: Slot, r: Rect| -> (&'static str, Rect) {
         let mine = |s: Slot| app.renderer.textures.get(&s).filter(|t| t.photo == id);
         let (tex, what) = if let Some(t) = mine(slot) {
             (t, "render")
+        } else if !before_view::stand_in_shows(app, id, slot) {
+            return ("none", r);
         } else if let Some(t) = mine(Slot::Preview) {
             (t, t.quick.map(quick_name).unwrap_or("preview"))
         } else if let Some(t) = app.renderer.thumb(id) {
@@ -430,12 +433,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         composite_button = Some(button);
         (shown, drawn) = ("compositing", img_rect);
     } else if let Some(br) = before_img {
-        draw(Slot::Before, br);
+        if draw(Slot::Before, br).0 == "none" {
+            before_view::none_message(app, &p, &t, areas[0], id, Slot::Before);
+        }
         (shown, drawn) = draw(Slot::Main, img_rect);
         p.text(pos2(br.left(), br.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text_dim);
         p.text(pos2(img_rect.left(), img_rect.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("After"), t.font(12.0), t.text_dim);
     } else if show_before {
         (shown, drawn) = draw(Slot::Before, img_rect);
+        if shown == "none" {
+            before_view::none_message(app, &p, &t, canvas, id, Slot::Before);
+        }
         p.text(pos2(img_rect.left() + 8.0, img_rect.top() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text);
     } else if let Some((_key, label)) = &hover_key
         && let Some(tex) = app.renderer.textures.get(&Slot::Hover).filter(|t| t.photo == id)
@@ -458,21 +466,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 None => main,
             };
         if shown == "none" {
-            match app.renderer.failure(Slot::Main) {
-                Some(e) => {
-                    p.text(
-                        canvas.center() - vec2(0.0, 10.0),
-                        Align2::CENTER_CENTER,
-                        li_i18n::library::t("This photo can't be opened"),
-                        t.semibold(14.0),
-                        t.text,
-                    );
-                    p.text(canvas.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, e, t.font(12.0), t.text_dim);
-                }
-                None => {
-                    p.text(canvas.center(), Align2::CENTER_CENTER, li_i18n::library::t("Rendering…"), t.font(13.0), t.text_dim);
-                }
-            }
+            before_view::none_message(app, &p, &t, canvas, id, Slot::Main);
         }
     }
     app.loupe_shown = Some((id, shown));
