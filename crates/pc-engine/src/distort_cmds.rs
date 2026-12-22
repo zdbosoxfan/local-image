@@ -10,6 +10,9 @@
 //! resampling. The params are the data in every case (strokes, pins and planes are small
 //! compared with a field or a mesh, and replay is deterministic), so nothing needs a blob.
 
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use lightcraft_sysmem::jobs::Interrupt;
 use photocraft_algo::liquify::{LiquifyField, LiquifyStroke, apply_liquify, auto_cell};
 use photocraft_algo::perspective::{PerspectiveMap, Plane, Straighten, straighten};
 use photocraft_algo::puppet::{PuppetDensity, PuppetMode, PuppetPin, PuppetWarp, puppet_warp, puppet_warp_with_mask};
@@ -245,45 +248,93 @@ fn check_locks(l: &Layer, group: Locks, position: bool) -> Result<()> {
     Ok(())
 }
 
-/// Shared driver: a smart object records `cmd` as a smart filter; a pixel layer is edited in
-/// place by `f(surface, selection)`.
-pub(crate) type MaskFn<'a> = Option<&'a dyn Fn(&Surface) -> Surface>;
-/// Deforms a layer's pixels (with the selection and canvas); an `Err` leaves the layer as it was
-/// (upstream 3f7d8afc).
-pub(crate) type LayerFn<'a> = &'a dyn Fn(&Surface, Option<&Surface>, Rect) -> Result<Surface>;
+/// Deforms a linked layer mask the same way as the layer.
+pub(crate) type MaskFn = Option<Box<dyn Fn(&Surface) -> Surface + Send>>;
+/// Deforms a layer's pixels (with the selection and canvas); `None` when they would not change. An
+/// `Err` leaves the layer as it was (upstream 3f7d8afc).
+pub(crate) type LayerFn = Box<dyn Fn(&Surface, Option<&Surface>, Rect, &Interrupt) -> Result<Option<Surface>> + Send>;
+/// Work done before a smart object records its smart filter (Liquify measures its field there for
+/// the result).
+pub(crate) type SmartFn = Option<Box<dyn FnOnce(&Interrupt) -> Result<()> + Send>>;
 
-pub(crate) fn run_on_layer(s: &mut Session, cmd: &str, label: &str, p: &Value, moves: bool, f: LayerFn, mask: MaskFn) -> Result<Value> {
+/// Shared driver: a smart object records `cmd` as a smart filter (after `smart`); a pixel layer is
+/// edited in place by `f(surface, selection)`. A background job when started with
+/// [`Session::start`]: a missing, locked or non-pixel layer is refused before it starts, and its
+/// result applies as one undo step. When `f` changes nothing there is no step (`changed: false`).
+/// `finish` completes the command's result.
+pub(crate) fn run_on_layer(
+    s: &mut Session,
+    cmd: &str,
+    label: &str,
+    p: &Value,
+    moves: bool,
+    f: LayerFn,
+    mask: MaskFn,
+    smart: SmartFn,
+    finish: impl FnOnce(Value) -> Value + Send + 'static,
+) -> Result<Value> {
     let id = target(s, p)?;
     let mut params = p.clone();
     if let Value::Object(m) = &mut params {
         m.remove("layer");
     }
-    s.edit(label, |doc: &mut Document, _| {
-        let canvas = doc.bounds();
-        let selection = doc.selection.clone();
-        let group = crate::transform_cmds::group_locks(doc, id);
-        let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-        if let LayerContent::Smart(_) = l.content {
-            let sf = SmartFilter { command: cmd.to_string(), params: params.clone(), blend: photocraft_color::BlendMode::Normal, opacity: 1.0, visible: true };
-            return crate::smart_cmds::add_smart_filter(doc, id, sf, selection.as_ref());
-        }
+    let mut doc = (*s.active().ok_or(EngineError::NoDocument)?.doc).clone();
+    let group = crate::transform_cmds::group_locks(&doc, id);
+    let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+    let smart_object = matches!(l.content, LayerContent::Smart(_));
+    if !smart_object {
         if moves {
             float_background(l);
         }
         check_locks(l, group, moves)?;
-        let LayerContent::Raster(surf) = &mut l.content else {
+        if !matches!(l.content, LayerContent::Raster(_)) {
             return Err(EngineError::Other(format!("{label} needs a pixel layer (rasterize it first)")));
-        };
-        *surf = f(surf, selection.as_ref(), canvas)?;
-        // A linked layer mask follows a geometric warp.
-        if let (Some(mf), Some(m)) = (mask, l.mask.as_mut())
-            && m.linked
-        {
-            m.surface = mf(&m.surface);
         }
-        Ok(())
-    })?;
-    Ok(json!({"layer": id.0, "changed": true}))
+    }
+    let (cmd, name, step) = (cmd.to_string(), label.to_string(), label.to_string());
+    crate::jobs::run(
+        s,
+        label,
+        true,
+        move |ctx| {
+            ctx.check()?;
+            let canvas = doc.bounds();
+            let selection = doc.selection.clone();
+            if smart_object {
+                let sf = SmartFilter { command: cmd, params, blend: photocraft_color::BlendMode::Normal, opacity: 1.0, visible: true };
+                ctx.stage(0.0, 1.0, &name, |ctl| {
+                    if let Some(smart) = smart {
+                        smart(ctl)?;
+                    }
+                    crate::smart_cmds::add_smart_filter(&mut doc, id, sf, selection.as_ref())
+                })?;
+                return Ok(Some(doc));
+            }
+            let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+            let Some(out) = ctx.stage(0.0, 0.9, &name, |ctl| f(crate::pixels_mut(l)?, selection.as_ref(), canvas, ctl))? else {
+                return Ok(None);
+            };
+            ctx.check()?;
+            // A linked layer mask follows a geometric warp.
+            if let (Some(mf), Some(m)) = (mask, l.mask.as_mut())
+                && m.linked
+            {
+                m.surface = ctx.stage(0.9, 1.0, &name, |_| mf(&m.surface));
+            }
+            *crate::pixels_mut(l)? = out;
+            Ok(Some(doc))
+        },
+        move |s, doc: Option<Document>| {
+            let changed = doc.is_some();
+            if let Some(doc) = doc {
+                s.edit(&step, move |d, _| {
+                    *d = doc;
+                    Ok(())
+                })?;
+            }
+            Ok(finish(json!({"layer": id.0, "changed": changed})))
+        },
+    )
 }
 
 fn liquify(s: &mut Session, p: &Value) -> Result<Value> {
@@ -294,30 +345,41 @@ fn liquify(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"layer": id.0, "changed": false}));
     }
     let t0 = Stopwatch::start();
-    let field = LiquifyField::from_strokes(canvas, cell, &strokes);
-    let smart = matches!(s.active().and_then(|d| d.doc.layer(id)).map(|l| &l.content), Some(LayerContent::Smart(_)));
-    if field.is_identity() && !smart {
-        return Ok(json!({"layer": id.0, "changed": false}));
-    }
-    let r = run_on_layer(
+    // Replaying the strokes over a large canvas takes a while, so the job builds the field and
+    // leaves its largest displacement here for the result.
+    let found: Arc<OnceLock<f32>> = Arc::default();
+    let (moved, measured, smart_strokes) = (found.clone(), found.clone(), strokes.clone());
+    run_on_layer(
         s,
         LIQUIFY,
         "Liquify",
         p,
         false,
-        &|surf, sel, _| {
+        Box::new(move |surf, sel, _, ctl| {
+            let field = LiquifyField::from_strokes(canvas, cell, &strokes);
+            moved.get_or_init(|| field.max_displacement());
+            if field.is_identity() {
+                return Ok(None);
+            }
+            ctl.check()?;
             let out = apply_liquify(surf, &field);
-            Ok(match sel {
+            Ok(Some(match sel {
                 Some(sel) => mix_by_selection(surf, &out, sel)?,
                 None => out,
-            })
-        },
+            }))
+        }),
         None,
-    )?;
-    let mut r = r;
-    r["ms"] = json!(t0.ms());
-    r["maxDisplacement"] = json!(field.max_displacement());
-    Ok(r)
+        Some(Box::new(move |ctl| {
+            measured.get_or_init(|| LiquifyField::from_strokes(canvas, cell, &smart_strokes).max_displacement());
+            ctl.check()?;
+            Ok(())
+        })),
+        move |mut r| {
+            r["ms"] = json!(t0.ms());
+            r["maxDisplacement"] = json!(found.get());
+            r
+        },
+    )
 }
 
 /// Lifts the selected pixels (when there is a selection), deforms them with `f` and puts them
@@ -347,23 +409,27 @@ fn puppet(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         return Ok(json!({"layer": id.0, "changed": false}));
     }
     let it = interp(cmd, p)?;
-    let too_far = || bad(cmd, "the pins stretch the content too far: the result would cover more than 2^30 pixels");
+    let name = cmd.to_string();
     let linked = s.active().and_then(|d| d.doc.layer(id)).and_then(|l| l.mask.as_ref()).filter(|m| m.linked).map(|m| m.surface.clone());
-    let moved_mask = std::cell::RefCell::new(None);
-    let layer_fn = |surf: &Surface, sel: Option<&Surface>, _: Rect| {
+    // The layer's warp solves the mesh once and leaves the moved mask here for the mask step.
+    let moved_mask: Arc<Mutex<Option<Surface>>> = Arc::default();
+    let left = moved_mask.clone();
+    let layer_fn: LayerFn = Box::new(move |surf, sel, _, _| {
         deform_selected(surf, sel, &|x| {
             // As `puppet_surface` sizes it.
             let b = x.covered_bounds();
             if b.is_empty() {
                 return Ok(x.clone());
             }
+            let too_far = || bad(&name, "the pins stretch the content too far: the result would cover more than 2^30 pixels");
             let (out, mask) = puppet_warp_with_mask(x, b, &w, it, linked.as_ref()).ok_or_else(too_far)?;
-            *moved_mask.borrow_mut() = mask;
+            *left.lock().unwrap_or_else(PoisonError::into_inner) = mask;
             Ok(out)
         })
-    };
-    let mask_fn = |m: &Surface| moved_mask.borrow_mut().take().unwrap_or_else(|| m.clone());
-    run_on_layer(s, cmd, "Puppet Warp", p, true, &layer_fn, Some(&mask_fn))
+        .map(Some)
+    });
+    let mask_fn: MaskFn = Some(Box::new(move |m| moved_mask.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_else(|| m.clone())));
+    run_on_layer(s, cmd, "Puppet Warp", p, true, layer_fn, mask_fn, None, |r| r)
 }
 
 fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
@@ -375,21 +441,25 @@ fn perspective(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     }
     let it = interp(cmd, p)?;
     let map = PerspectiveMap::new(&planes);
-    let mask_fn = |m: &Surface| match &map {
+    let mask_fn: MaskFn = Some(Box::new(move |m| match &map {
         Some(map) => warp_mesh_gray(m, &|x, y| map.map(x, y), Interp::Bilinear),
         None => m.clone(),
-    };
-    let mut r = run_on_layer(
+    }));
+    let warped = planes.clone();
+    run_on_layer(
         s,
         cmd,
         "Perspective Warp",
         p,
         true,
-        &|surf, sel, _| deform_selected(surf, sel, &|x| Ok(perspective_surface(x, &planes, it))),
-        Some(&mask_fn),
-    )?;
-    r["planes"] = json!(planes);
-    Ok(r)
+        Box::new(move |surf, sel, _, _| deform_selected(surf, sel, &|x| Ok(perspective_surface(x, &warped, it))).map(Some)),
+        mask_fn,
+        None,
+        move |mut r| {
+            r["planes"] = json!(planes);
+            r
+        },
+    )
 }
 
 pub fn specs() -> Vec<CommandSpec> {

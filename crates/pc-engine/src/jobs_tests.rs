@@ -549,3 +549,56 @@ fn completed_open_results_keep_admission_ids_when_tabs_change_before_poll() {
         assert!(s.documents().iter().any(|st| st.doc.id.0 == result["documentId"].as_u64().unwrap()));
     }
 }
+
+#[test]
+fn distortions_run_as_jobs_with_the_inline_result() {
+    let cage = [[60, 40], [240, 40], [240, 160], [60, 160]];
+    for (cmd, label, p) in [
+        ("filter.liquify", "Liquify", json!({"strokes": [{"tool": "forwardWarp", "size": 80, "points": [[120, 100], [160, 100]]}]})),
+        ("edit.puppetWarp", "Puppet Warp", json!({"pins": [{"src": [60, 100], "dst": [60, 100]}, {"src": [240, 100], "dst": [240, 70]}]})),
+        (
+            "edit.perspectiveWarp",
+            "Perspective Warp",
+            json!({"planes": [{
+                "src": [[30, 20], [270, 20], [270, 180], [30, 180]],
+                "dst": [[50, 20], [250, 20], [270, 180], [30, 180]],
+            }]}),
+        ),
+        ("edit.transform.cage", "Cage", json!({"cage": cage, "target": [[80, 40], [260, 50], [240, 160], [60, 160]]})),
+    ] {
+        let mut inline = session(300, 200);
+        let expected = inline.execute(cmd, p.clone()).unwrap();
+        assert_eq!(expected["changed"], true, "{cmd}: {expected}");
+
+        let mut s = session(300, 200);
+        let before = pixels(&s);
+        let steps = s.active().unwrap().history.past_len();
+        let id = job(s.start(cmd, p).unwrap());
+        // The canvas shows the pre-job state until the job is applied.
+        assert_eq!(pixels(&s), before, "{cmd}");
+        let e = wait_event(&mut s, id);
+        let JobOutcome::Done(v) = &e.outcome else { panic!("{cmd}: {e:?}") };
+        assert_eq!(v["changed"], true, "{cmd}: {v}");
+        assert_eq!(e.label, label);
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "{cmd}: one undo step");
+        assert_eq!(pixels(&s), pixels(&inline), "{cmd}: same pixels as the synchronous command");
+        assert!(s.undo());
+        assert_eq!(pixels(&s), before, "{cmd}: undo");
+    }
+}
+
+#[test]
+fn a_cancelled_liquify_leaves_the_document_unchanged() {
+    let mut s = session(1600, 1200);
+    let doc_before = s.active().unwrap().doc.clone();
+    let steps = s.active().unwrap().history.past_len();
+    let stroke = json!({"strokes": [{"tool": "bloat", "size": 600, "points": [[800, 600], [820, 600], [840, 600]]}]});
+    let id = job(s.start("filter.liquify", stroke).unwrap());
+    assert!(s.cancel_job(id));
+    assert_eq!(wait_event(&mut s, id).outcome, JobOutcome::Cancelled);
+    s.join_cancelled_jobs();
+    assert!(s.poll_jobs().is_empty(), "nothing arrives later");
+    let st = s.active().unwrap();
+    assert!(Arc::ptr_eq(&st.doc, &doc_before), "the document snapshot was not replaced");
+    assert_eq!(st.history.past_len(), steps);
+}

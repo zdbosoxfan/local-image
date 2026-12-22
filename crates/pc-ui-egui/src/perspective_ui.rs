@@ -150,11 +150,15 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
 /// Runs the warp and ends the mode. A refused warp leaves the mode open with its planes.
 pub fn commit(app: &mut PhotocraftApp) -> Result<(), String> {
     let Some(s) = app.distort.perspective.as_ref() else { return Ok(()) };
-    if !s.planes.is_empty() && !PerspectiveMap::is_identity(&s.planes) {
-        let (command, params) = (s.command.clone(), json!({"planes": s.planes, "layer": s.layer.0}));
-        app.run(&command, params)?;
+    if s.planes.is_empty() || PerspectiveMap::is_identity(&s.planes) {
+        app.distort.perspective = None;
+        return Ok(());
     }
-    app.distort.perspective = None;
+    let (command, params) = (s.command.clone(), json!({"planes": s.planes, "layer": s.layer.0}));
+    let started = app.run(&command, params)?;
+    if let Some(s) = app.distort.perspective.take() {
+        crate::distort_ui::keep_committed(app, &started, s.layer, |distort| distort.perspective = Some(s));
+    }
     Ok(())
 }
 

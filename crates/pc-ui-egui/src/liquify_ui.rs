@@ -485,6 +485,7 @@ pub fn commit(app: &mut PhotocraftApp) -> Result<Value, String> {
     };
     if let Some(d) = app.distort.liquify.take() {
         remember(app, &d.opts);
+        crate::distort_ui::keep_committed(app, &result, d.layer, |distort| distort.liquify = Some(d));
     }
     Ok(result)
 }
