@@ -34,6 +34,7 @@ use crate::media::ProbeInfo;
 
 #[cfg(test)]
 mod tests;
+mod watch;
 
 /// File extensions LightCraft imports (lower case).
 pub const EXTENSIONS: &[&str] = lightcraft_codecs::PHOTO_EXTENSIONS;
@@ -758,6 +759,8 @@ enum PreparedItem {
         hash: Option<String>,
     },
     Failed(String, String),
+    /// The file could be read, but its destination couldn't take the copy.
+    TransferFailed(String, String),
     Kept(Kept),
     Ready(Box<ReadyFile>),
 }
@@ -1245,7 +1248,7 @@ fn append_completed_entries(
                         }
                         items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None })));
                     }
-                    CopyOutcome::Failed(error) => items.push(PreparedItem::Failed(path, error)),
+                    CopyOutcome::Failed(error) => items.push(PreparedItem::TransferFailed(path, error)),
                     CopyOutcome::Skipped => {}
                 }
             }
@@ -1515,6 +1518,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut new_hash: HashMap<String, PhotoId> = HashMap::new();
     // browsed records brought up to date with their replaced files: their cached previews are stale
     let mut stale: Vec<PhotoId> = Vec::new();
+    let settled = watch::settled(s, opts, &prepared.items);
     for it in prepared.items {
         match it {
             PreparedItem::Promote(id, fresh) => {
@@ -1556,7 +1560,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     _ => report.duplicates.push(Duplicate { path, existing: existing.map(|i| i.0), reason, existing_deleted: trashed.is_some() }),
                 }
             }
-            PreparedItem::Failed(path, e) => report.failed.push((path, e)),
+            PreparedItem::Failed(path, e) | PreparedItem::TransferFailed(path, e) => report.failed.push((path, e)),
             PreparedItem::Kept(k) => report.kept.push(k),
             PreparedItem::Ready(r) => {
                 let ReadyFile { path, stored, info, sidecar, placed: pl } = *r;
@@ -1652,6 +1656,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
     }
+    s.auto_import_seen.extend(settled.into_iter().map(|path| (path, u64::MAX)));
     for id in stale {
         s.media.forget(id);
     }

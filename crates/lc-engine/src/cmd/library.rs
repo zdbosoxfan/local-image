@@ -921,6 +921,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{folder?: path | null (off), copy?: bool (copy into the library's Originals, else add in place), album?: name | null} — a watched folder whose new photos are added as they arrive (library.autoImportScan; the app scans every few seconds) → the settings",
             always,
             |s, p| {
+                let before = s.import_defaults.clone();
                 if let Some(f) = p.get("folder") {
                     s.import_defaults.auto_folder = match f.as_str().map(str::trim).filter(|f| !f.is_empty()) {
                         Some(f) if std::path::Path::new(f).is_dir() || cfg!(target_arch = "wasm32") => Some(f.to_string()),
@@ -934,7 +935,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 if let Some(a) = p.get("album") {
                     s.import_defaults.auto_album = a.as_str().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
                 }
-                s.save_prefs()?;
+                if let Err(e) = s.save_prefs() {
+                    s.import_defaults = before;
+                    return Err(e);
+                }
                 let d = &s.import_defaults;
                 Ok(json!({"folder": d.auto_folder, "copy": d.auto_copy, "album": d.auto_album}))
             }
@@ -944,7 +948,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Auto Import Now",
             [],
             None,
-            "{listing?: [[path, size]] (the folder as listed by the caller, e.g. on a worker thread), start?: bool (false: return the `library.import` params as `import` instead of importing)} — add the watched folder's new photos (files the library doesn't have yet; partial / still-copying files wait for the next scan) → {imported, folder, import?}",
+            "{listing?: [[path, size]] (the folder as listed by the caller, e.g. on a worker thread), start?: bool (false: return the `library.import` params as `import` instead of importing)} — add the watched folder's new photos (files the library doesn't have yet; partial / still-copying files wait for the next scan, copies the destination couldn't take are tried again) → {imported, folder, failed?: [[path, error]], import?}",
             always,
             |s, p| {
                 let Some(folder) = s.import_defaults.auto_folder.clone() else { return Ok(json!({"imported": [], "folder": null})) };
@@ -967,7 +971,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     if known.contains(&ps) {
                         continue;
                     }
-                    // each file is tried once (a non-photo isn't retried every scan)
+                    // a file that was imported, skipped or can't be read isn't tried again
                     if s.auto_import_seen.get(&ps) == Some(&u64::MAX) {
                         continue;
                     }
@@ -989,18 +993,25 @@ pub fn specs() -> Vec<CommandSpec> {
                         None => params["albumName"] = json!(a),
                     }
                 }
-                for f in &fresh {
-                    s.auto_import_seen.insert(f.clone(), u64::MAX);
+                // a copy is done with once it is committed: until then the file keeps its size here,
+                // so one the destination couldn't take is tried again
+                if mode == "add" {
+                    s.auto_import_seen.extend(fresh.into_iter().map(|f| (f, u64::MAX)));
                 }
                 if p.get("start").and_then(Value::as_bool) == Some(false) {
                     // the caller imports them (the app: on a worker thread)
                     return Ok(json!({"imported": [], "folder": folder, "import": params}));
                 }
                 let sel = s.selection.clone();
-                let r = s.execute("library.import", &params)?;
+                let r = s.execute("library.import", &params);
                 // arriving photos don't take over the selection
                 s.selection = sel;
-                Ok(json!({"imported": r["imported"], "folder": folder}))
+                let r = r?;
+                let mut result = json!({"imported": r["imported"], "folder": folder});
+                if r["failed"].as_array().is_some_and(|f| !f.is_empty()) {
+                    result["failed"] = r["failed"].clone();
+                }
+                Ok(result)
             }
         ),
         cmd!("album.removePhotos", "Remove from Album", [], None, "{id: albumId, ids?}", has_selection, |s, p| {

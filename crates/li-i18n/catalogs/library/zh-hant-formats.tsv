@@ -16,6 +16,7 @@
 	Adding photos… {} of {}	正在新增照片… {}／{}
 	All {n} selected photos move by the same amount.	所有 {n} 張選取的照片會調整相同的時間。
 	Auto ({})	自動（{}）
+	Auto Import: {} added, {} failed	自動匯入：已新增 {} 張，{} 張失敗
 	Auto Sync: edits apply to {n} photos	自動同步：編輯會套用至 {n} 張照片
 	Automatic ({} MB)	自動（{} MB）
 	Build 1:1 Previews ({scope})	建立 1:1 預覽（{scope}）

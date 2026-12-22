@@ -21,6 +21,7 @@
 	Analyse {n} Photos	Analisis {n} Foto
 	Analysing {done} of {total} — {file}	Menganalisis {done} dari {total} — {file}
 	Auto ({})	Otomatis ({})
+	Auto Import: {} added, {} failed	Impor Otomatis: {} ditambahkan, {} gagal
 	Auto Sync: edits apply to {n} photos	Sinkronisasi Otomatis: pengeditan berlaku untuk {n} foto
 	Auto: {lens}	Otomatis: {lens}
 	Automatic ({} MB)	Otomatis ({} MB)

@@ -14,6 +14,7 @@
 	Added {n} photo{} to My Photos	已将 {n} 张照片添加到我的照片{0:.0}
 	Added {n} photo{} to “{}”	已将 {n} 张照片添加到“{1}”{0:.0}
 	All {n} selected photos move by the same amount.	所选 {n} 张照片将按相同幅度移动。
+	Auto Import: {} added, {} failed	自动导入：已添加 {} 张，{} 张失败
 	Auto Sync: edits apply to {n} photos	自动同步：编辑将应用到 {n} 张照片
 	Automatic ({} MB)	自动（{0} MB）
 	Click {}:1	单击 {0}:1
