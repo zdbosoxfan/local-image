@@ -510,6 +510,28 @@ fn a_thumbnail_failed_at_one_size_is_still_asked_at_another() {
     assert!(!app.renderer.is_pending(Slot::Thumb(id)));
 }
 
+/// A thumbnail that rendered at one size is asked for again at the size that failed (its file can
+/// be readable by now): once, not every frame.
+#[test]
+fn a_failed_size_is_asked_once_more_after_another_size_rendered() {
+    let (mut app, work, ctx) = fixture();
+    let id = PhotoId(1);
+    let mut ask = |size| {
+        crate::panels::grid::request_thumb(&mut app, id, size, 10);
+        if size == 512 {
+            return fail_jobs(&mut app, &work, &ctx, MISSING);
+        }
+        let jobs = std::mem::take(&mut work.borrow_mut().jobs);
+        let asked = jobs.len();
+        for (slot, job) in jobs {
+            finish(&mut app, &work, &ctx, slot, job.run());
+        }
+        asked
+    };
+    let asked: Vec<usize> = [512, 256, 512, 256, 512, 256, 512].into_iter().map(&mut ask).collect();
+    assert_eq!(asked, [1, 1, 1, 0, 0, 0, 0]);
+}
+
 /// Compare asks for its tiles' thumbnails at 256 px, outside `grid::request_thumb`, while the
 /// filmstrip under it asks at 512 px on a 2x display, first in the frame. Compare's request
 /// replaces the filmstrip's, so the failure that comes back is Compare's.

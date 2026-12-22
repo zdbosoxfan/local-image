@@ -474,19 +474,23 @@ impl Renderer {
     /// photo and the catalog as they are now. `failed` holds the last failure only, so a missing
     /// file shown at two sizes (the grid or Compare and the filmstrip) would be asked for, fail and
     /// be logged every frame. Another size is still asked once: it can be in the thumbnail cache.
+    /// Once `failed` forgets the slot (it rendered at some size) every size is asked again.
     pub fn thumb_failed(&self, slot: Slot, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize) -> bool {
-        self.thumb_inputs
-            .get(&photo.id)
-            .is_some_and(|asked| asked.photo.as_ptr() == Arc::as_ptr(photo) && asked.failed.contains(&(slot, bucket, self.catalog_rev)))
+        self.failed.contains_key(&slot)
+            && self
+                .thumb_inputs
+                .get(&photo.id)
+                .is_some_and(|asked| asked.photo.as_ptr() == Arc::as_ptr(photo) && asked.failed.contains(&(slot, bucket, self.catalog_rev)))
     }
 
     /// Remember that `slot`'s job `key` failed.
     fn note_failure(&mut self, slot: Slot, key: u64, error: String) {
+        let failed_before = self.failed.contains_key(&slot);
         if let Slot::Thumb(id) | Slot::ThumbQuick(id) = slot
             && let Some(asked) = self.thumb_inputs.get_mut(&id)
             && asked.key == key
         {
-            asked.failed.retain(|f| f.2 == self.catalog_rev);
+            asked.failed.retain(|f| f.2 == self.catalog_rev && (failed_before || f.0 != slot));
             asked.failed.push((slot, asked.bucket, self.catalog_rev));
         }
         self.failed.insert(slot, (key, error, self.catalog_rev));
