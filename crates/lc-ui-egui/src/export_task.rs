@@ -17,7 +17,8 @@ use lightcraft_sysmem::JobCtl;
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
-use crate::panels::export_dialog::{apply_export_params, new_dialog, ready_to_export_photos};
+use crate::panels::export_dialog::{apply_export_params, new_dialog, ready_to_export};
+use crate::state::Dialog;
 
 pub struct ExportTask {
     library_generation: u64,
@@ -121,9 +122,7 @@ pub fn export_previous(app: &mut LightcraftApp) -> Result<Value, String> {
                 let done = match missing {
                     Ok(true) => {
                         if app.ui.dialog.is_none() {
-                            let mut dlg = new_dialog(String::new());
-                            apply_export_params(&mut dlg, &prev, true);
-                            app.ui.dialog = Some(dlg);
+                            app.ui.dialog = Some(previous_dialog(app, &prev, String::new(), ids));
                         }
                         Err(li_i18n::library::t("The previous export folder is no longer available. Choose another folder.").to_string())
                     }
@@ -139,13 +138,22 @@ pub fn export_previous(app: &mut LightcraftApp) -> Result<Value, String> {
     Ok(json!({"background": true}))
 }
 
+/// The Export dialog with the params `prev` of an earlier export, for `ids` whatever is selected by the time it is confirmed.
+fn previous_dialog(app: &LightcraftApp, prev: &Value, dir: String, ids: Vec<PhotoId>) -> Dialog {
+    let mut dlg = new_dialog(dir);
+    apply_export_params(&mut dlg, prev, true);
+    if let Dialog::Export { photos, .. } = &mut dlg {
+        *photos = Some((app.session.library_generation, ids));
+    }
+    dlg
+}
+
 /// Export `ids` with the params `prev` of an earlier export, asking first about files in the way when
 /// it did. An error when it has to ask while another dialog is open, whose entries it would discard.
 fn repeat_export(app: &mut LightcraftApp, prev: &Value, ids: &[PhotoId]) -> Result<Value, String> {
     let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
-    let mut dlg = new_dialog(dir);
-    apply_export_params(&mut dlg, prev, true);
-    if !ready_to_export_photos(app, &mut dlg, ids) {
+    let mut dlg = previous_dialog(app, prev, dir, ids.to_vec());
+    if !ready_to_export(app, &mut dlg) {
         if app.ui.dialog.is_some() {
             return Err(li_i18n::library::t(
                 "Some files already exist in the destination. Close the open dialog and choose Export with Previous again.",
@@ -286,8 +294,12 @@ mod library_origin_tests {
         };
         let mut app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
         app.session.last_export = Some(json!({"dir": previous, "format": "png", "width": 32}));
+        let visible = app.session.visible_cloned();
+        let first = visible[0];
+        app.run("library.select", json!({"ids": [first]})).unwrap();
 
         assert_eq!(app.run("app.exportPrevious", json!({})), Ok(json!({"background": true})));
+        app.run("library.select", json!({"ids": [visible[1]]})).unwrap();
         assert!(crate::tasks::wait(&mut app, &egui::Context::default(), std::time::Duration::from_secs(60)));
         assert!(!wrote.load(Ordering::Relaxed), "no files go to the old folder");
         assert!(
@@ -295,6 +307,19 @@ mod library_origin_tests {
             "{:?}",
             app.ui.dialog
         );
+        let mut draft = app.ui.dialog.take().unwrap();
+        let replacement = base.join("renamed").to_string_lossy().into_owned();
+        let Dialog::Export { dir, photos, .. } = &mut draft else { panic!("expected the replacement Export dialog") };
+        assert_eq!(*photos, Some((app.session.library_generation, vec![first])));
+        *dir = replacement.clone();
+        let result = crate::panels::dialogs::confirm_dialog(&mut app, &draft).unwrap();
+        let original = std::path::Path::new(&app.session.catalog.photo(first).unwrap().file_name).file_stem().unwrap().to_string_lossy().into_owned();
+        let files = result["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0]["path"].as_str().is_some_and(|path| path.ends_with(&format!("{original}.png"))), "{files:?}");
+        assert!(wrote.load(Ordering::Relaxed));
+        app.run("dialog.export", json!({})).unwrap();
+        assert!(matches!(&app.ui.dialog, Some(Dialog::Export { dir, photos: None, .. }) if *dir == replacement), "{:?}", app.ui.dialog);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

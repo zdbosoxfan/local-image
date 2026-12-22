@@ -123,6 +123,15 @@ pub fn new_dialog(dir: String) -> Dialog {
         existing: None,
         after: String::new(),
         after_app: String::new(),
+        photos: None,
+    }
+}
+
+/// The photos the dialog exports: the ones it was opened for, else [`crate::control::export_targets`].
+pub fn dialog_targets(app: &mut LightcraftApp, dlg: &Dialog) -> Vec<PhotoId> {
+    match dlg {
+        Dialog::Export { photos: Some((_, ids)), .. } => ids.clone(),
+        _ => crate::control::export_targets(app),
     }
 }
 
@@ -173,7 +182,7 @@ fn effective(dlg: &Dialog) -> Option<ExportOptions> {
 /// File Naming ▸ Example: the first photo's exported file name.
 pub fn example_name(app: &mut LightcraftApp, dlg: &Dialog) -> Option<String> {
     let o = effective(dlg)?;
-    let id = *crate::control::export_targets(app).first()?;
+    let id = *dialog_targets(app, dlg).first()?;
     Some(o.file_name_for(app.session.catalog.photo(id)?, 1))
 }
 
@@ -190,14 +199,9 @@ fn existing_outputs(app: &LightcraftApp, dlg: &Dialog, ids: &[PhotoId]) -> usize
 
 /// A repeated confirmation cannot bypass a pending Existing Files question.
 pub fn ready_to_export(app: &mut LightcraftApp, dlg: &mut Dialog) -> bool {
-    let ids = crate::control::export_targets(app);
-    ready_to_export_photos(app, dlg, &ids)
-}
-
-/// [`ready_to_export`] for an export of `ids`, whatever is selected.
-pub fn ready_to_export_photos(app: &LightcraftApp, dlg: &mut Dialog, ids: &[PhotoId]) -> bool {
     if matches!(dlg, Dialog::Export { ask_existing: true, existing: None, .. }) {
-        let count = existing_outputs(app, dlg, ids);
+        let ids = dialog_targets(app, dlg);
+        let count = existing_outputs(app, dlg, &ids);
         if let Dialog::Export { existing, .. } = dlg {
             *existing = Some(count);
         }
@@ -321,7 +325,7 @@ fn short_path(p: &str) -> String {
 pub fn body(app: &mut LightcraftApp, ui: &mut Ui, dlg: &mut Dialog) -> bool {
     let before = choices(dlg);
     let t = Tokens::get(ui.ctx());
-    let targets = crate::control::export_targets(app);
+    let targets = dialog_targets(app, dlg);
     let n = targets.len();
     let unsaved = targets.iter().filter(|id| app.host_composites.contains_key(id)).count();
     // Reserve the title, footer and margins measured from the complete window.
