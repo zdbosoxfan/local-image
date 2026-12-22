@@ -392,6 +392,21 @@ impl CoverageTask<'_> {
         let want_col = color.is_some() && nc > 0;
         // Snapshot tiles share storage until this dab actually touches them.
         let cov = Arc::make_mut(&mut tile.cov);
+        if color.is_none() && depth.is_none() {
+            // Coverage alone updates by row spans. `&` and `|` avoid branches, so the loop can vectorise.
+            let span = tr.width() as usize;
+            for y in tr.y0..tr.y1 {
+                let from = (y - rect.y0) as usize * w + (tr.x0 - rect.x0) as usize;
+                let to = ((y - ty * COV_TILE) * COV_TILE + (tr.x0 - tx * COV_TILE)) as usize;
+                for (&v, dst) in vals[from..from + span].iter().zip(&mut cov[to..to + span]) {
+                    let c = *dst;
+                    let nv = c + v * (ceil - c);
+                    let unchanged = (v <= 0.0) | (nv <= c);
+                    *dst = if (ceil > c) & !unchanged { nv } else { c };
+                }
+            }
+            return;
+        }
         let depths = Arc::make_mut(&mut tile.depth);
         let cols = Arc::make_mut(&mut tile.col);
         for y in tr.y0..tr.y1 {
