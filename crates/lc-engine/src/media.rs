@@ -69,8 +69,12 @@ impl SettingsHashes {
 // `look` out at its default, so a raw with a picked DCP that carries a curve keeps its hash while it
 // now renders differently.
 // The Camera look follows a DNG's own profile curve under Automatic.
-// 28: Sony's downsized (M / S) raws convert from the white their samples were balanced to.
-pub const RENDER_CACHE_VERSION: u64 = 28;
+// 28: a raw whose JPEG fits no camera look keeps its camera profile's colour.
+// 29: a fitted camera look matrix whose rows aren't led by their own channel is refused.
+// 30: a camera look matrix that tinted grey is fitted with grey kept neutral.
+// 31: a camera look keeps a small subject's colour in a mostly neutral photo.
+// 32: Sony's downsized (M / S) raws convert from the white their samples were balanced to.
+pub const RENDER_CACHE_VERSION: u64 = 32;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];

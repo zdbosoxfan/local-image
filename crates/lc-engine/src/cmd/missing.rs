@@ -234,8 +234,10 @@ impl FindPlan {
 ///    name and size. Several such files are ambiguous: the photo is skipped and reported in
 ///    `ambiguous`, never guessed (two cameras' `IMG_0001.CR3` of one size are different photos).
 ///
-/// Files that are already some photo's original, or that another photo was just matched with,
-/// are not used.
+/// Rules 1 and 2 run for every photo before rule 3: a file a photo's content confirms is that
+/// photo's, even when another photo with the same name and no size or hash on record comes first
+/// (camera file counters wrap, so an old and a new photo can share a name). Files that are already
+/// some photo's original, or that another photo was just matched with, are not used.
 pub fn plan_find_missing(candidates: &[FindCandidate], folder: &str) -> std::result::Result<FindPlan, String> {
     if !Path::new(folder).is_dir() {
         return Err(format!("{folder}: not a folder"));
@@ -260,22 +262,20 @@ pub fn plan_find_missing(candidates: &[FindCandidate], folder: &str) -> std::res
     let mut hashes: HashMap<String, Option<String>> = HashMap::new();
     let mut hash_of = |f: &str, h: &str| hashes.entry(f.to_string()).or_insert_with(|| file_hash(f)).as_deref() == Some(h);
     let size_of = |f: &str| std::fs::metadata(f).map(|m| m.len()).ok();
-    let mut used: HashSet<String> = HashSet::new();
-    let mut plan = FindPlan::default();
-    for c in &lost {
+    // the files with the photo's name and size
+    let named = |c: &FindCandidate| {
         let name = Path::new(&c.path).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        by_name.get(&name).map(|v| v.iter().filter(|f| c.size == 0 || size_of(f) == Some(c.size)).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    let mut used: HashSet<String> = HashSet::new();
+    let mut confirmed: Vec<Option<(String, MatchBy)>> = vec![None; lost.len()];
+    for (c, slot) in lost.iter().zip(&mut confirmed) {
+        let Some(h) = c.hash.as_deref() else { continue };
         let size = c.size;
-        let hash = c.hash.as_deref();
-        let named: Vec<&String> = by_name
-            .get(&name)
-            .map(|v| v.iter().filter(|f| !used.contains(*f) && (size == 0 || size_of(f) == Some(size))).collect())
-            .unwrap_or_default();
         // 1. same name and size, confirmed by the content hash
-        let mut hit: Option<(String, MatchBy)> = hash.and_then(|h| named.iter().find(|f| hash_of(f, h))).map(|f| (f.to_string(), MatchBy::Name));
+        let mut hit = named(c).into_iter().find(|f| !used.contains(*f) && hash_of(f, h)).map(|f| (f.clone(), MatchBy::Name));
         // 2. renamed: same content, and same size when one is on record
-        if hit.is_none()
-            && let Some(h) = hash
-        {
+        if hit.is_none() {
             let found = if size > 0 {
                 let sizes = by_size.get_or_insert_with(|| {
                     let mut m: HashMap<u64, Vec<String>> = HashMap::new();
@@ -292,9 +292,17 @@ pub fn plan_find_missing(candidates: &[FindCandidate], folder: &str) -> std::res
             };
             hit = found.map(|f| (f.clone(), MatchBy::Content));
         }
+        if let Some((path, _)) = &hit {
+            used.insert(path.clone());
+        }
+        *slot = hit;
+    }
+    let mut plan = FindPlan::default();
+    for (c, mut hit) in lost.iter().zip(confirmed) {
         // 3. same name and size only (no hash, or the file was edited in place): one candidate
         //    is taken, several are ambiguous and skipped rather than guessed
         if hit.is_none() {
+            let named: Vec<&String> = named(c).into_iter().filter(|f| !used.contains(*f)).collect();
             match named.as_slice() {
                 [one] => hit = Some(((*one).clone(), MatchBy::Name)),
                 [] => {}
@@ -391,7 +399,8 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_hash;
+    use super::{FindCandidate, MatchBy, file_hash, plan_find_missing};
+    use lightcraft_catalog::PhotoId;
 
     /// A FIFO or device in the searched folder never ends: only regular files are hashed.
     #[cfg(unix)]
@@ -412,5 +421,27 @@ mod tests {
         std::fs::write(&f, b"pixels").unwrap();
         assert_eq!(file_hash(f.to_str().unwrap()), Some(lightcraft_preview::ContentId::of(b"pixels").to_string()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A camera's file counter wraps, so an old photo with no size or hash on record and a newer one
+    /// with both can share a file name. The newer photo's file is found by its content; the old
+    /// photo, earlier in the catalog, must not take that file by its name alone first.
+    #[test]
+    fn a_content_match_takes_its_file_before_a_name_only_match() {
+        let dir = std::env::temp_dir().join(format!("lc-find-confirmed-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let moved = dir.join("moved");
+        std::fs::create_dir_all(&moved).unwrap();
+        let bytes = b"the newer photo's pixels";
+        std::fs::write(moved.join("DSC09354.png"), bytes).unwrap();
+        let at = |sub: &str| dir.join(sub).join("DSC09354.png").to_string_lossy().into_owned();
+        let old = FindCandidate { id: PhotoId(1), path: at("2025"), size: 0, hash: None };
+        let hash = Some(lightcraft_preview::ContentId::of(bytes).to_string());
+        let new = FindCandidate { id: PhotoId(2), path: at("2026"), size: bytes.len() as u64, hash };
+        let plan = plan_find_missing(&[old, new], moved.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let found: Vec<(PhotoId, MatchBy)> = plan.found.iter().map(|f| (f.id, f.by)).collect();
+        assert_eq!(found, vec![(PhotoId(2), MatchBy::Name)], "{plan:?}");
+        assert_eq!(plan.missing, 1, "the old photo stays missing: {plan:?}");
     }
 }
