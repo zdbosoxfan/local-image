@@ -305,3 +305,41 @@ fn an_exif_rating_is_reread_like_import_reads_it() {
     assert_eq!(s.catalog.photo(id).unwrap().rating, 3, "{read}");
     let _ = std::fs::remove_dir_all(&src);
 }
+
+/// A sidecar that is there but isn't UTF-8 text is a failed read: the photo's embedded XMP doesn't stand in for it, and
+/// the catalog and the undo steps stay as they were.
+#[test]
+fn a_non_utf8_sidecar_does_not_fall_back_to_the_embedded_xmp() {
+    let src = temp_dir("non-utf8-sidecar");
+    let file = src.join("photo.jpg");
+    let metadata = lightcraft_meta::Metadata { rating: Some(4), title: Some("Embedded title".into()), ..Default::default() };
+    let packet = lightcraft_meta::write_xmp(&metadata, None);
+    let original = encode_as("photo.jpg", &lightcraft_codecs::EncodeMeta { xmp: Some(&packet), ..Default::default() });
+    std::fs::write(&file, &original).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
+    let id = s.catalog.photos().next().unwrap().id;
+    s.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+    s.execute("photo.rate", &json!({"rating": 2})).unwrap();
+    let previous_title = s.catalog.photo(id).unwrap().meta.title.clone();
+    s.execute("photo.setMeta", &json!({"title": "Catalog title"})).unwrap();
+    let before = s.catalog.photo(id).unwrap().clone();
+    let sidecar = src.join("photo.xmp");
+    let invalid = [0xffu8, 0xfe, 0x80];
+    std::fs::write(&sidecar, invalid).unwrap();
+
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["read"], json!([]), "{read}");
+    assert_eq!(read["failed"].as_array().unwrap().len(), 1, "{read}");
+    assert_eq!(read["failed"][0]["id"], id.0);
+    let photo = s.catalog.photo(id).unwrap();
+    assert_eq!((photo.rating, &photo.meta.title), (before.rating, &before.meta.title));
+    assert_eq!(photo.develop, before.develop);
+
+    s.execute("edit.undo", &json!({})).unwrap();
+    let photo = s.catalog.photo(id).unwrap();
+    assert_eq!((photo.rating, &photo.meta.title), (2, &previous_title), "a failed read adds no undo step");
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(std::fs::read(&sidecar).unwrap(), invalid);
+    let _ = std::fs::remove_dir_all(&src);
+}

@@ -860,7 +860,7 @@ fn read_regular(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// The text of the sidecar at `path`, read as [`read_regular`] reads it. One that can't be read
-/// (too large, not a regular file, not UTF-8) is logged and reads as no sidecar.
+/// (too large, not a regular file, not UTF-8) is logged and gives `None`.
 pub(crate) fn read_sidecar_text(path: &Path) -> Option<String> {
     let text = read_regular(path, SIDECAR_READ_MAX).and_then(|b| String::from_utf8(b).map_err(std::io::Error::other));
     text.inspect_err(|e| log::warn!("{}: sidecar not read: {e}", path.display())).ok()
@@ -886,10 +886,9 @@ pub fn read_packet(original: &str, kind: MediaKind, naming: SidecarNaming) -> Op
 
 /// [`read_packet`] for a catalogued photo: never a stem sidecar that a sibling owns.
 pub fn read_packet_in(original: &str, kind: MediaKind, lookup: SidecarLookup) -> Option<(String, PathBuf)> {
-    if let Some(sc) = find_sidecar_in(original, lookup)
-        && let Some(s) = read_sidecar_text(&sc)
-    {
-        return Some((s, sc));
+    if let Some(sc) = find_sidecar_in(original, lookup) {
+        // one that can't be read is a failed read: the packet in the original may be older than what it holds
+        return read_sidecar_text(&sc).map(|s| (s, sc));
     }
     if kind == MediaKind::Video {
         return None;
