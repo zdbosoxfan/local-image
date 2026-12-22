@@ -291,7 +291,7 @@ pub fn check_frame_count(n: usize) -> Result<()> {
 }
 
 /// Stitch `frames` (oriented, linear) into a panorama.
-pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
     let n = frames.len();
     check_frame_count(n)?;
     check(progress, 0.01, "Finding features")?;
@@ -347,6 +347,10 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         .collect();
     check(progress, 0.6, "Exposure compensation")?;
     compensate_gains(&tiles, &mut gains, &frames);
+    // The tiles hold every pixel the blend needs: free the photos' own before it takes its memory.
+    for frame in &mut frames {
+        frame.image = RgbFrame::new(0, 0);
+    }
 
     // seams: label = max feather weight
     let mut best = vec![0f32; pw * ph];
@@ -364,6 +368,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
             }
         });
     }
+    drop(best); // only the labels are read from here on
     check(progress, 0.7, "Blending")?;
     // Raw frames clip at different compensated levels; saturated values all take the highest,
     // and the seam owner's saturated channels stay exactly there through blending.
@@ -429,7 +434,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         }
     });
     check(progress, 0.92, "Finishing")?;
-    let (mut image, alpha) = finish::boundary_warp(&image, &alpha, opts.boundary_warp / 100.0);
+    let (mut image, alpha) = finish::boundary_warp(image, alpha, opts.boundary_warp / 100.0);
     let crop = if opts.auto_crop {
         finish::auto_crop(&alpha).map(|(x, y, w, h)| [x as f64 / cw as f64, y as f64 / ch as f64, w as f64 / cw as f64, h as f64 / ch as f64])
     } else {
