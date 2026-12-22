@@ -280,6 +280,32 @@ mod tests {
         assert!((n[1] / n[0] - 0.5 * base[1] / base[0]).abs() < 1e-9);
     }
 
+    /// A Sony downsized (M / S) ARW stores linear YCbCr already balanced to as shot, so it hands over unit
+    /// multipliers. Its As Shot is the white it was balanced to, as for the full-size file with those multipliers,
+    /// not the unit multipliers read through the camera's matrices.
+    #[test]
+    fn a_pre_balanced_raw_reads_as_shot_from_the_white_it_was_balanced_to() {
+        let mut color = ColorData::default();
+        crate::camera_matrices::fill(&mut color, "SONY", "ILCE-7M4");
+        let mul = [2.2f32, 1.0, 1.6];
+        let mut full = raw_with(color.clone());
+        full.wb_multipliers = Some(mul);
+        let full = as_shot_white_xy(&full);
+        let mut small = raw_with(ColorData { analog_balance: Some(mul.map(f64::from)), ..color.clone() });
+        small.wb_multipliers = Some([1.0; 3]);
+        let white = as_shot_white_xy(&small);
+        assert!((white.x - full.x).abs() < 1e-9 && (white.y - full.y).abs() < 1e-9, "{white:?} {full:?}");
+        let (temp, tint) = cct::xy_to_temp_tint(white);
+        assert!((3500.0..7000.0).contains(&temp) && tint.abs() < 30.0, "{temp} {tint}");
+        // the samples render as delivered at that white
+        let wb = camera_transform(&small, white).wb;
+        assert!(wb.iter().all(|v| (v - 1.0).abs() < 1e-6), "{wb:?}");
+        // without the white it was balanced to, the unit multipliers read as a very warm, green white
+        small.color = color;
+        let (temp, tint) = cct::xy_to_temp_tint(as_shot_white_xy(&small));
+        assert!(temp < 2500.0 && tint < -100.0, "{temp} {tint}");
+    }
+
     #[test]
     fn fallback_without_matrix() {
         let mut raw = raw_with(ColorData::default());
