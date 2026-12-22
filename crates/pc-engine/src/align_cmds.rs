@@ -256,12 +256,6 @@ fn placement(canvas: Rect, aligned: Rect, locked: bool) -> Result<Option<Placeme
 fn place_aligned(doc: &mut Document, cmd: &str, ids: &[LayerId], placed: &[LayerId], p: Placement) -> Result<()> {
     let old = doc.bounds();
     let grew = p.size != (old.width(), old.height());
-    if grew {
-        // The white border is dense in the Background; refuse before it is allocated.
-        let background = doc.layers.first().filter(|l| crate::extra_cmds::is_background(l));
-        let bpp = background.and_then(|l| l.surface()).map_or(0, |s| 4 * s.channels() as u64);
-        crate::allocation::check_dense(Rect::from_xywh(0, 0, p.size.0, p.size.1), bpp, "Auto-Align Layers")?;
-    }
     let (ox, oy) = p.origin;
     let (Some(ex), Some(ey)) = (p.shift.0.checked_sub(ox), p.shift.1.checked_sub(oy)) else {
         return Err(EngineError::Other("Auto-Align's placement is out of range".into()));
