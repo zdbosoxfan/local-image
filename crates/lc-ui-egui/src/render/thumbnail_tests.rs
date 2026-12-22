@@ -751,3 +751,25 @@ fn explicit_clear_repairs_same_key_bad_pixels_and_rejects_old_same_key_job() {
         expected.as_bytes()
     );
 }
+
+/// A view left alone for a minute gives its stage buffers back, and no sooner. A render that came
+/// and went between two polls starts the wait again.
+#[test]
+fn idle_views_release_their_stages_after_a_minute() {
+    let (mut app, work, ctx) = fixture();
+    let held = |app: &crate::LightcraftApp| {
+        let memory = app.renderer.memory();
+        ["cpuBytes", "gpuBytes"].map(|kind| memory["stageCaches"][kind].as_u64().unwrap()).iter().sum::<u64>()
+    };
+    assert!(app.renderer.trim_when_idle(Instant::now() + IDLE_TRIM).is_some_and(|wait| wait > IDLE_TRIM), "only the stages are left to trim");
+    app.renderer.request(Slot::Main, app.session.loupe_job(PhotoId(1), 8, 8, true).unwrap(), 100);
+    let (slot, job) = take_job(&work);
+    finish(&mut app, &work, &ctx, slot, job.run());
+    let start = Instant::now();
+    assert!(app.renderer.trim_when_idle(start).is_some_and(|wait| wait <= IDLE_TRIM), "the render starts the wait again");
+    assert!(app.renderer.trim_when_idle(start + IDLE_TRIM).is_some());
+    assert!(held(&app) > 0, "a short pause keeps the stages");
+    assert_eq!(app.renderer.trim_when_idle(start + IDLE_STAGE_TRIM), None, "nothing is left to trim");
+    assert_eq!(held(&app), 0);
+    assert!(app.renderer.textures.contains_key(&Slot::Main), "the view keeps showing its render");
+}

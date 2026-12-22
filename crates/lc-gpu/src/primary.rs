@@ -33,13 +33,16 @@ impl Cache {
     fn gamut(&mut self, cx: &mut Cx<'_>) -> Arc<Buf> {
         self.get("gamut", 0, || cx.gpu.upload(&ucs::gamut_lut().map(f)))
     }
-    fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
+    pub(crate) fn find(&self, slot: &str, key: u64) -> Option<Arc<Buf>> {
         self.slots.get(slot).filter(|v| v.0 == key).map(|v| v.1.clone())
     }
-    fn put(&mut self, slot: String, key: u64, buf: Buf) -> Arc<Buf> {
+    pub(crate) fn put(&mut self, slot: String, key: u64, buf: Buf) -> Arc<Buf> {
         let buf = Arc::new(buf);
         self.slots.insert(slot, (key, buf.clone()));
         buf
+    }
+    pub(crate) fn remove(&mut self, slot: &str) {
+        self.slots.remove(slot);
     }
     pub(crate) fn buffers(&self) -> impl Iterator<Item = &Arc<Buf>> {
         self.slots.values().map(|v| &v.1)

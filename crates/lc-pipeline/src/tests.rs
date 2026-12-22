@@ -213,6 +213,26 @@ fn stage_cache_matches_uncached_render_through_a_slider_session() {
 }
 
 #[test]
+fn switching_optics_off_brings_a_defringed_edge_back_in_a_cached_render() {
+    use crate::{StageCache, render_cached};
+    use std::sync::Arc;
+    // a purple fringe between a bright and a dark side
+    let src = Arc::new(RgbFrame::from_fn(40, 20, |x, _| match x {
+        0..20 => [0.9; 3],
+        20 => [0.25, 0.05, 0.45],
+        _ => [0.02; 3],
+    }));
+    let (info, req, cache) = (SourceInfo::default(), RenderRequest::fit(40, 20), StageCache::default());
+    let mut s = DevelopSettings::default();
+    s.optics.defringe_purple_amount = 10.0;
+    let on = render_cached(&src, &info, &s, &req, &cache).image;
+    s.set_section_enabled("optics", false);
+    let off = render_cached(&src, &info, &s, &req, &cache).image;
+    assert_ne!(on, off);
+    assert_eq!(off, render(&src, &info, &s, &req).image);
+}
+
+#[test]
 fn exposure_after_spatial_filters_equals_exposing_the_source() {
     // The pipeline filters the image before exposure and applies exposure per pixel; filters on
     // log luminance are shift-equivariant, so this must equal scaling the source.
@@ -231,6 +251,27 @@ fn exposure_after_spatial_filters_equals_exposing_the_source() {
     let b = render(&scaled, &info, &s, &RenderRequest::fit(200, 200)).image;
     let d = max_diff(&a, &b);
     assert!(d <= 2, "max difference {d}");
+}
+
+#[test]
+fn basic_and_color_switched_off_render_as_defaults() {
+    let src = RgbFrame::from_fn(32, 24, |x, y| [0.05 + x as f32 / 40.0, 0.1 + y as f32 / 30.0, 0.3]);
+    let image = |s: &DevelopSettings| render(&src, &SourceInfo::default(), s, &RenderRequest::fit(32, 24)).image;
+    let wb = lightcraft_develop::WhiteBalance { mode: lightcraft_develop::WbMode::Custom, temp: 4500.0, tint: 10.0 };
+    let mut basic = DevelopSettings { wb, ..DevelopSettings::default() };
+    basic.light.exposure = 1.5;
+    basic.light.contrast = 40.0;
+    basic.curve.shadows = 30.0;
+    let mut s = basic.clone();
+    s.color.saturation = -60.0;
+    s.mixer.blue.lum = 50.0;
+    s.grading.shadows.sat = 40.0;
+    assert_ne!(image(&s), image(&basic));
+    s.set_section_enabled("light", false);
+    s.set_section_enabled("color", false);
+    assert_eq!(image(&s), image(&DevelopSettings::default()), "both off = the unedited photo");
+    s.set_section_enabled("light", true);
+    assert_eq!(image(&s), image(&basic), "Basic on again brings back only its own adjustments");
 }
 
 #[test]

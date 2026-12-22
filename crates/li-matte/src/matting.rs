@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::RgbImage;
 use crate::distance::edt;
+use li_raster::par_rows;
 
 /// Select and Mask parameters (Photoshop's units).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -216,16 +217,13 @@ pub fn morph(src: &[f32], w: usize, h: usize, r: usize, grow: bool) -> Vec<f32> 
 
 /// Running max (or min) over a window of radius `r` (edge-clipped), van Herk / Gil–Werman:
 /// three comparisons per sample whatever the radius.
-fn running_extreme(src: &[f32], out: &mut [f32], r: usize, max: bool, g: &mut Vec<f32>, hb: &mut Vec<f32>) {
+fn running_extreme(src: &[f32], out: &mut [f32], r: usize, max: bool) {
     let n = src.len();
     let k = 2 * r + 1;
     let f = |a: f32, b: f32| if max { a.max(b) } else { a.min(b) };
     let pad = if max { f32::NEG_INFINITY } else { f32::INFINITY };
     let m = (n + 2 * r).div_ceil(k) * k;
-    g.clear();
-    g.resize(m, pad);
-    hb.clear();
-    hb.resize(m, pad);
+    let (mut g, mut hb) = (vec![pad; m], vec![pad; m]);
     let p = |j: usize| if j >= r && j < r + n { src[j - r] } else { pad };
     for j in 0..m {
         g[j] = if j % k == 0 { p(j) } else { f(g[j - 1], p(j)) };
@@ -238,24 +236,22 @@ fn running_extreme(src: &[f32], out: &mut [f32], r: usize, max: bool, g: &mut Ve
     }
 }
 
-/// Running max (or min) over a square window of radius `r` (edge-clipped), separable.
+/// Running max (or min) over a square window of radius `r` (edge-clipped), separable and
+/// row-parallel.
 pub fn max_square(src: &[f32], w: usize, h: usize, r: usize, max: bool) -> Vec<f32> {
-    let (mut g, mut hb) = (Vec::new(), Vec::new());
-    let mut tmp = vec![0.0f32; w * h];
-    for y in 0..h {
-        running_extreme(&src[y * w..(y + 1) * w], &mut tmp[y * w..(y + 1) * w], r, max, &mut g, &mut hb);
-    }
     let mut out = vec![0.0f32; w * h];
-    let (mut col, mut res) = (vec![0.0f32; h], vec![0.0f32; h]);
-    for x in 0..w {
-        for y in 0..h {
-            col[y] = tmp[y * w + x];
+    par_rows(&mut out, w, |y, row| running_extreme(&src[y * w..(y + 1) * w], row, r, max));
+    // The column pass fills the rows of the transposed plane.
+    let mut columns = vec![0.0f32; w * h];
+    par_rows(&mut columns, h, |x, column| {
+        let line: Vec<f32> = (0..h).map(|y| out[y * w + x]).collect();
+        running_extreme(&line, column, r, max);
+    });
+    par_rows(&mut out, w, |y, row| {
+        for (x, v) in row.iter_mut().enumerate() {
+            *v = columns[x * h + y];
         }
-        running_extreme(&col, &mut res, r, max, &mut g, &mut hb);
-        for y in 0..h {
-            out[y * w + x] = res[y];
-        }
-    }
+    });
     out
 }
 

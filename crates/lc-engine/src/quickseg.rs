@@ -575,6 +575,19 @@ impl Session {
         self.quick_segment_later(id, later, Made::Carried);
     }
 
+    /// [`Session::transfer_settings`] for Paste and Sync: the sections `partial` replaces are
+    /// switched on.
+    pub(crate) fn paste_settings(
+        &mut self,
+        id: PhotoId,
+        current: &lightcraft_develop::DevelopSettings,
+        partial: &serde_json::Value,
+    ) -> lightcraft_develop::DevelopSettings {
+        let mut current = current.clone();
+        lightcraft_develop::presets::enable_replaced_sections(&mut current, partial);
+        self.transfer_settings(id, &current, partial)
+    }
+
     pub(crate) fn transfer_settings(
         &mut self,
         id: PhotoId,

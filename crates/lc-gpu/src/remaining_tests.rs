@@ -895,6 +895,34 @@ fn stacked_hidden_and_imported_mask_overlays_match_warm_cpu() {
 }
 
 #[test]
+fn colour_range_layers_cover_the_picked_colour_like_the_cpu() {
+    use lightcraft_develop::{LayerTools, Light, Treatment};
+    let gpu_device = device();
+    let g = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(g);
+    let src = Arc::new(RgbFrame::from_fn(93, 61, |_, y| if y < 30 { [0.05, 0.09, 0.3] } else { [0.12; 3] }));
+    let info = SourceInfo { raw: true, ..Default::default() };
+    let req = RenderRequest::fit(93, 61);
+    let stages = GpuStages::default();
+    let mut s = DevelopSettings { treatment: Treatment::Bw, ..Default::default() };
+    s.light.exposure = 0.5;
+    s.light.contrast = 30.0;
+    let sample = lightcraft_pipeline::color_range_sample(&src, &info, &s, &req, Point::new(0.5, 0.2)).unwrap();
+    let tools = LayerTools { light: Some(Light { exposure: 0.5, ..Default::default() }), ..Default::default() };
+    let below = Mask { id: 1, tools: tools.clone(), ..mask() };
+    let mut picked = Mask { id: 2, opacity: 100.0, tools, ..mask() };
+    picked.components[0].shape = MaskShape::ColorRange { samples: vec![sample], refine: 30.0 };
+    s.masks = vec![below, picked];
+    let overlay = lightcraft_pipeline::Overlay::Mask { id: 2, view: lightcraft_pipeline::MaskView::WhiteOnBlack, color: [255, 0, 0], opacity: 100 };
+    let req = RenderRequest { overlay, ..req };
+    for visible in [true, false] {
+        s.masks[1].visible = visible;
+        let shown = compare(g, &src, &info, &s, &req, &stages);
+        assert!(shown.get(46, 12)[1] > 200 && shown.get(46, 48)[1] < 50, "visible {visible}: the layer must cover the picked sky alone");
+    }
+}
+
+#[test]
 fn camera_profiled_nr_matches_cpu() {
     let gpu_device = device();
     let g = &*gpu_device;
@@ -925,4 +953,39 @@ fn camera_profiled_nr_matches_cpu() {
         let max = cpu.data.iter().zip(&gpu.data).flat_map(|(p, q)| (0..3).map(move |c| p[c].abs_diff(q[c]))).max().unwrap();
         assert!(max <= 3, "profiled NR CPU/GPU max difference {max} (camera profile: {})", info.camera_profile.is_some());
     }
+}
+
+#[test]
+fn white_balance_change_reuses_the_denoised_image() {
+    let gpu_device = device();
+    let g = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(g);
+    let src = input(96, 64);
+    let info = SourceInfo {
+        camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
+            a: [0.002; 3],
+            b: [1e-6; 3],
+            camera_to_working: li_color::Mat3::IDENTITY.to_f32(),
+        }),
+        ..Default::default()
+    };
+    let req = RenderRequest::fit(96, 64);
+    let shot = |s: &DevelopSettings, stages: &GpuStages| render(g, &src, &info, s, &req, Some(stages), None).unwrap().image;
+    let errors = crate::ctx::ErrorScopes::push(g);
+    let stages = GpuStages::default();
+    let mut settings = DevelopSettings::default();
+    settings.detail.nr_luminance = 60.0;
+    // Highlights reads the tone proxy, which is denoised at its own size
+    settings.light.highlights = -40.0;
+    let as_shot = shot(&settings, &stages);
+    assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
+    settings.wb.mode = lightcraft_develop::WbMode::Custom;
+    settings.wb.temp = 4000.0;
+    crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
+    let warm = shot(&settings, &stages);
+    assert!(!crate::last_cpu_stages().contains(&"profiled camera NR"), "a white balance change denoised the photo again");
+    let fresh = shot(&settings, &GpuStages::default());
+    assert!(warm == fresh, "the reused image renders like a fresh one");
+    assert!(warm != as_shot);
+    assert!(errors.pop().is_none());
 }

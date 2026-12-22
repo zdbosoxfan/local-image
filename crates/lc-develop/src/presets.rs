@@ -13,6 +13,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::DevelopSettings;
+use crate::tools::RawProcessing;
+
+/// The section switches ([`DevelopSettings::section_enabled`]) and the top-level JSON keys of the
+/// settings each one turns off.
+const SWITCHED_KEYS: [(&str, &[&str]); 12] = [
+    ("light", &["wb", "light", "curve"]),
+    ("toneEq", &["tone_eq"]),
+    ("color", &["color", "mixer", "bw_mix", "point_colors", "grading"]),
+    ("skinTone", &["skin_tone"]),
+    ("effects", &["effects", "vignette", "grain"]),
+    ("detail", &["detail", "enhance"]),
+    ("raw", &["raw"]),
+    ("optics", &["optics", "lens_db", "lens_profile"]),
+    ("geometry", &["geometry"]),
+    ("calibration", &["calibration"]),
+    ("colorCal", &["color_cal"]),
+    ("negative", &["negative"]),
+];
 
 /// Groups shown in "Choose settings to copy" / "Create preset" (Lightroom's checklist).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -128,11 +146,22 @@ impl SettingsGroup {
     }
 }
 
-/// The subset of `s` covering `groups`, as a partial JSON object.
+/// The subset of `s` covering `groups`, as a partial JSON object. A section switched off is taken
+/// as it renders, at its defaults.
 pub fn extract_groups(s: &DevelopSettings, groups: &[SettingsGroup]) -> Value {
     // (with the sections left out of the JSON at their defaults: copying a photo without a
     // negative conversion onto one with it turns it off there)
-    let full = s.to_json_full();
+    let mut full = s.to_json_full();
+    if !s.disabled_sections.is_empty() {
+        // the highlight mode belongs to the Rendering block: the Raw switch leaves it on
+        let raw = RawProcessing { highlights: s.raw.highlights, ..Default::default() };
+        let defaults = DevelopSettings { raw, ..Default::default() }.to_json_full();
+        for (_, keys) in SWITCHED_KEYS.iter().filter(|(section, _)| !s.section_enabled(section)) {
+            for k in *keys {
+                full[*k] = defaults[*k].clone();
+            }
+        }
+    }
     let mut out = Map::new();
     for g in groups {
         for k in g.keys() {
@@ -143,6 +172,13 @@ pub fn extract_groups(s: &DevelopSettings, groups: &[SettingsGroup]) -> Value {
     }
     strip_photo_bound(&mut out);
     Value::Object(out)
+}
+
+/// Switches on the sections of `s` that `partial` has all the settings of, so that they show once
+/// applied. One it has only in part stays off: the rest of the section's settings would show too.
+pub fn enable_replaced_sections(s: &mut DevelopSettings, partial: &Value) {
+    s.disabled_sections
+        .retain(|section| !SWITCHED_KEYS.iter().any(|(switch, keys)| switch == section && keys.iter().all(|k| partial.get(k).is_some())));
 }
 
 /// local-image: drop what belongs to one photo's pixels — AI removals

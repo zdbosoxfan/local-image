@@ -74,7 +74,10 @@ impl SettingsHashes {
 // 30: a camera look matrix that tinted grey is fitted with grey kept neutral.
 // 31: a camera look keeps a small subject's colour in a mostly neutral photo.
 // 32: Sony's downsized (M / S) raws convert from the white their samples were balanced to.
-pub const RENDER_CACHE_VERSION: u64 = 32;
+// 33: Basic and Color switched off are left out of the render. The switches were in the settings
+// before, so such a photo keeps its hash while it now renders differently.
+// Color Range layers select by the photo's own colours, not the finished image's below them.
+pub const RENDER_CACHE_VERSION: u64 = 33;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];

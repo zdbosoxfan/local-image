@@ -144,6 +144,39 @@ pub fn evaluate_one_tone(
     ev: f32,
     tone: Option<&crate::ToneMap>,
 ) -> GrayFrame {
+    combine(m, frame, w, h, img, log_l, |shape| shape_alpha_tone(shape, frame, w, h, img, log_l, ev, tone))
+}
+
+/// The alpha plane of develop layer `m` over `input`, the finished image below it. Color Range
+/// compares the photo's own colours under the Background settings `s`, where
+/// [`color_range_sample`](crate::color_range_sample) picks them; every other shape reads `input`.
+pub(crate) fn evaluate_layer(
+    m: &Mask,
+    input: &RgbFrame,
+    prep: &crate::Prepared,
+    plan: &crate::Plan<'_>,
+    s: &lightcraft_develop::DevelopSettings,
+    info: &crate::SourceInfo,
+) -> GrayFrame {
+    let (frame, w, h) = (&plan.frame, plan.w, plan.h);
+    let log_l = input.map(crate::local::log_lum);
+    let photo = prep.selection.as_ref().map_or(&prep.img, |(img, _)| img);
+    combine(m, frame, w, h, input, &log_l, |shape| match shape {
+        MaskShape::ColorRange { .. } => shape_alpha_tone(shape, frame, w, h, photo, &log_l, s.light.exposure as f32, Some(&selection_tone(s, info))),
+        _ => shape_alpha(shape, frame, w, h, input, &log_l, 0.0),
+    })
+}
+
+/// Mask `m` from the plane `shape_plane` gives each live component; refined on `img` and `log_l`.
+fn combine(
+    m: &Mask,
+    frame: &Frame,
+    w: usize,
+    h: usize,
+    img: &RgbFrame,
+    log_l: &GrayFrame,
+    shape_plane: impl Fn(&MaskShape) -> GrayFrame,
+) -> GrayFrame {
     if let Some(a) = scalar_alpha(m) {
         return GrayFrame::from_fn(w, h, |_, _| a);
     }
@@ -153,7 +186,7 @@ pub fn evaluate_one_tone(
         if rank == 0 && !taken {
             continue;
         }
-        let mut c = shape_alpha_tone(&comp.shape, frame, w, h, img, log_l, ev, tone);
+        let mut c = shape_plane(&comp.shape);
         if comp.invert {
             c.data.iter_mut().for_each(|v| *v = 1.0 - *v);
         }
@@ -232,6 +265,19 @@ fn for_each_pos(frame: &Frame, w: usize, h: usize, out: &mut GrayFrame, f: impl 
             *v = f(Point::new(n.x * ow / l, n.y * oh / l), y * w + x);
         }
     });
+}
+
+/// Whether [`shape_alpha_tone`] may read `img` and `log_l` for `shape`: the one it never reads can
+/// be left empty.
+pub fn shape_reads(shape: &MaskShape) -> (bool, bool) {
+    match shape {
+        MaskShape::Subject { seg: Some(_) }
+        | MaskShape::Sky { seg: Some(_), .. }
+        | MaskShape::Landscape { seg: Some(_), .. }
+        | MaskShape::Background { seg: Some(_) } => (false, false),
+        MaskShape::Object { .. } | MaskShape::Prompt { .. } | MaskShape::People { .. } => (false, true),
+        _ => (true, true),
+    }
 }
 
 pub fn shape_alpha(shape: &MaskShape, frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> GrayFrame {

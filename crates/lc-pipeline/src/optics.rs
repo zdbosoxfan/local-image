@@ -773,8 +773,8 @@ pub fn defringe(img: &mut RgbFrame, s: &DevelopSettings, scale: f64) {
     let radius = ((1.0 + max_amt * 0.3) * scale).round();
     let radius = if radius.is_finite() { radius.clamp(1.0, w.max(h).max(1) as f64) as usize } else { 1 };
     // perceptual lightness and its local range (dilated contrast)
-    let lab: Vec<[f32; 3]> = img.data.iter().map(|p| oklab_from_2020([p[0].max(0.0), p[1].max(0.0), p[2].max(0.0)])).collect();
-    let l = GrayFrame { width: w, height: h, data: lab.iter().map(|p| p[0]).collect() };
+    let lab = img.map(|p| oklab_from_2020(p.map(|v| v.max(0.0))));
+    let l = lab.map(|p| p[0]);
     let (lo, hi) = (min_filter(&l, radius, false), min_filter(&l, radius, true));
     let range = |lo: f64, hi: f64, span: (f32, f32)| {
         let a = span.0 + (span.1 - span.0) * (lo / 100.0) as f32;
@@ -792,7 +792,7 @@ pub fn defringe(img: &mut RgbFrame, s: &DevelopSettings, scale: f64) {
             if edge <= 0.0 {
                 continue;
             }
-            let [ll, a, b] = lab[i];
+            let [ll, a, b] = lab.data[i];
             let c = a.hypot(b);
             let chroma_w = smoothstep(0.015, 0.05, c);
             if chroma_w <= 0.0 {

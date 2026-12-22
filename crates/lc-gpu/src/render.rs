@@ -49,6 +49,13 @@ fn same_clip(a: &Option<Arc<lightcraft_pipeline::ClipConfidence>>, b: &Option<Ar
 
 const CAPACITY: usize = 2;
 
+/// The largest denoised source kept through a render and for the next one. With a bigger one a
+/// view's stages, several buffers of that size, would be over their budget anyway.
+const DENOISED_BYTES: usize = 128 << 20;
+
+/// The primary cache's slot for the tone proxy after [`source_stage`].
+const PROXY_NR: &str = "proxy-nr";
+
 #[derive(Clone)]
 struct Entry {
     src: Arc<RgbFrame>,
@@ -56,6 +63,8 @@ struct Entry {
     clip: Option<Arc<lightcraft_pipeline::ClipConfidence>>,
     geo: u64,
     sampled: Arc<Buf>,
+    /// `sampled` after [`source_stage`], under [`Plan::nr_key`].
+    denoised: Option<(u64, Arc<Buf>)>,
     lin: Option<(u64, Arc<Buf>)>,
     planes: Planes,
     primary: Option<(u64, Arc<Buf>)>,
@@ -188,10 +197,7 @@ impl GpuStages {
             for b in e.native_primary.buffers() {
                 add(b);
             }
-            if let Some((_, b)) = &e.primary {
-                add(b);
-            }
-            if let Some((_, b)) = &e.lin {
+            for (_, b) in e.primary.iter().chain(&e.denoised).chain(&e.lin) {
                 add(b);
             }
             let p = &e.planes;
@@ -216,6 +222,21 @@ impl GpuStages {
             s.capture.iter().for_each(|(_, _, b)| add(b));
         }
         total
+    }
+
+    /// Keep at most `budget` bytes: over it the denoised sources go first (only noise reduction has
+    /// to run again without them), then everything.
+    pub(crate) fn trim(&self, budget: u64) {
+        if self.bytes() as u64 <= budget {
+            return;
+        }
+        for e in self.lock().iter_mut() {
+            e.denoised = None;
+            e.native_primary.remove(PROXY_NR);
+        }
+        if self.bytes() as u64 > budget {
+            self.clear();
+        }
     }
 
     /// Drop everything (e.g. when memory is needed). A view texture on screen stays alive with
@@ -791,6 +812,7 @@ pub fn render(
     }
     let stack_base_key = cache_key((lightcraft_pipeline::layers::background_key(&plan, info, req.quality), cx.precise_nr));
     if cx.precise_nr {
+        plan.nr_key = plan.nr_key.map(|k| cache_key((k, "deep NR")));
         plan.lin_key = cache_key((plan.lin_key, "deep NR"));
     }
     let (w, h) = (plan.w, plan.h);
@@ -831,10 +853,25 @@ pub fn render(
     };
     lap("sample", &mut t, &mut cx);
 
-    // 2. white balance, defringe, spots, noise reduction
+    // 2. AI patches and noise reduction, then white balance, defringe and spots
+    let mut denoised = cached.as_ref().and_then(|e| e.denoised.clone()).filter(|(k, _)| Some(*k) == plan.nr_key);
     let lin = match cached.as_ref().and_then(|e| e.lin.clone()).filter(|(k, _)| *k == plan.lin_key) {
         Some((_, b)) => b,
-        None => Arc::new(linear(&mut cx, &sampled, info, &plan, &mut host)),
+        None => {
+            let source = match &denoised {
+                Some((_, b)) => b.clone(),
+                None => match source_stage(&mut cx, &sampled, info, &plan) {
+                    Some((b, key)) => {
+                        let b = Arc::new(b);
+                        denoised = key.filter(|_| stages.is_some() && b.len * 4 <= DENOISED_BYTES).map(|k| (k, b.clone()));
+                        b
+                    }
+                    None => sampled.clone(),
+                },
+            };
+            let on_host = host.sampled.take().filter(|_| Arc::ptr_eq(&source, &sampled));
+            Arc::new(linear(&mut cx, &source, on_host, info, &plan))
+        }
     };
     lap("wb/nr", &mut t, &mut cx);
 
@@ -848,20 +885,27 @@ pub fn render(
                 let proxy = if lightcraft_pipeline::primary::needs_proxy(&plan.settings) {
                     let pp = lightcraft_pipeline::primary::proxy_plan(analysis_src.as_ref().unwrap_or(src), &plan);
                     let pk = plan.lin_key;
-                    let b = native_primary.proxy(pk, || {
-                        let sampled = if gpu.fits(src.data.len() * 3) && pp.frame.gpu_samplable() {
-                            // The proxy must see the same device capture result as the full image.
-                            let source = uploaded_source.get_or_insert_with(|| source_buffer(&mut cx, src, capture, stages, info)).clone();
-                            sample(&mut cx, src, source, &pp)
-                        } else {
-                            crate::record_cpu_stage("geometry");
-                            if capture.is_some() && analysis_src.is_none() {
-                                let source = uploaded_source.get_or_insert_with(|| source_buffer(&mut cx, src, capture, stages, info));
-                                analysis_src = Some(cx.read_rgb(source, src.width, src.height));
+                    let b = native_primary.find("proxy", pk).unwrap_or_else(|| {
+                        let source = pp.nr_key.and_then(|k| native_primary.find(PROXY_NR, k)).unwrap_or_else(|| {
+                            let sampled = if gpu.fits(src.data.len() * 3) && pp.frame.gpu_samplable() {
+                                // The proxy must see the same device capture result as the full image.
+                                let source = uploaded_source.get_or_insert_with(|| source_buffer(&mut cx, src, capture, stages, info)).clone();
+                                sample(&mut cx, src, source, &pp)
+                            } else {
+                                crate::record_cpu_stage("geometry");
+                                if capture.is_some() && analysis_src.is_none() {
+                                    let source = uploaded_source.get_or_insert_with(|| source_buffer(&mut cx, src, capture, stages, info));
+                                    analysis_src = Some(cx.read_rgb(source, src.width, src.height));
+                                }
+                                Arc::new(gpu.upload(rgb_words(&pp.frame.sample(analysis_src.as_ref().unwrap_or(src), pp.w, pp.h))))
+                            };
+                            match source_stage(&mut cx, &sampled, info, &pp) {
+                                Some((b, Some(k))) => native_primary.put(PROXY_NR.into(), k, b),
+                                Some((b, None)) => Arc::new(b),
+                                None => sampled,
                             }
-                            Arc::new(gpu.upload(rgb_words(&pp.frame.sample(analysis_src.as_ref().unwrap_or(src), pp.w, pp.h))))
-                        };
-                        linear(&mut cx, &sampled, info, &pp, &mut Host::default())
+                        });
+                        native_primary.proxy(pk, || linear(&mut cx, &source, None, info, &pp))
                     });
                     Some((b, pp.w, pp.h))
                 } else {
@@ -941,7 +985,8 @@ pub fn render(
     lap("planes", &mut t, &mut cx);
     let (stacked, stack, counts) = match &stack_settings {
         Some(original) => {
-            let (result, stack, counts) = render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault);
+            let (result, stack, counts) =
+                render_stack(&mut cx, &prepared_lin, &prep, &plan, original, info, req, stack_base_key, stack_cache, fault, stages);
             cx.flush(); // Publish cached buffers only after their commands have been submitted.
             (Some(result), stack, counts)
         }
@@ -955,6 +1000,7 @@ pub fn render(
             clip: info.clip_confidence.clone(),
             geo: plan.geo,
             sampled,
+            denoised,
             lin: Some((plan.lin_key, lin)),
             planes,
             primary,
@@ -972,9 +1018,7 @@ pub fn render(
 
     // 5. per-pixel stage
     let (out, masks) = finish_pass(&mut cx, &prepared_lin, &prep, &plan, info, req, stage_masks, FinishMode::Display, fault, None);
-    if let Some(stages) =
-        stages.filter(|_| req.to_texture && req.depth == lightcraft_pipeline::OutputDepth::U8 && req.overlay == lightcraft_pipeline::Overlay::None)
-    {
+    if let Some(stages) = view_stages(stages, req) {
         let r = present(&mut cx, &out, w, h, req, stages);
         lap("finish + present", &mut t, &mut cx);
         return r;
@@ -1100,27 +1144,18 @@ fn unwritten(data: &[[u8; 4]]) -> usize {
     data.chunks(4096).filter(|c| c.iter().fold(255u8, |a, p| a & p[3]) != 255).map(|c| c.iter().filter(|p| p[3] != 255).count()).sum()
 }
 
-/// The patched, denoised, white-balanced, retouched image (see
-/// [`lightcraft_pipeline::source_stage`] and [`lightcraft_pipeline::lin_cpu`]).
-fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, host: &mut Host) -> Buf {
+/// The white-balanced, retouched image from `source`, the output of [`source_stage`] (see
+/// [`lightcraft_pipeline::lin_cpu`]). `on_host`: a copy of `source` already on the host.
+fn linear(cx: &mut Cx<'_>, source: &Buf, on_host: Option<RgbFrame>, info: &SourceInfo, plan: &Plan<'_>) -> Buf {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
     let s = &*plan.settings;
-    let patched = patch_stage(cx, sampled, plan);
-    let sampled = patched.as_ref().unwrap_or(sampled);
-    let scale = lightcraft_pipeline::detail::out_per_orig(plan.px_per_long, plan.src_long, info.sensor_scale);
-    let denoised = lightcraft_pipeline::detail::nr::nr_params(s, scale).map(|_| {
-        let copy = cx.copy(sampled);
-        denoise_sampled(cx, copy, plan, info)
-    });
-    let sampled = denoised.as_ref().unwrap_or(sampled);
-    let host_sampled = host.sampled.take().filter(|_| patched.is_none() && denoised.is_none());
     if lightcraft_pipeline::lin_needs_cpu(s) || info.source_hue_sat.is_some() {
         crate::record_cpu_stage("linear stage");
         // film negative conversion / defringe / spot removal / the camera's tables: CPU
-        let mut img = match host_sampled {
+        let mut img = match on_host {
             Some(i) => i,
-            None => cx.read_rgb(sampled, w, h),
+            None => cx.read_rgb(source, w, h),
         };
         lightcraft_pipeline::lin_cpu(&mut img, info, plan);
         cx.gpu.upload(rgb_words(&img))
@@ -1129,7 +1164,7 @@ fn linear(cx: &mut Cx<'_>, sampled: &Buf, info: &SourceInfo, plan: &Plan<'_>, ho
         let mut p = vec![m.is_some() as u32];
         p.extend(m.unwrap_or_default().iter().flatten().map(|v| v.to_bits()));
         let out = cx.gpu.buffer(n * 3);
-        map(cx, "wb_k", n, &p, [Some(sampled), None, None], &out);
+        map(cx, "wb_k", n, &p, [Some(source), None, None], &out);
         let out = match local::ProfileStage::of(info, s) {
             Some(stage) => {
                 let (p, entries) = stage.gpu_words();
@@ -1476,8 +1511,10 @@ fn alpha_len(s: &DevelopSettings, n: usize) -> usize {
 /// followed by the blurred chromaticity when local Moiré / Noise need it) and their adjustment
 /// terms. Shapes without a kernel (Sky, Subject, …) run on the CPU.
 fn masks(cx: &mut Cx<'_>, lin: &Buf, prep: &Prep, plan: &Plan<'_>, host: &mut Host, info: &SourceInfo) -> (Option<Buf>, Vec<[f32; MASK_TERMS]>) {
-    masks_impl(cx, lin, prep, plan, host, info, false)
+    masks_impl(cx, lin, prep, plan, host, info, None)
 }
+/// [`masks`]; for a develop layer's masks on the finished image below it, `photo` is what Color
+/// Range compares instead: the photo before the stack, its settings and its source.
 #[allow(clippy::too_many_arguments)]
 fn masks_impl(
     cx: &mut Cx<'_>,
@@ -1486,7 +1523,7 @@ fn masks_impl(
     plan: &Plan<'_>,
     host: &mut Host,
     info: &SourceInfo,
-    developed: bool,
+    photo: Option<(&Buf, &DevelopSettings, &SourceInfo)>,
 ) -> (Option<Buf>, Vec<[f32; MASK_TERMS]>) {
     use lightcraft_develop::{MaskOp, MaskShape};
     let s = &*plan.settings;
@@ -1518,8 +1555,8 @@ fn masks_impl(
         }
         let plane_index = offset as usize / n;
         if lightcraft_pipeline::masks::uses_subject_matting(m) {
-            // The iterative matting solver is shared with CPU rendering. AI shapes already
-            // use host RGB/log-luminance; retain that cache and upload the finalized plane.
+            // The iterative matting solver is shared with CPU rendering: it reads the image and
+            // its log luminance on the host, and the finalized plane is uploaded.
             crate::record_cpu_stage("mask matting");
             let img = host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone();
             let l = host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone();
@@ -1575,11 +1612,9 @@ fn masks_impl(
                 MaskShape::ColorRange { samples, refine } => {
                     let samples = &samples[..samples.len().min(lightcraft_pipeline::masks::MAX_COLOR_RANGE_SAMPLES)];
                     if selection.is_none() {
+                        let (lin, s, info) = photo.unwrap_or((lin, s, info));
                         let mut fp = FinishParams::new(s, frame, info, w, h, plan.px_per_long, lightcraft_pipeline::OutputSpace::Srgb);
                         fp.tone = lightcraft_pipeline::masks::selection_tone(s, info);
-                        if developed {
-                            fp.mode = FinishMode::Layer;
-                        }
                         let present = Present { clarity: false, texture: false, dark: false, sharp: false, chroma: false };
                         let (block, tab) = finish_block(&fp, &[], &present);
                         let tab = cx.gpu.upload(&tab);
@@ -1678,9 +1713,10 @@ fn masks_impl(
                 }
                 None => {
                     crate::record_cpu_stage("mask shape");
-                    // no kernel: evaluate on the CPU
-                    let img = host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone();
-                    let l = host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone();
+                    // no kernel: evaluate on the CPU, copying back only what the shape reads
+                    let (reads_img, reads_log) = lightcraft_pipeline::masks::shape_reads(&comp.shape);
+                    let img = if reads_img { host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone() } else { Arc::default() };
+                    let l = if reads_log { host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone() } else { Arc::default() };
                     let mut v = lightcraft_pipeline::masks::shape_alpha_tone(
                         &comp.shape,
                         frame,
@@ -1945,49 +1981,17 @@ mod tests;
 
 #[path = "present.rs"]
 mod present;
-use present::present;
+use present::{present, view_stages};
+
+#[path = "source.rs"]
+mod source;
+use source::source_stage;
 
 fn cache_key(v: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);
     h.finish()
-}
-
-fn patch_stage(cx: &mut Cx<'_>, img: &Buf, plan: &Plan<'_>) -> Option<Buf> {
-    use lightcraft_geom::Point;
-    let (w, h) = (plan.w, plan.h);
-    let mut image = None;
-    for spot in plan.settings.spots.iter().filter(|s| s.is_ai()) {
-        let opacity = (spot.opacity / 100.0).clamp(0.0, 1.0) as f32;
-        let Some(placement) = spot.patch.as_ref().filter(|_| opacity > 0.0) else { continue };
-        let Some(patch) = lightcraft_pipeline::patches::lookup_oriented(&placement.key, placement.orientation) else { continue };
-        let [x0, y0, x1, y1] = placement.rect;
-        if patch.width == 0 || patch.height == 0 || x1 <= x0 || y1 <= y0 {
-            continue;
-        }
-        let mut data = cx.gpu.upload(patch.data.as_flattened());
-        let (mut pw, mut ph) = (patch.width, patch.height);
-        let to_out = plan.frame.norm_to_out(w, h);
-        let span = to_out.apply(Point::new(x0, y0)).dist(to_out.apply(Point::new(x1, y0))).max(1e-9);
-        let shrink = (pw as f64 / span).floor() as usize;
-        if shrink >= 2 {
-            let (ow, oh) = (pw.div_ceil(shrink).max(1), ph.div_ceil(shrink).max(1));
-            let shrunk = cx.gpu.buffer(ow * oh * 4);
-            map(cx, "patch_shrink", ow * oh, &[pw as u32, ph as u32, shrink as u32, ow as u32], [None, Some(&data), None], &shrunk);
-            data = shrunk;
-            pw = ow;
-            ph = oh;
-        }
-        let [a, b, c, d, e, f] = plan.frame.out_to_norm(w, h).0;
-        let (sx, sy) = (pw as f64 / (x1 - x0), ph as f64 / (y1 - y0));
-        let mut block = vec![w as u32, pw as u32, ph as u32, opacity.to_bits()];
-        block.extend([a * sx, b * sy, c * sx, d * sy, (e - x0) * sx, (f - y0) * sy].map(|v| (v as f32).to_bits()));
-        let out = cx.gpu.buffer(w * h * 3);
-        map(cx, "patch_apply", w * h, &block, [Some(image.as_ref().unwrap_or(img)), Some(&data), None], &out);
-        image = Some(out);
-    }
-    image
 }
 
 // Layer descriptors index parameter blocks in aux and image/plane data in the shared mask buffer.
@@ -2319,6 +2323,7 @@ fn layer_plan(plan: &Plan<'_>, settings: DevelopSettings, lin_key: u64) -> Plan<
         px_per_long: plan.px_per_long,
         src_long: plan.src_long,
         geo: plan.geo,
+        nr_key: None,
         lin_key,
         eyes: Vec::new(),
     }
@@ -2336,6 +2341,7 @@ fn render_stack(
     base_key: u64,
     cache: Vec<StackLayer>,
     fault: Option<crate::Fault>,
+    stages: Option<&GpuStages>,
 ) -> (Option<Rendered>, Vec<StackLayer>, (usize, usize)) {
     let (w, h) = (plan.w, plan.h);
     let n = w * h;
@@ -2357,6 +2363,7 @@ fn render_stack(
         }
     };
     let mut keep = vec![base];
+    let photo = (prep.selection.as_ref().map_or(&**prepared_lin, |(img, _)| &**img), original, info);
     let mut overlay = if req.overlay == lightcraft_pipeline::Overlay::SkinToneRange(None) {
         req.overlay
             .skin(original)
@@ -2416,7 +2423,7 @@ fn render_stack(
                 ms.masks[0].tools = Default::default();
                 let mp = layer_plan(plan, ms, ik);
                 let p = prepare(cx, &input, &mp, req, &mut Planes::default(), info.sensor_scale);
-                let (a, _) = masks_impl(cx, &input, &p, &mp, &mut Host::default(), &li, true);
+                let (a, _) = masks_impl(cx, &input, &p, &mp, &mut Host::default(), &li, Some(photo));
                 a.map(Arc::new)
             };
             let scalar = lightcraft_pipeline::masks::scalar_alpha(m).unwrap_or(0.0);
@@ -2516,13 +2523,16 @@ fn render_stack(
             settings.masks.push(mask);
             let mp = Plan { settings: std::borrow::Cow::Owned(settings), ..plan.clone() };
             let p = prepare(cx, input, &mp, req, &mut Planes::default(), info.sensor_scale);
-            masks_impl(cx, input, &p, &mp, &mut Host::default(), &SourceInfo::default(), true)
+            masks_impl(cx, input, &p, &mp, &mut Host::default(), &SourceInfo::default(), Some(photo))
         };
         overlay = alpha.map(Arc::new);
     }
     let op = layer_plan(plan, DevelopSettings::default(), 0);
     let masks = finish_masks(cx, input, prep, &op, &mut Host::default(), info);
     let (out, _) = finish_pass(cx, input, prep, &op, info, req, masks, FinishMode::Output, fault, None);
+    if let Some(stages) = view_stages(stages, req) {
+        return (present(cx, &out, w, h, req, stages), keep, counts);
+    }
     let Output { mut image, deep, scope } = read_output(cx, &out, w, h, req);
     if crate::ctx::failed() {
         return (None, keep, counts);

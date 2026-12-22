@@ -21,6 +21,8 @@ pub use segmask::SegMask;
 pub use settings::*;
 pub use tools::*;
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 impl DevelopSettings {
@@ -132,6 +134,31 @@ impl DevelopSettings {
 
     pub fn section_enabled(&self, section: &str) -> bool {
         !self.disabled_sections.iter().any(|s| s == section)
+    }
+
+    /// The settings as rendered: with Basic ("light", white balance and the curve included) or
+    /// Color switched off, that section's adjustments are at their defaults. The pipeline switches
+    /// every other section off where it applies it, Skin Tone's own switch included. The B&W
+    /// treatment sits outside the Color section and stays. Borrowed while both are on.
+    pub fn effective(&self) -> Cow<'_, DevelopSettings> {
+        let (light, color) = (self.section_enabled("light"), self.section_enabled("color"));
+        if light && color {
+            return Cow::Borrowed(self);
+        }
+        let defaults = DevelopSettings::default();
+        let mut s = self.clone();
+        if !light {
+            for section in [Section::WhiteBalance, Section::Light, Section::Curve] {
+                s.reset_section_to(section, &defaults);
+            }
+        }
+        if !color {
+            for section in [Section::Color, Section::Mixer, Section::BwMix, Section::Grading] {
+                s.reset_section_to(section, &defaults);
+            }
+            s.point_colors.clear();
+        }
+        Cow::Owned(s)
     }
 
     /// An automatic Upright mode is in effect without the transform analysed from this photo's
