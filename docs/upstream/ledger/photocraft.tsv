@@ -17,3 +17,7 @@ e0534fcbcb679cc6e5a794a85a3865604db933aa	needs-help	owner-decision	32-bit RGB do
 63f4050674cbce4f66cd95ad917f506caf1e6fdf	needs-help	new-dependency	async-signal, async-io and futures-lite	2026-12-22
 6e8d061147fec7b2d4e414ee8f0d686fd288aeae	needs-help	owner-decision	changes the Red Eye pupil and its Pupil Size	2026-12-22
 32c852cc46d047eed7a61bc59131a3c62508137a	needs-help	owner-decision	shape tools would get their own Fill and Stroke colours	2026-12-22
+001273d697504073d07351ccefa396b7d3a1cc4a	skipped	owner-decision	the owner keeps the blur reach that follows the brush size	2026-12-22
+5f1d27769c953f295dfe4297fd87745dc9d2dad8	skipped	owner-decision	the owner keeps the present behaviour: async-signal, async-io and futures-lite are not added	2026-12-22
+63f4050674cbce4f66cd95ad917f506caf1e6fdf	skipped	owner-decision	the owner keeps the present behaviour: async-signal, async-io and futures-lite are not added	2026-12-22
+6e8d061147fec7b2d4e414ee8f0d686fd288aeae	skipped	owner-decision	the owner keeps the present Red Eye pupil	2026-12-22

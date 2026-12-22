@@ -10,3 +10,10 @@ d54ea1fa243b1412c0086b36c0cbb5cde569f51d	needs-help	owner-decision	pooled camera
 115bace396b3f3c460f6573362caca0958e49f8d	needs-help	owner-decision	changes how saved brush masks render; the three go together	2026-12-22
 c063340148bb3cee2aa79b3ceeec10671d133300	needs-help	owner-decision	changes the memory budget of masks	2026-12-22
 94e5dfce497ae541d5a935e72de53e4b9f9ce0ef	needs-help	new-dependency	unicode-normalization	2026-12-22
+70a7c2bf8dda0c02a6dd92941b0f700f07635298	skipped	owner-decision	the owner keeps the earlier decision against upgrading an older catalog in place	2026-12-22
+d54ea1fa243b1412c0086b36c0cbb5cde569f51d	skipped	owner-decision	the owner declined pooled camera tone curves	2026-12-22
+27d65b252bc568910cf53fd6ebebe2f99f5ab529	skipped	owner-decision	the owner declined pooled camera tone curves	2026-12-22
+174c56c9773c53e5d1548725c17e4a3175c35afd	skipped	owner-decision	the owner declined pooled camera tone curves	2026-12-22
+542bb59fbf7684abce2ba1d370e7ecf6c520fc28	skipped	owner-decision	the owner declined pooled camera tone curves	2026-12-22
+1105af1d9e6d144a67417f271d955d37b1f322e8	skipped	owner-decision	the owner declined pooled camera tone curves	2026-12-22
+c063340148bb3cee2aa79b3ceeec10671d133300	skipped	owner-decision	a 2 GiB budget would refuse exports with many masks that work today	2026-12-22
