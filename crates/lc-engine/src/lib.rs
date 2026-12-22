@@ -120,6 +120,8 @@ pub struct UndoEntry {
     pub folder: Option<FolderMove>,
     /// People identity changes share the catalog step without entering its op log.
     pub people: Option<smart_sort::people::PeopleData>,
+    /// How the step's file moves treated each stem sidecar, reused by its undo and redo.
+    pub(crate) stem_shares: rename::StemShares,
 }
 
 impl UndoEntry {
@@ -127,7 +129,14 @@ impl UndoEntry {
     /// failed without changing anything. This step itself can't be tried again from where the catalog now is.
     fn rest_after(&self, err: &EngineError) -> Option<UndoEntry> {
         let EngineError::Catalog(CatalogError::PartlyApplied { remaining, .. }) = err else { return None };
-        Some(UndoEntry { group: self.group, label: self.label.clone(), op: (**remaining).clone(), folder: None, people: None })
+        Some(UndoEntry {
+            group: self.group,
+            label: self.label.clone(),
+            op: (**remaining).clone(),
+            folder: None,
+            people: None,
+            stem_shares: self.stem_shares.clone(),
+        })
     }
 }
 
@@ -559,7 +568,14 @@ impl Session {
         };
         self.pending_log.push(fwd);
         self.commits = self.commits.wrapping_add(1);
-        self.undo.push(UndoEntry { group: self.undo_group, label: label.to_string(), op: inv, folder: None, people: None });
+        self.undo.push(UndoEntry {
+            group: self.undo_group,
+            label: label.to_string(),
+            op: inv,
+            folder: None,
+            people: None,
+            stem_shares: rename::StemShares::new(),
+        });
         let same_scope = |e: &UndoEntry| filter.is_none_or(|photo| ephemeral::only_photo(&e.op, photo) == scope.0);
         if self.undo.len() > 1000
             && self.undo.iter().filter(|e| same_scope(e)).count() > 1000
@@ -641,8 +657,9 @@ impl Session {
         }
         let group = self.undo.last().and_then(|e| e.group);
         let tail = self.undo.split_off(self.undo.len() - n);
+        let stem_shares = self.merged_stem_shares(&tail);
         let ops = tail.into_iter().rev().map(|e| e.op).collect();
-        self.undo.push(UndoEntry { group, label: label.to_string(), op: Op::Batch { ops }, folder: None, people: None });
+        self.undo.push(UndoEntry { group, label: label.to_string(), op: Op::Batch { ops }, folder: None, people: None, stem_shares });
     }
 
     /// Remove the photos that have been in Recently Deleted for `days` days or more (default
@@ -724,7 +741,7 @@ impl Session {
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.undo).ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let e = self.undo.remove(index);
-        let (redo, people) = match self.apply_people_history(fs, &e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let (redo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
                 match e.rest_after(&err) {
@@ -735,7 +752,14 @@ impl Session {
             }
         };
         self.pending_log.push(e.op);
-        self.redo.push(UndoEntry { group: e.group, label: e.label.clone(), op: redo, folder: e.folder.as_ref().map(FolderMove::reversed), people });
+        self.redo.push(UndoEntry {
+            group: e.group,
+            label: e.label.clone(),
+            op: redo,
+            folder: e.folder.as_ref().map(FolderMove::reversed),
+            people,
+            stem_shares: e.stem_shares,
+        });
         self.resolve_active_mask();
         Ok(e.label)
     }
@@ -748,7 +772,7 @@ impl Session {
     pub(crate) fn redo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.redo).ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         let e = self.redo.remove(index);
-        let (undo, people) = match self.apply_people_history(fs, &e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let (undo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
                 match e.rest_after(&err) {
@@ -759,16 +783,24 @@ impl Session {
             }
         };
         self.pending_log.push(e.op);
-        self.undo.push(UndoEntry { group: e.group, label: e.label.clone(), op: undo, folder: e.folder.as_ref().map(FolderMove::reversed), people });
+        self.undo.push(UndoEntry {
+            group: e.group,
+            label: e.label.clone(),
+            op: undo,
+            folder: e.folder.as_ref().map(FolderMove::reversed),
+            people,
+            stem_shares: e.stem_shares,
+        });
         self.resolve_active_mask();
         Ok(e.label)
     }
 
-    /// Apply an undo/redo op, first renaming the step's folder and moving the files its renames
+    /// Apply an undo/redo step, first renaming the step's folder and moving the files its renames
     /// imply (all or nothing). Files that can't be moved back after a failure are reported and the
     /// library follows them (a logged change outside the undo history), so none goes missing; the
     /// folder is only moved back when no file was left behind at its new path.
-    fn apply_with_files(&mut self, fs: &dyn rename::MoveFs, op: &Op, folder: Option<&FolderMove>) -> Result<Op> {
+    fn apply_with_files(&mut self, fs: &dyn rename::MoveFs, step: &UndoEntry) -> Result<Op> {
+        let (op, folder) = (&step.op, step.folder.as_ref());
         if let Some(f) = folder {
             cmd::browse::rename_folder_on_disk(&f.from, &f.to).map_err(|e| EngineError::Other(format!("can't move the folder back: {e}")))?;
         }
@@ -778,7 +810,10 @@ impl Session {
             }
         };
         let moves = self.file_moves(op);
-        if let Err(e) = rename::move_all(fs, &moves) {
+        // the step's own decisions first; a move it has none for is decided by the library as it is now
+        let mut shares = self.stem_shares(&moves);
+        shares.extend(step.stem_shares.clone());
+        if let Err(e) = rename::move_all(fs, &moves, &shares) {
             if e.stuck.is_empty() {
                 undo_folder();
             }
@@ -793,7 +828,7 @@ impl Session {
             }
             Err(e) => {
                 let back: Vec<(String, String)> = moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect();
-                let moved_back = rename::move_all(fs, &back);
+                let moved_back = rename::move_all(fs, &back, &shares);
                 let e = match e {
                     CatalogError::PartlyApplied { cause, remaining } => {
                         // the step changed the catalog in part: the journal has to say so, and what is left of the rollback

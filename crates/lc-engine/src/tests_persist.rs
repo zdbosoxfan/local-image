@@ -240,7 +240,7 @@ fn an_undo_step_that_cannot_be_rolled_back_whole_is_journaled_and_can_be_taken_b
     let mut s = open(&store, true);
     let (_, op) = torn_batch(&mut s);
     let before = s.catalog.to_snapshot();
-    s.undo.push(UndoEntry { group: None, label: "Broken".into(), op, folder: None, people: None });
+    s.undo.push(UndoEntry { group: None, label: "Broken".into(), op, folder: None, people: None, stem_shares: Default::default() });
     let (undo_len, redo_len) = (s.undo.len(), s.redo.len());
 
     let e = s.execute("edit.undo", &json!({})).unwrap_err();

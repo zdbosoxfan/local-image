@@ -934,6 +934,12 @@ impl StemOwners {
         StemOwners(best.into_iter().filter(|(_, v)| v.2 > 1).map(|(k, v)| (k, v.1)).collect())
     }
 
+    /// For photo `p` whose stem another catalogued file shares: whether `p` owns the stem sidecar. `None` when no other
+    /// catalogued file has its stem.
+    pub(crate) fn owns_shared(&self, p: &Photo) -> Option<bool> {
+        file_path(p).and_then(|path| self.0.get(&stem_key(path))).map(|owner| *owner == p.id)
+    }
+
     /// `naming` for photo `p`, except that a stem sidecar another file owns becomes Full.
     fn naming(&self, p: &Photo, naming: SidecarNaming) -> SidecarNaming {
         match (naming, file_path(p)) {
@@ -944,8 +950,7 @@ impl StemOwners {
 
     /// [`StemOwners::naming`], plus whether the stem sidecar may be read for `p`.
     fn lookup(&self, p: &Photo, naming: SidecarNaming) -> SidecarLookup {
-        let stem_ok = file_path(p).is_none_or(|path| self.0.get(&stem_key(path)).is_none_or(|owner| *owner == p.id));
-        SidecarLookup { naming: self.naming(p, naming), stem_ok }
+        SidecarLookup { naming: self.naming(p, naming), stem_ok: self.owns_shared(p) != Some(false) }
     }
 }
 

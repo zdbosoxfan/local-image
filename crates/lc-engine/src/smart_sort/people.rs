@@ -626,13 +626,8 @@ impl Session {
         }
         Ok(())
     }
-    pub(crate) fn apply_people_history(
-        &mut self,
-        fs: &dyn crate::rename::MoveFs,
-        op: &Op,
-        folder: Option<&crate::FolderMove>,
-        people: Option<&PeopleData>,
-    ) -> Result<(Op, Option<PeopleData>)> {
+    pub(crate) fn apply_people_history(&mut self, fs: &dyn crate::rename::MoveFs, step: &crate::UndoEntry) -> Result<(Op, Option<PeopleData>)> {
+        let people = step.people.as_ref();
         let before = people.map(|_| self.smart.people.data.clone());
         let after = people.map(|data| {
             let mut data = data.clone();
@@ -644,7 +639,7 @@ impl Session {
         if let Some(data) = &after {
             self.smart.people.save_data(data).map_err(EngineError::Other)?;
         }
-        match self.apply_with_files(fs, op, folder) {
+        match self.apply_with_files(fs, step) {
             Ok(inverse) => {
                 if let Some(data) = after {
                     self.smart.people.data = data;
