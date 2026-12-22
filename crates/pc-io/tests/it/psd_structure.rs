@@ -478,6 +478,43 @@ fn resolution_info_cm_display_unit_stays_pixels_per_inch() {
     assert!((written.v_res() - 300.0).abs() < 1e-3, "{}", written.v_res());
 }
 
+/// Some converters write the raw integer 1 into the 16.16 field: 1/65536 ppi. Type sized in
+/// points then laid out under a pixel, so typing showed nothing. The file opens at the default
+/// resolution instead, and says why.
+#[test]
+fn psd_resolution_below_one_ppi_opens_at_the_default() {
+    let default =
+        photocraft_doc::Document::new("x", photocraft_geom::Size::new(1, 1), photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8).resolution_dpi;
+    let mut f = testgen::small(Version::Psd, Compression::Raw);
+    let tiny = photocraft_psd::ResolutionInfo { h_res_fixed: 1, v_res_fixed: 1, ..photocraft_psd::ResolutionInfo::from_dpi(300.0) };
+    f.resources[0] = photocraft_psd::ImageResource::new(1005, tiny.to_bytes());
+    let (d, warnings) = psd_to_document(&f).unwrap();
+    assert_eq!(d.resolution_dpi, default);
+    assert!(warnings.iter().any(|w| w.contains("below 1 ppi")), "{warnings:?}");
+}
+
+/// With only the horizontal axis unusable, the warning still names the vertical value it drops.
+#[test]
+fn psd_resolution_below_one_ppi_names_the_dropped_vertical_value() {
+    let mut f = testgen::small(Version::Psd, Compression::Raw);
+    let tiny = photocraft_psd::ResolutionInfo { h_res_fixed: 1, ..photocraft_psd::ResolutionInfo::from_dpi(300.0) };
+    f.resources[0] = photocraft_psd::ImageResource::new(1005, tiny.to_bytes());
+    let (_, warnings) = psd_to_document(&f).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("below 1 ppi") && w.contains("300")), "{warnings:?}");
+}
+
+/// A usable resolution resource after an unusable one sets the document, so no fallback is reported.
+#[test]
+fn psd_usable_resolution_after_an_unusable_one_opens_without_the_fallback_warning() {
+    let mut f = testgen::small(Version::Psd, Compression::Raw);
+    let tiny = photocraft_psd::ResolutionInfo { h_res_fixed: 1, v_res_fixed: 1, ..photocraft_psd::ResolutionInfo::from_dpi(300.0) };
+    f.resources[0] = photocraft_psd::ImageResource::new(1005, tiny.to_bytes());
+    f.resources.push(photocraft_psd::ImageResource::new(1005, photocraft_psd::ResolutionInfo::from_dpi(300.0).to_bytes()));
+    let (d, warnings) = psd_to_document(&f).unwrap();
+    assert!((d.resolution_dpi - 300.0).abs() < 1e-3, "{}", d.resolution_dpi);
+    assert!(!warnings.iter().any(|w| w.contains("below 1 ppi")), "{warnings:?}");
+}
+
 #[test]
 fn stale_index_resources_dropped() {
     let mut f = testgen::small(Version::Psd, Compression::Raw);
