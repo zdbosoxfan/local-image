@@ -11,7 +11,7 @@ The earlier 0.7 Python/WebView implementation remains available in Git history.
   sudo apt-get install libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev \
     libgl1-mesa-dev libgtk-3-dev mesa-vulkan-drivers
   ```
-* macOS: Apple Silicon, macOS 13+, Apple command line tools (Metal kernels compile through the system runtime).
+* macOS: Apple Silicon, macOS 13.4+, Apple command line tools (Metal kernels compile through the system runtime).
   See [MACOS.md](MACOS.md) for native packaging, Metal validation and remote generation.
 * Windows: the MSVC toolchain (Visual Studio Build Tools) and the Windows SDK.
 * [craft-fonts](https://github.com/storytold/craft-fonts) supplies Japanese, Simplified Chinese,

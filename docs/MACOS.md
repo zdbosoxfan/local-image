@@ -1,6 +1,6 @@
 # macOS on Apple Silicon
 
-Local Image 2 supports Apple Silicon (M1 or later) on macOS 13 or later. The native ARM64
+Local Image 2 supports Apple Silicon (M1 or later) on macOS 13.4 or later. The native ARM64
 package needs no Rosetta, Python, Homebrew or Rust at runtime. HEIC/HEIF support is enabled in the macOS package; model weights
 are separate downloads.
 

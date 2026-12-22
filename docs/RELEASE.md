@@ -1,7 +1,7 @@
 # Release and test lanes
 
 Local Image V2's supported release targets are Linux x86_64 (Vulkan) and Apple Silicon
-macOS 13+ (Metal). Windows source and packaging code remain experimental and Windows
+macOS 13.4+ (Metal). Windows source and packaging code remain experimental and Windows
 releases are not validated. Intel macOS is not a packaged target. No CUDA dependency is
 needed to edit photos; CPU fallbacks adapt to the machine. ComfyUI has separate requirements.
 
