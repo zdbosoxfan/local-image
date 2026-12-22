@@ -339,6 +339,8 @@ pub struct CopiedStyle {
     pub blend_if: photocraft_doc::BlendIf,
     pub excluded_channels: u32,
     pub mode: photocraft_color::ColorMode,
+    /// The patterns the effects use; pasting adds the ones the target document lacks.
+    pub patterns: Vec<photocraft_doc::Pattern>,
 }
 
 #[derive(Default)]
