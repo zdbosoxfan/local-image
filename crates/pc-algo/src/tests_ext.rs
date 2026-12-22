@@ -600,7 +600,7 @@ fn four_channel_blur_sampling_matches_the_general_sampler_at_clip_edges() {
     for (i, v) in src.data.iter_mut().enumerate() {
         *v = (i * 37 % 101) as f32 / 100.0;
     }
-    for px in src.data.chunks_exact_mut(4).step_by(5) {
+    for px in src.data.as_chunks_mut::<4>().0.iter_mut().step_by(5) {
         px[3] = 0.0;
     }
     for alpha in [true, false] {
