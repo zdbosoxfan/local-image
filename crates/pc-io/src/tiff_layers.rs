@@ -24,10 +24,18 @@ use crate::{ExportOptions, ExportResult, ImportResult, IoError};
 
 /// `true` when saving `doc` as TIFF writes layer data: anything beyond a single Background
 /// layer (one plain, transparency-locked raster layer), which a flat TIFF already represents
-/// exactly. A lone unlocked layer keeps its layer data, as in Photoshop, so it reopens as that
-/// layer rather than as a Background.
+/// exactly, and paths, which only the layered form stores. A lone unlocked layer keeps its layer
+/// data, as in Photoshop, so it reopens as that layer rather than as a Background. A Duotone
+/// Background stays flat even with paths: the layered form would write it without its inks.
 pub fn would_write_layers(doc: &Document) -> bool {
-    !(single_layer(doc).is_some() && doc.layers.first().is_some_and(|l| l.locks.transparency && l.generation.is_none()))
+    let background = single_layer(doc).is_some() && doc.layers.first().is_some_and(|l| l.locks.transparency && l.generation.is_none());
+    let paths = !doc.paths.is_empty() || doc.work_path.is_some() || doc.clipping_path.is_some();
+    !background || paths && doc.mode != ColorMode::Duotone
+}
+
+/// The warning for `count` alpha channels a TIFF save leaves out; `None` when there are none.
+pub(crate) fn channels_left_out(count: usize) -> Option<String> {
+    (count > 0).then(|| format!("{count} alpha channel(s) are not written to TIFF (one transparency channel only)"))
 }
 
 /// Documents a layered TIFF can hold: the TIFF composite must be in the document's model so
@@ -259,9 +267,7 @@ pub(crate) fn export_layered(
     // The planes are colour, then transparency: without Save Transparency only the colour is read.
     let has_alpha = merged_alpha && save_transparency;
     let channels = cc + usize::from(has_alpha);
-    if extra > 0 {
-        warnings.push(format!("{extra} alpha channel(s) are not written to TIFF (one transparency channel only)"));
-    }
+    warnings.extend(channels_left_out(extra));
     let sample = csample(fmt.sample);
     let (w, h) = (doc.size.width, doc.size.height);
     let cmyk = fmt.mode == ColorMode::Cmyk;

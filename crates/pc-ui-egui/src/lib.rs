@@ -1352,6 +1352,7 @@ impl PhotocraftApp {
         if source_reset.is_some() && self.services.prepare_save.is_none() {
             return Err("Replacing a Library source requires the native source-preserving save service".into());
         }
+        let preserves_document = save_worker::preserves(&st.doc, &path, settings);
         let snapshot = save_worker::reset_snapshot(st.doc.clone(), source_reset.as_ref());
         let warnings = if let Some(prepare) = &self.services.prepare_save {
             let prepared = prepare(snapshot, &path, settings, &lightcraft_sysmem::jobs::Interrupt::NONE)?;
@@ -1374,7 +1375,6 @@ impl PhotocraftApp {
             self.detach_others_from_file(&path, saver);
         }
         save_worker::acknowledge_reset(&mut self.session, source_reset.as_ref());
-        let preserves_document = photocraft_engine::file_cmds::saves_in_place(&path) || (tiff_options_ui::is_tiff_path(&path) && settings.tiff_layers);
         if preserves_document && let Some(st) = self.session.active_mut() {
             st.path = Some(path.clone());
             st.saved_revision = st.revision;
@@ -1424,15 +1424,15 @@ impl PhotocraftApp {
             .or_else(|| state.path.clone().filter(|p| photocraft_engine::file_cmds::saves_in_place(p)))
             .ok_or("pass `path`: a save without one writes back only to the document's own PSD, PSB or .pcraft file")?;
         let export = self.services.export.as_ref().ok_or("no exporter configured")?;
-        let (bytes, warnings) = export(&state.doc, &target, &ExportSettings { read_linked_files: false, ..Default::default() })?;
+        let settings = ExportSettings { read_linked_files: false, ..Default::default() };
+        let (bytes, warnings) = export(&state.doc, &target, &settings)?;
+        let preserves_document = save_worker::preserves(&state.doc, &target, &settings);
         let write = self.services.automation_write.as_mut().ok_or("automation write authority is not configured")?;
         write(&target, &bytes)?;
         if let Some(saver) = self.session.active().map(|state| state.doc.id) {
             self.detach_others_from_file(&target, saver);
         }
-        if (photocraft_engine::file_cmds::saves_in_place(&target) || tiff_options_ui::is_tiff_path(&target))
-            && let Some(state) = self.session.active_mut()
-        {
+        if preserves_document && let Some(state) = self.session.active_mut() {
             state.path = Some(target.clone());
             state.saved_revision = state.revision;
         }

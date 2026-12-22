@@ -89,8 +89,10 @@ pub(crate) fn pending(app: &PhotocraftApp, doc: DocId) -> bool {
 pub(crate) fn enabled(app: &PhotocraftApp) -> bool {
     app.background_jobs && !app.automation_input && !cfg!(target_arch = "wasm32") && app.services.prepare_save.is_some()
 }
-pub(crate) fn preserves(path: &str, settings: &ExportSettings) -> bool {
-    photocraft_engine::file_cmds::saves_in_place(path) || crate::tiff_options_ui::is_tiff_path(path) && settings.tiff_layers
+/// Whether `doc` adopts `path` and counts as saved once written there, rather than having saved a
+/// copy. A TIFF holds no alpha channels, so a document with some stays unsaved.
+pub(crate) fn preserves(doc: &Document, path: &str, settings: &ExportSettings) -> bool {
+    photocraft_engine::file_cmds::saves_in_place(path) || crate::tiff_options_ui::is_tiff_path(path) && settings.tiff_layers && doc.channels.is_empty()
 }
 
 pub(crate) fn begin(app: &mut PhotocraftApp, path: String, settings: &ExportSettings) -> Result<(String, Vec<String>), String> {
@@ -100,7 +102,7 @@ pub(crate) fn begin(app: &mut PhotocraftApp, path: String, settings: &ExportSett
     let prepare = app.services.prepare_save.clone().ok_or("background save service unavailable")?;
     let state = app.session.active().ok_or("no document")?;
     let (doc, revision, before_path, snapshot) = (state.doc.id, state.revision, state.path.clone(), state.doc.clone());
-    let preserves = preserves(&path, settings);
+    let preserves = preserves(&snapshot, &path, settings);
     let mut origin = develop_layer::active_origin(app);
     let mut photo = develop_layer::active_photo(app);
     let source_reset = source_reset(app, &path, origin.as_ref())?;

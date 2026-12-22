@@ -593,6 +593,10 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
     let mut warnings = Vec::new();
     let cmyk_target = format.caps().layouts.iter().any(|layout| layout.is_cmyk());
     let mut img = document_to_image_for(doc, &mut warnings, cmyk_target, format.caps().layouts.iter().any(|l| l.is_lab()))?;
+    if format == Format::Tiff && doc.mode != ColorMode::Multichannel {
+        // A Multichannel document's channels are the image itself.
+        warnings.extend(crate::tiff_layers::channels_left_out(doc.channels.len()));
+    }
     if opts.xmp == XmpEmbed::None {
         // Export As's Metadata: None: the packet lists the text of every type layer and one id
         // per placed document (#647).
