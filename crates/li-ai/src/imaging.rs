@@ -93,14 +93,14 @@ pub fn dilate(mask: &GrayImage, r: u32) -> GrayImage {
 }
 
 /// Splits a selection into independent regions at wide empty gaps (≥ `min_gap` px) so distant
-/// strokes are repaired one at a time with their own context. At most 8 regions, top-to-bottom,
-/// then left-to-right.
+/// strokes are repaired one at a time with their own context. Once there are 8 regions, every part
+/// still to be split stays whole, so the regions always cover the full selection. Ordered
+/// top-to-bottom, then left-to-right.
 pub fn plan_regions(mask: &GrayImage, min_gap: u32) -> Vec<Rect> {
     let Some(b) = bbox(mask, 0) else { return Vec::new() };
     let mut out = Vec::new();
     split(mask, b, min_gap, &mut out);
     out.sort_by_key(|r| (r.y0, r.x0));
-    out.truncate(8);
     out
 }
 
