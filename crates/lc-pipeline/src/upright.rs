@@ -712,6 +712,15 @@ fn analyze_lines(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> Anal
 /// The image an analysis reads: the lens-corrected source (optics applied, no perspective or crop)
 /// at [`ANALYSIS_LONG`] px, as perceptual lightness normalized to its bright end.
 pub(crate) fn analysis_plane(src: &RgbFrame, info: &SourceInfo, s: &DevelopSettings) -> GrayFrame {
+    // Raw decoding keeps negative channels (noise near black through the camera matrix). Resampled as they are,
+    // they lower the luminance the segments are found in, so the analysis reads the source clipped at zero.
+    let clipped;
+    let src = if src.data.iter().flatten().any(|v| *v < 0.0) {
+        clipped = src.map(|p| p.map(|v| v.max(0.0)));
+        &clipped
+    } else {
+        src
+    };
     let mut base = s.clone();
     base.geometry = Geometry::default();
     base.crop = Crop::default();
