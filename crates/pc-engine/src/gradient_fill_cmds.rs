@@ -303,12 +303,13 @@ pub fn new_layer(s: &Session, doc: &Document, p: &Value) -> Result<Layer> {
 
 /// The empty pixel layer a live gradient turns into the Gradient Fill layer: Photoshop converts
 /// the active layer in place (name and place kept) instead of adding one above it when it is a
-/// visible, unlocked pixel layer with no pixels, no mask and no vector metadata. Any other layer
-/// gets a new layer above.
+/// visible, unlocked pixel layer (no group around it hidden or locked either) with no pixels, no
+/// mask and no vector metadata. Any other layer gets a new layer above.
 pub fn convert_target(doc: &Document, active: Option<LayerId>) -> Option<LayerId> {
     let l = doc.layer(active?)?;
     let LayerContent::Raster(pixels) = &l.content else { return None };
-    let plain = l.visible && l.locks == Locks::default() && l.mask.is_none() && l.vector_mask.is_none() && l.vector.is_empty();
+    let free = doc.effective_locks(l.id) == Locks::default() && doc.path_of(l.id).is_some_and(|p| doc.shown_at(&p));
+    let plain = free && l.mask.is_none() && l.vector_mask.is_none() && l.vector.is_empty();
     // A video layer's current frame can be empty while its other frames hold pixels.
     (plain && l.video.is_none() && pixels.content_bounds().is_empty()).then_some(l.id)
 }

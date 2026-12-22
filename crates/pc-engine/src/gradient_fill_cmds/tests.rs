@@ -124,6 +124,17 @@ fn a_hidden_or_locked_empty_layer_keeps_getting_a_new_layer() {
 }
 
 #[test]
+fn an_empty_layer_in_a_locked_or_hidden_group_keeps_getting_a_new_layer() {
+    for mut props in [json!({"visible": false}), json!({"locks": {"all": true}})] {
+        let mut s = session(8, "white");
+        let top = add_layer(&mut s, "Top");
+        props["layer"] = s.execute("layer.groupLayers", json!({})).unwrap()["layer"].clone();
+        s.execute("layer.setProps", props.clone()).unwrap();
+        assert!(convert_target(&s.active().unwrap().doc, Some(top)).is_none(), "{props}");
+    }
+}
+
+#[test]
 fn several_selected_layers_keep_getting_a_new_layer_above_the_active_one() {
     let mut s = session(8, "white");
     let lower = add_layer(&mut s, "Lower");
