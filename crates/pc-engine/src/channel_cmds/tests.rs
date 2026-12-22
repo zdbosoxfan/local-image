@@ -100,6 +100,46 @@ fn load_selection_operations_and_invert() {
 }
 
 #[test]
+fn intersecting_the_composite_luminosity_with_itself_narrows_it_toward_the_whites() {
+    // Luminosity masks: each Intersect multiplies the selection by the luminosity, so it narrows to
+    // brighter tones while white stays fully selected; Select All minus the lights minus the darks
+    // leaves the midtones.
+    for depth in [8, 16] {
+        let mut s = session_depth(depth);
+        // Neutral greys from black (x 0) to white (x 39).
+        s.edit("paint", |doc, _| {
+            let bg = doc.layers[0].surface_mut().unwrap();
+            for x in 0..40 {
+                let grey = x as f32 / 39.0;
+                bg.fill_rect(Rect::new(x, 0, x + 1, 20), &[grey, grey, grey, 1.0]);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let load = |s: &mut Session, operation: &str, invert: bool| {
+            s.execute("select.loadSelection", json!({"channel": "composite", "operation": operation, "invert": invert})).unwrap();
+            (0..40).map(|x| sel_at(s, x, 5)).collect::<Vec<f32>>()
+        };
+        let lights = load(&mut s, "new", false);
+        let lights2 = load(&mut s, "intersect", false);
+        let lights3 = load(&mut s, "intersect", false);
+        let step = 1.0 / 255.0 + 1e-6;
+        for x in 1..39 {
+            assert!(lights2[x] < lights[x] && lights3[x] <= lights2[x], "depth {depth}, x {x}: each step selects every grey less");
+            assert!((lights2[x] - lights[x] * lights[x]).abs() <= step, "depth {depth}, x {x}: the step multiplies by the luminosity");
+        }
+        assert!(lights3[20] < lights2[20], "depth {depth}: a middle grey keeps narrowing");
+        assert!([&lights, &lights2, &lights3].iter().all(|l| l[39] == 1.0 && l[0] == 0.0), "depth {depth}: white stays selected, black never is");
+        s.execute("select.all", json!({})).unwrap();
+        let darks = load(&mut s, "subtract", false);
+        assert!(darks[0] == 1.0 && darks[39] == 0.0 && darks[20] > 0.4, "depth {depth}: Select All minus the lights is the darks");
+        let mids = load(&mut s, "subtract", true);
+        assert!(mids[0] == 0.0 && mids[39] == 0.0, "depth {depth}: the midtones hold neither black nor white");
+        assert!(mids[20] > 0.2 && mids[20] > mids[5] && mids[20] > mids[34], "depth {depth}: they peak at the middle grey");
+    }
+}
+
+#[test]
 fn load_transparency_mask_and_composite() {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": 20, "height": 10, "background": "transparent"})).unwrap();

@@ -126,23 +126,43 @@ pub fn mask_to_surface(m: &[f32], area: Rect) -> Surface {
 
 /// Combines `new` with `old` by `mode`. Returns `None` when nothing is selected.
 pub fn combine(old: Option<&Surface>, new: &[f32], area: Rect, mode: SelectionMode) -> Option<Surface> {
+    combine_by(old, new, area, mode, |a, b| match mode {
+        SelectionMode::Replace => b,
+        SelectionMode::Add => a.max(b),
+        SelectionMode::Subtract => (a - b).max(0.0),
+        SelectionMode::Intersect => a.min(b),
+    })
+}
+
+/// [`combine`] for a channel loaded as a selection, with Photoshop's channel arithmetic: where
+/// coverage is partial, Add screens (`a + b - a*b`), Subtract keeps what `new` leaves
+/// (`a*(1 - b)`) and Intersect multiplies (`a*b`). Intersecting a luminosity selection with the
+/// luminosity again so narrows it to brighter tones at every step, and Select All minus the lights
+/// minus the darks leaves the midtones. Fully selected and unselected pixels combine as in
+/// [`combine`]. Source: Greg Benz, "Photoshop channel math: add, subtract, intersect"
+/// (gregbenzphotography.com, luminosity-masking).
+pub fn combine_scaled(old: Option<&Surface>, new: &[f32], area: Rect, mode: SelectionMode) -> Option<Surface> {
+    combine_by(old, new, area, mode, |a, b| match mode {
+        SelectionMode::Replace => b,
+        SelectionMode::Add => a + b - a * b,
+        SelectionMode::Subtract => a * (1.0 - b),
+        SelectionMode::Intersect => a * b,
+    })
+}
+
+/// Combines each pixel of `area` as `f(old, new)`; Replace doesn't read `old`.
+fn combine_by(old: Option<&Surface>, new: &[f32], area: Rect, mode: SelectionMode, f: impl Fn(f32, f32) -> f32 + Sync + Send) -> Option<Surface> {
     if area.is_empty() {
         return None;
     }
     // Quantize to the 8-bit grid selections are stored on, so combining a mask with itself is
     // exact. Below half an 8-bit step is nothing.
     let q = |v: f32| f32::from(coverage8(v)) / 255.0;
-    let bytes = match mode {
-        SelectionMode::Replace => to_coverage8(new, area, |_, v| v),
-        _ => {
-            let prev = mask_from_surface(old, area);
-            let at = |i: usize| prev.get(i).copied().unwrap_or(0.0);
-            match mode {
-                SelectionMode::Add => to_coverage8(new, area, |i, v| at(i).max(q(v))),
-                SelectionMode::Subtract => to_coverage8(new, area, |i, v| (at(i) - q(v)).max(0.0)),
-                _ => to_coverage8(new, area, |i, v| at(i).min(q(v))),
-            }
-        }
+    let bytes = if mode == SelectionMode::Replace {
+        to_coverage8(new, area, |_, v| v)
+    } else {
+        let prev = mask_from_surface(old, area);
+        to_coverage8(new, area, |i, v| f(prev.get(i).copied().unwrap_or(0.0), q(v)))
     };
     if bytes.iter().all(|b| *b == 0) {
         return None;
@@ -940,6 +960,32 @@ mod tests {
         assert_eq!(v(combine(Some(&old), &new, a, SelectionMode::Intersect)), vec![0.0, 1.0, 0.0, 0.0]);
         assert!(combine(Some(&old), &[1.0; 4], a, SelectionMode::Subtract).is_none());
         assert_eq!(SelectionMode::parse("add"), SelectionMode::Add);
+    }
+
+    #[test]
+    fn scaled_combining_narrows_partial_coverage_and_keeps_hard_edges() {
+        // Every pair of 8-bit coverages: the old one by row, the new one by column.
+        let area = Rect::new(0, 0, 256, 256);
+        let prev: Vec<f32> = (0..65536).map(|i| (i / 256) as f32 / 255.0).collect();
+        let mask: Vec<f32> = (0..65536).map(|i| (i % 256) as f32 / 255.0).collect();
+        let old = mask_to_surface(&prev, area);
+        for mode in [SelectionMode::Replace, SelectionMode::Add, SelectionMode::Subtract, SelectionMode::Intersect] {
+            let scaled = mask_from_surface(combine_scaled(Some(&old), &mask, area, mode).as_ref(), area);
+            let tools = mask_from_surface(combine(Some(&old), &mask, area, mode).as_ref(), area);
+            for (i, ((&p, &m), (&s, &t))) in prev.iter().zip(&mask).zip(scaled.iter().zip(&tools)).enumerate() {
+                if m == 0.0 || m == 1.0 {
+                    assert_eq!(s, t, "{mode:?} {i}: a fully selected or unselected pixel combines as the tools do");
+                    continue;
+                }
+                match mode {
+                    SelectionMode::Add => assert!(s >= t, "{mode:?} {i}: adding partial coverage keeps at least the larger one"),
+                    SelectionMode::Subtract => assert!(s >= t, "{mode:?} {i}: subtracting scales the selection, never below the difference"),
+                    SelectionMode::Intersect if p == m => assert!(s < p, "{mode:?} {i}: intersecting a partial selection with itself narrows it"),
+                    SelectionMode::Intersect => assert!(s <= t, "{mode:?} {i}: intersecting keeps no more than the smaller one"),
+                    SelectionMode::Replace => assert_eq!(s, t),
+                }
+            }
+        }
     }
 
     /// The previous (per-sample) conversions, kept as the oracle for the tiled fast paths.
