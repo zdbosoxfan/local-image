@@ -208,7 +208,7 @@ fn layer_input(src: &RgbFrame, info: &SourceInfo, plan: &mut crate::Plan<'_>, re
     crate::lin_cpu(&mut img, info, plan);
     let lin = std::sync::Arc::new(img);
     let (prepared, selection) = if crate::primary::active(&plan.settings) {
-        let proxy = if crate::primary::needs_proxy(&plan.settings) { crate::primary::proxy_for(src, info, plan) } else { RgbFrame::new(0, 0) };
+        let proxy = if crate::primary::needs_proxy(&plan.settings) { crate::primary::proxy_for(src, info, plan).0 } else { RgbFrame::new(0, 0) };
         let out = crate::primary::process(&lin, &proxy, info, plan);
         plan.settings = Cow::Owned(crate::visualize::remaining_for_overlay(req.overlay, &plan.settings));
         // Masks select on the primary stage's input, as in `crate::render`.

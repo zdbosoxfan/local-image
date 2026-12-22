@@ -531,7 +531,7 @@ impl StageCache {
         };
         for e in self.lock().iter() {
             add(Arc::as_ptr(&e.sampled) as usize, size(&e.sampled));
-            for (_, l) in e.denoised.iter().chain(&e.lin) {
+            for (_, l) in e.denoised.iter().chain(&e.lin).chain(&e.proxy) {
                 add(Arc::as_ptr(l) as usize, size(l));
             }
             if let Some((_, p)) = &e.primary {
@@ -597,6 +597,8 @@ struct CacheEntry {
     denoised: Option<(u64, Arc<RgbFrame>)>,
     lin: Option<(u64, Arc<RgbFrame>)>,
     planes: local::Planes,
+    /// [`primary::proxy_for`]'s image, whichever tone sliders are set.
+    proxy: Option<(u64, Arc<RgbFrame>)>,
     primary: primary::Cached,
     stack: layers::Cache,
 }
@@ -914,12 +916,25 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
     };
     lap("wb/spots/nr", &mut t);
     let primary_key = primary::key(&plan, info);
+    // The proxy runs the linear stage at its own size, so what `lin_key` holds in output pixels
+    // (the pupils) or leaves out (the Optics switch, which defringe obeys) counts separately.
+    let proxy_key = hash_of((lin_key, plan.settings.section_enabled("optics"), format!("{:?}", plan.settings.red_eye)));
+    let mut proxy = cached.as_ref().and_then(|e| e.proxy.clone()).filter(|(k, _)| *k == proxy_key);
     let primary = if primary::active(&plan.settings) {
         match cached.as_ref().and_then(|e| e.primary.clone()).filter(|(key, _)| *key == primary_key) {
             Some(p) => Some(p),
             None => {
-                let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src_img, info, &plan) } else { RgbFrame::new(0, 0) };
-                Some((primary_key, Arc::new(primary::process(&lin, &proxy, info, &plan))))
+                let tone_proxy = if !primary::needs_proxy(&plan.settings) {
+                    Arc::new(RgbFrame::new(0, 0))
+                } else if let Some((_, img)) = &proxy {
+                    img.clone()
+                } else {
+                    let (img, keep) = primary::proxy_for(src_img, info, &plan);
+                    let img = Arc::new(img);
+                    proxy = (keep && shared.is_some()).then(|| (proxy_key, img.clone()));
+                    img
+                };
+                Some((primary_key, Arc::new(primary::process(&lin, &tone_proxy, info, &plan))))
             }
         }
     } else {
@@ -961,7 +976,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         finish_prepared(&prep, &plan, info, req)
     };
     if let Some((a, c)) = shared {
-        c.put(CacheEntry { src: a.clone(), geo, sampled, denoised, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
+        c.put(CacheEntry { src: a.clone(), geo, sampled, denoised, lin: Some((lin_key, lin)), planes, proxy, primary, stack: stack_cache });
     }
     result
 }
@@ -1077,7 +1092,7 @@ pub fn skin_reference_sample(
     patches::apply_spots(&mut img, &plan.settings.spots, &plan.frame);
     lin_cpu(&mut img, info, &plan);
     if primary::active(&plan.settings) {
-        let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan) } else { RgbFrame::new(0, 0) };
+        let proxy = if primary::needs_proxy(&plan.settings) { primary::proxy_for(src, info, &plan).0 } else { RgbFrame::new(0, 0) };
         img = primary::process(&img, &proxy, info, &plan);
     }
     let q = plan.frame.norm_to_out(plan.w, plan.h).apply(p);

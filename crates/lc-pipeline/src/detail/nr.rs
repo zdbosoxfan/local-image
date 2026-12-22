@@ -404,28 +404,33 @@ fn denoise_transform(
     img: &mut RgbFrame,
     p: &NrParams,
     forward: impl Fn([f32; 3]) -> [f32; 3] + Sync + Send,
-    backward: impl Fn([f32; 3]) -> [f32; 3],
+    backward: impl Fn([f32; 3]) -> [f32; 3] + Sync + Send,
 ) {
     if img.data.is_empty() {
         return;
     }
+    let w = img.width;
     let mut coarse = img.map(forward);
     let mut acc = RgbFrame::new(img.width, img.height);
     let levels = max_scale(img.width, img.height, p.scale);
     for level in 0..levels {
         let (next, det, sum) = eaw_decompose(&coarse, level);
         let t = thresholds(level, img.data.len(), sum, band_force(p, level, levels));
-        for (a, d) in acc.data.iter_mut().zip(det.data) {
-            for c in 0..3 {
-                a[c] += soft_threshold(d[c], t[c]);
+        for_rows(&mut acc.data, w, |y, row| {
+            for (a, d) in row.iter_mut().zip(det.row(y)) {
+                for c in 0..3 {
+                    a[c] += soft_threshold(d[c], t[c]);
+                }
             }
-        }
+        });
         coarse = next;
     }
-    for (i, c) in img.data.iter_mut().enumerate() {
-        let v = std::array::from_fn(|k| acc.data[i][k] + coarse.data[i][k]);
-        *c = join(*c, backward(v), p);
-    }
+    for_rows(&mut img.data, w, |y, row| {
+        for ((c, a), b) in row.iter_mut().zip(acc.row(y)).zip(coarse.row(y)) {
+            let v = std::array::from_fn(|k| a[k] + b[k]);
+            *c = join(*c, backward(v), p);
+        }
+    });
 }
 
 #[cfg(test)]
