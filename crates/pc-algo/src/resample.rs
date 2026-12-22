@@ -73,12 +73,22 @@ pub fn translate_surface(s: &Surface, dx: i32, dy: i32) -> Surface {
     s.translated(dx, dy)
 }
 
-/// Keeps only the pixels inside `keep` (others become the default pixel).
+/// Keeps only the pixels inside `keep` (others become the default pixel). Tiles entirely inside
+/// `keep` are shared with `s`.
 pub fn crop_surface(s: &Surface, keep: Rect) -> Surface {
     let mut out = Surface::with_default(s.format(), &s.default_pixel());
+    // Limited to the content, so a surface whose pixels are all cut away ends with no tiles.
     let r = s.content_bounds().intersect(&keep);
-    if !r.is_empty() {
-        out.write_interleaved(r, &s.to_interleaved(r));
+    for (coord, tile) in s.tiles() {
+        let part = coord.rect().intersect(&r);
+        if part.is_empty() {
+            continue;
+        }
+        if keep.contains_rect(&coord.rect()) {
+            out.put_tiles([(*coord, tile.clone())]);
+        } else {
+            out.write_interleaved(part, &s.to_interleaved(part));
+        }
     }
     out
 }
@@ -87,6 +97,8 @@ pub fn crop_surface(s: &Surface, keep: Rect) -> Surface {
 mod tests {
     use super::*;
     use photocraft_color::{ColorMode, PixelFormat, SampleType};
+    use photocraft_geom::TileCoord;
+    use std::sync::Arc;
 
     fn ramp(sample: SampleType) -> Surface {
         let mut s = Surface::new(PixelFormat::new(ColorMode::Rgb, sample, true));
@@ -261,6 +273,24 @@ mod tests {
         assert_eq!(t.pixel(15, 7), s.pixel(10, 10));
         let c = crop_surface(&s, Rect::new(0, 0, 10, 10));
         assert_eq!(c.content_bounds(), Rect::new(0, 0, 10, 10));
+
+        // Across several tiles: every pixel inside stays, nothing outside does, whole tiles are shared.
+        let area = Rect::new(-20, 10, 560, 540);
+        let v: Vec<f32> = (0..area.width() * area.height()).flat_map(|i| [(i % 251) as f32 / 250.0, (i % 7) as f32 / 6.0, 0.25, 1.0]).collect();
+        let mut wide = Surface::new(PixelFormat::RGBA8);
+        wide.write_region(area, &v);
+        let keep = Rect::new(-5, 20, 530, 512);
+        let c = crop_surface(&wide, keep);
+        assert_eq!(c.read_region(keep), wide.read_region(keep));
+        assert_eq!(c.content_bounds(), keep);
+        for whole in [TileCoord::new(0, 1), TileCoord::new(1, 1)] {
+            assert!(Arc::ptr_eq(c.tile(whole).unwrap(), wide.tile(whole).unwrap()), "{whole:?} was copied");
+        }
+
+        // A tile that reaches into the crop while its pixels lie outside leaves nothing behind.
+        let mut outside = Surface::new(PixelFormat::RGBA8);
+        outside.fill_rect(Rect::new(200, 200, 210, 210), &[1.0; 4]);
+        assert_eq!(crop_surface(&outside, Rect::new(0, 0, 100, 100)).tile_count(), 0);
     }
 }
 

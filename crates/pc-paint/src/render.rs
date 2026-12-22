@@ -19,7 +19,7 @@ use crate::dynamics::DabGenerator;
 use crate::retouch::{Footprint, alpha_index, over_native};
 use crate::rng::hash2;
 use crate::tile::{Mips, PatternImage};
-use crate::{Dab, StrokePoint, dab_coverage};
+use crate::{Dab, StrokePoint, TipProfile};
 
 /// Host-supplied CPU executor. Paint itself remains dependency-free; the engine routes large
 /// disposable previews through its already configured global compute pool. A task owns disjoint
@@ -247,7 +247,8 @@ impl BrushContext {
         let r = d.radius;
         let ro = d.roundness.max(0.5 / r).min(1.0);
         let rm = (r * ro).max(0.5);
-        let reach = if aliased || mips.is_some() { rm } else { crate::tip_reach(rm, hardness).max(rm) };
+        let profile = TipProfile::new(rm, hardness);
+        let reach = if aliased || mips.is_some() { rm } else { profile.reach.max(rm) };
         let reach2 = (reach + 0.5) * (reach + 0.5);
         // Sampled-tip mapping.
         let (level, inv_scale, tw, th) = match mips {
@@ -283,7 +284,7 @@ impl BrushContext {
                             continue;
                         }
                         let dd = d2.sqrt();
-                        let val = if aliased { if dd <= rm { 1.0 } else { 0.0 } } else { dab_coverage(dd, rm, hardness) };
+                        let val = if aliased { if dd <= rm { 1.0 } else { 0.0 } } else { profile.coverage(dd) };
                         (val, dd / rm)
                     }
                     Some(m) => {
@@ -391,6 +392,21 @@ impl CoverageTask<'_> {
         let want_col = color.is_some() && nc > 0;
         // Snapshot tiles share storage until this dab actually touches them.
         let cov = Arc::make_mut(&mut tile.cov);
+        if color.is_none() && depth.is_none() {
+            // Coverage alone updates by row spans. `&` and `|` avoid branches, so the loop can vectorise.
+            let span = tr.width() as usize;
+            for y in tr.y0..tr.y1 {
+                let from = (y - rect.y0) as usize * w + (tr.x0 - rect.x0) as usize;
+                let to = ((y - ty * COV_TILE) * COV_TILE + (tr.x0 - tx * COV_TILE)) as usize;
+                for (&v, dst) in vals[from..from + span].iter().zip(&mut cov[to..to + span]) {
+                    let c = *dst;
+                    let nv = c + v * (ceil - c);
+                    let unchanged = (v <= 0.0) | (nv <= c);
+                    *dst = if (ceil > c) & !unchanged { nv } else { c };
+                }
+            }
+            return;
+        }
         let depths = Arc::make_mut(&mut tile.depth);
         let cols = Arc::make_mut(&mut tile.col);
         for y in tr.y0..tr.y1 {
