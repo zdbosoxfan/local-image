@@ -8,6 +8,9 @@ use serde_json::json;
 
 use crate::Session;
 
+mod capture_time;
+mod gps;
+
 pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lc-xmp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -186,6 +189,84 @@ fn auto_write_saves_an_edited_capture_time() {
     assert_eq!(crate::sidecar::parse_sidecar(&sidecar, false).unwrap().captured.as_deref(), Some("2020-01-02T03:04:05"));
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn auto_write_during_a_drag_defers_only_the_photo_being_previewed() {
+    let src = temp_dir("drag-other-photo");
+    let lib = temp_dir("drag-other-library");
+    write_png(&src.join("drag.png"), 3);
+    write_png(&src.join("other.png"), 4);
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let id = |name: &str| s.catalog.photos().find(|p| p.file_name == name).unwrap().id.0;
+    let (drag, other) = (id("drag.png"), id("other.png"));
+    s.execute("library.select", &json!({"ids": [drag]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+
+    // Both ratings commit together. Only the dragged photo has an uncommitted exposure.
+    s.execute("photo.rate", &json!({"ids": [drag, other], "rating": 4})).unwrap();
+    let rated = |file: &str| std::fs::read_to_string(src.join(file)).is_ok_and(|text| text.contains("<xmp:Rating>4</xmp:Rating>"));
+    assert!(rated("other.xmp"), "the other photo's rating must reach its sidecar during the drag");
+    assert!(!src.join("drag.xmp").exists(), "the preview must not reach disk");
+    s.execute("develop.endInteraction", &json!({})).unwrap();
+    assert!(rated("drag.xmp"));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+#[test]
+fn auto_write_keeps_a_committed_rating_when_a_drag_is_cancelled_or_returns_to_its_start() {
+    for cancel in [true, false] {
+        let src = temp_dir("drag-rating");
+        let lib = temp_dir("drag-rating-library");
+        write_png(&src.join("drag.png"), 3);
+        let mut s = Session::new().with_fs();
+        s.open_library(&lib, false).unwrap();
+        s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+        let id = s.active().unwrap();
+        s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+        s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+        s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+        s.execute("photo.rate", &json!({"ids": [id], "rating": 4})).unwrap();
+        let sidecar = src.join("drag.xmp");
+        assert!(!sidecar.exists(), "the live preview must stay out of XMP");
+        if cancel {
+            s.execute("develop.cancelInteraction", &json!({})).unwrap();
+        } else {
+            s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.0})).unwrap();
+            s.execute("develop.endInteraction", &json!({})).unwrap();
+        }
+        assert_eq!(s.catalog.photo(id).unwrap().rating, 4);
+        let text = std::fs::read_to_string(sidecar).expect("the committed rating still needs a sidecar");
+        assert!(text.contains("<xmp:Rating>4</xmp:Rating>"));
+        let written = crate::sidecar::parse_sidecar(&text, false).unwrap();
+        assert!(matches!(written.develop, Some(crate::sidecar::DevelopPatch::Full(d)) if d.light.exposure == 0.0));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+}
+
+/// A drag or brush stroke the frontend ends itself, outside any command, reaches the sidecar too.
+#[test]
+fn auto_write_covers_a_drag_ended_outside_a_command() {
+    let src = temp_dir("drag-ended-directly");
+    write_png(&src.join("a.png"), 3);
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
+    s.begin_interaction("Exposure").unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+    s.end_interaction().unwrap();
+    let text = std::fs::read_to_string(src.join("a.xmp")).expect("the finished drag writes the sidecar");
+    let written = crate::sidecar::parse_sidecar(&text, false).unwrap();
+    assert!(matches!(written.develop, Some(crate::sidecar::DevelopPatch::Full(d)) if d.light.exposure == 1.5));
+    let _ = std::fs::remove_dir_all(&src);
 }
 
 #[test]

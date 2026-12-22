@@ -59,7 +59,7 @@ use std::sync::Arc;
 
 pub use cmd::{CommandSpec, command_specs, find_command};
 pub use fonts::{CRAFT_FONTS, CraftFont};
-use lightcraft_catalog::{Catalog, Filter, Op, PhotoId, Sort};
+use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
 pub use media::{RenderJob, SourceLevel};
 use serde_json::Value;
@@ -89,6 +89,25 @@ pub enum EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
+impl EngineError {
+    /// The change failed but part of it stays ([`CatalogError::PartlyApplied`]).
+    pub(crate) fn is_partly_applied(&self) -> bool {
+        matches!(self, EngineError::Catalog(CatalogError::PartlyApplied { .. }))
+    }
+
+    /// This error with `note` added to its message. A partly applied change stays one: what is left of its rollback must
+    /// still reach the undo and redo stacks.
+    pub(crate) fn with_note(self, note: &str) -> EngineError {
+        match self {
+            EngineError::Catalog(CatalogError::PartlyApplied { cause, remaining }) => {
+                let cause = Box::new(CatalogError::Invalid(format!("{cause}; {note}")));
+                EngineError::Catalog(CatalogError::PartlyApplied { cause, remaining })
+            }
+            e => EngineError::Other(format!("{e}; {note}")),
+        }
+    }
+}
+
 /// One undo step: the inverse op and a label.
 #[derive(Clone, Debug)]
 pub struct UndoEntry {
@@ -101,6 +120,27 @@ pub struct UndoEntry {
     pub folder: Option<FolderMove>,
     /// People identity changes share the catalog step without entering its op log.
     pub people: Option<smart_sort::people::PeopleData>,
+    /// How the step's file moves treated each stem sidecar, reused by its undo and redo.
+    pub(crate) stem_shares: rename::StemShares,
+    /// The selection that photos leaving the album on screen displaced (this session only).
+    album_selection: Option<Box<(lightcraft_catalog::AlbumId, Selection)>>,
+}
+
+impl UndoEntry {
+    /// The step that takes back what this one left in the catalog when it failed part-way with `err`; `None` when it
+    /// failed without changing anything. This step itself can't be tried again from where the catalog now is.
+    fn rest_after(&self, err: &EngineError) -> Option<UndoEntry> {
+        let EngineError::Catalog(CatalogError::PartlyApplied { remaining, .. }) = err else { return None };
+        Some(UndoEntry {
+            group: self.group,
+            label: self.label.clone(),
+            op: (**remaining).clone(),
+            folder: None,
+            people: None,
+            stem_shares: self.stem_shares.clone(),
+            album_selection: None,
+        })
+    }
 }
 
 /// A folder renamed or moved on disk as part of an undo step.
@@ -122,6 +162,8 @@ pub struct Interaction {
     pub label: String,
     pub photo: PhotoId,
     pub original: Arc<DevelopSettings>,
+    /// A commit changed this photo meanwhile: its sidecar is written once the live preview is gone.
+    pub deferred_sidecar: bool,
 }
 
 /// Source of [`Session::visible_shared`] generations (process-wide, so two sessions never share one).
@@ -275,6 +317,17 @@ pub struct Session {
     pub lut_profiles: Vec<cmd::lut_profiles::LutProfile>,
     /// The target album B adds to (`None` = the Quick Collection).
     pub target_album: Option<lightcraft_catalog::AlbumId>,
+    /// Photos whose GPS position was set or cleared by a command in this session (the Info panel's
+    /// GPS field, Auto-Tag from Tracklog): their sidecars take LightCraft's position as it is
+    /// ([`sidecar::GPS_OWNED`]), so a cleared one (or an undone geotag) is removed from the sidecar
+    /// too. Other photos' sidecar GPS is never removed (LightCraft doesn't read GPS from sidecars).
+    /// Cleared when another library opens: photo ids are per library.
+    pub gps_edited: std::collections::HashSet<PhotoId>,
+    /// Photos whose capture time was edited by a command in this session (Edit Capture Time): as
+    /// [`Session::gps_edited`] for the position, their sidecars take LightCraft's capture time as
+    /// it is ([`sidecar::CAPTURED_OWNED`]), so an edit undone back to no capture time is removed
+    /// from the sidecar too.
+    pub captured_edited: std::collections::HashSet<PhotoId>,
     /// Auto import: files seen in the watched folder and their size then (a file is imported once
     /// its size held between two scans), or `u64::MAX` for one that isn't tried again.
     pub auto_import_seen: std::collections::HashMap<String, u64>,
@@ -385,6 +438,8 @@ impl Session {
             signatures: Default::default(),
             lut_profiles: Vec::new(),
             target_album: None,
+            gps_edited: Default::default(),
+            captured_edited: Default::default(),
             auto_import_seen: Default::default(),
             keyword_sets: Vec::new(),
             keyword_set: None,
@@ -474,9 +529,11 @@ impl Session {
         if self.depth == 0 {
             self.start_upright();
             let skip = std::mem::take(&mut self.skip_auto_write);
-            if r.is_ok() && !skip && self.xmp.auto_write && self.interaction.is_none() && self.pending_log.len() > log_start {
-                self.auto_write_sidecars(&self.pending_log[log_start..]);
+            if r.is_ok() && !skip && self.xmp.auto_write && self.pending_log.len() > log_start {
+                self.auto_write_sidecars_since(log_start);
             }
+            // failed or not: a command can leave part of its work behind
+            self.reconcile_view();
         }
         if self.depth == 0 && self.library.is_some() {
             // Make the command durable before reporting success. When the command's own records
@@ -507,17 +564,37 @@ impl Session {
     }
 
     /// Apply an op as one undoable step.
+    ///
+    /// A batch that fails and can't be rolled back whole ([`CatalogError::PartlyApplied`]) did change the catalog: it is
+    /// journaled all the same, and what is left of its rollback is the undo step. The error still reaches the caller.
     pub fn commit(&mut self, label: &str, op: Op) -> Result<()> {
         let filter = self.ephemeral_photo();
         let scope = filter.map(|photo| ephemeral::op_scope(&op, photo)).unwrap_or((false, true));
         if scope == (true, true) {
             return Err(EngineError::Other("Camera Raw and Library edits must be separate operations".into()));
         }
+        let album_order = self.album_removal_order(&op);
+        if album_order.is_some() {
+            self.end_interaction()?;
+        }
         let fwd = op.clone();
-        let inv = self.catalog.apply(op)?;
+        let (inv, failure) = match self.catalog.apply(op) {
+            Ok(inv) => (inv, None),
+            Err(CatalogError::PartlyApplied { cause, remaining }) => ((*remaining).clone(), Some(CatalogError::PartlyApplied { cause, remaining })),
+            Err(e) => return Err(e.into()),
+        };
+        let album_selection = if failure.is_none() { self.follow_album_change(album_order, None) } else { None };
         self.pending_log.push(fwd);
         self.commits = self.commits.wrapping_add(1);
-        self.undo.push(UndoEntry { group: self.undo_group, label: label.to_string(), op: inv, folder: None, people: None });
+        self.undo.push(UndoEntry {
+            group: self.undo_group,
+            label: label.to_string(),
+            op: inv,
+            folder: None,
+            people: None,
+            stem_shares: rename::StemShares::new(),
+            album_selection,
+        });
         let same_scope = |e: &UndoEntry| filter.is_none_or(|photo| ephemeral::only_photo(&e.op, photo) == scope.0);
         if self.undo.len() > 1000
             && self.undo.iter().filter(|e| same_scope(e)).count() > 1000
@@ -526,17 +603,31 @@ impl Session {
             self.undo.remove(index);
         }
         self.redo.retain(|e| !same_scope(e));
+        failure.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// Apply and journal an op that is not an undo step. A batch only partly taken back changed the catalog all the same,
+    /// so it is journaled too.
+    pub(crate) fn apply_system(&mut self, op: Op) -> Result<()> {
+        let applied = self.catalog.apply(op.clone());
+        if matches!(applied, Ok(_) | Err(CatalogError::PartlyApplied { .. })) {
+            self.pending_log.push(op);
+        }
+        applied?;
         Ok(())
     }
 
     /// [`Session::commit`] for an op that goes with a folder already renamed on disk; the undo
     /// step renames it back (`folder` is the undo direction: current place → old place).
     pub(crate) fn commit_with_folder(&mut self, label: &str, op: Op, folder: FolderMove) -> Result<()> {
-        self.commit(label, op)?;
-        if let Some(e) = self.undo.last_mut() {
+        let result = self.commit(label, op);
+        // (a batch only partly taken back has its undo step too, and that one moves the folder back)
+        if result.as_ref().err().is_none_or(EngineError::is_partly_applied)
+            && let Some(e) = self.undo.last_mut()
+        {
             e.folder = Some(folder);
         }
-        Ok(())
+        result
     }
 
     /// Leaving photo `id` after editing it: keep its settings as an automatic version (when they
@@ -585,8 +676,17 @@ impl Session {
         }
         let group = self.undo.last().and_then(|e| e.group);
         let tail = self.undo.split_off(self.undo.len() - n);
+        let stem_shares = self.merged_stem_shares(&tail);
         let ops = tail.into_iter().rev().map(|e| e.op).collect();
-        self.undo.push(UndoEntry { group, label: label.to_string(), op: Op::Batch { ops }, folder: None, people: None });
+        self.undo.push(UndoEntry {
+            group,
+            label: label.to_string(),
+            op: Op::Batch { ops },
+            folder: None,
+            people: None,
+            stem_shares,
+            album_selection: None,
+        });
     }
 
     /// Remove the photos that have been in Recently Deleted for `days` days or more (default
@@ -604,9 +704,7 @@ impl Session {
         let undated = self.catalog.undated_deleted();
         for chunk in undated.chunks(2000) {
             let ops = chunk.iter().map(|id| Op::SetDeleted { id: *id, deleted: true, deleted_at: Some(now.clone()) }).collect();
-            let op = Op::Batch { ops };
-            self.catalog.apply(op.clone())?;
-            self.pending_log.push(op);
+            self.apply_system(Op::Batch { ops })?;
         }
         let ids = self.catalog.deleted_before(&now, days);
         if ids.is_empty() {
@@ -663,43 +761,81 @@ impl Session {
     }
 
     pub fn undo_step(&mut self) -> Result<String> {
+        self.undo_step_with(&rename::RealFs)
+    }
+
+    /// [`Session::undo_step`] on the file system `fs`. A step that fails part-way leaves what takes it back on the redo stack.
+    pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.undo).ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let e = self.undo.remove(index);
-        let (redo, people) = match self.apply_people_history(&e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let album_order = self.album_removal_order(&e.op);
+        let (redo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
-                self.undo.insert(index, e);
+                match e.rest_after(&err) {
+                    Some(rest) => self.redo.push(rest),
+                    None => self.undo.insert(index, e),
+                }
                 return Err(err);
             }
         };
+        let album_selection = self.follow_album_change(album_order, e.album_selection);
         self.pending_log.push(e.op);
-        self.redo.push(UndoEntry { group: e.group, label: e.label.clone(), op: redo, folder: e.folder.as_ref().map(FolderMove::reversed), people });
+        self.redo.push(UndoEntry {
+            group: e.group,
+            label: e.label.clone(),
+            op: redo,
+            folder: e.folder.as_ref().map(FolderMove::reversed),
+            people,
+            stem_shares: e.stem_shares,
+            album_selection,
+        });
         self.resolve_active_mask();
+        self.reconcile_view();
         Ok(e.label)
     }
 
     pub fn redo_step(&mut self) -> Result<String> {
+        self.redo_step_with(&rename::RealFs)
+    }
+
+    /// [`Session::redo_step`] on the file system `fs`. A step that fails part-way leaves what takes it back on the undo stack.
+    pub(crate) fn redo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.redo).ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         let e = self.redo.remove(index);
-        let (undo, people) = match self.apply_people_history(&e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let album_order = self.album_removal_order(&e.op);
+        let (undo, people) = match self.apply_people_history(fs, &e) {
             Ok(r) => r,
             Err(err) => {
-                self.redo.insert(index, e);
+                match e.rest_after(&err) {
+                    Some(rest) => self.undo.push(rest),
+                    None => self.redo.insert(index, e),
+                }
                 return Err(err);
             }
         };
+        let album_selection = self.follow_album_change(album_order, e.album_selection);
         self.pending_log.push(e.op);
-        self.undo.push(UndoEntry { group: e.group, label: e.label.clone(), op: undo, folder: e.folder.as_ref().map(FolderMove::reversed), people });
+        self.undo.push(UndoEntry {
+            group: e.group,
+            label: e.label.clone(),
+            op: undo,
+            folder: e.folder.as_ref().map(FolderMove::reversed),
+            people,
+            stem_shares: e.stem_shares,
+            album_selection,
+        });
         self.resolve_active_mask();
+        self.reconcile_view();
         Ok(e.label)
     }
 
-    /// Apply an undo/redo op, first renaming the step's folder and moving the files its renames
+    /// Apply an undo/redo step, first renaming the step's folder and moving the files its renames
     /// imply (all or nothing). Files that can't be moved back after a failure are reported and the
     /// library follows them (a logged change outside the undo history), so none goes missing; the
     /// folder is only moved back when no file was left behind at its new path.
-    fn apply_with_files(&mut self, op: &Op, folder: Option<&FolderMove>) -> Result<Op> {
-        let fs = rename::RealFs;
+    fn apply_with_files(&mut self, fs: &dyn rename::MoveFs, step: &UndoEntry) -> Result<Op> {
+        let (op, folder) = (&step.op, step.folder.as_ref());
         if let Some(f) = folder {
             cmd::browse::rename_folder_on_disk(&f.from, &f.to).map_err(|e| EngineError::Other(format!("can't move the folder back: {e}")))?;
         }
@@ -709,7 +845,10 @@ impl Session {
             }
         };
         let moves = self.file_moves(op);
-        if let Err(e) = rename::move_all(&fs, &moves) {
+        // the step's own decisions first; a move it has none for is decided by the library as it is now
+        let mut shares = self.stem_shares(fs, &moves);
+        rename::overlay_shares(&mut shares, &step.stem_shares);
+        if let Err(e) = rename::move_all(fs, &moves, &shares) {
             if e.stuck.is_empty() {
                 undo_folder();
             }
@@ -724,8 +863,18 @@ impl Session {
             }
             Err(e) => {
                 let back: Vec<(String, String)> = moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect();
-                if let Err(be) = rename::move_all(&fs, &back) {
-                    return Err(EngineError::Other(format!("{e}; the files could not all be moved back: {}", be.message)));
+                let moved_back = rename::move_all(fs, &back, &shares);
+                let e = match e {
+                    CatalogError::PartlyApplied { cause, remaining } => {
+                        // the step changed the catalog in part: the journal has to say so, and what is left of the rollback
+                        // must follow the files as far as they went back, not move them again
+                        self.pending_log.push(op.clone());
+                        CatalogError::PartlyApplied { cause, remaining: Box::new(rename::rest_after_move_back(*remaining, &moved_back)) }
+                    }
+                    e => e,
+                };
+                if let Err(be) = moved_back {
+                    return Err(EngineError::from(e).with_note(&format!("the files could not all be moved back: {}", be.message)));
                 }
                 undo_folder();
                 Err(e.into())
@@ -853,7 +1002,7 @@ impl Session {
         }
         let id = self.active().ok_or_else(|| EngineError::Other("no active photo".into()))?;
         let original = self.develop_of(id).unwrap_or_default();
-        self.interaction = Some(Interaction { label: label.into(), photo: id, original });
+        self.interaction = Some(Interaction { label: label.into(), photo: id, original, deferred_sidecar: false });
         Ok(())
     }
 
@@ -864,24 +1013,51 @@ impl Session {
         if *cur == *i.original {
             // the previews still moved the edit date, which a list can be sorted or filtered by
             self.catalog.settle_previews();
+            self.write_deferred_sidecar(i.photo, i.deferred_sidecar);
             return Ok(());
         }
         // Restore the original silently, then commit the final value as one step.
         self.apply_silent(Op::SetDevelop { id: i.photo, settings: i.original.clone(), label: i.label.clone(), edited: None })?;
-        self.set_develop(i.photo, (*cur).clone(), &i.label)
+        let log_start = self.pending_log.len();
+        self.set_develop(i.photo, (*cur).clone(), &i.label)?;
+        // inside a command, its own auto-write covers this commit
+        if self.depth == 0 && self.xmp.auto_write {
+            self.auto_write_sidecars_since(log_start);
+        }
+        Ok(())
     }
 
     pub fn cancel_interaction(&mut self) -> Result<()> {
         if let Some(i) = self.interaction.take() {
             self.apply_silent(Op::SetDevelop { id: i.photo, settings: i.original, label: i.label, edited: None })?;
+            self.write_deferred_sidecar(i.photo, i.deferred_sidecar);
         }
         Ok(())
     }
 
     // library view
 
+    /// Makes the view name only albums the library holds: a source album that is gone gives way to
+    /// All Photos, and the filter lets go of one. The one place this is checked: commands, undo and
+    /// redo, opening a library and every look at the grid run it, so nothing that removes an album
+    /// or names one has to. An album that comes back is not shown again by itself.
+    ///
+    /// The target album and the selection are looked up where they are used instead, and so come
+    /// back with an undo.
+    pub fn reconcile_view(&mut self) {
+        let cat = &self.catalog;
+        let gone = |a: &lightcraft_catalog::AlbumId| cat.album(*a).is_none();
+        if matches!(&self.source, LibrarySource::Album(a) if gone(a)) {
+            self.source = LibrarySource::All;
+        }
+        if self.filter.album.as_ref().is_some_and(gone) {
+            self.filter.album = None;
+        }
+    }
+
     /// Photos shown in the grid/filmstrip for the current source, filter and sort.
     pub fn visible(&mut self) -> &[PhotoId] {
+        self.reconcile_view();
         let mut key = (self.catalog.settled_revision(), format!("{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.sort, self.browse));
         if self.source == LibrarySource::Missing && self.media.availability.is_background() {
             // the view fills in as the background checks find files gone
@@ -931,6 +1107,7 @@ impl Session {
     /// Photos in the current source (folder, album, …) before the filter bar and search narrow
     /// them; `None` where that is not a separate number (Missing Photos).
     pub fn source_total(&mut self) -> Option<usize> {
+        self.reconcile_view();
         if self.source == LibrarySource::Missing {
             return None;
         }
@@ -985,8 +1162,14 @@ impl Session {
     }
 
     /// The photos commands act on when a call names none: the selection, else the active photo.
+    /// One taken away by undo stays selected for the redo, and is left out here meanwhile.
     pub fn selected(&self) -> Vec<PhotoId> {
-        if self.selection.ids.is_empty() { self.selection.active.into_iter().collect() } else { self.selection.ids.clone() }
+        let there = |id: &PhotoId| self.catalog.photo(*id).is_some();
+        if self.selection.ids.is_empty() {
+            self.selection.active.into_iter().filter(there).collect()
+        } else {
+            self.selection.ids.iter().copied().filter(there).collect()
+        }
     }
 }
 
@@ -1010,6 +1193,8 @@ pub fn json_delta(old: &Value, new: &Value) -> Option<Value> {
 mod test_log;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_album_remove;
 #[cfg(test)]
 mod tests_auto_import;
 #[cfg(test)]
@@ -1069,3 +1254,5 @@ pub mod dcp_profiles;
 
 #[cfg(test)]
 mod tests_view_follow;
+#[cfg(test)]
+mod tests_view_reconcile;

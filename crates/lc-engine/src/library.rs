@@ -433,6 +433,10 @@ impl Session {
         }
         let (mut journal, mut catalog, report) = Journal::open(catalog)?;
         let (identity, identity_warning) = load_identity(files.as_mut(), &dir, on_disk);
+        if self.interaction.as_ref().is_some_and(|drag| drag.deferred_sidecar) {
+            // opened without close_library: the preview goes, the edits committed during it reach their sidecar
+            self.cancel_interaction()?;
+        }
         self.close_ephemeral();
         // A loaded catalog counts revisions from 0, like every other one. Caches (sidebar counts,
         // keyword tree, the grid's list…) are keyed on the revision, so give each library loaded
@@ -445,10 +449,23 @@ impl Session {
         self.catalog = catalog;
         self.undo.clear();
         self.redo.clear();
+        // photo ids are per library: positions and capture times set in the last one say nothing about this one's
+        self.gps_edited.clear();
+        self.captured_edited.clear();
         self.interaction = None;
         self.pending_log.clear();
         self.selection = Selection::default();
         self.source = LibrarySource::All;
+        // album ids are per library too, and masks and spots belong to a photo
+        self.target_album = None;
+        self.previous_active = None;
+        self.active_mask = None;
+        self.active_spot = None;
+        self.before.clear();
+        // presets.json is per library too, and two libraries' presets can share an id
+        self.presets = crate::presets::builtin();
+        self.profile_favorites.clear();
+        self.profile_recent.clear();
         if report.created && seed_demo {
             crate::demo::load(self);
             journal.snapshot(&self.catalog)?;
@@ -507,6 +524,8 @@ impl Session {
             self.selection.ids.retain(|id| self.catalog.photo(*id).is_some());
             self.selection.active = self.selection.active.filter(|id| self.catalog.photo(*id).is_some());
         }
+        // the saved view can name an album the library no longer has
+        self.reconcile_view();
         if self.selection.active.is_none()
             && let Some(first) = self.visible_cloned().first()
         {

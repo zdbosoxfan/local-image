@@ -7,7 +7,7 @@
 //! pick/reject flag (`lc:flag`) and location (`lc:location`).
 //!
 //! An existing sidecar is never replaced wholesale (issue #92): LightCraft's properties
-//! ([`OWNED`], [`OWNED_IF_STATED`]) are merged into it ([`lightcraft_meta::merge_xmp`]) and
+//! ([`OWNED`], [`OWNED_IF_STATED`], [`GPS_OWNED`], [`CAPTURED_OWNED`]) are merged into it ([`lightcraft_meta::merge_xmp`]) and
 //! everything else — another editor's `crs:` develop settings, `xmpMM` history, unknown
 //! namespaces — is kept byte for byte. A sidecar that can't be read as XMP is first copied to
 //! `<name>.xmp.bak-<time>` (never overwritten), then replaced. Writes are atomic (temp file,
@@ -773,6 +773,16 @@ pub const OWNED: &[&str] = &[
 /// new sidecars.
 pub const OWNED_IF_STATED: &[&str] = &["exif:DateTimeOriginal", "photoshop:DateCreated", "exif:GPSLatitude", "exif:GPSLongitude"];
 
+/// GPS properties added to [`OWNED`] for a photo whose position was set or cleared in LightCraft
+/// ([`Session::gps_edited`]): its position is LightCraft's, so one cleared (or a geotag undone) is
+/// removed from the sidecar instead of the old value staying.
+pub const GPS_OWNED: &[&str] = &["exif:GPSLatitude", "exif:GPSLongitude", "exif:GPSAltitude", "exif:GPSAltitudeRef"];
+
+/// Capture-time properties (the ones LightCraft writes) added to [`OWNED`] for a photo whose
+/// capture time was edited in LightCraft ([`Session::captured_edited`]): an edit undone back to no
+/// capture time is removed from the sidecar, as [`GPS_OWNED`] does for the position.
+pub const CAPTURED_OWNED: &[&str] = &["exif:DateTimeOriginal", "photoshop:DateCreated"];
+
 /// Write `data` to `path` atomically: a temp file next to it, synced, then renamed over it.
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     li_fs::write_atomic(path, data)
@@ -814,9 +824,15 @@ pub struct SidecarSaved {
     pub backup: Option<PathBuf>,
 }
 
-/// The new contents for the sidecar at `path`: `fresh` merged into the existing file, if any.
-/// Returns (contents, merged, backup).
-fn sidecar_contents(path: &Path, fresh: String, stamp: &str) -> std::io::Result<(String, bool, Option<PathBuf>)> {
+/// The new contents for the sidecar at `path`: `fresh` merged into the existing file, if any
+/// (`gps_owned`: [`GPS_OWNED`] too; `captured_owned`: [`CAPTURED_OWNED`] too). Returns (contents, merged, backup).
+fn sidecar_contents(
+    path: &Path,
+    fresh: String,
+    stamp: &str,
+    gps_owned: bool,
+    captured_owned: bool,
+) -> std::io::Result<(String, bool, Option<PathBuf>)> {
     let bytes = match read_regular(path, SIDECAR_READ_MAX) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((fresh, false, None)),
@@ -826,7 +842,9 @@ fn sidecar_contents(path: &Path, fresh: String, stamp: &str) -> std::io::Result<
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok((fresh, false, None));
     }
-    let rules = lightcraft_meta::MergeRules { owned: OWNED, owned_if_present: OWNED_IF_STATED };
+    let owned: Vec<&str> =
+        OWNED.iter().chain(if gps_owned { GPS_OWNED } else { &[] }).chain(if captured_owned { CAPTURED_OWNED } else { &[] }).copied().collect();
+    let rules = lightcraft_meta::MergeRules { owned: &owned, owned_if_present: OWNED_IF_STATED };
     let why = match std::str::from_utf8(&bytes) {
         Ok(old) => match lightcraft_meta::merge_xmp(old, &fresh, rules) {
             Ok(merged) => return Ok((merged, true, None)),
@@ -869,6 +887,11 @@ pub(crate) fn read_sidecar_text(path: &Path) -> Option<String> {
 /// Key of the stem sidecar a file maps to (case-insensitive).
 fn stem_key(original: &str) -> String {
     sidecar_path(original, SidecarNaming::Stem).to_string_lossy().to_lowercase()
+}
+
+/// Whether files `a` and `b` map to the same stem sidecar.
+pub(crate) fn same_stem(a: &str, b: &str) -> bool {
+    stem_key(a) == stem_key(b)
 }
 
 fn file_path(p: &Photo) -> Option<&str> {
@@ -962,6 +985,12 @@ impl StemOwners {
         StemOwners(best.into_iter().filter(|(_, v)| v.2 > 1).map(|(k, v)| (k, v.1)).collect())
     }
 
+    /// For photo `p` whose stem another catalogued file shares: whether `p` owns the stem sidecar. `None` when no other
+    /// catalogued file has its stem.
+    pub(crate) fn owns_shared(&self, p: &Photo) -> Option<bool> {
+        file_path(p).and_then(|path| self.0.get(&stem_key(path))).map(|owner| *owner == p.id)
+    }
+
     /// `naming` for photo `p`, except that a stem sidecar another file owns becomes Full.
     fn naming(&self, p: &Photo, naming: SidecarNaming) -> SidecarNaming {
         match (naming, file_path(p)) {
@@ -972,8 +1001,7 @@ impl StemOwners {
 
     /// [`StemOwners::naming`], plus whether the stem sidecar may be read for `p`.
     fn lookup(&self, p: &Photo, naming: SidecarNaming) -> SidecarLookup {
-        let stem_ok = file_path(p).is_none_or(|path| self.0.get(&stem_key(path)).is_none_or(|owner| *owner == p.id));
-        SidecarLookup { naming: self.naming(p, naming), stem_ok }
+        SidecarLookup { naming: self.naming(p, naming), stem_ok: self.owns_shared(p) != Some(false) }
     }
 }
 
@@ -1073,7 +1101,9 @@ impl Session {
         let orig = file_path(p).ok_or_else(|| EngineError::Other(format!("{} is not a file on disk", p.file_name)))?;
         let path = sidecar_path(orig, owners.naming(p, self.xmp.naming));
         let err = |e: std::io::Error| EngineError::Other(format!("{}: {e}", path.display()));
-        let (data, merged, backup) = sidecar_contents(&path, sidecar_packet(p, &self.catalog), &(self.clock)()).map_err(err)?;
+        let (gps_owned, captured_owned) = (self.gps_edited.contains(&id), self.captured_edited.contains(&id));
+        let (data, merged, backup) =
+            sidecar_contents(&path, sidecar_packet(p, &self.catalog), &(self.clock)(), gps_owned, captured_owned).map_err(err)?;
         write_atomic(&path, data.as_bytes()).map_err(err)?;
         Ok(SidecarSaved { path, merged, backup })
     }
@@ -1109,21 +1139,43 @@ impl Session {
     }
 
     /// Auto-write: sidecars for photos changed by `ops` (errors are logged, not returned).
-    pub(crate) fn auto_write_sidecars(&self, ops: &[Op]) {
+    pub(crate) fn auto_write_sidecars(&mut self, ops: &[Op]) {
         let mut ids = Vec::new();
         ops.iter().for_each(|o| op_photos(o, &mut ids));
         self.auto_write_sidecars_for(&ids);
     }
 
+    /// [`Session::auto_write_sidecars`] for the ops logged since `log_start`.
+    pub(crate) fn auto_write_sidecars_since(&mut self, log_start: usize) {
+        let mut ids = Vec::new();
+        self.pending_log[log_start..].iter().for_each(|o| op_photos(o, &mut ids));
+        self.auto_write_sidecars_for(&ids);
+    }
+
+    /// The sidecar of photo `id` held back during its drag (`deferred`). A drag cancelled or back
+    /// at its start logs nothing, and the edits committed meanwhile still need it.
+    pub(crate) fn write_deferred_sidecar(&mut self, id: PhotoId, deferred: bool) {
+        if deferred && self.xmp.auto_write {
+            self.auto_write_sidecars_for(&[id]);
+        }
+    }
+
     /// New derivatives inherit user metadata inside AddPhoto, rather than later
     /// SetMeta operations. Use the same auto-write naming and error policy.
-    pub(crate) fn auto_write_sidecars_for(&self, ids: &[PhotoId]) {
+    pub(crate) fn auto_write_sidecars_for(&mut self, ids: &[PhotoId]) {
         if ids.is_empty() {
             return;
         }
         let owners = StemOwners::of(&self.catalog);
+        // only the dragged photo holds a live preview; the others need their sidecars before the
+        // catalog save clears the command's ops
+        let dragged = self.interaction.as_mut().map(|drag| {
+            drag.deferred_sidecar |= ids.contains(&drag.photo);
+            drag.photo
+        });
         for &id in ids {
-            if !self.is_ephemeral(id)
+            if dragged != Some(id)
+                && !self.is_ephemeral(id)
                 && self.catalog.photo(id).is_some_and(|p| file_path(p).is_some() && p.copy_of.is_none())
                 && let Err(e) = self.save_sidecar_with(id, &owners)
             {

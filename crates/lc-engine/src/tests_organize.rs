@@ -324,3 +324,67 @@ fn stack_group_refuses_a_malformed_top() {
     s.execute("stack.group", &json!({"ids": ids, "top": null})).unwrap();
     assert_eq!(s.catalog.stacks().count(), 1);
 }
+
+fn album_photos(s: &Session, album: u64) -> Vec<u64> {
+    let mut photos: Vec<u64> = s.catalog.album(lightcraft_catalog::AlbumId(album)).unwrap().photos.iter().map(|p| p.0).collect();
+    photos.sort_unstable();
+    photos
+}
+
+/// Add to Album with a collapsed stack selected (its top photo) adds every photo of the stack, so the
+/// album still holds them all once the stack is ungrouped; an expanded stack adds only what is selected,
+/// and `ids` adds exactly the photos named.
+#[test]
+fn add_to_album_takes_a_collapsed_stack_whole() {
+    let mut s = Session::with_demo();
+    let v: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("stack.group", &json!({"ids": v, "top": v[0]})).unwrap();
+    let album = |s: &mut Session, name: &str| s.execute("album.create", &json!({"name": name})).unwrap()["id"].as_u64().unwrap();
+    let mut both = v.clone();
+    both.sort_unstable();
+
+    s.execute("library.select", &json!({"ids": [v[0]]})).unwrap();
+    let a = album(&mut s, "Collapsed");
+    s.execute("album.addPhotos", &json!({"id": a})).unwrap();
+    s.execute("stack.ungroup", &json!({"ids": [v[0]]})).unwrap();
+    assert_eq!(album_photos(&s, a), both, "the photo under the top came along");
+
+    s.execute("stack.group", &json!({"ids": v, "top": v[0], "collapsed": false})).unwrap();
+    s.execute("library.select", &json!({"ids": [v[0]]})).unwrap();
+    let b = album(&mut s, "Expanded");
+    s.execute("album.addPhotos", &json!({"id": b})).unwrap();
+    assert_eq!(album_photos(&s, b), vec![v[0]], "an expanded stack shows each photo: only the selected one");
+
+    s.execute("stack.toggle", &json!({"ids": [v[0]], "collapsed": true})).unwrap();
+    let c = album(&mut s, "Named");
+    s.execute("album.addPhotos", &json!({"id": c, "ids": [v[0]]})).unwrap();
+    assert_eq!(album_photos(&s, c), vec![v[0]], "ids are taken as named");
+}
+
+#[test]
+fn every_album_gesture_takes_a_collapsed_stack_whole_even_with_its_top_filtered_out() {
+    let mut s = Session::with_demo();
+    let v: Vec<u64> = s.visible_cloned().iter().take(3).map(|p| p.0).collect();
+    s.execute("stack.group", &json!({"ids": v, "top": v[0]})).unwrap();
+    // the top fails the filter, so the grid shows the stack as its second photo
+    s.execute("photo.rate", &json!({"ids": [v[0]], "rating": 0})).unwrap();
+    s.execute("photo.rate", &json!({"ids": [v[1], v[2]], "rating": 5})).unwrap();
+    s.execute("library.filter", &json!({"rating": 5})).unwrap();
+    let shown: Vec<u64> = s.visible_cloned().iter().map(|p| p.0).collect();
+    assert!(shown.contains(&v[1]) && !shown.contains(&v[0]), "the stack shows as a photo other than its top");
+    s.execute("library.select", &json!({"ids": [v[1]]})).unwrap();
+    let mut all = v.clone();
+    all.sort_unstable();
+
+    let added = s.execute("album.create", &json!({"name": "Added"})).unwrap()["id"].as_u64().unwrap();
+    s.execute("album.addPhotos", &json!({"id": added})).unwrap();
+    assert_eq!(album_photos(&s, added), all, "Add to Album brings the hidden top and the rest");
+
+    let created = s.execute("album.create", &json!({"name": "Created", "addSelected": true})).unwrap()["id"].as_u64().unwrap();
+    assert_eq!(album_photos(&s, created), all, "New Album with the selection brings the whole stack");
+
+    let target = s.execute("album.toggleTarget", &json!({})).unwrap()["album"].as_u64().unwrap();
+    assert_eq!(album_photos(&s, target), all, "B adds the whole stack to the target album");
+    s.execute("album.toggleTarget", &json!({})).unwrap();
+    assert!(album_photos(&s, target).is_empty(), "B again takes the whole stack out, not just the photo shown");
+}

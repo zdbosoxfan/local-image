@@ -1,7 +1,7 @@
 //! The left "Catalog" panel: library sources, albums tree, and date groups.
 
 use egui::{Align2, Rect, Sense, pos2, vec2};
-use lightcraft_catalog::{Album, AlbumId, KeywordNode};
+use lightcraft_catalog::{Album, AlbumId, KeywordNode, PhotoId};
 use lightcraft_engine::LibrarySource;
 use serde_json::{Value, json};
 
@@ -665,6 +665,8 @@ fn drop_target(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_stroke(resp.rect.shrink2(vec2(8.0, 1.0)), 4.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
     if ui.input(|i| i.pointer.any_released()) {
+        // a collapsed stack dragged by its top photo brings all its photos
+        let ids = app.session.catalog.with_collapsed_stacks(&ids.into_iter().map(PhotoId).collect::<Vec<_>>());
         let n = ids.len();
         match app.run("album.addPhotos", json!({"id": a.id.0, "ids": ids})) {
             Ok(_) => app.toast(ui.ctx(), li_i18n::tr_format!("Added {n} photo{} to “{}”", if n == 1 { "" } else { "s" }, a.name, n = n)),
@@ -680,7 +682,9 @@ fn folder_menu(app: &mut LightcraftApp, resp: &egui::Response, a: &Album) {
             let _ = app.run("album.addPhotos", json!({"id": a.id.0}));
         }
         if !a.folder && !a.is_smart() {
-            let is_target = app.session.target_album == Some(a.id) || (app.session.target_album.is_none() && a.quick);
+            // a target that is gone means the Quick Collection
+            let target = app.session.target_album.filter(|t| app.session.catalog.album(*t).is_some());
+            let is_target = target == Some(a.id) || (target.is_none() && a.quick);
             if !is_target && ui.button(li_i18n::library::t("Set as Target Collection (B adds to it)")).clicked() {
                 let _ = app.run("album.setTarget", json!({"id": if a.quick { serde_json::Value::Null } else { json!(a.id.0) }}));
             }
