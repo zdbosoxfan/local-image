@@ -106,14 +106,14 @@ pub fn bridged<T>(ctx: &JobCtl, f: impl FnOnce(&JobControl) -> anyhow::Result<T>
 }
 
 /// The visible composite of `rect` at full precision (encoded sRGB over white, normalized): what
-/// AI engines receive, so 16-bit and float documents are quantized only at a ComfyUI wire.
+/// AI engines receive, so 16-bit and float documents are quantized only at a ComfyUI wire. A NaN in
+/// a float document reads as 0, as in the flat export, so it cannot spread through a repair.
 fn composite_frame(doc: &Document, rect: Rect) -> Result<RgbFrame> {
     let buf = crate::color_cmds::composite_to_srgb(doc, photocraft_compose::render(doc, rect))?;
     let (w, h) = (rect.width() as usize, rect.height() as usize);
     Ok(RgbFrame::from_fn(w, h, |x, y| {
-        let p = buf.px[y * w + x];
-        let a = p[3].clamp(0.0, 1.0);
-        [0, 1, 2].map(|k| p[k].clamp(0.0, 1.0) * a + (1.0 - a))
+        let p = buf.px[y * w + x].map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) });
+        [0, 1, 2].map(|k| p[k] * p[3] + (1.0 - p[3]))
     }))
 }
 
