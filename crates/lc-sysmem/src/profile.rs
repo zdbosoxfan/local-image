@@ -9,6 +9,9 @@
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
 
+#[cfg(target_os = "linux")]
+use crate::limits::{cgroup_memory, smaller};
+
 /// The logical CPU count used when the OS can't tell us.
 pub const FALLBACK_LOGICAL: usize = 4;
 /// RAM assumed when the OS can't tell us.
@@ -27,7 +30,7 @@ pub struct Hardware {
     pub perf_cores: Option<usize>,
     /// Efficiency cores, on hybrid chips only.
     pub eff_cores: Option<usize>,
-    /// Installed RAM in bytes.
+    /// RAM this process may use in bytes ([`effective_total`]).
     pub ram_total: u64,
     /// Which values are fallbacks because detection failed (`"logical"`, `"physical"`, `"ram"`).
     pub fallbacks: Vec<&'static str>,
@@ -88,7 +91,7 @@ impl ComputeProfile {
         self.memory_percent_override.unwrap_or(AUTO_MEMORY_PERCENT)
     }
 
-    /// That share of the installed RAM, in bytes.
+    /// That share of [`Hardware::ram_total`], in bytes.
     pub fn memory_budget(&self) -> u64 {
         self.hardware.ram_total / 100 * u64::from(self.memory_percent())
     }
@@ -363,11 +366,14 @@ fn topology_now() -> Topology {
     }
 }
 
-/// (total, available) RAM in bytes, as far as the platform tells us.
+/// (total, available) RAM in bytes, as far as the platform tells us: on Linux held to the memory
+/// limit of the process's cgroup.
 fn memory_now() -> (Option<u64>, Option<u64>) {
     #[cfg(target_os = "linux")]
     {
-        read_file("/proc/meminfo").map(|s| parse_meminfo(&s)).unwrap_or_default()
+        let (total, available) = read_file("/proc/meminfo").map(|s| parse_meminfo(&s)).unwrap_or_default();
+        let cgroup = cgroup_memory();
+        (smaller(total, cgroup.limit), smaller(available, cgroup.headroom))
     }
     #[cfg(target_os = "macos")]
     {
@@ -383,18 +389,22 @@ fn memory_now() -> (Option<u64>, Option<u64>) {
     }
 }
 
-/// Detect this machine's hardware (not cached; [`profile`] holds the frozen copy).
-pub fn detect() -> Hardware {
-    hardware_from(logical_now(), topology_now(), memory_now().0)
+/// RAM this process may use at most, in bytes (re-read on every call): the installed RAM, or on
+/// Linux its cgroup's memory limit (a container, a Flatpak, a systemd scope) when that is smaller.
+pub fn effective_total() -> Option<u64> {
+    memory_now().0
 }
 
-/// RAM available to new work right now, in bytes (re-read on every call): Linux `MemAvailable`,
-/// macOS free + reclaimable pages, Windows `ullAvailPhys`. Falls back to half the installed RAM.
+/// Detect this machine's hardware (not cached; [`profile`] holds the frozen copy).
+pub fn detect() -> Hardware {
+    hardware_from(logical_now(), topology_now(), effective_total())
+}
+
+/// RAM available to new work right now, in bytes (re-read on every call): Linux `MemAvailable` or
+/// the room left under the cgroup limit (0 when it is used up), macOS free + reclaimable pages,
+/// Windows `ullAvailPhys`. Falls back to half of [`Hardware::ram_total`].
 pub fn ram_available() -> u64 {
-    match memory_now() {
-        (_, Some(a)) if a > 0 => a,
-        _ => profile().hardware.ram_total / 2,
-    }
+    memory_now().1.unwrap_or_else(|| profile().hardware.ram_total / 2)
 }
 
 // the frozen profile
