@@ -389,6 +389,32 @@ fn history_brush_restores_earlier_pixels() {
     }
 }
 
+#[test]
+fn a_default_history_brush_stroke_paints_the_opened_image_after_the_history_fills_up() {
+    let mut s = session(40, 20, 8, "rgb");
+    s.active_mut().unwrap().history.max_states = 2;
+    for color in ["#ff0000", "#00ff00", "#0000ff", "#ff00ff"] {
+        s.execute("paint.stroke", json!({"points": [[0, 10], [40, 10]], "size": 12, "hardness": 1.0, "color": color})).unwrap();
+    }
+    assert_eq!(s.active().unwrap().history.past_len(), 2, "the opening state fell off");
+    s.execute("paint.historyBrush", json!({"points": [[0, 10], [40, 10]], "size": 6, "hardness": 100})).unwrap();
+    assert!(rgba(&s, 20, 10).iter().all(|v| *v > 0.99), "white, as opened: {:?}", rgba(&s, 20, 10));
+}
+
+/// Edit › Purge › Histories clears the states but keeps the document as opened, which the brush
+/// and Fill › History still restore.
+#[test]
+fn purging_histories_keeps_the_default_history_source() {
+    let mut s = session(40, 20, 8, "rgb");
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute("edit.purge.histories", json!({})).unwrap();
+    s.execute("paint.historyBrush", json!({"points": [[0, 10], [40, 10]], "size": 6, "hardness": 100})).unwrap();
+    assert!(rgba(&s, 20, 10).iter().all(|v| *v > 0.99), "{:?}", rgba(&s, 20, 10));
+    assert!(rgba(&s, 20, 2)[1] < 0.01, "outside the brush still red");
+    s.execute("edit.fill", json!({"contents": "history"})).unwrap();
+    assert!(rgba(&s, 20, 2).iter().all(|v| *v > 0.99), "{:?}", rgba(&s, 20, 2));
+}
+
 /// The History Brush's coverage and its source region are both dense over the stroke's
 /// bounds, so a stroke whose box dwarfs the canvas is refused from the points and brush size
 /// alone, before the source surface is cloned or any coverage is rendered. The document is left

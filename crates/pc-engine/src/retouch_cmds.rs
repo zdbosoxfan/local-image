@@ -558,7 +558,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "History Brush",
             menu: &[],
             shortcut: None,
-            params: brush_params!(r#","state":index (into history.entries; default 0 = the oldest held state, normally the Open snapshot)"#),
+            params: brush_params!(r#","state":index (into history.entries; default: the document as opened)"#),
             enabled: has_pixel_layer,
             run: history_brush,
             journal: true,

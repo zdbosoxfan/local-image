@@ -61,6 +61,7 @@ fn map_state(state: &DocState, memo: &mut HashMap<usize, Arc<Document>>, edit: &
     if !Arc::ptr_eq(&out.doc, &state.doc) && !state.is_dirty() {
         out.saved_revision = 0;
     }
+    out.opened = map_doc(&out.opened, memo, edit);
     out.history.map_documents(|doc| map_doc(doc, memo, edit));
     for snapshot in &mut out.snapshots {
         snapshot.doc = map_doc(&snapshot.doc, memo, edit);
