@@ -592,7 +592,13 @@ impl Ex {
             LayerContent::Shape(sh) => {
                 let mirror = fallback::shape_mirror(l, sh);
                 let sh = &mirror;
-                if let Some(f) = &sh.fill {
+                // Photoshop CS6 and later keep a shape's fill in `vscg` alone, and `shape_blocks`
+                // rewrites that block when the fill changes. A standalone fill block an earlier
+                // save left beside it is dropped: it would go stale once the fill changes.
+                let in_vscg = raw.iter().any(|(k, d)| k == b"vscg" && crate::vector_map::fill_from_vscg(d).is_some());
+                if in_vscg {
+                    raw.retain(|(k, _)| !matches!(k, b"SoCo" | b"GdFl" | b"PtFl"));
+                } else if let Some(f) = &sh.fill {
                     fill_rule(&mut raw, &mut regenerated, f);
                 }
                 if l.vector.appearance.is_some() && sh.fill.is_none() {
