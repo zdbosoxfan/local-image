@@ -133,7 +133,7 @@ fn hue_range_weight_stays_in_unit_range_for_all_hues() {
 fn default_hue_saturation_is_neutral() {
     let adj = Adjustment::default_hue_saturation();
     match adj {
-        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges } => {
+        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, .. } => {
             assert_eq!(hue, 0.0);
             assert_eq!(saturation, 0.0);
             assert_eq!(lightness, 0.0);

@@ -218,6 +218,45 @@ fn edited_adjustment_regenerates_block_unedited_keeps_raw() {
     assert_eq!(data[3], 10);
 }
 
+/// Photoshop writes Grayscale Levels in record 1 behind a neutral record 0. Import places them in
+/// `master`, which the Properties panel shows; the rendering and an unedited save's `levl` block
+/// stay as they were.
+#[test]
+fn grayscale_psd_levels_in_record_one_imports_into_master() {
+    use photocraft_doc::*;
+    let expected = adjust::LevelsChannel { in_black: 15.0 / 255.0, in_white: 230.0 / 255.0, gamma: 1.3, out_black: 10.0 / 255.0, out_white: 245.0 / 255.0 };
+    for depth in [SampleType::U8, SampleType::U16] {
+        let mut d = gen_doc(ColorMode::Grayscale, depth, Features::PIXELS);
+        let levels = |master: adjust::LevelsChannel| {
+            LayerContent::Adjustment(Adjustment::Levels { master, per_channel: Default::default(), space: Default::default(), black: Default::default() })
+        };
+        d.layers.push(Layer::new("Levels 1", levels(Default::default())));
+        let mut psd = document_to_psd(&d);
+        let rec = psd.layers_mut().iter_mut().find(|r| r.name() == "Levels 1").unwrap();
+        let levl = rec.blocks.iter_mut().find(|b| &b.key == b"levl").unwrap();
+        // Record 1 starts after the version and record 0: input black and white, output black and
+        // white, gamma x 100.
+        for (k, v) in [15u16, 230, 10, 245, 130].into_iter().enumerate() {
+            levl.data[12 + k * 2..14 + k * 2].copy_from_slice(&v.to_be_bytes());
+        }
+        let data = levl.data.clone();
+        let bytes = psd.to_bytes().unwrap();
+
+        let imported = import("gray.psd", &bytes).unwrap().document;
+        let layer = imported.layers.iter().find(|l| l.name == "Levels 1").unwrap();
+        assert_eq!(layer.content, levels(expected.clone()), "{depth:?}: the settings are in `master`");
+
+        let mut reference = d.clone();
+        reference.layers.last_mut().unwrap().content = levels(expected.clone());
+        let (got, want) = (photocraft_compose::flatten(&imported), photocraft_compose::flatten(&reference));
+        assert!(max_diff(&got.px, &want.px) < 1e-5, "{depth:?}: composite matches");
+
+        let saved = document_to_psd(&imported);
+        let kept = saved.layers().iter().find(|r| r.name() == "Levels 1").unwrap().block(b"levl").unwrap();
+        assert_eq!(kept.data, data, "{depth:?}: an unedited save keeps the original levl block");
+    }
+}
+
 #[test]
 fn text_layer_roundtrip_with_tysh() {
     use photocraft_doc::*;

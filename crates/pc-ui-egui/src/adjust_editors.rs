@@ -824,19 +824,12 @@ fn hue_saturation(ui: &mut egui::Ui, v: &mut Value, cx: &EditorCx) -> Edit {
     }
     let mut c = colorize;
     if widgets::checkbox(ui, &mut c, tl!("Colorize")).changed() {
-        v["colorize"] = json!(c);
-        let h = num(v, "hue", 0.0);
-        v["hue"] = json!(if c {
-            h.rem_euclid(360.0)
-        } else if h > 180.0 {
-            h - 360.0
-        } else {
-            h
-        });
-        if c {
-            v["saturation"] = json!(num(v, "saturation", 25.0).max(0.0).max(25.0));
+        // Master and Colorize each keep their own values: the engine swaps the shown set.
+        let shown = photocraft_engine::commands::adjustment_from_params("hueSaturation", v);
+        if let Ok(switched) = adjust_params::from_params("hueSaturation", &json!({"colorize": c}), Some(&shown), photocraft_doc::ColorMode::Rgb) {
+            *v = adjust_params::to_params(&switched);
+            e.add(Edit::discrete(true));
         }
-        e.add(Edit::discrete(true));
     }
     // Spectrum bars: input hues above, adjusted below; the selected range's sliders between.
     ui.add_space(6.0);

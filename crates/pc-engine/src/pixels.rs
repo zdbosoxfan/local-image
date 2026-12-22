@@ -244,15 +244,22 @@ pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result
         let detail = format!("the merged layer would be {w} x {h} px, more than the {} px limit", photocraft_compose::MAX_RENDER_PIXELS);
         return Err(crate::allocation::error("merging down", &detail));
     }
-    let stack = vec![lower.clone(), upper.clone()];
-    let mut tmp = Document::new("merge", doc_bounds.size(), format.mode, format.sample);
-    tmp.layers = stack;
-    tmp.icc_profile = doc.icc_profile.clone();
+    // The lower layer's style stays live on the merged layer, where it re-applies to the merged
+    // pixels, so the pair is baked without it.
+    let mut bare_lower = lower.clone();
+    let style = std::mem::take(&mut bare_lower.effects);
+    // A copy of the document, so the pair renders with its Global Light, patterns and profile.
+    let mut tmp = doc.clone();
+    tmp.layers = vec![bare_lower, upper.clone()];
     let s = photocraft_compose::composite_to_surface(&tmp, area, format, None);
     let mut merged = Layer::new(lower.name.clone(), LayerContent::Raster(s));
     merged.id = lower.id;
     merged.blend = lower.blend;
     merged.opacity = 1.0;
+    // Inherited as in Photoshop although the bake applied it too: a zero-fill layer keeps its ink
+    // hidden, with only its style showing.
+    merged.fill_opacity = lower.fill_opacity;
+    merged.effects = style;
     Ok(merged)
 }
 

@@ -793,12 +793,22 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
     let mut doc = Document::new("Untitled", Size::new(h.width, h.height), mode, depth);
 
     // Resources.
+    // An unusable resolution is reported after the loop, once no later resource can set one.
+    let (mut resolution_set, mut unusable_resolution) = (false, None);
     for r in &file.resources {
         match r.id {
             ids::RESOLUTION_INFO => {
                 if let Ok(ri) = photocraft_psd::ResolutionInfo::from_bytes(&r.data) {
-                    // Fixed 16.16 hRes is pixels per inch; the unit only says how to show it.
-                    doc.resolution_dpi = ri.h_res() as f32;
+                    // Fixed 16.16 hRes is pixels per inch; the unit only says how to show it. Some
+                    // converters write the raw integer 1 (1/65536 ppi), at which type sized in
+                    // points lays out under a pixel: below 1 ppi the default stays.
+                    let (x, y) = (ri.h_res(), ri.v_res());
+                    if x >= 1.0 {
+                        doc.resolution_dpi = x as f32;
+                        resolution_set = true;
+                    } else {
+                        unusable_resolution = Some((x, y));
+                    }
                 }
             }
             ids::ICC_PROFILE => doc.icc_profile = Some(Arc::new(r.data.clone())),
@@ -836,6 +846,12 @@ fn psd_to_document_with_budget(file: &PsdFile, ctl: &lightcraft_sysmem::jobs::In
             id if MAPPED_RESOURCES.contains(&id) => {}
             id => doc.metadata.psd_resources.push((id, String::from_utf8_lossy(&r.name).into_owned(), Arc::new(r.data.clone()))),
         }
+    }
+    if let (false, Some((x, y))) = (resolution_set, unusable_resolution) {
+        warnings.push(format!(
+            "the stored resolution ({x} ppi horizontal, {y} ppi vertical) is below 1 ppi; the document opens at {} ppi for both",
+            doc.resolution_dpi
+        ));
     }
     for b in &file.global_blocks {
         // A layer block still here, with no layers read, is one the parser could not read.

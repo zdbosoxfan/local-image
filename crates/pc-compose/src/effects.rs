@@ -12,8 +12,9 @@
 //! Interior effects are painted relative to the layer's shape and then take the shape's alpha
 //! (an overlay recolours a half-transparent edge without adding coverage). The outside parts
 //! of strokes blend onto the backdrop with their own modes, an upper stroke covering the
-//! lower ones. Drop shadows are knocked out through see-through fill, and beneath the whole shape
-//! when the layer's mode lets what's under it show through (see [`shadow_see_through`]).
+//! lower ones. Drop shadows and outer glows are knocked out through see-through fill, and drop
+//! shadows beneath the whole shape when the layer's mode lets what's under it show through (see
+//! [`shadow_see_through`]).
 //!
 //! Shapes come from the layer's alpha (after its mask). Inside strokes, narrow outside strokes and
 //! spread / choke measure distances with a 5 × 5 chamfer metric seeded at sub-pixel edge offsets
@@ -1442,6 +1443,14 @@ pub fn shadow_see_through(layer: &Layer) -> f32 {
     if matches!(layer.blend, BlendMode::Normal | BlendMode::Dissolve | BlendMode::PassThrough) { 1.0 - layer.fill_opacity.clamp(0.0, 1.0) } else { 1.0 }
 }
 
+/// Keeps an exterior effect out from under the layer's shape by `see_through`: 0 leaves the map
+/// alone, 1 clears it wherever the shape is opaque.
+fn knock_out_exterior(map: &mut Map, shape: &Map, see_through: f32) {
+    for (v, a) in map.v.iter_mut().zip(&shape.v) {
+        *v *= 1.0 - a * see_through;
+    }
+}
+
 /// Composites `content` (the layer's own pixels over `big`, alpha already
 /// masked, clipped layers applied) plus its effects into `backdrop`.
 pub(crate) fn composite_with_effects_prepared(
@@ -1493,17 +1502,17 @@ pub(crate) fn composite_with_effects_prepared(
                 // The layer hides the shadow beneath it where its fill is see-through (at 100 %
                 // fill in a normal mode it covers it anyway; at 0 % the shape shows the bare
                 // backdrop), and wholly in a mode that blends with it ([`shadow_see_through`]).
-                let see_through = shadow_see_through(layer);
-                for (v, a) in m.v.iter_mut().zip(&shape.v) {
-                    *v *= 1.0 - a * see_through;
-                }
+                knock_out_exterior(&mut m, &shape, shadow_see_through(layer));
             }
             paint_color(&mut work, &m, rgb(&s.color), s.common.blend, s.common.opacity);
         }
     }
     for (i, e) in rev() {
         if let Effect::OuterGlow(g) = e {
-            paint_glow(&mut work, &fx(i, 0), g, sb, anchor, big, patterns);
+            // An opaque fill covers the glow anyway, so its anti-aliased edges are left alone.
+            let mut m = fx(i, 0);
+            knock_out_exterior(&mut m, &shape, 1.0 - layer.fill_opacity.clamp(0.0, 1.0));
+            paint_glow(&mut work, &m, g, sb, anchor, big, patterns);
         }
     }
 

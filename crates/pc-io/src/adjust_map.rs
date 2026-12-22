@@ -11,7 +11,7 @@
 //! stay [`Adjustment::Unsupported`] and are written back verbatim.
 
 use photocraft_doc::Adjustment;
-use photocraft_doc::adjust::{CurvePoint, HueRange, LevelsChannel, ToneSpace};
+use photocraft_doc::adjust::{CurvePoint, HUE_SATURATION_COLORIZE_DEFAULTS, HUE_SATURATION_MASTER_DEFAULTS, HueRange, LevelsChannel, ToneSpace};
 use photocraft_psd::descriptor::{Descriptor, Value, VersionedDescriptor};
 
 /// All PSD adjustment keys recognized as adjustment layers.
@@ -96,7 +96,8 @@ fn desc_bool(d: &Descriptor, key: &str) -> Option<bool> {
 pub enum Channels {
     /// Records 1..=3 are R, G, B.
     Rgb,
-    /// Record 1 is the gray channel (applied to all three display channels).
+    /// Record 1 is the gray channel (read into `master` when record 0 is neutral, else applied to all
+    /// three display channels).
     Gray,
     /// Records 1..=4 are cyan, magenta, yellow, black ([`ToneSpace::Cmyk`]).
     Cmyk,
@@ -137,21 +138,32 @@ pub fn parse(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>, channels: Channels
         (Adjustment::Curves { black, .. }, _) => black.clear(),
         _ => {}
     }
+    let line = || vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 1.0, output: 1.0 }];
     match (&mut a, channels) {
         (_, Channels::Rgb | Channels::Cmyk | Channels::Lab) => {}
-        (Adjustment::Levels { per_channel, .. }, Channels::Gray) => {
-            let g = per_channel[0].clone();
-            *per_channel = [g.clone(), g.clone(), g];
+        (Adjustment::Levels { master, per_channel, .. }, Channels::Gray) => {
+            // Photoshop stores Grayscale Levels in record 1 behind a neutral record 0; the document
+            // keeps them in `master`, which the Properties panel and the commands read and edit.
+            if *master == LevelsChannel::default() {
+                *master = per_channel[0].clone();
+                *per_channel = Default::default();
+            } else {
+                let g = per_channel[0].clone();
+                *per_channel = [g.clone(), g.clone(), g];
+            }
         }
-        (Adjustment::Curves { per_channel, .. }, Channels::Gray) => {
-            let g = per_channel[0].clone();
-            *per_channel = [g.clone(), g.clone(), g];
+        (Adjustment::Curves { master, per_channel, .. }, Channels::Gray) => {
+            // The same record-1 layout as Levels, behind a straight record 0.
+            if photocraft_doc::adjust::is_identity_curve(master) {
+                *master = per_channel[0].clone();
+                *per_channel = [line(), line(), line()];
+            } else {
+                let g = per_channel[0].clone();
+                *per_channel = [g.clone(), g.clone(), g];
+            }
         }
         (Adjustment::Levels { per_channel, .. }, Channels::Other) => *per_channel = Default::default(),
-        (Adjustment::Curves { per_channel, .. }, Channels::Other) => {
-            let line = || vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 1.0, output: 1.0 }];
-            *per_channel = [line(), line(), line()];
-        }
+        (Adjustment::Curves { per_channel, .. }, Channels::Other) => *per_channel = [line(), line(), line()],
         _ => {}
     }
     a
@@ -201,13 +213,18 @@ fn parse_any(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>) -> Adjustment {
                     *r = HueRange { hue: h, saturation: s, lightness: l, bounds: HueRange::canonical_bounds([a, b, c, d]) };
                 }
             }
-            Some(Adjustment::HueSaturation {
-                hue: f32::from(bei16(data, base)?),
-                saturation: f32::from(bei16(data, base + 2)?),
-                lightness: f32::from(bei16(data, base + 4)?),
-                colorize,
-                ranges,
-            })
+            // The colorize triplet at byte 4, the master one at byte 10. Photoshop stores the
+            // colorize hue signed (200 as -160); the model keeps 0..360.
+            let triplet = |at: usize, colorize_slot: bool| -> Option<[f32; 3]> {
+                let hue = f32::from(bei16(data, at)?);
+                let hue = if colorize_slot { hue.rem_euclid(360.0) } else { hue };
+                Some([hue, f32::from(bei16(data, at + 2)?), f32::from(bei16(data, at + 4)?)])
+            };
+            let [hue, saturation, lightness] = triplet(base, colorize)?;
+            // The other set is kept; one at its defaults, or a truncated block, reads as `None`.
+            let (other_at, defaults) = if colorize { (10, HUE_SATURATION_MASTER_DEFAULTS) } else { (4, HUE_SATURATION_COLORIZE_DEFAULTS) };
+            let inactive = triplet(other_at, !colorize).filter(|t| *t != defaults);
+            Some(Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, inactive })
         })(),
         b"expA" => (|| Some(Adjustment::Exposure { exposure: bef32(data, 2)?, offset: bef32(data, 6)?, gamma: bef32(data, 10)? }))(),
         b"levl" => (|| {
@@ -375,19 +392,46 @@ fn parse_lookup(d: &[u8]) -> Option<Adjustment> {
         Some(b"LUTFormatLOOK") => "x.look",
         _ => "x.cube",
     };
-    let parsed = li_color::lutfile::parse_with_domain(ext, bytes).ok()?;
+    let mut parsed = li_color::lutfile::parse_with_domain(ext, bytes).ok()?;
+    // Photoshop's defaults are data RGB and table BGR. BGR data swaps the output red and blue, RGB
+    // table order the input axes; baked in, so saves write the defaults.
+    let swap_out = desc_enum(&desc, "dataOrder") == Some(b"bgrOrder");
+    let swap_in = desc_enum(&desc, "tableOrder") == Some(b"rgbOrder");
+    if swap_in {
+        parsed.domain_min.reverse();
+        parsed.domain_max.reverse();
+    }
     let domain = (parsed.domain_min != [0.0; 3] || parsed.domain_max != [1.0; 3])
         .then_some(photocraft_doc::LutDomain { min: parsed.domain_min, max: parsed.domain_max });
     let lut = parsed.lut;
+    let data = if swap_in || swap_out { reorder_lookup(&lut.data, lut.size, swap_in, swap_out) } else { lut.data };
     let name = desc_text(&desc, "LUT3DFileName").or_else(|| desc_text(&desc, "NM  ")).unwrap_or_default();
     Some(Adjustment::ColorLookup {
         name,
         size: lut.size as u32,
         domain,
-        lut: Some(std::sync::Arc::new(lut.data)),
+        lut: Some(std::sync::Arc::new(data)),
         tetrahedral: false,
         dither: desc_bool(&desc, "Dthr").unwrap_or(false),
     })
+}
+
+/// A red-fastest `n`³ table with red and blue swapped on its input axes and/or in its outputs.
+fn reorder_lookup(data: &[f32], n: usize, swap_in: bool, swap_out: bool) -> Vec<f32> {
+    let mut out = Vec::with_capacity(data.len());
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                let at = if swap_in { (r * n + g) * n + b } else { (b * n + g) * n + r } * 3;
+                let mut c: [f32; 3] = data.get(at..at + 3).and_then(|s| s.try_into().ok()).unwrap_or_default();
+                if swap_out {
+                    c.reverse();
+                }
+                out.extend(c);
+            }
+        }
+    }
+    out
 }
 
 /// The descriptor of a `vibA` / `blwh` block: a 4-byte descriptor version (16), then the descriptor.
@@ -566,14 +610,19 @@ pub fn write(adj: &Adjustment) -> Vec<([u8; 4], Vec<u8>)> {
                 .with("Auto", Value::Boolean(false));
             return vec![(*b"brit", v), (*b"CgEd", VersionedDescriptor::new(d).to_bytes())];
         }
-        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges } => {
+        Adjustment::HueSaturation { hue, saturation, lightness, colorize, ranges, inactive } => {
             put16(&mut v, 2);
             v.push(u8::from(*colorize));
             v.push(0);
-            for _ in 0..2 {
-                for x in [hue, saturation, lightness] {
-                    v.extend_from_slice(&clamp_i16(*x).to_be_bytes());
-                }
+            // The colorize triplet, then the master triplet; the colorize hue (0..360 in the
+            // model) is stored signed, -180..180.
+            let hsl = [*hue, *saturation, *lightness];
+            let (colorize_hsl, master) =
+                if *colorize { (hsl, inactive.unwrap_or(HUE_SATURATION_MASTER_DEFAULTS)) } else { (inactive.unwrap_or(HUE_SATURATION_COLORIZE_DEFAULTS), hsl) };
+            let h = colorize_hsl[0].rem_euclid(360.0);
+            let colorize_hsl = [if h > 180.0 { h - 360.0 } else { h }, colorize_hsl[1], colorize_hsl[2]];
+            for x in colorize_hsl.into_iter().chain(master) {
+                v.extend_from_slice(&clamp_i16(x).to_be_bytes());
             }
             // Six hue ranges (reds, yellows, greens, cyans, blues, magentas): range values in
             // 0..360, then the range's hue, saturation and lightness.
@@ -613,12 +662,25 @@ pub fn write(adj: &Adjustment) -> Vec<([u8; 4], Vec<u8>)> {
             put16(&mut v, 1);
             let ink = *space == ToneSpace::Cmyk && black.len() >= 2;
             v.extend_from_slice(&(if ink { 0b11111u32 } else { 0b1111 }).to_be_bytes());
-            for c in std::iter::once(master).chain(per_channel.iter()).chain(ink.then_some(black)) {
-                put16(&mut v, c.len().min(19) as u16);
+            let curves = || std::iter::once(master).chain(per_channel.iter()).chain(ink.then_some(black));
+            let points = |v: &mut Vec<u8>, c: &[CurvePoint]| {
+                put16(v, c.len().min(19) as u16);
                 for p in c.iter().take(19) {
-                    put16(&mut v, q255(p.output));
-                    put16(&mut v, q255(p.input));
+                    put16(v, q255(p.output));
+                    put16(v, q255(p.input));
                 }
+            };
+            for c in curves() {
+                points(&mut v, c);
+            }
+            // Photoshop follows the legacy lists with a `Crv ` section (version 4) that repeats each
+            // curve after its channel index, the bitmap bit; readers that require it reject the block.
+            v.extend_from_slice(b"Crv ");
+            put16(&mut v, 4);
+            v.extend_from_slice(&(curves().count() as u32).to_be_bytes());
+            for (channel, c) in curves().enumerate() {
+                put16(&mut v, channel as u16);
+                points(&mut v, c);
             }
             return vec![(*b"curv", v)];
         }
@@ -806,6 +868,60 @@ mod tests {
         assert_eq!(back, a);
     }
 
+    /// Photoshop keeps the colorize triplet at byte 4 and the master triplet at byte 10; a set
+    /// that was never given gets its defaults: colorize (30, 25, 0), master (0, 0, 0). The
+    /// colorize hue is stored signed (200 -> -160).
+    #[test]
+    fn hue2_writes_each_triplet_in_its_own_slot() {
+        let on = Adjustment::HueSaturation { hue: 200.0, saturation: 40.0, lightness: 10.0, colorize: true, ranges: HueRange::defaults(), inactive: None };
+        assert_eq!(hue2_triplets(&on), [-160, 40, 10, 0, 0, 0]);
+        let off = Adjustment::HueSaturation { hue: -30.0, saturation: 20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
+        assert_eq!(hue2_triplets(&off), [30, 25, 0, -30, 20, 5]);
+    }
+
+    /// The colorize and master hue / saturation / lightness a written `hue2` block holds.
+    fn hue2_triplets(a: &Adjustment) -> Vec<i16> {
+        let blocks = write(a);
+        (0..6).map(|i| bei16(&blocks[0].1, 4 + 2 * i).unwrap_or(i16::MIN)).collect()
+    }
+
+    /// Both `hue2` triplets survive a read and write: the hidden set is kept, with its colorize
+    /// hue signed in the file and 0..360 in the model, and a set at its defaults reads as none.
+    #[test]
+    fn hue2_keeps_the_hidden_set() {
+        let off = Adjustment::HueSaturation {
+            hue: 20.0,
+            saturation: 10.0,
+            lightness: -5.0,
+            colorize: false,
+            ranges: HueRange::defaults(),
+            inactive: Some([200.0, 40.0, -10.0]),
+        };
+        assert_eq!(hue2_triplets(&off), [-160, 40, -10, 20, 10, -5]);
+        rt(off);
+        let on = Adjustment::HueSaturation {
+            hue: 100.0,
+            saturation: 50.0,
+            lightness: 0.0,
+            colorize: true,
+            ranges: HueRange::defaults(),
+            inactive: Some([20.0, 10.0, -5.0]),
+        };
+        assert_eq!(hue2_triplets(&on), [100, 50, 0, 20, 10, -5]);
+        // A block cut after the active colorize triplet still reads, without a hidden set.
+        let cut = write(&on)[0].1.get(..10).map(|b| parse(b"hue2", b, None, Channels::Rgb));
+        assert!(matches!(cut, Some(Adjustment::HueSaturation { hue: 100.0, colorize: true, inactive: None, .. })), "{cut:?}");
+        rt(on);
+        // A Photoshop block with Colorize off and its colorize slot at the defaults reads as
+        // `None` and writes the same bytes back.
+        let defaults =
+            Adjustment::HueSaturation { hue: 20.0, saturation: 10.0, lightness: -5.0, colorize: false, ranges: HueRange::defaults(), inactive: None };
+        let bytes = write(&defaults)[0].1.clone();
+        let back = parse(b"hue2", &bytes, None, Channels::Rgb);
+        assert_eq!(back, defaults);
+        assert_eq!(write(&back)[0].1, bytes);
+    }
+
     #[test]
     fn roundtrips() {
         rt(Adjustment::Invert);
@@ -813,12 +929,12 @@ mod tests {
         rt(Adjustment::Posterize { levels: 4 });
         rt(Adjustment::BrightnessContrast { brightness: 20.0, contrast: -10.0, legacy: false });
         rt(Adjustment::BrightnessContrast { brightness: -150.0, contrast: 100.0, legacy: true });
-        rt(Adjustment::HueSaturation { hue: 30.0, saturation: -20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults() });
-        rt(Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 0.0, colorize: true, ranges: HueRange::defaults() });
+        rt(Adjustment::HueSaturation { hue: 30.0, saturation: -20.0, lightness: 5.0, colorize: false, ranges: HueRange::defaults(), inactive: None });
+        rt(Adjustment::HueSaturation { hue: 200.0, saturation: 50.0, lightness: 0.0, colorize: true, ranges: HueRange::defaults(), inactive: None });
         let mut ranges = HueRange::defaults();
         ranges[0] = HueRange { hue: 15.0, saturation: -40.0, lightness: 10.0, bounds: [-60.0, -20.0, 10.0, 30.0] };
         ranges[4].saturation = 25.0;
-        rt(Adjustment::HueSaturation { hue: -10.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges });
+        rt(Adjustment::HueSaturation { hue: -10.0, saturation: 0.0, lightness: 0.0, colorize: false, ranges, inactive: None });
         rt(Adjustment::Exposure { exposure: 1.5, offset: -0.01, gamma: 0.9 });
         let lc = |a: u16, b: u16| LevelsChannel { in_black: f32::from(a) / 255.0, in_white: f32::from(b) / 255.0, gamma: 1.2, out_black: 0.0, out_white: 1.0 };
         rt(Adjustment::Levels {
@@ -919,6 +1035,41 @@ mod tests {
         assert!(matches!(parse(b"clrL", &p, None, Channels::Rgb), Adjustment::Unsupported { .. }));
         assert!(matches!(parse(b"clrL", &[0, 1, 9], None, Channels::Rgb), Adjustment::Unsupported { .. }));
         assert!(matches!(parse(b"selc", &[0, 1, 0, 0], None, Channels::Rgb), Adjustment::Unsupported { .. }));
+    }
+
+    #[test]
+    fn point_curves_write_the_extra_section_photoshop_does() {
+        // `curv` of a Photoshop file: red and blue curves in the legacy lists, repeated after
+        // `Crv ` (version 4) with their channel index.
+        let reference: &[u8] = &[
+            0, 0, 1, 0, 0, 0, 10, 0, 3, 0, 20, 0, 0, 0, 150, 0, 128, 0, 255, 0, 255, 0, 3, 0, 0, 0, 0, 0, 100, 0, 128, 0, 230, 0, 255, 67, 114, 118, 32, 0, 4,
+            0, 0, 0, 2, 0, 1, 0, 3, 0, 20, 0, 0, 0, 150, 0, 128, 0, 255, 0, 255, 0, 3, 0, 3, 0, 0, 0, 0, 0, 100, 0, 128, 0, 230, 0, 255,
+        ];
+        let extra_at = |d: &[u8]| d.windows(4).position(|w| w == b"Crv ");
+        // Channel index -> point record (count and points) of the extra section.
+        let records = |d: &[u8]| {
+            let mut at = extra_at(d).expect("no `Crv ` section") + 4;
+            assert_eq!(&d[at..at + 2], [0, 4], "extra section version");
+            let n = u32::from_be_bytes(d[at + 2..at + 6].try_into().unwrap());
+            at += 6;
+            let mut out = std::collections::BTreeMap::new();
+            for _ in 0..n {
+                let channel = u16::from_be_bytes([d[at], d[at + 1]]);
+                let len = 2 + 4 * usize::from(u16::from_be_bytes([d[at + 2], d[at + 3]]));
+                out.insert(channel, d[at + 2..at + 2 + len].to_vec());
+                at += 2 + len;
+            }
+            out
+        };
+        let ours = &write(&parse(b"curv", reference, None, Channels::Rgb))[0].1;
+        let (theirs, ours_records) = (records(reference), records(ours));
+        for (channel, record) in &theirs {
+            assert_eq!(ours_records.get(channel), Some(record), "channel {channel}");
+        }
+        // Every curve in the legacy lists is in the extra section too, and the block still reads back.
+        let legacy = u32::from_be_bytes(ours[3..7].try_into().unwrap());
+        assert_eq!(ours_records.keys().map(|&c| 1u32 << c).sum::<u32>(), legacy);
+        assert_eq!(write(&parse(b"curv", ours, None, Channels::Rgb))[0].1, *ours);
     }
 
     #[test]
@@ -1167,24 +1318,104 @@ mod tests {
     }
 
     #[test]
-    fn gray_uses_first_channel_record_for_all() {
-        let lc = LevelsChannel { in_black: 44.0 / 255.0, ..Default::default() };
-        let a = Adjustment::Levels {
-            master: LevelsChannel::default(),
-            per_channel: [lc.clone(), Default::default(), Default::default()],
-            space: ToneSpace::Rgb,
-            black: LevelsChannel::default(),
+    fn gray_levels_reads_first_channel_record_into_master() {
+        let gray = LevelsChannel { in_black: 44.0 / 255.0, in_white: 214.0 / 255.0, gamma: 1.3, out_black: 10.0 / 255.0, out_white: 245.0 / 255.0 };
+        let stray = LevelsChannel { in_black: 20.0 / 255.0, ..Default::default() };
+        let neutral = LevelsChannel::default;
+        let read = |master: &LevelsChannel, first: &LevelsChannel| {
+            let a =
+                Adjustment::Levels { master: master.clone(), per_channel: [first.clone(), stray.clone(), neutral()], space: ToneSpace::Rgb, black: neutral() };
+            let b = write(&a);
+            match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
+                Adjustment::Levels { master, per_channel, .. } => (master, per_channel),
+                other => panic!("{other:?}"),
+            }
         };
-        let b = write(&a);
-        match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
-            Adjustment::Levels { per_channel, .. } => assert_eq!(per_channel, [lc.clone(), lc.clone(), lc]),
-            other => panic!("{other:?}"),
-        }
+        // Photoshop's layout: the settings in record 1 behind a neutral record 0.
+        assert_eq!(read(&neutral(), &gray), (gray.clone(), [neutral(), neutral(), neutral()]));
+        // Settings already in record 0 stay there.
+        assert_eq!(read(&gray, &neutral()), (gray.clone(), [neutral(), neutral(), neutral()]));
+        // Both records set: both kept, so the rendering does not change.
+        let extra = LevelsChannel { in_white: 230.0 / 255.0, ..Default::default() };
+        assert_eq!(read(&gray, &extra), (gray, [extra.clone(), extra.clone(), extra]));
+    }
+
+    #[test]
+    fn gray_curves_reads_first_channel_record_into_master() {
+        let pts = |v: &[(u8, u8)]| v.iter().map(|&(i, o)| CurvePoint { input: f32::from(i) / 255.0, output: f32::from(o) / 255.0 }).collect::<Vec<_>>();
+        let line = || pts(&[(0, 0), (255, 255)]);
+        let gray = pts(&[(0, 20), (128, 160), (255, 240)]);
+        let read = |master: &[CurvePoint], first: &[CurvePoint]| {
+            let a = Adjustment::Curves {
+                master: master.to_vec(),
+                per_channel: [first.to_vec(), pts(&[(0, 40), (255, 255)]), line()],
+                space: ToneSpace::Rgb,
+                black: Vec::new(),
+            };
+            let b = write(&a);
+            match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
+                Adjustment::Curves { master, per_channel, .. } => (master, per_channel),
+                other => panic!("{other:?}"),
+            }
+        };
+        // Photoshop's layout: the gray curve in record 1 behind a straight record 0.
+        assert_eq!(read(&line(), &gray), (gray.clone(), [line(), line(), line()]));
+        // A gray curve already in record 0 stays there.
+        assert_eq!(read(&gray, &line()), (gray.clone(), [line(), line(), line()]));
+        // Both records bent: both kept, so the rendering does not change.
+        let extra = pts(&[(0, 0), (200, 255)]);
+        assert_eq!(read(&gray, &extra), (gray, [extra.clone(), extra.clone(), extra]));
     }
 
     #[test]
     fn legacy_brit_without_cged() {
         let a = parse(b"brit", &[0, 10, 0xff, 0xf6, 0, 127, 0], None, Channels::Rgb);
         assert_eq!(a, Adjustment::BrightnessContrast { brightness: 10.0, contrast: -10.0, legacy: true });
+    }
+
+    /// Photoshop 27.11 with F(r,g,b) = (r, 0.25 + 0.5g, 0.125 + 0.25b): BGR data swaps the
+    /// output red and blue, RGB table order the input axes.
+    #[test]
+    fn color_lookup_data_and_table_order_are_baked_in() {
+        let f = |r: f32, g: f32, b: f32| [r, 0.25 + 0.5 * g, 0.125 + 0.25 * b];
+        let mut cube = String::from("LUT_3D_SIZE 2\n");
+        for i in 0..8 {
+            let [r, g, b] = f((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32);
+            cube.push_str(&format!("{r} {g} {b}\n"));
+        }
+        let en = |t: &str, val: &str| Value::Enumerated { type_id: photocraft_psd::descriptor::Id::new(t), value: photocraft_psd::descriptor::Id::new(val) };
+        let read = |cube: &str, data: &str, table: &str| {
+            let desc = Descriptor::new("null")
+                .with("LUTFormat", en("LUTFormatType", "LUTFormatCUBE"))
+                .with("dataOrder", en("colorLookupOrder", data))
+                .with("tableOrder", en("colorLookupOrder", table))
+                .with("LUT3DFileData", Value::RawData(cube.as_bytes().to_vec()));
+            let mut block = vec![0, 1];
+            block.extend(VersionedDescriptor::new(desc).to_bytes());
+            parse(b"clrL", &block, None, Channels::Rgb)
+        };
+        // The node at input (1, 0, 0) for each order.
+        let cases = [
+            ("rgbOrder", "bgrOrder", f(1.0, 0.0, 0.0)),
+            ("bgrOrder", "bgrOrder", [0.125, 0.25, 1.0]),
+            ("rgbOrder", "rgbOrder", f(0.0, 0.0, 1.0)),
+            ("bgrOrder", "rgbOrder", [0.375, 0.25, 0.0]),
+        ];
+        for (data, table, want) in cases {
+            let a = read(&cube, data, table);
+            let Adjustment::ColorLookup { lut: Some(t), size: 2, .. } = &a else { panic!("{a:?}") };
+            assert_eq!(&t[3..6], &want, "data {data}, table {table}");
+            // Saved with the default orders, the baked table reads back unchanged.
+            let back = parse(b"clrL", &write(&a)[0].1, None, Channels::Rgb);
+            let Adjustment::ColorLookup { lut: Some(b), .. } = &back else { panic!("{back:?}") };
+            assert_eq!(b, t, "data {data}, table {table}");
+        }
+        // Swapping the input axes swaps their ranges with them.
+        let ranged = format!("DOMAIN_MIN -1 0 0.25\nDOMAIN_MAX 1 2 0.75\n{cube}");
+        for (table, min, max) in [("bgrOrder", [-1.0, 0.0, 0.25], [1.0, 2.0, 0.75]), ("rgbOrder", [0.25, 0.0, -1.0], [0.75, 2.0, 1.0])] {
+            let a = read(&ranged, "rgbOrder", table);
+            let Adjustment::ColorLookup { domain, .. } = &a else { panic!("{a:?}") };
+            assert_eq!(*domain, Some(photocraft_doc::LutDomain { min, max }), "table {table}");
+        }
     }
 }
