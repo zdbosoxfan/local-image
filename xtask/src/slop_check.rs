@@ -47,12 +47,7 @@ static COMMENTED_CODE: Rule = rule("commented-out-code", true, "commented-out co
 static DIVIDER: Rule = rule("divider-comment", true, "decorative divider comment", "AGENTS.md section 4");
 static EMPTY_TEST: Rule = rule("empty-test", true, "test with an empty body or a tautological assertion", "AGENTS.md section 5");
 static EXPECT: Rule = rule("expect", false, ".expect() in production code: must name an invariant", "AGENTS.md section 4");
-static SWALLOW: Rule = rule(
-    "swallowed-error",
-    false,
-    "let _ =, .ok();, map_err(|_|, unwrap_or_default() or sleep in production code",
-    "AGENTS.md section 4",
-);
+static SWALLOW: Rule = rule("swallowed-error", false, "let _ =, .ok();, map_err(|_|, unwrap_or_default() or sleep in production code", "AGENTS.md section 4");
 static WORDING: Rule = rule("placeholder-wording", false, "placeholder, deferral or narration wording", "AGENTS.md section 4");
 static RESTATING: Rule = rule("restating-comment", false, "comment that may restate the code (Note:, This function, Step N)", "AGENTS.md section 4");
 static CHECK_EDIT: Rule = rule("check-edit", false, "tolerance, equality or exit-path edit: is a check being weakened?", "AGENTS.md section 5");
