@@ -300,7 +300,20 @@ pub fn check_frame_count(n: usize) -> Result<()> {
 }
 
 /// Stitch `frames` (oriented, linear) into a panorama.
-pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+    stitch_with(frames, opts, progress, &|_| Ok(()))
+}
+
+/// [`stitch`], asking `canvas` before the photos are projected whether the panorama may be made:
+/// it gets the panorama's size at the photos' own resolution, before the size limit (megapixels),
+/// known only once the canvas is laid out (overlapping photos make it smaller than the sum of their
+/// pixels). An `Err` from it is returned as [`MergeError::Refused`], and nothing is projected.
+pub fn stitch_with(
+    mut frames: Vec<Frame>,
+    opts: &PanoOptions,
+    progress: &Progress,
+    canvas: &dyn Fn(f64) -> std::result::Result<(), String>,
+) -> Result<PanoResult> {
     let n = frames.len();
     check_frame_count(n)?;
     check(progress, 0.01, "Finding features")?;
@@ -328,6 +341,8 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
     let lens = used.iter().filter_map(|&i| exif_focal(&frames[i])).fold(0.0, f64::max);
     let native = if fmed > 0.0 { (lens / fmed).max(1.0) } else { 1.0 };
     let surface = (bx1 - bx0) * (by1 - by0);
+    let native_megapixels = surface * native * native / 1e6;
+    canvas(native_megapixels).map_err(MergeError::Refused)?;
     let s = (max_px / surface).sqrt().min(native);
     let f_out = fmed * s;
     let (ox, oy) = (bx0 * s, by0 * s);
@@ -470,7 +485,7 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         fov,
         focal: f_out,
         origin: (ox, oy),
-        native_megapixels: surface * native * native / 1e6,
+        native_megapixels,
         color: r.color.clone(),
         metadata,
         raw: r.raw,

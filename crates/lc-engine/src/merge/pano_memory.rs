@@ -16,26 +16,48 @@ const PHOTO_BYTES: f64 = 12.0;
 /// (or the smaller [`panorama_floor`]) is refused rather than made smaller.
 const MIN_PANORAMA_MEGAPIXELS: f64 = 40.0;
 
-/// `pano` with its size held to what fits in `room` bytes (the memory available before the photos
-/// were loaded) beside its photos (`frame_px` pixels). Never above what was asked, and never below
-/// the floor ([`panorama_floor`]): a merge whose memory can't hold that is refused, naming the
-/// memory it needs and has.
+/// The panorama size (megapixels) that fits in `room` bytes (the memory available before the photos
+/// were loaded) beside its photos (`frame_px` pixels).
+fn memory_fit(frame_px: f64, room: u64) -> f64 {
+    let room = room as f64;
+    ((room - frame_px * PHOTO_BYTES) / TILE_BYTES).min(room / BLEND_BYTES) / 1e6
+}
+
+/// `pano` with its size held to what fits in `room` bytes ([`memory_fit`]). Never above what was
+/// asked. A memory that holds no panorama at all is refused here, before the photos are stitched;
+/// whether it holds the floor is [`check_floor`]'s to say once the stitch has laid out its canvas.
 pub(super) fn fit_in_memory(pano: &PanoOptions, frame_px: f64, room: u64) -> Result<PanoOptions, String> {
-    let bytes = room as f64;
-    let fits = ((bytes - frame_px * PHOTO_BYTES) / TILE_BYTES).min(bytes / BLEND_BYTES) / 1e6;
-    let floor = panorama_floor(pano.max_megapixels, frame_px);
-    if fits < floor {
-        let need = (frame_px * PHOTO_BYTES + floor * 1e6 * TILE_BYTES).max(floor * 1e6 * BLEND_BYTES);
-        let mb = (1u64 << 20) as f64;
-        return Err(format!(
-            "not enough memory for this panorama: at {} MP, the smallest it is made, it needs about {:.0} MB, its photos included; {:.0} MB is currently available within the application budget. {}",
-            round_megapixels(floor),
-            (need / mb).ceil(),
-            (bytes / mb).floor(),
-            remedy(floor, fits)
-        ));
+    let fits = memory_fit(frame_px, room);
+    if fits <= 0.0 {
+        return Err(floor_refusal(panorama_floor(pano.max_megapixels, frame_px), frame_px, room, fits));
     }
     Ok(PanoOptions { max_megapixels: pano.max_megapixels.min(fits), ..pano.clone() })
+}
+
+/// Refuses a panorama whose memory can't hold its floor ([`panorama_floor`]), naming the memory it
+/// needs and has. The floor is held to the panorama's own size, `canvas_mp` megapixels at its
+/// photos' resolution: photos that overlap make one smaller than the sum of their pixels
+/// (`frame_px`), so one that fits its memory isn't refused for photos it doesn't repeat.
+pub(super) fn check_floor(pano: &PanoOptions, frame_px: f64, room: u64, canvas_mp: f64) -> Result<(), String> {
+    let fits = memory_fit(frame_px, room);
+    let floor = panorama_floor(pano.max_megapixels, canvas_mp * 1e6);
+    if fits < floor {
+        return Err(floor_refusal(floor, frame_px, room, fits));
+    }
+    Ok(())
+}
+
+/// The refusal of a panorama whose memory (`room` bytes, `fits` megapixels) can't hold its `floor`.
+fn floor_refusal(floor: f64, frame_px: f64, room: u64, fits: f64) -> String {
+    let need = (frame_px * PHOTO_BYTES + floor * 1e6 * TILE_BYTES).max(floor * 1e6 * BLEND_BYTES);
+    let mb = |bytes: f64| bytes / (1u64 << 20) as f64;
+    format!(
+        "not enough memory for this panorama: at {} MP, the smallest it is made, it needs about {:.0} MB, its photos included; {:.0} MB is currently available within the application budget. {}",
+        round_megapixels(floor),
+        mb(need).ceil(),
+        mb(room as f64).floor(),
+        remedy(floor, fits)
+    )
 }
 
 /// What a panorama refused for its `floor` can change: the memory, its photos, or, when a size
@@ -52,11 +74,11 @@ fn remedy(floor: f64, fits: f64) -> String {
 
 /// The smallest a panorama is made to fit its memory (megapixels): [`MIN_PANORAMA_MEGAPIXELS`],
 /// or less when less was `asked` for (never under [`MIN_MEGAPIXELS`], the smallest limit the stitch
-/// keeps), or when its photos (`frame_px` pixels, standing for the panorama's own resolution, known
-/// only once they are stitched) have less, even under that limit: the stitch never scales photos up,
-/// so a floor above them couldn't be made.
-fn panorama_floor(asked: f64, frame_px: f64) -> f64 {
-    MIN_PANORAMA_MEGAPIXELS.min(asked).max(MIN_MEGAPIXELS).min(frame_px / 1e6)
+/// keeps), or when the panorama's own pixels (`own_px`, its canvas at its photos' resolution) are
+/// fewer, even under that limit: the stitch never scales photos up, so a floor above them couldn't
+/// be made.
+fn panorama_floor(asked: f64, own_px: f64) -> f64 {
+    MIN_PANORAMA_MEGAPIXELS.min(asked).max(MIN_MEGAPIXELS).min(own_px / 1e6)
 }
 
 /// `mp` megapixels as the refusal names them: to 0.1 MP, or two significant digits below 0.1 MP
@@ -111,7 +133,11 @@ mod tests {
     #[test]
     fn a_panorama_is_made_no_smaller_than_its_floor() {
         let photos = 5.0 * 12e6; // five 12 MP photos: the blend decides
-        let fit = |pano: &PanoOptions, photos: f64, room: u64| fit_in_memory(pano, photos, room).map(|o| o.max_megapixels);
+        // photos that don't overlap: the panorama's own pixels are theirs
+        let fit = |pano: &PanoOptions, photos: f64, room: u64| {
+            let o = fit_in_memory(pano, photos, room)?;
+            check_floor(pano, photos, room, photos / 1e6).map(|()| o.max_megapixels)
+        };
         let mp = |room: u64| fit(&full(), photos, room);
         // the floor and a little more fit: the size memory allows, between the floor and the full size
         assert_eq!(mp(40_000_000 * 68), Ok(40.0));
@@ -143,6 +169,18 @@ mod tests {
         assert!(mp(room).unwrap_err().contains("at 40 MP"), "the full size: refused");
         assert_eq!(panorama_floor(f64::NAN, 1e9), 40.0, "a NaN size asked for is ignored");
         assert_eq!(panorama_floor(0.01, 1e9), 0.1, "a size asked for under the stitch's least cap is held to it");
+        // overlapping photos make a canvas under their pixel sum, and that is the floor: three 12 MP
+        // photos with a 26 MP canvas fit 2 GiB (31.6 MP of blend) though their 36 MP sum doesn't
+        let photos = 3.0 * 12e6;
+        let room = 2u64 << 30;
+        assert!(fit(&full(), photos, room).is_err(), "no overlap: a 36 MP floor over the 31.6 MP that fit");
+        assert_eq!(fit_in_memory(&full(), photos, room).map(|o| o.max_megapixels.floor()), Ok(31.0));
+        assert_eq!(check_floor(&full(), photos, room, 26.0), Ok(()), "the canvas is 26 MP: it fits");
+        let e = check_floor(&full(), photos, room, 33.0).unwrap_err();
+        assert!(e.contains("at 33 MP"), "a canvas over what fits is refused: {e}");
+        assert!(e.ends_with("set maxMegapixels to 31.5 or less (command line)."), "{e}");
+        let asked = PanoOptions { max_megapixels: 31.5, ..full() };
+        assert_eq!(check_floor(&asked, photos, room, 33.0), Ok(()), "the size the refusal names fits");
         let e = mp(0).unwrap_err();
         assert!(e.contains("; 0 MB is") && e.ends_with("retry, or merge fewer or smaller photos."), "{e}");
     }
@@ -157,9 +195,10 @@ mod tests {
         assert_eq!(panorama_floor(0.1, photos), 0.05, "a 0.1 MP cap too");
         // 5 MB holds a 0.07 MP blend but not 0.1 MP: made at what fits, not refused
         let fit = fit_in_memory(&full(), photos, 5_000_000).map(|o| o.max_megapixels);
+        assert_eq!(check_floor(&full(), photos, 5_000_000, photos / 1e6), Ok(()));
         assert!(fit.as_ref().is_ok_and(|mp| (*mp - 5e6 / 68.0 / 1e6).abs() < 1e-9), "{fit:?}");
         // 3 MB holds less than the photos: refused, naming their size as the smallest it is made
-        let e = fit_in_memory(&full(), photos, 3_000_000).unwrap_err();
+        let e = check_floor(&full(), photos, 3_000_000, photos / 1e6).unwrap_err();
         assert!(e.contains("at 0.05 MP, the smallest it is made") && e.contains("needs about 4 MB"), "{e}");
     }
 }

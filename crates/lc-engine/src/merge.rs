@@ -24,7 +24,7 @@ use crate::{EngineError, Result, Session};
 
 mod pano_memory;
 
-use pano_memory::{fit_in_memory, pixels, size_limit};
+use pano_memory::{check_floor, fit_in_memory, pixels, size_limit};
 
 /// Long edge of the frames of a preview merge.
 pub const PREVIEW_EDGE: usize = 1024;
@@ -515,8 +515,9 @@ impl MergeJob {
                 let room = lightcraft_sysmem::heavy_jobs().headroom();
                 let frames = self.load(true, true, progress, (0.0, 0.25))?;
                 let p = sub(0.25, 0.9);
-                let fit = fit_in_memory(pano, pixels(&frames), room)?;
-                let r = lightcraft_merge::stitch(frames, &fit, &p).map_err(err)?;
+                let frame_px = pixels(&frames);
+                let fit = fit_in_memory(pano, frame_px, room)?;
+                let r = lightcraft_merge::stitch_with(frames, &fit, &p, &|mp| check_floor(pano, frame_px, room, mp)).map_err(err)?;
                 let info = pano_info(&r, &self.sources, 1, pano, &fit);
                 (
                     r.image,
@@ -573,8 +574,9 @@ impl MergeJob {
                     drop(permit);
                 }
                 let p = sub(0.6, 0.9);
-                let fit = fit_in_memory(pano, pixels(&merged), room)?;
-                let r = lightcraft_merge::stitch(merged, &fit, &p).map_err(err)?;
+                let frame_px = pixels(&merged);
+                let fit = fit_in_memory(pano, frame_px, room)?;
+                let r = lightcraft_merge::stitch_with(merged, &fit, &p, &|mp| check_floor(pano, frame_px, room, mp)).map_err(err)?;
                 let mut info = pano_info(&r, &self.sources, b, pano, &fit);
                 info["bracket"] = json!(b);
                 info["rawDomain"] = json!(raw_domains.iter().all(|raw| *raw));
