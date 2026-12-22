@@ -443,6 +443,12 @@ pub(crate) fn bicubic(t: f64) -> [f64; 4] {
 
 /// Destination bounds of a projective warp, including filter support.
 pub fn warp_output_bounds(src_rect: Rect, h: &Homography) -> Option<Rect> {
+    corner_bounds(src_rect, h, 1)
+}
+
+/// The pixel rectangle over the corners of `src_rect` warped by `h`, `support` pixels wider on
+/// each side.
+fn corner_bounds(src_rect: Rect, h: &Homography, support: i32) -> Option<Rect> {
     if src_rect.is_empty() || h.inverse().is_none() {
         return None;
     }
@@ -452,10 +458,10 @@ pub fn warp_output_bounds(src_rect: Rect, h: &Homography) -> Option<Rect> {
         return None;
     }
     let lim = f64::from(1 << 20);
-    let x0 = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(1);
-    let y0 = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(1);
-    let x1 = (corners.iter().map(|c| c.0).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(1);
-    let y1 = (corners.iter().map(|c| c.1).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(1);
+    let x0 = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(support);
+    let y0 = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min).floor().max(-lim) as i32).saturating_sub(support);
+    let x1 = (corners.iter().map(|c| c.0).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(support);
+    let y1 = (corners.iter().map(|c| c.1).fold(f64::MIN, f64::max).ceil().min(lim) as i32).saturating_add(support);
     Some(Rect::new(x0, y0, x1, y1))
 }
 
@@ -487,6 +493,12 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
     if src_rect.is_empty() || clip.is_some_and(|c| c.is_empty()) {
         return out;
     }
+    // A plain axis-aligned enlargement covers no pixel past its corners' own rectangle. Mapped back,
+    // the zero coverage there can round to just above zero and leave colour under an alpha that is
+    // stored as zero, so those pixels are not drawn at all.
+    let (sx, sy) = (h.0[0] / h.0[8], h.0[4] / h.0[8]);
+    let enlarges = [1, 3, 6, 7].iter().all(|&i| h.0[i] == 0.0) && sx >= 1.0 && sy >= 1.0 && (sx > 1.0 || sy > 1.0);
+    let support = i32::from(!enlarges || interp == Interp::Nearest);
     let mut h = *h;
     let mut src_rect = src_rect;
     // A Bicubic reduction first resizes the source by the whole local scale with the same Keys
@@ -521,7 +533,7 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
     let dst = match clip {
         Some(c) if one_side => warp_output_bounds(src_rect, &h).map(|b| b.intersect(&c)),
         Some(c) => Some(c),
-        None => warp_output_bounds(src_rect, &h),
+        None => corner_bounds(src_rect, &h, support),
     };
     let Some(dst) = dst else { return out };
     let n = fmt.channels();
@@ -972,5 +984,54 @@ mod tests {
         let h = Homography([1.0, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         let out = warp_surface(&s, s.content_bounds(), &h, Interp::Bilinear);
         assert_eq!(out.pixel(1, 0), vec![3.0, -0.375, 0.5, 0.5]);
+    }
+
+    /// Bounds of the pixels with any alpha, whatever colour the clear ones hold.
+    fn covered_bounds(s: &Surface) -> Rect {
+        let area = s.content_bounds();
+        let covered = |&(x, y): &(i32, i32)| s.sample_channel(x, y, 3) > 0.0;
+        (area.y0..area.y1)
+            .flat_map(|y| (area.x0..area.x1).map(move |x| (x, y)))
+            .filter(covered)
+            .fold(Rect::EMPTY, |r, (x, y)| r.union(&Rect::new(x, y, x + 1, y + 1)))
+    }
+
+    #[test]
+    fn integer_edges_of_centered_scale_leave_no_ghost_colour() {
+        let mut src = rgba();
+        let area = Rect::new(100, 75, 300, 225);
+        src.fill_rect(area, &[128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0]);
+        for x in (100..300).step_by(10) {
+            src.fill_rect(Rect::new(x, 75, x + 1, 225), &[0.0, 0.0, 0.0, 1.0]);
+        }
+        for y in (75..225).step_by(10) {
+            src.fill_rect(Rect::new(100, y, 300, y + 1), &[0.0, 0.0, 0.0, 1.0]);
+        }
+        let scale = 1.73;
+        let h = Homography([scale, 0.0, 200.0 * (1.0 - scale), 0.0, scale, 150.0 * (1.0 - scale), 0.0, 0.0, 1.0]);
+        for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+            let warped = warp_surface(&src, area, &h, interp);
+            assert_eq!(covered_bounds(&warped), Rect::new(27, 20, 373, 280), "{interp:?}");
+            assert_eq!(warped.content_bounds(), covered_bounds(&warped), "{interp:?}: fully transparent pixels must not extend the layer");
+            // A clip well past the result keeps the filter support, so both draw the same interior.
+            let padded = warp_surface_clipped(&src, area, &h, interp, Rect::new(0, 0, 400, 300));
+            let interior = Rect::new(28, 21, 372, 279);
+            assert_eq!(warped.read_region(interior), padded.read_region(interior), "{interp:?}: interior is unchanged");
+        }
+    }
+
+    #[test]
+    fn a_fractionally_translated_scale_keeps_its_real_edge_alpha() {
+        let area = Rect::new(100, 75, 300, 225);
+        let mut src = rgba();
+        src.fill_rect(area, &[0.5, 0.5, 0.5, 1.0]);
+        let scale = 1.73;
+        let h = Homography([scale, 0.0, 200.0 * (1.0 - scale) + 0.25, 0.0, scale, 150.0 * (1.0 - scale), 0.0, 0.0, 1.0]);
+        for interp in [Interp::Bilinear, Interp::Bicubic] {
+            let warped = warp_surface(&src, area, &h, interp);
+            assert_eq!(covered_bounds(&warped).x1, 374, "{interp:?}: the last column really is painted");
+            let edge = warped.sample_channel(373, 150, 3);
+            assert!((edge - 0.25).abs() < 1.0 / 255.0, "{interp:?}: the last column is one-quarter covered ({edge})");
+        }
     }
 }
