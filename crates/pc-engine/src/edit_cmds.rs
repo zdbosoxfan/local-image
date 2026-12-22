@@ -189,7 +189,7 @@ fn paste(s: &mut Session, p: &Value, in_place: bool) -> Result<Value> {
     let selection = if clip.source == Some(d.doc.id) {
         None
     } else {
-        d.doc.selection.as_ref().map(|mask| mask.content_bounds().intersect(&canvas)).filter(|bounds| !bounds.is_empty())
+        d.doc.selection.as_ref().map(Surface::content_bounds).filter(|bounds| !bounds.is_empty())
     };
     let (dx, dy) = paste_offset(&clip, canvas, p, in_place, selection);
     let target = PixelFormat::new(fmt.mode, fmt.sample, true);
@@ -847,6 +847,33 @@ mod tests {
             let layer = st.doc.layer(st.active_layer.unwrap()).unwrap();
             assert_eq!(layer.mask.is_some(), masked, "{id}");
             assert_eq!(layer.surface().unwrap().content_bounds(), Rect::from_xywh(offset[0], offset[1], 12, 8), "{id}: {result}");
+        }
+    }
+
+    #[test]
+    fn ordinary_raster_paste_centers_on_off_canvas_selection_before_clamping() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 12, "height": 8, "background": "white"})).unwrap();
+        s.execute("select.all", json!({})).unwrap();
+        s.execute("edit.copy", json!({})).unwrap();
+        s.execute("file.new", json!({"width": 400, "height": 300})).unwrap();
+
+        for (points, clamps_at_origin) in [([[200, 200], [-150, 200], [200, -150]], false), ([[100, 100], [-250, 100], [100, -250]], true)] {
+            s.execute("select.lasso", json!({"points": points, "polygonal": true})).unwrap();
+            let doc = &s.active().unwrap().doc;
+            let bounds = doc.selection.as_ref().unwrap().content_bounds();
+            assert!(bounds.x0 < 0 && bounds.y0 < 0 && !bounds.intersect(&doc.bounds()).is_empty());
+
+            let left = ((f64::from(bounds.x0) + f64::from(bounds.x1)) / 2.0 - 6.0).round() as i32;
+            let top = ((f64::from(bounds.y0) + f64::from(bounds.y1)) / 2.0 - 4.0).round() as i32;
+            assert_eq!(left < 0 && top < 0, clamps_at_origin);
+            let expected = Rect::from_xywh(left.max(0), top.max(0), 12, 8);
+
+            s.execute("edit.paste", json!({"viewportCenter": [300, 200]})).unwrap();
+            let st = s.active().unwrap();
+            let layer = st.doc.layer(st.active_layer.unwrap()).unwrap();
+            assert!(layer.mask.is_none());
+            assert_eq!(layer.surface().unwrap().content_bounds(), expected);
         }
     }
 
