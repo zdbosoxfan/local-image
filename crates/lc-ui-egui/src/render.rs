@@ -241,9 +241,10 @@ pub struct Renderer {
     stages: HashMap<Slot, Arc<StageCache>>,
     /// Slot → key of the last quick job requested for it (each is tried once).
     quick_tried: HashMap<Slot, u64>,
-    /// Jobs that failed (unreadable or missing file…), by slot and job key, with the error: not
-    /// requested again until the key changes (an edit, another size) — the grid asks every frame.
-    failed: HashMap<Slot, (u64, String, u64)>,
+    /// Jobs that failed (unreadable or missing file…), by slot and job key, with the error and the
+    /// photo (when known): not requested again until the key changes (an edit, another size) — the
+    /// grid asks every frame.
+    failed: HashMap<Slot, (u64, String, u64, Option<PhotoId>)>,
     /// The catalog revision seen at the last poll: a failure is retried once the catalog changes
     /// (a relinked or re-imported file).
     catalog_rev: u64,
@@ -691,6 +692,17 @@ impl Renderer {
         self.textures.get(&Slot::Thumb(id)).or_else(|| self.textures.get(&Slot::ThumbQuick(id)))
     }
 
+    /// The thumbnail of `photo` only if its pixels are a render of the photo as it is now: the last
+    /// job remembered for it was built from this very `Photo` (an edit, undo or reload moves it to a
+    /// new allocation) and the texture is that job's result, not a stand-in.
+    pub fn thumb_of_current(&self, photo: &Arc<lightcraft_catalog::Photo>) -> Option<&Tex> {
+        let (old, _, key, _) = self.thumb_inputs.get(&photo.id)?;
+        if old.as_ptr() != Arc::as_ptr(photo) {
+            return None;
+        }
+        self.textures.get(&Slot::Thumb(photo.id)).filter(|t| t.key == *key && t.quick.is_none())
+    }
+
     pub fn queued(&self) -> usize {
         self.pool.queued() + self.queue.len()
     }
@@ -710,6 +722,12 @@ impl Renderer {
     /// Requests queued or running.
     pub fn in_flight(&self) -> usize {
         self.pending.len()
+    }
+
+    /// Why the last render of `photo` for the view `slot` failed: a view shows one photo after
+    /// another, and another photo's error isn't this one's.
+    pub fn failure_of(&self, slot: Slot, photo: PhotoId) -> Option<&str> {
+        self.failed.get(&slot).filter(|f| f.3 == Some(photo)).map(|f| f.1.as_str())
     }
 
     /// Why the last render for `slot` failed (until a render with another key succeeds).
@@ -819,7 +837,8 @@ impl Renderer {
         while let Some(failure) = self.pool.try_recv_failure() {
             if self.pending.get(&failure.slot).is_some_and(|(key, _)| *key == failure.key) {
                 self.pending.remove(&failure.slot);
-                self.failed.insert(failure.slot, (failure.key, failure.message, self.catalog_rev));
+                let photo = self.view_sources.get(&failure.slot).map(|source| source.0);
+                self.failed.insert(failure.slot, (failure.key, failure.message, self.catalog_rev, photo));
             }
         }
         let mut finished = Vec::new();
@@ -875,7 +894,7 @@ impl Renderer {
                 Err(e) => {
                     if !matches!(slot, Slot::Prefetch(_)) {
                         log::warn!("render {slot:?}: {e}");
-                        self.failed.insert(slot, (r.key, e, self.catalog_rev));
+                        self.failed.insert(slot, (r.key, e, self.catalog_rev, Some(r.photo)));
                     }
                     continue;
                 }

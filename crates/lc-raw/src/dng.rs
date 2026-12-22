@@ -146,11 +146,26 @@ fn profile_look(ifd0: &Ifd, raw: &Ifd) -> ProfileLook {
     }
 }
 
-/// Some camera DNGs underreport a terminal uncompressed StripByteCounts while
-/// the complete declared image is present at EOF (CC0 Mavic 3, 5140). Recover
-/// only that unambiguous layout; never consume trailing metadata as pixels or
-/// manufacture missing samples. LibRaw's packed DNG loader reads these full rows.
-fn uncompressed_layout(bytes: &[u8], info: &mut lightcraft_tiff::image::ImageInfo, bits: u32) -> Result<()> {
+/// The byte count of a single-sample integer strip that counts only its `ActiveArea` columns, when those are the
+/// leading columns of wider stored rows (DJI Mavic 3: 5280 of 5376).
+fn active_width_strip_bytes(info: &lightcraft_tiff::image::ImageInfo, raw: &Ifd) -> Option<u64> {
+    let bits = u64::from(info.bits());
+    if info.samples_per_pixel != 1 || !matches!(info.sample_format, 1 | 2) || !matches!(bits, 8 | 16) {
+        return None;
+    }
+    let [top, left, bottom, right] = <[u64; 4]>::try_from(raw.u64s(t::ACTIVE_AREA)?).ok()?;
+    if left != 0 || bottom <= top || bottom > u64::from(info.height) || right == 0 || right >= u64::from(info.width) {
+        return None;
+    }
+    right.checked_mul(u64::from(info.height))?.checked_mul(bits / 8)
+}
+
+/// Some camera DNGs underreport an uncompressed StripByteCounts while the complete
+/// declared image is present (CC0 Mavic 3, 5140). Recover only the unambiguous
+/// layouts: the image ends exactly at EOF, or the count is exactly the active
+/// columns' bytes ([`active_width_strip_bytes`]). Never consume trailing metadata as
+/// pixels or manufacture missing samples. LibRaw's packed DNG loader reads these full rows.
+fn uncompressed_layout(bytes: &[u8], info: &mut lightcraft_tiff::image::ImageInfo, raw: &Ifd, bits: u32) -> Result<()> {
     use lightcraft_tiff::image::Layout;
     if info.compression != t::compression::NONE {
         return Ok(());
@@ -168,7 +183,9 @@ fn uncompressed_layout(bytes: &[u8], info: &mut lightcraft_tiff::image::ImageInf
     {
         let expected = row_bytes.checked_mul(info.height as usize).ok_or(RawError::Limit("DNG strip size"))?;
         let available = usize::try_from(info.offsets[0]).ok().and_then(|at| bytes.len().checked_sub(at));
-        if info.byte_counts[0] < expected as u64 && available == Some(expected) {
+        let complete =
+            available == Some(expected) || (available > Some(expected) && active_width_strip_bytes(info, raw) == Some(info.byte_counts[0]));
+        if info.byte_counts[0] < expected as u64 && complete {
             info.byte_counts[0] = expected as u64;
         }
     }
@@ -181,7 +198,7 @@ pub(crate) fn decode(bytes: &[u8], mode: Mode) -> Result<RawImage> {
     let raw = raw_ifd(&tiff).ok_or_else(|| RawError::Corrupt("DNG without a raw image IFD".into()))?;
     let mut info = raw.image()?;
     let storage_bits = info.bits() as u32;
-    uncompressed_layout(bytes, &mut info, storage_bits)?;
+    uncompressed_layout(bytes, &mut info, raw, storage_bits)?;
     let (w, h, cpp) = (info.width as usize, info.height as usize, info.samples_per_pixel as usize);
     // one sample (CFA or monochrome), RGB or four colours; two are neither and can't be developed
     if !matches!(cpp, 1 | 3 | 4) {

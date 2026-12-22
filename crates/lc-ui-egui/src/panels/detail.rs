@@ -16,6 +16,7 @@ use crate::state::{BeforeAfter, RightPanel, Zoom};
 use crate::theme::Tokens;
 use crate::widgets::register;
 
+pub(crate) mod before_view;
 pub(crate) mod guided;
 mod loupe_labels;
 pub(crate) mod mask_tools;
@@ -28,6 +29,8 @@ mod tests_crop_clip;
 mod tests_film_label;
 #[cfg(test)]
 mod tests_guided_guides;
+#[cfg(test)]
+mod tests_spot_stroke;
 
 /// An in-progress on-canvas gesture.
 #[derive(Clone, Debug)]
@@ -56,9 +59,12 @@ pub enum Gesture {
     AreaPick {
         a: Pos2,
     },
+    /// Turning the crop: the pointer started at angle `a0` about `pivot`, the middle of the crop
+    /// box on screen.
     CropRotate {
         start_angle: f64,
         a0: f32,
+        pivot: Pos2,
     },
     Pan {
         start: (f32, f32),
@@ -393,21 +399,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         app.renderer.request(Slot::Before, job, 90);
     }
     let p = ui.painter_at(canvas);
-    // what a view slot shows: its own render of this photo, else the stand-ins (no blank frame
-    // between photos, and the full render replaces them in place); and where its pixels went
+    // draws what a view slot shows: what that was, and where its pixels went. A wipe's After view
+    // stays on its side of the line: the edits never show on the Before side
     let draw = |slot: Slot, r: Rect| -> (&'static str, Rect) {
-        let mine = |s: Slot| app.renderer.textures.get(&s).filter(|t| t.photo == id);
-        let (tex, what) = if let Some(t) = mine(slot) {
-            (t, "render")
-        } else if let Some(t) = mine(Slot::Preview) {
-            (t, t.quick.map(quick_name).unwrap_or("preview"))
-        } else if let Some(t) = app.renderer.thumb(id) {
-            (t, "thumb")
-        } else {
-            return ("none", r);
-        };
+        let Some((tex, what)) = before_view::slot_view(app, id, slot) else { return ("none", r) };
         let at = pixel_rect(r, tex.size, ppp).unwrap_or(r);
-        p.image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let clip = if slot == Slot::Main { before_view::wipe_side(app.ui.before_after, false, at, canvas) } else { canvas };
+        p.with_clip_rect(clip).image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         (what, at)
     };
     // soft proofing: a paper-white surround and the proof's name, as Lightroom shows it
@@ -425,12 +423,17 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         composite_button = Some(button);
         (shown, drawn) = ("compositing", img_rect);
     } else if let Some(br) = before_img {
-        draw(Slot::Before, br);
+        if draw(Slot::Before, br).0 == "none" {
+            before_view::none_message(app, &p, &t, areas[0], id, Slot::Before);
+        }
         (shown, drawn) = draw(Slot::Main, img_rect);
         p.text(pos2(br.left(), br.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text_dim);
         p.text(pos2(img_rect.left(), img_rect.bottom() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("After"), t.font(12.0), t.text_dim);
     } else if show_before {
         (shown, drawn) = draw(Slot::Before, img_rect);
+        if shown == "none" {
+            before_view::none_message(app, &p, &t, canvas, id, Slot::Before);
+        }
         p.text(pos2(img_rect.left() + 8.0, img_rect.top() + 14.0), Align2::LEFT_CENTER, li_i18n::library::t("Before"), t.font(12.0), t.text);
     } else if let Some((_key, label)) = &hover_key
         && let Some(tex) = app.renderer.textures.get(&Slot::Hover).filter(|t| t.photo == id)
@@ -453,39 +456,22 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 None => main,
             };
         if shown == "none" {
-            match app.renderer.failure(Slot::Main) {
-                Some(e) => {
-                    p.text(
-                        canvas.center() - vec2(0.0, 10.0),
-                        Align2::CENTER_CENTER,
-                        li_i18n::library::t("This photo can't be opened"),
-                        t.semibold(14.0),
-                        t.text,
-                    );
-                    p.text(canvas.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, e, t.font(12.0), t.text_dim);
-                }
-                None => {
-                    p.text(canvas.center(), Align2::CENTER_CENTER, li_i18n::library::t("Rendering…"), t.font(13.0), t.text_dim);
-                }
-            }
+            let after_side = before_view::wipe_side(app.ui.before_after, false, drawn, canvas);
+            before_view::none_message(app, &p, &t, after_side, id, Slot::Main);
         }
     }
     app.loupe_shown = Some((id, shown));
-    if split_view && app.ui.before_after == BeforeAfter::Split {
-        let mid = drawn.center().x;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let left = Rect::from_min_max(drawn.min, pos2(mid, drawn.bottom()));
-            p.image(tex.id(), left, Rect::from_min_max(pos2(0.0, 0.0), pos2(0.5, 1.0)), Color32::WHITE);
+    if split_view {
+        // (the held Before view covers the canvas: there is no side to draw)
+        if !show_before {
+            before_view::wipe_before(app, &p, &t, id, drawn, canvas, shown == "hover");
         }
-        p.line_segment([pos2(mid, drawn.top()), pos2(mid, drawn.bottom())], Stroke::new(1.5, Color32::WHITE));
-    }
-    if split_view && app.ui.before_after == BeforeAfter::SplitTopBottom {
-        let mid = drawn.center().y;
-        if let Some(tex) = app.renderer.textures.get(&Slot::Before).filter(|t| t.photo == id) {
-            let top = Rect::from_min_max(drawn.min, pos2(drawn.right(), mid));
-            p.image(tex.id(), top, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 0.5)), Color32::WHITE);
-        }
-        p.line_segment([pos2(drawn.left(), mid), pos2(drawn.right(), mid)], Stroke::new(1.5, Color32::WHITE));
+        let line = if app.ui.before_after == BeforeAfter::Split {
+            [drawn.center_top(), drawn.center_bottom()]
+        } else {
+            [drawn.left_center(), drawn.right_center()]
+        };
+        p.line_segment(line, Stroke::new(1.5, Color32::WHITE));
     }
     if app.ui.show_clipping && !show_before && !fullscreen {
         clipping_overlay(app, &p, drawn);
@@ -526,7 +512,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     match right {
         _ if panning => {}
         RightPanel::Crop => crop_overlay(app, ui, &resp, &map, &frame, &d, id),
-        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => mask_tools::mask_overlay(app, ui, &resp, &map, &d),
+        RightPanel::Edit | RightPanel::Masking if mask_tools::on_photo(app) => {
+            mask_tools::mask_overlay(app, ui, &resp, &map, &d, if split { main_area } else { canvas })
+        }
         RightPanel::Remove => remove_overlay(app, ui, &resp, &map, &d),
         RightPanel::RedEye => eye_overlay(app, ui, &resp, &map, &d),
         _ => general_interaction(app, ui, &resp, &map, img_rect, canvas, native, aspect),
@@ -1145,8 +1133,8 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             Some(h) => Gesture::CropHandle { handle: h as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if inside(q) => Gesture::CropHandle { handle: 8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - c).angle() }
+                let pivot = lerp(pts[0], pts[2], 0.5);
+                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - pivot).angle(), pivot }
             }
         });
     }
@@ -1168,10 +1156,10 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
                     }
                 }
             }
-            Some(Gesture::CropRotate { start_angle, a0 }) => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                let a = (q - c).angle();
-                let ang = (start_angle + (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
+            Some(Gesture::CropRotate { start_angle, a0, pivot }) => {
+                let a = (q - pivot).angle();
+                // the crop angle is the correction: the box turns against it on screen
+                let ang = (start_angle - (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
                 let _ = app.run("crop.straighten", json!({"angle": (ang * 100.0).round() / 100.0}));
             }
             _ => {}
@@ -1209,6 +1197,14 @@ pub(super) fn pin(p: &egui::Painter, c: Pos2, sel: bool) {
 /// Grab radius of a spot's pin (screen points): only the pin grabs a spot, so painting next to
 /// (or over) an earlier spot always paints.
 const PIN_HIT: f32 = 8.0;
+
+/// Whether a pointer at `q` adds a point to a stroke of radius `r` whose last point is `last` (screen points): one
+/// every `r / 4` (at least 2 points), so a held or slowly dragged pointer stores nothing more. On release (`end`)
+/// the stroke only has to reach `q` within `r / 8`.
+fn adds_point(last: Pos2, q: Pos2, r: f32, end: bool) -> bool {
+    let d = last.distance(q);
+    d > 0.0 && d >= if end { r / 8.0 } else { (r / 4.0).max(2.0) }
+}
 
 /// The outline of the union of discs of radius `r` around `centres` (screen points), as polylines:
 /// a brushed spot shows as one clean contour, not a circle per dab.
@@ -1397,13 +1393,21 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
         let _ = app.run("spot.select", json!({"index": spot}));
         return;
     }
+    let painting = resp.drag_started() || resp.dragged() || resp.clicked();
     if let Some(q) = resp.interact_pointer_pos()
-        && (resp.drag_started() || resp.dragged() || resp.clicked())
+        && (painting || resp.drag_stopped())
     {
         let n = map.norm(q);
         match &mut app.gesture {
-            Some(Gesture::Spot { points }) => points.push(n),
-            _ => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            Some(Gesture::Spot { points }) => {
+                // a lasso keeps every step of its outline
+                let adds = if lasso { painting } else { points.last().is_none_or(|l| adds_point(map.screen(*l), q, r, resp.drag_stopped())) };
+                if adds {
+                    points.push(n);
+                }
+            }
+            _ if painting => app.gesture = Some(Gesture::Spot { points: vec![n] }),
+            _ => {}
         }
     }
     // AI mode: what is painted but not removed yet, as removals being generated look
@@ -1421,13 +1425,17 @@ fn remove_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respo
     }
     if let Some(Gesture::Spot { points }) = &app.gesture {
         let alt = ui.input(|i| i.modifiers.alt) && ai;
-        let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+        let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
         if lasso {
-            let pts: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
             p.add(egui::Shape::line(pts, Stroke::new(1.5, if alt { Color32::from_rgb(255, 120, 120) } else { Color32::WHITE })));
+        } else if ai {
+            let col = if alt { Color32::from_rgba_unmultiplied(255, 90, 90, 70) } else { Color32::from_white_alpha(60) };
+            for q in pts {
+                p.circle_filled(q, r, col);
+            }
         } else {
-            for q in points {
-                p.circle_filled(map.screen(*q), r, col);
+            for line in disc_union_outline(&pts, r) {
+                p.add(egui::Shape::line(line, Stroke::new(1.5, Color32::from_white_alpha(230))));
             }
         }
     }

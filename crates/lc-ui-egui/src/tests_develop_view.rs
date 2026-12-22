@@ -14,9 +14,10 @@ use serde_json::json;
 
 use crate::LightcraftApp;
 use crate::headless::Headless;
+use crate::panels::detail::before_view::stand_in_shows;
 use crate::panels::detail::{fit_rect, native_px, pixel_rect};
 use crate::render::Slot;
-use crate::state::{BeforeAfter, Zoom};
+use crate::state::{BeforeAfter, ViewMode, Zoom};
 
 const T: Duration = Duration::from_secs(40);
 
@@ -328,6 +329,166 @@ fn a_split_wipe_keeps_both_halves_and_the_overlays_in_register() {
         assert!(mid.0.abs() < 1e-3 && mid.1.abs() < 1e-3, "{case}: the before half ends at the after view's middle");
         let canvas = h.app.widgets.iter().find(|(w, _)| w == "canvas:image").map(|(_, r)| *r);
         assert!(canvas.is_some_and(|c| (c.min - after.min).length() < 1e-3 && (c.max - after.max).length() < 1e-3), "{case}: canvas {canvas:?}");
+    }
+}
+
+/// Settings with an edit that a Before view must not show.
+fn brighter() -> DevelopSettings {
+    let mut edited = DevelopSettings::default();
+    edited.light.exposure = 1.5;
+    edited
+}
+
+/// The part of the canvas a Before view has to itself in `mode`, at Fit (a wipe's line crosses the
+/// middle of the photo).
+fn before_area(h: &Headless, mode: BeforeAfter) -> Rect {
+    let mut area = h.app.canvas_rect.unwrap();
+    let photo = h.app.widgets.iter().find(|(w, _)| w == "canvas:image").unwrap().1;
+    match mode {
+        BeforeAfter::SideBySide => area.max.x = area.center().x,
+        BeforeAfter::TopBottom => area.max.y = area.center().y,
+        BeforeAfter::Split => area.max.x = photo.center().x,
+        BeforeAfter::SplitTopBottom => area.max.y = photo.center().y,
+        BeforeAfter::Off | BeforeAfter::Original => {}
+    }
+    area
+}
+
+/// Whether the last frame says `text` within `area`.
+fn says(h: &Headless, text: &str, area: Rect) -> bool {
+    h.view
+        .shapes()
+        .iter()
+        .any(|c| matches!(&c.shape, egui::epaint::Shape::Text(t) if t.galley.text() == text && area.contains(t.visual_bounding_rect().center())))
+}
+
+/// Until the Before render of a photo arrives, its preview and thumbnail (which show the current,
+/// edited settings) don't stand in for it, so switching photos with Before on never flashes the
+/// edits first. They still stand in for the After view, and for Before when the photo's settings are
+/// its before settings (nothing to tell apart).
+#[test]
+fn an_edited_photo_shows_no_edited_stand_in_for_before() {
+    let (mut h, _work) = loupe_of([600, 400], [600, 400], DevelopSettings::default(), Zoom::Fit, 1.0);
+    let id = PhotoId(1);
+    h.app.session.execute("beforeAfter.setBefore", &json!({"source": "current"})).unwrap();
+    assert!(stand_in_shows(&h.app, id, Slot::Before), "settings = before settings: the stand-in looks the same");
+    h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": 1.5})).unwrap();
+    assert!(!stand_in_shows(&h.app, id, Slot::Before), "edited: the stand-in would show the edits");
+    assert!(stand_in_shows(&h.app, id, Slot::Main), "the After view still uses the stand-in");
+    assert!(stand_in_shows(&h.app, id, Slot::Preview));
+}
+
+/// What stands in for the Before view is a thumbnail rendered from the photo as it is, never one
+/// kept from an older state of the photo, even once its settings match the before settings again.
+/// Each case is edited in the grid, which asks for the new thumbnail at once, and in the loupe, where
+/// nothing does and only the photo it was rendered from tells that its pixels are older. The After
+/// view keeps its stand-in.
+#[test]
+fn the_before_view_stands_in_only_pixels_of_its_settings() {
+    let id = PhotoId(1);
+    let set_exposure = |h: &mut Headless, value: f32| {
+        h.app.session.execute("develop.set", &json!({"control": "light.exposure", "value": value})).unwrap();
+    };
+    for case in ["unedited", "edited", "Before set to the edited state", "edit taken back"] {
+        for view in [ViewMode::PhotoGrid, ViewMode::Detail] {
+            let at = format!("{case}, in {view:?}");
+            let settings = if case == "edit taken back" { brighter() } else { DevelopSettings::default() };
+            let (mut h, work) = loupe_of([600, 400], [600, 400], settings, Zoom::Fit, 1.0);
+            // the grid gets the thumbnail of the photo as it is; no later render finishes
+            h.app.ui.view = ViewMode::PhotoGrid;
+            assert!(h.step_until(T, |_| work.last(Slot::Thumb(id)).is_some()), "{at}: the grid asks for the thumbnail");
+            work.finish(&mut h, Slot::Thumb(id), false);
+            h.app.ui.view = view;
+            h.step();
+            match case {
+                "edited" => set_exposure(&mut h, 1.5),
+                "Before set to the edited state" => {
+                    set_exposure(&mut h, 1.5);
+                    h.app.session.execute("beforeAfter.setBefore", &json!({"source": "current"})).unwrap();
+                }
+                "edit taken back" => set_exposure(&mut h, 0.0),
+                _ => {}
+            }
+            h.step();
+            let photo = h.app.session.catalog.photo(id).unwrap();
+            assert_eq!(*photo.develop == h.app.session.before_settings(photo), case != "edited", "{at}: settings against the before settings");
+            assert!(h.app.renderer.thumb(id).is_some(), "{at}: a thumbnail is there that could stand in");
+
+            h.app.ui.view = ViewMode::Detail;
+            h.app.ui.before_after = BeforeAfter::Original;
+            h.step();
+            let shown = if case == "unedited" { "thumb" } else { "none" };
+            assert_eq!(h.app.loupe_shown, Some((id, shown)), "{at}: what shows for Before");
+            h.app.ui.before_after = BeforeAfter::Off;
+            h.step();
+            assert_ne!(h.app.loupe_shown, Some((id, "none")), "{at}: the After view keeps its stand-in");
+        }
+    }
+}
+
+/// With no stand-in for an edited photo's Before view, the view says why it is empty while its
+/// render is on its way, as the After view does, instead of a blank frame.
+#[test]
+fn an_empty_before_view_says_it_is_rendering() {
+    let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+    h.app.ui.before_after = BeforeAfter::Original;
+    h.step();
+    let area = before_area(&h, BeforeAfter::Original);
+    assert!(says(&h, "Rendering…", area), "the empty Before view says it is rendering");
+    work.finish(&mut h, Slot::Before, false);
+    assert!(!says(&h, "Rendering…", area), "gone once the render lands");
+}
+
+/// A Before render that fails while the After one succeeds shows its error in the Before pane, and
+/// no edited stand-in takes its place; in the wipes, on the Before side of the line. There and in the
+/// Before view alone, the photo opens fine, so the error comes without the "can't be opened" heading.
+#[test]
+fn a_failed_before_render_says_so_in_its_pane() {
+    const ERROR: &str = "the test's Before render fails";
+    for mode in [BeforeAfter::SideBySide, BeforeAfter::TopBottom, BeforeAfter::Split, BeforeAfter::SplitTopBottom, BeforeAfter::Original] {
+        let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+        h.app.ui.before_after = mode;
+        h.step();
+        work.finish(&mut h, Slot::Main, false);
+        let job = work.last(Slot::Before).expect("a Before render");
+        work.1.borrow_mut().push((Slot::Before, RenderResult { rendered: Err(ERROR.into()), ..job.cancelled() }, 1.0));
+        h.step();
+        h.step();
+        assert!(says(&h, ERROR, before_area(&h, mode)), "{mode:?}: the Before pane shows its error");
+        let canvas = h.app.canvas_rect.unwrap();
+        assert!(!says(&h, "This photo can't be opened", canvas), "{mode:?}: no \"can't be opened\" for a photo that opens");
+    }
+}
+
+/// A wipe's After view stays on its side of the line, and its Before side follows the Before view's
+/// rule: with the Before render of an edited photo on its way, it shows no pixels and says it is
+/// rendering, until the render lands there.
+#[test]
+fn a_wipe_shows_no_edits_on_its_before_side() {
+    for mode in [BeforeAfter::Split, BeforeAfter::SplitTopBottom] {
+        let (mut h, work) = loupe_of([600, 400], [600, 400], brighter(), Zoom::Fit, 1.0);
+        h.app.ui.before_after = mode;
+        h.step();
+        work.finish(&mut h, Slot::Main, false);
+        assert_eq!(h.app.loupe_shown, Some((PhotoId(1), "render")), "{mode:?}: the After view has its render");
+        let side = before_area(&h, mode);
+        // whether the Before render, or any other texture of the renderer, shows on the Before side
+        let on_side = |h: &Headless, before: bool| {
+            let textures = h.app.renderer.textures.iter().filter(|(slot, _)| (**slot == Slot::Before) == before);
+            let ids: Vec<egui::TextureId> = textures.map(|(_, t)| t.id()).collect();
+            h.view.shapes().iter().any(|c| match &c.shape {
+                egui::epaint::Shape::Mesh(m) if ids.contains(&m.texture_id) => {
+                    let shown = m.calc_bounds().intersect(c.clip_rect).intersect(side);
+                    shown.width() > 0.5 && shown.height() > 0.5
+                }
+                _ => false,
+            })
+        };
+        assert!(!on_side(&h, false), "{mode:?}: no edited pixels on the Before side");
+        assert!(says(&h, "Rendering…", side), "{mode:?}: the Before side says it is rendering");
+        work.finish(&mut h, Slot::Before, false);
+        assert!(on_side(&h, true), "{mode:?}: the Before render shows on its side");
+        assert!(!says(&h, "Rendering…", side), "{mode:?}: and the Before side no longer says it is rendering");
     }
 }
 

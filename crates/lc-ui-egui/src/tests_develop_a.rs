@@ -649,6 +649,42 @@ fn a_straightened_full_height_crop_slides_sideways() {
     assert!((after.width() - before.width()).abs() < 1e-5 && (after.height() - before.height()).abs() < 1e-5, "moving keeps the size");
 }
 
+/// Down along the left of the photo is counter-clockwise, whatever its proportions. The top edge shows
+/// the turn: a diagonal also bends as the box shrinks to fit.
+#[test]
+fn the_crop_box_turns_the_way_the_pointer_does() {
+    let mut h = setup(400.0, true, 1.0);
+    exec(&mut h, "panel.crop", json!({}));
+    assert!(h.settle(T));
+    let top_edge = |h: &Headless| (rect(h, "cropHandle:1").center() - rect(h, "cropHandle:0").center()).angle().to_degrees();
+    let before = top_edge(&h);
+    pointer(
+        &mut h,
+        json!([{"kind":"down","x":-0.05,"y":0.2},{"kind":"move","x":-0.05,"y":0.25},{"kind":"move","x":-0.05,"y":0.3},{"kind":"up","x":-0.05,"y":0.3}]),
+    );
+    let turn = top_edge(&h) - before;
+    assert!(turn < -1.0, "the box turned {turn:.2} degrees");
+}
+
+/// The turn is the pointer's travel about the middle of the crop box, also when that is off the
+/// photo's. It counts from where the drag begins, past the click distance.
+#[test]
+fn a_rotate_drag_turns_about_the_crop_box() {
+    let mut h = setup(400.0, true, 1.0);
+    exec(&mut h, "panel.crop", json!({}));
+    exec(&mut h, "crop.set", json!({"rect":[0.05,0.3,0.45,0.7]}));
+    assert!(h.settle(T));
+    let centre = rect(&h, "cropHandle:0").center().lerp(rect(&h, "cropHandle:2").center(), 0.5);
+    let img = h.app.image_rect.unwrap();
+    let at = |kind: &str, degrees: f32| {
+        let q = centre + egui::Vec2::angled(degrees.to_radians()) * (0.3 * img.width());
+        json!({"kind":kind,"x":(q.x - img.left()) / img.width(),"y":(q.y - img.top()) / img.height()})
+    };
+    pointer(&mut h, json!([at("down", 10.0), at("move", 6.0), at("move", -25.0), at("up", -25.0)]));
+    let angle = d(&h).crop.geometry.angle;
+    assert!((angle - 31.0).abs() < 0.01, "{angle}");
+}
+
 #[test]
 fn auto_straighten_says_when_it_finds_nothing() {
     let (session, dir) = flat_session("auto_straighten_says_when_it_finds_nothing");

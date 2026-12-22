@@ -244,6 +244,16 @@ impl PreparedMerge {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    /// What the merge reports once photo `id` at `path` holds its result.
+    fn report(&mut self, id: PhotoId, path: &str, reused: bool) -> Value {
+        let mut info = std::mem::take(&mut self.info);
+        info["id"] = json!(id.0);
+        info["path"] = json!(path);
+        info["bytes"] = json!(self.bytes);
+        info["reused"] = json!(reused);
+        info
+    }
 }
 
 impl Drop for PreparedMerge {
@@ -834,15 +844,23 @@ impl Session {
     }
 
     /// Write a finished (non-preview) merge next to its first source, import it, select it and
-    /// apply Auto Settings / the auto crop. Returns `{id, path, …info}`.
+    /// apply Auto Settings / the auto crop. A merge that repeats an earlier one byte for byte
+    /// selects that result as it is instead. Returns `{id, path, reused, …info}`.
     pub fn finish_merge(&mut self, job: &MergeJob, out: MergeOutput) -> Result<Value> {
         let prepared = job.prepare_output(out).map_err(EngineError::Other)?;
         self.finish_prepared_merge(job, prepared)
     }
 
-    /// Attach a worker-prepared output with catalog/settings/selection changes only.
+    /// Attach a worker-prepared output with catalog/settings/selection changes. A merge that repeats
+    /// an earlier one also reads and hashes the whole file of that result here.
     /// The generated file becomes permanent as soon as catalog import succeeds.
     pub fn finish_prepared_merge(&mut self, job: &MergeJob, mut prepared: PreparedMerge) -> Result<Value> {
+        if let Some((id, path)) = self.existing_merge(job, &prepared)? {
+            // the earlier result's file was gone, and this one took its name
+            prepared.preserve_file = path == prepared.path;
+            self.selection = crate::Selection::single(id);
+            return Ok(prepared.report(id, &path, true));
+        }
         let path = prepared.path.clone();
         if let Some(probe) = prepared.probe.take() {
             self.import_probes.insert(path.clone(), probe);
@@ -878,11 +896,29 @@ impl Session {
             settings.crop.geometry.rect = lightcraft_geom::Rect::from_xywh(crop[0], crop[1], crop[2], crop[3]);
             self.set_develop(id, settings, "Auto Crop")?;
         }
-        let mut info = std::mem::take(&mut prepared.info);
-        info["id"] = json!(id.0);
-        info["path"] = json!(path);
-        info["bytes"] = json!(prepared.bytes);
-        Ok(info)
+        Ok(prepared.report(id, &path, false))
+    }
+
+    /// The library photo that already is this merge's result, and its path. Import takes the new
+    /// file for a duplicate of that photo, so one that can't be used as it is (its file is missing
+    /// or changed, or it is in Recently Deleted) is an error.
+    fn existing_merge(&self, job: &MergeJob, prepared: &PreparedMerge) -> Result<Option<(PhotoId, String)>> {
+        let Some(hash) = prepared.probe.as_ref().and_then(|probe| probe.content_hash.as_deref()) else {
+            return Ok(None);
+        };
+        let mut unusable = None;
+        for photo in self.catalog.photos().filter(|p| !p.local && p.content_hash.as_deref() == Some(hash)) {
+            let Source::File { path } = &photo.source else { continue };
+            let problem = if photo.deleted {
+                "is in Recently Deleted; restore it or delete it permanently"
+            } else if (job.read)(path).is_ok_and(|bytes| lightcraft_preview::ContentId::of(&bytes).to_string() == hash) {
+                return Ok(Some((photo.id, path.clone())));
+            } else {
+                "is missing or changed; relink or remove it"
+            };
+            unusable.get_or_insert_with(|| format!("this merge's earlier result {path} {problem} before repeating the merge"));
+        }
+        unusable.map_or(Ok(None), |message| Err(EngineError::Other(message)))
     }
 
     /// Plan, run and finish a merge synchronously (CLI, MCP, control channel).
