@@ -1369,6 +1369,30 @@ fn pass_through_clipping_base_with_an_adjustment() {
 }
 
 #[test]
+fn clips_on_a_pass_through_group_keep_float_highlights_and_negatives() {
+    let mut g = gpu();
+    for group_opacity in [1.0, 0.5] {
+        for (clip_opacity, [r, green, b]) in [(0.0, [2.0, -0.25, 0.5]), (0.5, [1.125, -0.125, 0.625])] {
+            let mut d = Document::new("t", Size::new(2, 2), ColorMode::Rgb, SampleType::F32);
+            let mut child = Layer::raster("child", PixelFormat::RGBA32F);
+            child.surface_mut().unwrap().fill_rect(d.bounds(), &[2.0, -0.25, 0.5, 1.0]);
+            let mut group = Layer::group("group", vec![child]);
+            group.opacity = group_opacity;
+            let mut clip = Layer::raster("clip", PixelFormat::RGBA32F);
+            clip.clipped = true;
+            clip.opacity = clip_opacity;
+            clip.surface_mut().unwrap().fill_rect(d.bounds(), &[0.25, 0.0, 0.75, 1.0]);
+            d.layers = vec![group, clip];
+            let what = format!("group at {group_opacity}, clip at {clip_opacity}");
+            let want = [r, green, b, group_opacity];
+            let cpu = photocraft_compose::render(&d, d.bounds());
+            assert!(cpu.px.iter().all(|p| p.iter().zip(want).all(|(v, w)| (v - w).abs() < 1e-6)), "{what}: {:?} vs {want:?}", cpu.px);
+            check(&mut g, &d, &what);
+        }
+    }
+}
+
+#[test]
 fn threshold_posterize_and_tone_curves_match_cpu_at_every_depth() {
     let mut g = gpu();
     let mut ranges = HueRange::defaults();

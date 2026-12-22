@@ -1580,6 +1580,8 @@ fn composite_layer_plain<A: BufferAlloc>(
             blend_into(&mut without, &iso, BlendMode::Normal, opacity);
             let mut with = before;
             blend_into(&mut with, &clipped_iso, BlendMode::Normal, opacity);
+            // Float documents keep signed and above-white colour.
+            let hdr = cx.depth == photocraft_color::SampleType::F32;
             for ((p, w), wo) in backdrop.px.iter_mut().zip(&with.px).zip(&without.px) {
                 // Work premultiplied so transparent areas stay consistent.
                 let pa = p[3];
@@ -1589,7 +1591,12 @@ fn composite_layer_plain<A: BufferAlloc>(
                 }
                 pm[3] += w[3] - wo[3];
                 let a = pm[3].clamp(0.0, 1.0);
-                *p = if a > 0.0 { [(pm[0] / a).clamp(0.0, 1.0), (pm[1] / a).clamp(0.0, 1.0), (pm[2] / a).clamp(0.0, 1.0), a] } else { [0.0; 4] };
+                *p = if a > 0.0 {
+                    let c = |c: usize| if hdr { pm[c] / a } else { (pm[c] / a).clamp(0.0, 1.0) };
+                    [c(0), c(1), c(2), a]
+                } else {
+                    [0.0; 4]
+                };
             }
         }
         return Ok(());

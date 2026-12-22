@@ -49,7 +49,7 @@ const F_REL: u32 = 512u;         // effect paint: coverage relative to the layer
 const F_STROKE_OUT: u32 = 1024u; // effect paint: outside stroke band
 const F_FIRST: u32 = 2048u;      // outside strokes: nothing accumulated yet
 const F_CHANNELS: u32 = 4096u;   // lerp: per-channel weights in p0 (channel restrictions)
-const F_HDR: u32 = 262144u;     // float adjustment samples keep their numeric range
+const F_HDR: u32 = 262144u;     // float document: adjustments and ADD_DIFF keep signed values and highlights
 const F_LAB: u32 = 65536u;      // Lab document: Normal mixes in CIELAB
 const F_QUANT: u32 = 32768u;    // lerp: A rounded to p0.x steps (adjustment results, integer docs)
 const F_ADD_DIFF: u32 = 16384u;  // lerp: A + (B - C) premultiplied (clips on pass-through groups)
@@ -1041,7 +1041,9 @@ fn fs_lerp(in: VOut) -> @location(0) vec4<f32> {
         var pm = vec4(a.rgb * a.a, a.a) + vec4(b.rgb * b.a, b.a) - vec4(c.rgb * c.a, c.a);
         let al = clamp(pm.a, 0.0, 1.0);
         if (al <= 0.0) { return vec4(0.0); }
-        return vec4(clamp(pm.rgb / al, vec3(0.0), vec3(1.0)), al);
+        let rgb = pm.rgb / al;
+        if ((op.flags & F_HDR) != 0u) { return vec4(rgb, al); }
+        return vec4(clamp(rgb, vec3(0.0), vec3(1.0)), al);
     }
     let k = op.opacity * mask_value(doc_px(p));
     let wa = a.a * (1.0 - k);
