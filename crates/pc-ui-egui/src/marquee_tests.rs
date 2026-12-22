@@ -161,6 +161,28 @@ fn drag(app: &mut PhotocraftApp, from: [f64; 2], to: [f64; 2], m: Modifiers) {
     tool_event(app, ToolEvent::Up { x: to[0], y: to[1] }, m);
 }
 
+/// At 635 ppi a 1 cm grid in 5 subdivisions puts a line every 50 px, and a drawn corner lands on it,
+/// not on the pixel before.
+#[test]
+fn a_centimetre_grid_pulls_the_corners_onto_whole_pixels() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"width": 1000, "height": 800})).unwrap();
+    app.sync_views();
+    app.run("image.imageSize", json!({"resolution": 635, "resample": "none"})).unwrap();
+    app.run(
+        "prefs.set",
+        json!({"values": {"guidesGridAndSlices.gridUnit": "cm", "guidesGridAndSlices.gridlineEvery": 1.0, "guidesGridAndSlices.subdivisions": 5}}),
+    )
+    .unwrap();
+    app.ui.tool = Tool::RectMarquee;
+    app.ui.extras.snap = true;
+    app.ui.extras.grid = true;
+    app.ui.view.snap_to.grid = true;
+    drag(&mut app, [849.0, 649.0], [901.0, 701.0], Modifiers::NONE);
+    let selection = app.session.active().unwrap().doc.selection.as_ref().unwrap().content_bounds();
+    assert_eq!(selection, Rect::new(850, 650, 900, 700));
+}
+
 /// A drag inside the ants moves the outline (`select.transformSelection`); ⇧ still draws (adds);
 /// a click inside deselects.
 #[test]

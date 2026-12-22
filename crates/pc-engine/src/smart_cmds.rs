@@ -1180,11 +1180,11 @@ fn move_filter(s: &mut Session, p: &Value) -> Result<Value> {
 
 // Enablement
 
-/// Whether smart-filter command `spec` can run with `p`: its precondition is checked on an
+/// Whether smart-filter or layer-effect command `spec` can run with `p`: its precondition is checked on an
 /// explicit `"layer"` of the active document (the layer it then edits) rather than on the
 /// active layer, which stays active (#466). `None` for other commands or without that target.
 pub(crate) fn target_enabled(s: &mut Session, spec: &CommandSpec, p: &Value) -> Option<std::result::Result<(), String>> {
-    if !spec.id.starts_with("layer.smartFilter.") {
+    if !spec.id.starts_with("layer.smartFilter.") && !crate::layer_style::sets_effects(spec.id) {
         return None;
     }
     let target = LayerId(p.get("layer")?.as_u64()?);

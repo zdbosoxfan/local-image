@@ -6,6 +6,18 @@ use serde_json::json;
 use super::*;
 use crate::Session;
 
+thread_local! {
+    static PANIC_AFTER_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Panics in [`Session::after_command`] while a test asks for it, as a bug in the bookkeeping
+/// after a command would.
+pub(super) fn panic_after_command(id: &str) {
+    if PANIC_AFTER_COMMAND.get() {
+        panic!("bookkeeping after `{id}` panics");
+    }
+}
+
 /// A document `w`×`h` with a textured pixel layer (so blurs change every pixel).
 fn session(w: u32, h: u32) -> Session {
     let mut s = Session::new();
@@ -163,6 +175,48 @@ fn a_panic_in_the_worker_becomes_an_error_and_the_document_is_unchanged() {
     let JobOutcome::Failed(msg) = &e.outcome else { panic!("{e:?}") };
     assert!(msg.contains("internal error"), "{msg}");
     assert!(Arc::ptr_eq(&s.active().unwrap().doc, &doc_before));
+    // The session still works.
+    s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap();
+}
+
+#[test]
+fn a_panic_before_a_command_runs_becomes_an_error_and_the_document_is_unchanged() {
+    // The checks `dispatch` makes before `run` (the authorization gate, param checks,
+    // preconditions) are inside the last-resort guard too.
+    let mut s = session(64, 64);
+    let doc_before = s.active().unwrap().doc.clone();
+    let (rev, steps) = (s.active().unwrap().revision, s.active().unwrap().history.past_len());
+    // A live stroke handed over for this dispatch doesn't outlive it.
+    let live = crate::brush_cmds::LiveStroke::begin(&s, &json!({"points": [[16, 16]], "size": 4})).unwrap();
+    s.prepare_live_commit(live);
+    s.authorize = Some(|_, _| panic!("a check that panics"));
+    let msg = s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap_err().to_string();
+    assert!(msg.contains("internal error"), "{msg}");
+    assert!(msg.contains("filter.blur.gaussianBlur"), "{msg}");
+    assert!(s.live_commit.is_none());
+    let st = s.active().unwrap();
+    assert!(Arc::ptr_eq(&st.doc, &doc_before), "the document snapshot was not replaced");
+    assert_eq!((st.revision, st.history.past_len()), (rev, steps));
+    // The session still works.
+    s.authorize = None;
+    s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap();
+}
+
+#[test]
+fn a_panic_after_a_command_ran_still_reports_its_committed_edit() {
+    // Once `run` has committed its edit, a panic in the bookkeeping after it doesn't turn the
+    // command into an error, which would invite a caller to apply the edit again, and the step is
+    // still journaled.
+    let mut s = session(64, 64);
+    let (rev, journaled) = (s.active().unwrap().revision, s.journal.len());
+    PANIC_AFTER_COMMAND.set(true);
+    let r = s.execute("filter.blur.gaussianBlur", json!({"radius": 1}));
+    PANIC_AFTER_COMMAND.set(false);
+    assert!(r.is_ok(), "{r:?}");
+    assert_ne!(s.active().unwrap().revision, rev, "the blur was applied");
+    // The step is journaled, so an action recorded from the journal replays it.
+    assert_eq!(s.journal.len(), journaled + 1);
+    assert_eq!(s.journal.last().map(|(id, _)| id.as_str()), Some("filter.blur.gaussianBlur"));
     // The session still works.
     s.execute("filter.blur.gaussianBlur", json!({"radius": 1})).unwrap();
 }

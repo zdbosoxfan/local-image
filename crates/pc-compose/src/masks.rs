@@ -9,9 +9,10 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
-use photocraft_doc::Layer;
+use photocraft_doc::{Layer, LayerMask};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
+use photocraft_vector::CompiledVectorMask;
 
 const FORMAT: PixelFormat = PixelFormat { mode: ColorMode::Grayscale, sample: SampleType::F32, alpha: false };
 
@@ -106,10 +107,26 @@ pub fn has_feather(layer: &Layer) -> bool {
         || layer.vector_mask.as_ref().is_some_and(|v| v.enabled && feather_sigma(v.feather) > 0.0)
 }
 
-/// `r` grown by how far a feather of Gaussian `sigma` carries a mask's edge: three sigmas and two
-/// pixels. An empty `r` stays empty.
+/// How far a feather of Gaussian `sigma` carries a mask's edge: three sigmas and two pixels, beyond
+/// which it is constant to well under a level.
+fn feather_reach(sigma: f32) -> i32 {
+    (sigma * 3.0).ceil() as i32 + 2
+}
+
+/// How far past a change to `layer`'s pixel mask the composite can change: its feather blurs the
+/// change outwards by this many pixels. 0 without an enabled, feathered pixel mask. A brush dab's
+/// own rect misses this halo, so redraws must add it.
+pub fn pixel_feather_reach(layer: &Layer) -> i32 {
+    match &layer.mask {
+        Some(m) if m.enabled && feather_sigma(m.feather) > 0.0 => feather_reach(feather_sigma(m.feather)),
+        _ => 0,
+    }
+}
+
+/// `r` grown by how far a feather of Gaussian `sigma` carries a mask's edge (`feather_reach`). An empty `r`
+/// stays empty.
 pub fn grow(r: Rect, sigma: f32) -> Rect {
-    if r.is_empty() { r } else { r.inflate((sigma * 3.0).ceil() as i32 + 2) }
+    if r.is_empty() { r } else { r.inflate(feather_reach(sigma)) }
 }
 
 /// Shared Gaussian feather (replicated borders).
@@ -140,9 +157,28 @@ pub fn combined_mask(layer: &Layer, canvas: Rect) -> Option<Surface> {
     }
     #[cfg(test)]
     BUILDS.with(|b| b.set(b.get() + 1));
+    let s = build_mask(layer, canvas, MAX_MASK_WORKING_BYTES);
+    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
+    let tick = c.tick;
+    c.map.insert(k, CacheEntry { surface: s.clone(), tick, _pixel_input: layer.mask.as_ref().map(|m| m.surface.clone()) });
+    // An individually oversized result is returned to this render without retaining it.
+    c.trim(CAPACITY, BUDGET_BYTES);
+    Some(s)
+}
+
+/// The dense working set a mask build aims to stay within, as three `f32` planes over the block
+/// being built: coverage, pixel-mask values and blur scratch.
+const MAX_MASK_WORKING_BYTES: u64 = 512 << 20;
+
+/// Rasterises and blurs [`combined_mask`]'s surface, in blocks when its area is over `budget`.
+fn build_mask(layer: &Layer, canvas: Rect, budget: u64) -> Surface {
+    let vm = layer.vector_mask.as_ref().filter(|v| v.enabled);
+    let pixel = layer.mask.as_ref().filter(|m| m.enabled);
+    let (sv, sp) = (vm.map_or(0.0, |v| feather_sigma(v.feather)), pixel.map_or(0.0, |m| feather_sigma(m.feather)));
+    let compiled = vm.map(CompiledVectorMask::new);
     // Far outside the path the vector mask is constant.
     let far = Rect::from_xywh(canvas.x0 - 1_000_000, canvas.y0 - 1_000_000, 1, 1);
-    let v_out = vm.map_or(1.0, |vm| photocraft_vector::vector_mask_values(vm, far)[0]);
+    let v_out = compiled.as_ref().map_or(1.0, |vm| vm.render(far)[0]);
     let p_def = pixel.map_or(1.0, |m| {
         let d = m.surface.default_pixel().first().copied().unwrap_or(1.0);
         1.0 - m.density * (1.0 - d)
@@ -177,35 +213,76 @@ pub fn combined_mask(layer: &Layer, canvas: Rect) -> Option<Surface> {
     }
     let area = area.intersect(&canvas);
     let mut s = Surface::with_default(FORMAT, &[p_def * v_out]);
-    if !area.is_empty() {
-        let (w, h) = (area.width() as usize, area.height() as usize);
-        let mut v = match vm {
-            Some(vm) => photocraft_vector::vector_mask_values(vm, area),
-            None => vec![1.0; w * h],
-        };
-        gaussian(&mut v, w, h, sv);
-        if let Some(m) = pixel {
-            let mut pm = Vec::new();
-            m.values_into(area, &mut pm);
-            gaussian(&mut pm, w, h, sp);
-            for (a, b) in v.iter_mut().zip(pm) {
-                *a *= b;
-            }
-        }
-        s.write_region(area, &v);
+    if area.is_empty() {
+        return s;
     }
-    let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
-    let tick = c.tick;
-    c.map.insert(k, CacheEntry { surface: s.clone(), tick, _pixel_input: layer.mask.as_ref().map(|m| m.surface.clone()) });
-    // An individually oversized result is returned to this render without retaining it.
-    c.trim(CAPACITY, BUDGET_BYTES);
-    Some(s)
+    // Planes over a stitched panorama's whole mask would take gigabytes. Over the budget, build
+    // square blocks, each blurred with the feather's reach of mask around it, so every block gets
+    // the values one dense build would.
+    let samples = budget / (std::mem::size_of::<f32>() as u64 * 3);
+    let (w, h) = (u64::from(area.width()), u64::from(area.height()));
+    let (step, reach) = if w.saturating_mul(h) <= samples {
+        (w.max(h), 0)
+    } else {
+        let reach = li_raster::blur::gaussian_n_reach(sv).max(li_raster::blur::gaussian_n_reach(sp)) as u64;
+        // Never narrower than the reach, so a block blurs at most nine times its own area however
+        // wide the feather (from about 740 px on that outgrows the budget, up to 9000 px square at
+        // the 1000 px limit), nor than 64 px, so a tiny budget still makes progress.
+        (samples.isqrt().saturating_sub(reach.saturating_mul(2)).max(reach).max(64), reach)
+    };
+    let (step, reach) = (i32::try_from(step).unwrap_or(i32::MAX), i32::try_from(reach).unwrap_or(i32::MAX));
+    let mut y0 = area.y0;
+    while y0 < area.y1 {
+        let y1 = y0.saturating_add(step).min(area.y1);
+        let mut x0 = area.x0;
+        while x0 < area.x1 {
+            let x1 = x0.saturating_add(step).min(area.x1);
+            let block = Rect::new(x0, y0, x1, y1);
+            let context = block.inflate(reach).intersect(&area);
+            let v = mask_values(compiled.as_ref(), pixel, context, sv, sp);
+            if context == block {
+                s.write_region(block, &v);
+            } else {
+                let (left, top) = ((block.x0 - context.x0) as usize, (block.y0 - context.y0) as usize);
+                let inner: Vec<f32> = v
+                    .chunks_exact(context.width() as usize)
+                    .skip(top)
+                    .take(block.height() as usize)
+                    .flat_map(|row| &row[left..left + block.width() as usize])
+                    .copied()
+                    .collect();
+                s.write_region(block, &inner);
+            }
+            x0 = x1;
+        }
+        y0 = y1;
+    }
+    s
+}
+
+/// The combined mask values over `r`: vector-mask coverage and pixel-mask values, each blurred by
+/// its feather (continued past `r`'s edges with its edge values), multiplied.
+fn mask_values(vm: Option<&CompiledVectorMask>, pixel: Option<&LayerMask>, r: Rect, sv: f32, sp: f32) -> Vec<f32> {
+    let (w, h) = (r.width() as usize, r.height() as usize);
+    let mut v = match vm {
+        Some(vm) => vm.render(r),
+        None => vec![1.0; w * h],
+    };
+    gaussian(&mut v, w, h, sv);
+    if let Some(m) = pixel {
+        let mut pm = Vec::new();
+        m.values_into(r, &mut pm);
+        gaussian(&mut pm, w, h, sp);
+        for (a, b) in v.iter_mut().zip(pm) {
+            *a *= b;
+        }
+    }
+    v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use photocraft_doc::LayerMask;
     use photocraft_doc::vector::{Knot, Path, Subpath, VectorMask};
 
     #[test]
@@ -235,6 +312,36 @@ mod tests {
             let warm = combined_mask(&layer, canvas).unwrap();
             assert!(repainted.tiles().zip(warm.tiles()).all(|((_, a), (_, b))| Arc::ptr_eq(a, b)));
         }
+    }
+
+    /// A dab painted into a feathered mask after its combined mask was cached (in place, as a live
+    /// stroke paints its own copy) gives the same soft result as building it from scratch. The halo
+    /// is what a redraw must cover ([`pixel_feather_reach`]), and it reaches past the dab.
+    #[test]
+    fn a_dab_into_a_cached_feathered_mask_matches_a_fresh_build() {
+        let canvas = Rect::new(0, 0, 200, 120);
+        let mut layer = Layer::raster("dabbed mask", PixelFormat::RGBA8);
+        layer.mask = Some(LayerMask { feather: 10.0, ..LayerMask::reveal_all() });
+        let warm = combined_mask(&layer, canvas).unwrap();
+        assert!((warm.sample_channel(100, 60, 0) - 1.0).abs() < 1e-6);
+        drop(warm);
+        let dab = Rect::new(90, 50, 110, 70);
+        layer.mask.as_mut().unwrap().surface.fill_rect(dab, &[0.0]);
+        let cached = combined_mask(&layer, canvas).unwrap();
+        let fresh = build_mask(&layer, canvas, u64::MAX);
+        assert_eq!(cached.read_region(canvas), fresh.read_region(canvas));
+        // Soft across the dab's edge, and changed past it (where the dab's own rect ends).
+        let edge = cached.sample_channel(dab.x1, 60, 0);
+        assert!(edge > 0.05 && edge < 0.95, "a soft edge at the dab's side: {edge}");
+        assert!(cached.sample_channel(dab.x1 + 8, 60, 0) < 0.99, "the feather reaches past the dab");
+        let reach = pixel_feather_reach(&layer);
+        assert_eq!(reach, feather_reach(feather_sigma(10.0)));
+        assert!((cached.sample_channel(dab.x1 + reach, 60, 0) - 1.0).abs() < 1e-4, "nothing changes past the reach");
+        layer.mask.as_mut().unwrap().feather = 0.0;
+        assert_eq!(pixel_feather_reach(&layer), 0);
+        layer.mask.as_mut().unwrap().feather = 10.0;
+        layer.mask.as_mut().unwrap().enabled = false;
+        assert_eq!(pixel_feather_reach(&layer), 0);
     }
 
     /// A cyclic scan over 96 vector-masked layers: the next plan rebuild rasterises none.
@@ -297,6 +404,39 @@ mod tests {
         path.subpaths.push(Subpath { knots, closed: true, ..Default::default() });
         l.vector_mask = Some(VectorMask::new(path));
         let _ = combined_mask(&l, Rect::new(0, 0, 8, 8));
+    }
+
+    /// A feathered mask whose area is over the working-set budget is built in blocks that match one
+    /// dense build. A small budget stands in for a large canvas.
+    #[test]
+    fn feathered_mask_over_the_working_budget_keeps_its_shape() {
+        let canvas = Rect::new(0, 0, 300, 220);
+        let patch = Rect::new(40, 30, 90, 110);
+        let mut layer = Layer::raster("over budget", PixelFormat::RGBA8);
+        let mut mask = LayerMask::reveal_all();
+        mask.surface.fill_rect(canvas, &[0.0]);
+        mask.surface.fill_rect(patch, &[1.0]);
+        mask.feather = 5.0;
+        layer.mask = Some(mask);
+        // Room for a 100×100 block of the three f32 planes: the canvas takes several blocks.
+        let budget = 100 * 100 * 4 * 3;
+        for vector in [false, true] {
+            if vector {
+                let knots = [(20.0, 20.0), (280.0, 20.0), (280.0, 200.0), (20.0, 200.0)].iter().map(|&(x, y)| Knot::corner(x, y)).collect();
+                let mut path = Path::default();
+                path.subpaths.push(Subpath { knots, closed: true, ..Default::default() });
+                let mut vm = VectorMask::new(path);
+                vm.feather = 12.0;
+                layer.vector_mask = Some(vm);
+            }
+            let dense = build_mask(&layer, canvas, u64::MAX).read_region(canvas);
+            let blocks = build_mask(&layer, canvas, budget).read_region(canvas);
+            let at = |m: &[f32], x: usize, y: usize| m[y * canvas.width() as usize + x];
+            assert!(at(&blocks, 65, 70) > 0.9, "inside the patch the layer shows: {}", at(&blocks, 65, 70));
+            assert!(at(&blocks, 250, 180) < 0.01, "far outside it the layer is hidden: {}", at(&blocks, 250, 180));
+            let worst = dense.iter().zip(&blocks).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
+            assert!(worst <= 2.0 / f32::from(u16::MAX), "blocks differ from one dense build by {worst} (vector mask: {vector})");
+        }
     }
 
     #[test]

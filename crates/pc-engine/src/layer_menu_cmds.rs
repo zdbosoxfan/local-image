@@ -566,6 +566,23 @@ fn is_below(e: &Effect) -> bool {
     }
 }
 
+/// Where the compositor paints an effect kind in its stack, 0 = topmost. Every paint pass takes
+/// the last-listed instance of a kind first, so the first-listed one is on top within a kind.
+fn paint_rank(e: &Effect) -> u8 {
+    match e {
+        Effect::BevelEmboss(_) => 0,
+        Effect::Stroke(_) => 1,
+        Effect::InnerShadow(_) => 2,
+        Effect::InnerGlow(_) => 3,
+        Effect::Satin(_) => 4,
+        Effect::ColorOverlay { .. } => 5,
+        Effect::GradientOverlay { .. } => 6,
+        Effect::PatternOverlay { .. } => 7,
+        Effect::OuterGlow(_) => 8,
+        Effect::DropShadow(_) => 9,
+    }
+}
+
 fn effect_common_mut(e: &mut Effect) -> Option<&mut photocraft_doc::FxCommon> {
     match e {
         Effect::DropShadow(s) | Effect::InnerShadow(s) => Some(&mut s.common),
@@ -587,13 +604,14 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         let canvas = doc.bounds();
         let fmt = doc.pixel_format();
         let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?.clone();
-        let effects: Vec<Effect> = l.effects.items.iter().filter(|e| e.enabled()).cloned().collect();
+        let mut effects: Vec<Effect> = l.effects.items.iter().filter(|e| e.enabled()).cloned().collect();
         if effects.is_empty() {
             return Err(other("the layer has no layer effects"));
         }
         if !l.effects.enabled {
             return Err(other("the layer's effects are hidden"));
         }
+        effects.sort_by_key(paint_rank);
         let area = l.surface().map_or(canvas, |s| s.content_bounds().union(&canvas)).inflate(256);
         // Each effect is rendered over the whole area (an RGBA f32 buffer) and turned into the
         // document's samples at once: refused before anything is rendered when that is past the
@@ -647,7 +665,8 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         let n = below.len() + above.len();
-        // Insert in order: below layers under the source, clipped layers above it.
+        // `effects` is topmost first: inserting each bucket in that order at a fixed slot leaves its
+        // first layer on top. Clipped layers go above the source, exterior ones below it.
         let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
         let (&at, parent) = path.split_last().ok_or_else(|| other("bad layer path"))?;
         let sib =
@@ -655,10 +674,10 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         let src = &mut sib[at];
         src.effects.items.clear();
         src.effects.psd_raw = None;
-        for (k, nl) in above.into_iter().enumerate() {
-            sib.insert(at + 1 + k, nl);
+        for nl in above {
+            sib.insert(at + 1, nl);
         }
-        for nl in below.into_iter().rev() {
+        for nl in below {
             sib.insert(at, nl);
         }
         *active = Some(id);
