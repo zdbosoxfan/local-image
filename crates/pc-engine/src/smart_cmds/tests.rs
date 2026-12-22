@@ -878,6 +878,26 @@ fn convert_to_layers_applies_the_placement() {
 }
 
 #[test]
+fn copies_of_one_smart_object_unpack_to_layers_with_their_own_ids() {
+    for group_inside in [false, true] {
+        let mut s = session(8);
+        paint(&mut s);
+        if group_inside {
+            s.execute("layer.groupLayers", json!({})).unwrap();
+        }
+        let so = convert(&mut s);
+        let copy = s.execute("layer.duplicate", json!({"layer": so})).unwrap()["layer"].as_u64().unwrap();
+        for id in [so, copy] {
+            let r = s.execute("layer.smartObjects.convertToLayers", json!({"layer": id})).unwrap();
+            assert_eq!(r["group"], group_inside);
+        }
+        let ids: Vec<LayerId> = s.active().unwrap().doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
+        let distinct: std::collections::HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), ids.len(), "group inside {group_inside}: every layer has its own id, {ids:?}");
+    }
+}
+
+#[test]
 fn convert_to_layers_rejects_what_it_cannot_unpack() {
     let mut s = session(8);
     assert!(!s.is_enabled("layer.smartObjects.convertToLayers"));
