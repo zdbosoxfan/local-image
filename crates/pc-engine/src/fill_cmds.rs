@@ -16,6 +16,9 @@ use crate::{EngineError, Result, Session};
 
 const CMD: &str = "edit.fill";
 
+/// Most bytes of the one buffer a pattern fill renders its area into (16 per pixel).
+const MAX_PATTERN_RENDER_BYTES: u64 = 4 << 30;
+
 /// Every `contents` value, in the dialog's order.
 pub const CONTENTS: [&str; 9] = ["foreground", "background", "color", "contentAware", "pattern", "history", "black", "gray", "white"];
 
@@ -108,6 +111,9 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
             let pat = crate::pattern_cmds::resolve_param(s, CMD, p)?;
             let (scale, angle, _, phase) = crate::pattern_cmds::placement(p);
             let tile = photocraft_compose::pattern::Tile::new(&pat).ok_or_else(|| bad("the pattern is empty or too large to paint"))?;
+            // The pattern is rendered over the whole area at once (straight RGBA f32), in one
+            // allocation that aborts the app when it fails.
+            crate::allocation::check_dense_within(area, 16, MAX_PATTERN_RENDER_BYTES, "filling with a pattern")?;
             // Photoshop's Fill uses the canvas origin.
             let place = photocraft_compose::pattern::Placement::new(Rect::EMPTY, false, phase, scale, angle);
             out["pattern"] = json!(pat.id);
@@ -628,6 +634,17 @@ mod tests {
         s.execute(CMD, json!({"contents": "white"})).unwrap();
         s.execute(CMD, json!({"contents": "contentAware", "colorAdaptation": false})).unwrap();
         assert!(close(px(&s, 17, 12), [0x33 as f32 / 255.0, 0x66 as f32 / 255.0, 0x99 as f32 / 255.0, 1.0]), "{:?}", px(&s, 17, 12));
+    }
+
+    /// 20,000 x 20,000 px (6.4 GB rendered) is under the dense budget of other commands but too much
+    /// for the one buffer a pattern fill renders into.
+    #[test]
+    fn a_pattern_fill_over_the_render_budget_is_refused_below_the_dense_budget() {
+        let mut s = huge_selection((20_000, 20_000), &[Rect::new(0, 0, 1, 1), Rect::new(19_999, 19_999, 20_000, 20_000)]);
+        let before = s.active().unwrap().doc.clone();
+        let err = s.execute(CMD, json!({"contents": "pattern", "pattern": "Diagonal Lines"})).unwrap_err().to_string();
+        assert!(err.contains("would need 6103 MB of working memory for a 20000 x 20000 px area (limit 4096 MB)"), "{err}");
+        assert!(std::sync::Arc::ptr_eq(&before, &s.active().unwrap().doc), "the document changed");
     }
 
     /// A Fill inside a selection keeps the tiles the selection doesn't reach as they were
