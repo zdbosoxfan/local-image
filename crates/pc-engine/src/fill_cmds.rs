@@ -5,8 +5,10 @@
 //! transparency. The selection (or the whole canvas) is filled, as one history step ("Fill").
 //! Every parameter is validated: a bad one is an error, never a panic.
 
-use photocraft_algo::content_aware::{FillOptions, color_level, rotation_level};
+use lightcraft_sysmem::JobCtl;
+use photocraft_algo::content_aware::{FillOptions, color_level, fill_with, rotation_level};
 use photocraft_color::BlendMode;
+use photocraft_doc::LayerId;
 use photocraft_geom::{Rect, TILE_SIZE};
 use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 use serde_json::{Value, json};
@@ -99,7 +101,7 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     let sel = st.doc.selection.clone();
     let area = sel.as_ref().map_or(doc_bounds, |m| m.content_bounds().intersect(&doc_bounds));
     let mut out = json!({ "contents": contents });
-    let restore = contents == "history";
+    let blend = Blend { mode, opacity, keep_alpha: preserve, restore: contents == "history" };
     let source = match contents {
         "foreground" => Source::Color(s.tools.foreground),
         "background" => Source::Color(s.tools.background),
@@ -150,20 +152,37 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
                 seed: p.get("seed").and_then(Value::as_u64).unwrap_or(1),
             };
             let lid = id.ok_or_else(|| EngineError::Other("no active layer".into()))?;
-            let surf = st.doc.layer(lid).and_then(|l| l.surface()).ok_or_else(|| EngineError::Other("Content-Aware fill needs a pixel layer".into()))?;
-            content_aware(surf, sel, doc_bounds, &opts)?
+            let surf = st.doc.layer(lid).and_then(|l| l.surface()).ok_or_else(|| EngineError::Other("Content-Aware fill needs a pixel layer".into()))?.clone();
+            let (sel, p) = (sel.clone(), p.clone());
+            // A background job when started with `Session::start`: a large selection takes seconds.
+            return crate::jobs::run(
+                s,
+                "Fill",
+                true,
+                move |ctx| content_aware(&surf, &sel, doc_bounds, &opts, ctx),
+                move |s, source| {
+                    apply(s, id, &p, area, &source, blend)?;
+                    Ok(out)
+                },
+            );
         }
         _ => return Err(bad(format!("unknown contents `{contents}`"))),
     };
     if area.is_empty() {
         return Ok(out);
     }
+    apply(s, id, p, area, &source, blend)?;
+    Ok(out)
+}
+
+/// `source` blended into the target over `area` (weighted by the selection), as one history step.
+/// Locked transparency keeps the alpha whatever `blend` says.
+fn apply(s: &mut Session, id: Option<LayerId>, p: &Value, area: Rect, source: &Source, blend: Blend) -> Result<()> {
     s.edit("Fill", |doc, _| {
         let sel = doc.selection.clone();
         let (surf, lock) = crate::channel_cmds::target_surface(doc, id, p)?;
-        blend_into(surf, area, &source, sel.as_ref(), Blend { mode, opacity, keep_alpha: preserve || lock, restore })
-    })?;
-    Ok(out)
+        blend_into(surf, area, source, sel.as_ref(), Blend { keep_alpha: blend.keep_alpha || lock, ..blend })
+    })
 }
 
 fn read_rgba(src: &Surface, area: Rect, purpose: &str) -> Result<Vec<[f32; 4]>> {
@@ -196,7 +215,7 @@ pub(crate) fn window_size(window: Rect) -> Result<(usize, usize)> {
 
 /// The selection filled from its surroundings (`photocraft_algo::content_aware`), as straight
 /// RGBA over the sampling window. Only the selected pixels are used.
-fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions) -> Result<Source> {
+fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions, ctx: &JobCtl) -> Result<Source> {
     let hole_bounds = sel.content_bounds().intersect(&canvas);
     if hole_bounds.is_empty() {
         return Err(EngineError::Other("the selection is outside the canvas".into()));
@@ -217,7 +236,7 @@ fn content_aware(surf: &Surface, sel: &Surface, canvas: Rect, opts: &FillOptions
     if img.len() != w * h * n {
         return Err(EngineError::Other("could not read the layer pixels".into()));
     }
-    let filled = photocraft_algo::content_aware::fill(w, h, n, &img, &hole, &source, opts);
+    let filled = ctx.stage(0.0, 1.0, "Fill", |ctl| fill_with(w, h, n, &img, &hole, &source, opts, ctl))?;
     let px = filled.chunks_exact(n.max(1)).map(|c| to_rgba(&fmt, c)).collect();
     Ok(Source::Pixels(window, px))
 }
