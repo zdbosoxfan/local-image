@@ -5,6 +5,7 @@ use photocraft_color::PixelFormat;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks};
 use photocraft_geom::{Affine, Rect};
 use photocraft_raster::Surface;
+use photocraft_vector::projective;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -349,9 +350,22 @@ pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &m
     }
     if let Some(vm) = l.vector_mask.as_mut()
         && vm.linked
-        && let Some(a) = affine
+        && !vm.path.is_empty()
     {
-        vm.path = vm.path.transform(&a);
+        vm.path = match (affine, m.homography()) {
+            (Some(a), _) => vm.path.transform(&a),
+            (None, Some(h)) => {
+                projective::map_path(&vm.path, projective::Map::Projective(h.0), 0.1)
+                    .map_err(|e| EngineError::Other(format!("the linked vector mask of \"{}\" can't follow this transform: {e}", l.name)))?
+                    .path
+            }
+            (None, None) => {
+                return Err(EngineError::Other(format!(
+                    "Distort with folded corners can't bend the linked vector mask of \"{}\"; unlink or rasterize it first",
+                    l.name
+                )));
+            }
+        };
     }
     Ok(())
 }
