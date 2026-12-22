@@ -611,3 +611,23 @@ fn a_press_on_the_before_pane_drags_no_mask() {
     drag_from(&mut h, after, 60.0);
     assert_ne!(last_shape(&h), placed, "a drag on the After pane moves the chosen gradient");
 }
+
+#[test]
+fn object_picks_nothing_on_the_before_pane() {
+    let mut h = canvas(RightPanel::Masking);
+    object_in_hand(&mut h);
+    let [before, after] = side_by_side(&mut h);
+    let picks = |h: &Headless| {
+        let MaskShape::Object { hint, boxes, .. } = last_shape(h) else { panic!("an Object") };
+        (hint.len(), boxes.len())
+    };
+    // a click, then a box
+    for by in [0.0, 60.0] {
+        drag_from(&mut h, before, by);
+        landed(&mut h);
+        assert_eq!(picks(&h), (0, 0), "{by}");
+    }
+    drag_from(&mut h, after, 0.0);
+    landed(&mut h);
+    assert_eq!(picks(&h), (1, 0));
+}

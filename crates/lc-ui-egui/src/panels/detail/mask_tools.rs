@@ -287,7 +287,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     }
     draw_picks(app, p, &t, map, d);
     match Tool::of(&app.ui.tool) {
-        Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips),
+        Tool::Object | Tool::SkyPick => return pick(app, ui, resp, map, d, &grips, pane),
         Tool::Brush => return brush(app, ui, resp, map, d),
         Tool::Person => return person(app, ui, resp, map),
         _ => {}
@@ -340,7 +340,7 @@ pub(super) fn mask_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &eg
     };
     if resp.clicked()
         && let Some(q) = resp.interact_pointer_pos()
-        && pane.contains(q)
+        && pane.contains(ui.input(|i| i.pointer.press_origin()).unwrap_or(q))
         && let Some((mid, ..)) = hit(q)
         && Some(mid) != active
     {
@@ -474,17 +474,25 @@ fn person(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map
 /// out (each one undo step). An Object press dragged past [`MIN_BOX`] draws a box, asked for live
 /// while it moves and committed on release (the whole drag one undo step). A click on another
 /// mask's pin selects that mask instead; the tool stays only if that mask has a shape to refine.
-fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: &CanvasMap, d: &DevelopSettings, grips: &[(u32, usize, u8, Pos2)]) {
+/// A press outside `pane` (see [`mask_overlay`]) picks nothing.
+fn pick(
+    app: &mut LightcraftApp,
+    ui: &mut egui::Ui,
+    resp: &egui::Response,
+    map: &CanvasMap,
+    d: &DevelopSettings,
+    grips: &[(u32, usize, u8, Pos2)],
+    pane: Rect,
+) {
     let tool = Tool::of(&app.ui.tool);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
-    let alt = ui.input(|i| i.modifiers.alt);
+    let (alt, origin) = ui.input(|i| (i.modifiers.alt, i.pointer.press_origin()));
     if resp.drag_started_by(PointerButton::Primary)
-        && let Some(q) = ui.input(|i| i.pointer.press_origin())
         && let Some(placing) = app.ui.mask.placing.as_mut()
     {
-        placing.press = Some(map.norm(q));
+        placing.press = origin.filter(|q| pane.contains(*q)).map(|q| map.norm(q));
         placing.boxed = false;
     }
     let press = app.ui.mask.placing.as_ref().and_then(|p| p.press);
@@ -526,7 +534,7 @@ fn pick(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Response, map: 
     } else {
         None
     };
-    let Some((q, exclude)) = at else { return };
+    let Some((q, exclude)) = at.filter(|(q, _)| pane.contains(origin.unwrap_or(*q))) else { return };
     if let Some(mid) = other_pin_at(grips, app.session.active_mask, q) {
         let _ = app.run("mask.select", json!({"id": mid}));
         let refine = d.masks.iter().find(|m| m.id == mid).and_then(|m| {
