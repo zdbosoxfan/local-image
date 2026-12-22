@@ -412,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn regions_cover_every_mark_past_the_split_limit() {
+        // 12 marks 100 px apart: more than the 8 that get a region of their own.
+        let m = GrayImage::from_fn(1200, 40, |x, y| Luma([if x % 100 < 10 && (10..20).contains(&y) { 255 } else { 0 }]));
+        let regions = plan_regions(&m, 64);
+        for (x, y, _) in m.enumerate_pixels().filter(|(_, _, p)| p[0] > 0) {
+            let n = regions.iter().filter(|r| (r.x0..r.x1).contains(&x) && (r.y0..r.y1).contains(&y)).count();
+            assert_eq!(n, 1, "({x}, {y}) is in {n} of {regions:?}");
+        }
+    }
+
+    #[test]
     fn crop_box_has_context_and_stays_inside() {
         let b = klein_crop_box(4000, 3000, Rect { x0: 3900, y0: 10, x1: 3990, y1: 50 });
         assert_eq!((b.width(), b.height()), (768, 768));
