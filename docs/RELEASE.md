@@ -30,7 +30,7 @@ then builds/tests offline. Font inputs are pinned to an audited commit.
 ## Full and GPU nights
 
 `.github/workflows/nightly.yml` runs an unfiltered `cargo test --workspace --no-fail-fast`
-and an asset audit on GitHub-hosted Ubuntu 22.04 and `macos-15` every night, runs strict lint in
+and an asset audit on GitHub-hosted Ubuntu 24.04 and `macos-15` every night, runs strict lint in
 a parallel job on the same hosts, and fuzzes every target of every fuzz crate on hosted Ubuntu.
 Its `hardware` job adds native
 compositor parity and Develop numerical conformance on self-hosted GPU machines; it runs only
