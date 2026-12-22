@@ -1025,6 +1025,8 @@ mod tests_enhance;
 #[cfg(test)]
 mod tests_export;
 #[cfg(test)]
+mod tests_find_missing;
+#[cfg(test)]
 mod tests_forget_local;
 #[cfg(test)]
 mod tests_gpu;

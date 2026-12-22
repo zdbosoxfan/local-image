@@ -204,7 +204,7 @@ fn browsing_a_folder_lists_its_photos_without_adding_them() {
 
 /// Photos a.png, b.png, c.png imported from `old`, then: a renamed into `moved`; b renamed, with
 /// an impostor (same name and size, other bytes) under its old name; c gone, with two impostors.
-fn renamed_and_ambiguous_scene(tag: &str) -> (std::path::PathBuf, Session) {
+pub(crate) fn renamed_and_ambiguous_scene(tag: &str) -> (std::path::PathBuf, Session) {
     let dir = temp_dir(tag);
     std::fs::create_dir_all(dir.join("old")).unwrap();
     std::fs::create_dir_all(dir.join("moved/real")).unwrap();
