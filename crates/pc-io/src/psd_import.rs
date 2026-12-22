@@ -117,6 +117,13 @@ impl Ctx<'_> {
         true
     }
 
+    /// Gives back the scratch [`Self::charge`] took for `cost` bytes once `surface` holds the
+    /// result: only the tiles it keeps stay charged.
+    fn refund_scratch(&mut self, cost: usize, surface: &Surface) {
+        let kept = surface.tile_count().saturating_mul((TILE_SIZE * TILE_SIZE) as usize).saturating_mul(surface.format().bytes_per_pixel());
+        self.remaining = self.remaining.saturating_add(cost.saturating_sub(kept));
+    }
+
     fn padded_cost(&self, w: usize, h: usize, channels: usize) -> usize {
         w.saturating_add(128).saturating_mul(h.saturating_add(128)).saturating_mul(channels).saturating_mul(self.fmt.sample.bytes()).saturating_mul(3)
     }
@@ -198,6 +205,7 @@ impl Ctx<'_> {
         }
         let mut surf = Surface::from_interleaved(self.fmt, Rect::new(r.left, r.top, r.right, r.bottom), &bytes);
         surf.prune();
+        self.refund_scratch(self.padded_cost(w, h, self.cc + 1), &surf);
         surf
     }
 
@@ -219,6 +227,7 @@ impl Ctx<'_> {
             let bytes = be_to_ne_plane(&plane, self.mask_fmt.sample, w * h);
             surface.write_interleaved(Rect::new(rect.left, rect.top, rect.right, rect.bottom), &bytes);
             surface.prune();
+            self.refund_scratch(self.padded_cost(w, h, 1), &surface);
         }
         let params = m.parameters;
         Some(LayerMask {
