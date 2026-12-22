@@ -134,25 +134,24 @@ pub fn drag_crop(start: CropGeometry, handle: CropHandle, grab: Point, pointer: 
             let (mx0, _, my0, _) = sides(hd);
             let (min_w, min_h) = (min_side.max(min_side * a), min_side.max(min_side / a));
             let c = sr.center();
-            // Anchor: the opposite corner / edge midpoint. `build(n, o)` is the frame of width `n` that
-            // keeps it, shifted by `o` along the anchored edge (edge handles only).
-            let (target_w, build): (f64, Box<dyn Fn(f64, f64) -> Rect>) = match hd {
+            // Anchor: the opposite corner / edge midpoint. `build(n)` is the frame of width `n` that keeps it.
+            let (target_w, build): (f64, Box<dyn Fn(f64) -> Rect>) = match hd {
                 CropHandle::Top | CropHandle::Bottom => {
                     let (ay, sy, edge) = if my0 { (sr.y1, -1.0, sr.y0) } else { (sr.y0, 1.0, sr.y1) };
                     let nh = (sy * (edge + dy - ay)).max(min_h);
-                    (nh * a, Box::new(move |nw, o| vband(c.x + o, ay, sy, nw, a)))
+                    (nh * a, Box::new(move |nw| vband(c.x, ay, sy, nw, a)))
                 }
                 CropHandle::Left | CropHandle::Right => {
                     let (ax, sx, edge) = if mx0 { (sr.x1, -1.0, sr.x0) } else { (sr.x0, 1.0, sr.x1) };
                     let nw = (sx * (edge + dx - ax)).max(min_w);
-                    (nw, Box::new(move |nw, o| hband(ax, sx, c.y + o, nw, a)))
+                    (nw, Box::new(move |nw| hband(ax, sx, c.y, nw, a)))
                 }
                 _ => {
                     let (ax, sx, ex) = if mx0 { (sr.x1, -1.0, sr.x0) } else { (sr.x0, 1.0, sr.x1) };
                     let (ay, sy, ey) = if my0 { (sr.y1, -1.0, sr.y0) } else { (sr.y0, 1.0, sr.y1) };
                     let (wx, wy) = (sx * (ex + dx - ax), sy * (ey + dy - ay));
                     let nw = ((wx + wy * a) / 2.0).max(min_w);
-                    (nw, Box::new(move |nw, _| corner_rect(ax, sx, ay, sy, nw, a)))
+                    (nw, Box::new(move |nw| corner_rect(ax, sx, ay, sy, nw, a)))
                 }
             };
             let target_w = target_w.min(2.0 * w.max(h * a));
@@ -163,7 +162,7 @@ pub fn drag_crop(start: CropGeometry, handle: CropHandle, grab: Point, pointer: 
             let direction = back.apply_vec(slide_axis);
             // Frame of width `n`, centred on the anchored edge if it fits, else slid the least distance.
             let place = |n: f64| -> Option<Rect> {
-                let r = build(n, 0.0);
+                let r = build(n);
                 if feasible(r) {
                     return Some(r);
                 }
