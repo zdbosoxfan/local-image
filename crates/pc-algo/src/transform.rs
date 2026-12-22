@@ -135,9 +135,9 @@ fn turn_signs(q: &[[f64; 2]; 4]) -> [f64; 4] {
 }
 
 /// How much the depth must change across the quad, as a fraction, for a pair of sides to count as
-/// converging. Below this they are treated as parallel, so an almost rectangular quad stays near its
-/// edge lengths.
-const MIN_FORESHORTENING: f64 = 2e-5;
+/// converging. Below this they are treated as parallel, so a pixel of click error on an almost
+/// rectangular quad keeps it near its edge lengths.
+const MIN_FORESHORTENING: f64 = 0.002;
 /// How many times larger or smaller than the quad's longest edge an estimated side may be.
 const MAX_ESTIMATE_RATIO: f64 = 4.0;
 
@@ -787,6 +787,13 @@ mod tests {
             let (w, h) = quad_free_size(&quad, CENTER);
             assert!((w - width).abs() <= 1.0 && (h - height).abs() <= 1.0, "{quad:?}: {w} x {h}, want {width} x {height}");
         }
+    }
+
+    #[test]
+    fn an_almost_rectangular_quad_with_click_error_keeps_the_longest_edges() {
+        let quad = [[99.0, 49.0], [699.0, 50.0], [701.0, 449.0], [101.0, 450.5]];
+        let (w, h) = quad_free_size(&quad, CENTER);
+        assert_eq!((w.round(), h.round()), (600.0, 402.0), "{w} x {h}");
     }
 
     /// A 600 x 400 rectangle turned by `yaw` and `pitch` degrees, as a camera of focal length
