@@ -33,6 +33,13 @@ fn read_input(path: &Path) -> std::io::Result<Vec<u8>> {
 /// Register every imported profile's LUT with the pipeline (missing files are skipped).
 pub fn register_all(s: &Session) {
     for p in &s.lut_profiles {
+        // an entry without a file (imported with no library on disk) has only its registration
+        if p.file.is_empty() {
+            continue;
+        }
+        // the registry outlives a library: a LUT loaded under this id before (this library opened earlier in the
+        // session, or another one) goes first, so a file that can't be read leaves the profile unloaded
+        lightcraft_pipeline::lut::unregister(&p.id);
         if let Some(l) = read_input(Path::new(&p.file)).ok().and_then(|b| lightcraft_pipeline::lut::Lut3d::parse(&p.file, &b).ok()) {
             lightcraft_pipeline::lut::register(&p.id, l);
         }

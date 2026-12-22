@@ -172,3 +172,29 @@ fn cube_imported_twice_is_one_profile() {
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(&lib);
 }
+
+/// A library opened again in the same process after its LUT's copy is gone keeps the profile's
+/// entry, but not the LUT that was loaded before.
+#[test]
+fn a_reopened_library_does_not_keep_a_lut_whose_file_is_gone() {
+    let src = temp_dir("cubegone");
+    let lib = temp_dir("cubegonelib");
+    let cube = src.join("Gone Test.cube");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n").unwrap();
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    let r = s.execute("profile.import", &json!({"paths": [cube.to_string_lossy()]})).unwrap();
+    let id = r["imported"][0]["id"].as_str().unwrap().to_string();
+    let file = s.lut_profiles.iter().find(|p| p.id == id).unwrap().file.clone();
+    s.close_library().unwrap();
+    drop(s);
+    assert!(lightcraft_pipeline::lut::get(&id).is_some(), "still in the registry");
+    std::fs::remove_file(&file).unwrap();
+    let mut s = Session::new().with_fs();
+    s.open_library(&lib, false).unwrap();
+    assert!(s.lut_profiles.iter().any(|p| p.id == id), "the entry is kept");
+    assert!(lightcraft_pipeline::lut::get(&id).is_none(), "the LUT loaded before is not");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&lib);
+}
