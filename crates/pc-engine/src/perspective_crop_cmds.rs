@@ -129,6 +129,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         // The canvas before the crop, whose edges the layers' edge pixels repeat.
         let old_canvas = doc.bounds();
         doc.size = Size::new(w, h);
+        crate::image_cmds::clear_psd_rects(&mut doc.layers);
         let fmt = doc.pixel_format();
         for l in doc.layers.iter_mut() {
             let background = l.name == "Background" && l.locks.position && matches!(l.content, LayerContent::Raster(_));

@@ -74,6 +74,12 @@ pub(crate) fn for_each_layer(layers: &mut [Layer], f: &mut dyn FnMut(&mut Layer)
     }
 }
 
+/// Forgets the PSD layer-record rects of a layer tree: a change that moves or rescales the pixels
+/// other than by a plain shift leaves them in a coordinate system the document no longer uses.
+pub(crate) fn clear_psd_rects(layers: &mut [Layer]) {
+    for_each_layer(layers, &mut |l| l.psd_rect = None);
+}
+
 pub(crate) fn scale_effects(fx: &mut Effects, k: f32) {
     for e in &mut fx.items {
         match e {
@@ -175,6 +181,7 @@ fn image_size(s: &mut Session, p: &Value) -> Result<Value> {
         });
         let k = ((sx + sy) / 2.0) as f32;
         for_each_layer(&mut doc.layers, &mut |l| {
+            l.psd_rect = None;
             scale_effects(&mut l.effects, k);
             // Image Size scales document pixels, independently of the vector edit preference.
             if let LayerContent::Shape(sh) = &mut l.content
@@ -290,6 +297,8 @@ pub(crate) fn translate_doc(doc: &mut Document, cmd: &str, dx: i32, dy: i32) -> 
     }
     for_each_surface(&mut doc.layers, true, &mut |surf, _| *surf = translate_surface(surf, dx, dy));
     for_each_layer(&mut doc.layers, &mut |l| {
+        // The stored PSD rect moves with the pixels it was read around.
+        l.psd_rect = l.psd_rect.map(|r| r.translate(dx, dy));
         if let Some(video) = &mut l.video {
             for frame in &mut video.frames {
                 *frame = translate_surface(frame, dx, dy);
@@ -1171,6 +1180,24 @@ mod tests {
         assert_eq!(doc(&s).layers.len(), 1);
         assert!(doc(&s).name.ends_with("copy"));
     }
+
+    /// A layer's stored PSD rect follows a crop and is dropped by a resample, so a later save never
+    /// reuses a rect in an old coordinate system.
+    #[test]
+    fn stored_psd_rect_follows_a_crop_and_is_dropped_by_a_resize() {
+        let stored = Rect::new(0, 0, 40, 20);
+        let mut s = session();
+        s.edit("psd rect", |doc, active| {
+            doc.layer_mut(active.unwrap()).unwrap().psd_rect = Some(stored);
+            Ok(())
+        })
+        .unwrap();
+        s.execute("image.crop", json!({"x": 5, "y": 2, "width": 20, "height": 10})).unwrap();
+        assert_eq!(doc(&s).layers[1].psd_rect, Some(Rect::new(-5, -2, 35, 18)));
+        s.execute("image.imageSize", json!({"width": 10, "height": 5})).unwrap();
+        assert_eq!(doc(&s).layers[1].psd_rect, None);
+    }
+
     #[test]
     fn delete_cropped_pixels_crops_stored_video_frames() {
         for delete in [false, true] {

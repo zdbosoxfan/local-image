@@ -4,6 +4,181 @@ fn document(width: u32, height: u32) -> Document {
     Document::new("size estimate", photocraft_geom::Size::new(width, height), ColorMode::Rgb, SampleType::U8)
 }
 
+fn color_overlay_document() -> Document {
+    let mut doc = document(8, 8);
+    let mut layer = Layer::raster("Paint", doc.pixel_format());
+    layer.surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(1, 1, 5, 5), &[0.0, 0.0, 0.0, 1.0]);
+    layer.effects.enabled = true;
+    layer.effects.items.push(photocraft_doc::Effect::ColorOverlay {
+        common: photocraft_doc::FxCommon::new(photocraft_color::BlendMode::Normal, 1.0),
+        color: photocraft_color::Color::rgb(1.0, 0.0, 0.0),
+    });
+    doc.layers.push(layer);
+    doc
+}
+
+fn written_psd(doc: &Document) -> PsdFile {
+    let out = crate::export(doc, "effects.psd", &crate::ExportOptions::default()).unwrap();
+    PsdFile::from_bytes(&out.bytes).unwrap()
+}
+
+#[test]
+fn effects_export_aligns_layer_blocks() {
+    let mut doc = color_overlay_document();
+    let format = doc.pixel_format();
+    doc.layers.push(Layer::group("Group", vec![Layer::raster("Child", format)]));
+    let file = written_psd(&doc);
+    assert!(file.layers().iter().any(|layer| layer.block(b"lfx2").is_some()));
+    for layer in file.layers() {
+        for block in &layer.blocks {
+            assert!(block.data.len().is_multiple_of(4), "{}: {:?} has {} bytes", layer.name(), block.key, block.data.len());
+            assert!(block.padding.is_none());
+        }
+    }
+}
+
+#[test]
+fn effects_export_flags_layers_and_groups_with_disabled_styles() {
+    let mut doc = color_overlay_document();
+    let mut group = Layer::group("Group", vec![Layer::raster("Child", doc.pixel_format())]);
+    group.effects = doc.layers[0].effects.clone();
+    group.effects.enabled = false;
+    doc.layers.push(group);
+    let file = written_psd(&doc);
+    let layers = file.layers();
+    assert!(layers.iter().any(|layer| layer.block(b"lfxs").is_some()));
+    for layer in layers {
+        assert_eq!(layer.flags.0 & 0x20 != 0, layer.block(b"lfx2").is_some() || layer.block(b"lfxs").is_some(), "{}", layer.name());
+    }
+}
+
+#[test]
+fn effects_export_drops_a_legacy_block_when_writing_modern_effects() {
+    let mut doc = color_overlay_document();
+    let mut group = Layer::group("Group", vec![Layer::raster("Child", doc.pixel_format())]);
+    group.effects = doc.layers[0].effects.clone();
+    doc.layers.push(group);
+    let mut file = written_psd(&doc);
+    let legacy = vec![0; 4];
+    for layer in &mut file.layer_info.as_mut().unwrap().layers {
+        if layer.block(b"lfx2").is_some() || layer.block(b"lfxs").is_some() {
+            layer.blocks.push(TaggedBlock::new(*b"lrFX", legacy.clone()));
+        }
+    }
+    let mut opened = crate::import("effects.psd", &file.to_bytes().unwrap()).unwrap().document;
+    // A native document can carry both blocks.
+    for layer in &mut doc.layers {
+        layer.psd_blocks.push((*b"lrFX", std::sync::Arc::new(legacy.clone())));
+    }
+    let file = written_psd(&doc);
+    for name in ["Paint", "Group"] {
+        let layer = file.layers().iter().find(|l| l.name() == name).unwrap();
+        assert!(layer.block(b"lfx2").is_some() || layer.block(b"lfxs").is_some());
+        assert!(layer.block(b"lrFX").is_none(), "{name}");
+    }
+    for layer in &mut opened.layers {
+        layer.effects = Default::default();
+    }
+    assert!(written_psd(&opened).layers().iter().all(|l| l.block(b"lrFX").is_none()));
+}
+
+fn legacy_bevel_and_shadow() -> Vec<u8> {
+    // Version 0, two records: a bevel the importer skips, then a drop shadow.
+    let mut legacy = vec![0, 0, 0, 2];
+    legacy.extend_from_slice(b"8BIMbevl");
+    legacy.extend_from_slice(&6u32.to_be_bytes());
+    legacy.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+    legacy.extend_from_slice(b"8BIMdsdw");
+    let mut rec = Vec::new();
+    rec.extend_from_slice(&2u32.to_be_bytes());
+    rec.extend_from_slice(&(7u32 << 16).to_be_bytes());
+    rec.extend_from_slice(&0u32.to_be_bytes());
+    rec.extend_from_slice(&(90u32 << 16).to_be_bytes());
+    rec.extend_from_slice(&(4u32 << 16).to_be_bytes());
+    rec.extend_from_slice(&[0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0]);
+    rec.extend_from_slice(b"8BIMmul ");
+    rec.extend_from_slice(&[1, 1, 128]);
+    rec.extend_from_slice(&[0; 10]);
+    legacy.extend_from_slice(&(rec.len() as u32).to_be_bytes());
+    legacy.extend(rec);
+    legacy
+}
+
+#[test]
+fn effects_export_writes_a_copied_shadow_even_if_the_group_has_the_same_legacy_block() {
+    let mut doc = document(8, 8);
+    let legacy = legacy_bevel_and_shadow();
+    let mut group = Layer::group("Group", vec![Layer::raster("Child", doc.pixel_format())]);
+    group.psd_blocks.push((*b"lrFX", std::sync::Arc::new(legacy.clone())));
+    let (enabled, items) = crate::effects_map::parse_lrfx(&legacy).unwrap();
+    // Copying the style copies the parsed effects and leaves the group's own blocks.
+    group.effects.enabled = enabled;
+    group.effects.items = items;
+    doc.layers.push(group);
+    let file = written_psd(&doc);
+    let reopened = crate::import("effects.psd", &file.to_bytes().unwrap()).unwrap().document;
+    let group = reopened.layers.iter().find(|layer| layer.is_group()).unwrap();
+    assert_eq!(group.effects.items.len(), 1, "group styles must survive reopening");
+    assert!(file.layers().iter().any(|layer| layer.block(b"lfxs").is_some()));
+    assert!(file.layers().iter().all(|layer| layer.block(b"lrFX").is_none()));
+}
+
+#[test]
+fn effects_export_keeps_an_unedited_legacy_block_with_unreadable_effects() {
+    let legacy = legacy_bevel_and_shadow();
+    let (enabled, items) = crate::effects_map::parse_lrfx(&legacy).unwrap();
+    assert_eq!(items.len(), 1);
+
+    let mut doc = document(8, 8);
+    let mut layer = Layer::raster("Paint", doc.pixel_format());
+    layer.effects.enabled = enabled;
+    layer.effects.items = items;
+    layer.psd_blocks.push((*b"lrFX", std::sync::Arc::new(legacy.clone())));
+    doc.layers.push(layer);
+    let file = written_psd(&doc);
+    let paint = file.layers().iter().find(|l| l.name() == "Paint").unwrap();
+    let kept = paint.block(b"lrFX").expect("legacy block kept");
+    assert_eq!(&kept.data[..legacy.len()], legacy.as_slice());
+
+    // Reopening an unchanged file must not lose the unsupported bevel to a generated modern style.
+    let mut reopened = crate::import("effects.psd", &file.to_bytes().unwrap()).unwrap().document;
+    let again = written_psd(&reopened);
+    let paint = again.layers().iter().find(|l| l.name() == "Paint").unwrap();
+    assert_eq!(&paint.block(b"lrFX").unwrap().data[..legacy.len()], legacy.as_slice());
+
+    // Clearing a legacy-only style must not bring back its shadow on the next import.
+    doc.layers[0].effects = Default::default();
+    let cleared = written_psd(&doc);
+    assert!(cleared.layers().iter().all(|l| l.block(b"lrFX").is_none()));
+    let cleared = crate::import("effects.psd", &cleared.to_bytes().unwrap()).unwrap().document;
+    assert!(cleared.layers[0].effects.items.is_empty());
+
+    // Editing the style replaces the legacy block.
+    reopened.layers[0].effects.items.clear();
+    reopened.layers[0].effects.items.push(photocraft_doc::Effect::ColorOverlay {
+        common: photocraft_doc::FxCommon::new(photocraft_color::BlendMode::Normal, 1.0),
+        color: photocraft_color::Color::rgb(1.0, 0.0, 0.0),
+    });
+    let file = written_psd(&reopened);
+    let paint = file.layers().iter().find(|l| l.name() == "Paint").unwrap();
+    assert!(paint.block(b"lrFX").is_none());
+    assert!(paint.block(b"lfx2").is_some());
+}
+
+#[test]
+fn effects_export_drops_a_stale_legacy_block_after_clearing_a_modern_style() {
+    let mut doc = color_overlay_document();
+    let raw = crate::effects_map::write_lfx2(true, &doc.layers[0].effects.items);
+    let layer = &mut doc.layers[0];
+    layer.effects.psd_raw = Some(std::sync::Arc::new(raw));
+    layer.psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![0; 4])));
+    layer.effects.items.clear();
+    let file = written_psd(&doc);
+    let paint = file.layers().iter().find(|l| l.name() == "Paint").unwrap();
+    assert!(paint.block(b"lrFX").is_none());
+    assert!(paint.block(b"lfx2").is_none());
+}
+
 #[test]
 fn layer_flags_mark_adjustment_pixels_irrelevant() {
     let mut doc = document(2, 2);
@@ -554,4 +729,53 @@ fn shape_cache_block_and_record_share_masked_pixels() {
     assert_eq!(record.rect.height(), 16);
     let alpha = record.channels.iter().find(|c| c.id == -1).unwrap().decode(8, 16, 8, Version::Psd).unwrap();
     assert!(alpha.iter().all(|a| *a == 255));
+}
+
+/// A writer for `doc` with nothing written yet, for testing its channel encoding on its own.
+fn writer(doc: &Document) -> Ex {
+    Ex {
+        fmt: doc.pixel_format(),
+        dpi: 72.0,
+        read_linked_files: false,
+        text_styles: Default::default(),
+        mask_fmt: PixelFormat::GRAY8,
+        cc: 3,
+        cmyk: false,
+        version: Version::Psd,
+        next_id: 0,
+        used_ids: Default::default(),
+        layer_ids: Default::default(),
+        canvas: doc.bounds(),
+        memory_budget: u64::MAX,
+        records: Vec::new(),
+        warnings: Vec::new(),
+        generation_remaining: 0,
+        guides: Default::default(),
+        comps: None,
+        smart: SmartOut::new(doc, MAX_NESTING),
+        patterns: Vec::new(),
+        background: None,
+    }
+}
+
+/// A channel that can't be encoded, even raw, is an error, not a raw plane of the wrong size
+/// that the reader rejects (the layer would reopen empty without a warning). A zero-sized
+/// channel and a channel of the right size still encode.
+#[test]
+fn a_channel_that_cannot_be_encoded_is_an_error_not_a_wrong_raw_plane() {
+    let ex = writer(&document(4, 4));
+    assert!(ex.encode(0, &[1, 2, 3], 10, 10).is_err(), "3 bytes are not a 10×10 plane");
+    let whole = ex.encode(0, &[7; 16], 4, 4).unwrap();
+    assert_eq!(whole.decode(4, 4, 8, Version::Psd).unwrap(), vec![7u8; 16]);
+    assert_eq!(ex.empty_channels().len(), 4, "transparency and three colours, each empty");
+}
+
+/// A value PSD stores as a byte survives the extremes. A broken opacity counts as full, since
+/// `as u8` turns NaN into 0, which would save the layer invisible.
+#[test]
+fn a_byte_value_holds_at_its_extremes() {
+    assert_eq!((q255(0.0), q255(0.5), q255(1.0)), (0, 128, 255));
+    assert_eq!(q255(f32::NAN), 255, "not a number is full, never invisible");
+    assert_eq!((q255(f32::INFINITY), q255(f32::NEG_INFINITY)), (255, 0));
+    assert_eq!((q255(-1.0), q255(2.0)), (0, 255), "out of range clamps");
 }

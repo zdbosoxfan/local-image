@@ -135,6 +135,42 @@ fn shape_layer_typed_roundtrip() {
     }
 }
 
+/// A shape whose fill lives in `vscg`, as in every shape Photoshop CS6 and later writes, saves
+/// that fill in `vscg` alone (also after the fill is edited), never with a `SoCo`/`GdFl`/`PtFl`
+/// next to it, not even one that an earlier save left there.
+#[test]
+fn vscg_shape_fill_is_not_doubled_by_a_fill_block() {
+    let fill_keys = |bytes: &[u8]| -> Vec<[u8; 4]> {
+        let f = photocraft_psd::PsdFile::from_bytes(bytes).unwrap();
+        let l = f.layers().iter().find(|l| l.name() == "Shape").expect("shape record");
+        l.blocks.iter().map(|b| b.key).filter(|k| matches!(k, b"vscg" | b"SoCo" | b"GdFl" | b"PtFl")).collect()
+    };
+    let red = Fill::Solid(Color::rgb(1.0, 0.0, 0.0));
+    let blue = Fill::Solid(Color::rgb(0.0, 0.0, 1.0));
+    let vscg = (*b"vscg", std::sync::Arc::new(photocraft_io::vector_map::vscg_bytes(&red)));
+    let (key, data) = photocraft_io::blocks::write_fill(&red);
+    let standalone = (key, std::sync::Arc::new(data));
+    for blocks in [vec![vscg.clone()], vec![vscg, standalone]] {
+        let mut layer = shape_layer(ShapeLayer { path: path(), fill: Some(red.clone()), ..Default::default() });
+        layer.psd_blocks = blocks;
+        let mut d = doc();
+        d.layers.push(layer);
+        for fill in [&red, &blue] {
+            let LayerContent::Shape(s) = &mut d.layers[1].content else { panic!("not a shape") };
+            s.fill = Some(fill.clone());
+            for psb in [false, true] {
+                let name = if psb { "x.psb" } else { "x.psd" };
+                let out = export(&d, name, &ExportOptions { force_psb: psb, ..Default::default() }).unwrap();
+                assert_eq!(out.bytes.get(4..6), Some(&[0, u8::from(psb) + 1][..]), "{name}: version");
+                assert_eq!(fill_keys(&out.bytes), vec![*b"vscg"], "{name}: {fill:?}");
+                let back = import(name, &out.bytes).unwrap().document;
+                let LayerContent::Shape(s) = &back.layers[1].content else { panic!("not a shape") };
+                assert_eq!(s.fill.as_ref(), Some(fill), "{name}");
+            }
+        }
+    }
+}
+
 /// Appearance fill and stroke alphas survive PSD save/load, and a redraw (move/crop) uses those
 /// values instead of snapping to opaque.
 #[test]
@@ -174,6 +210,31 @@ fn rectangle_appearance_alphas_survive_psd_and_redraw() {
             assert!((after[0][c] - before[0][c]).abs() <= 1.0 / 255.0, "redraw at ({x}, {y}): {:?} vs {:?}", after[0], before[0]);
         }
     }
+}
+
+#[test]
+fn shape_layers_write_pixel_data_irrelevance_flag() {
+    let mut d = doc();
+    let solid = ShapeLayer {
+        path: photocraft_vector::shapes::rect(16.0, 16.0, 96.0, 96.0),
+        fill: Some(Fill::Solid(Color::rgb(1.0, 0.0, 0.0))),
+        ..ShapeLayer::default()
+    };
+    let gradient = ShapeLayer {
+        path: photocraft_vector::shapes::rect(128.0, 128.0, 96.0, 96.0),
+        fill: Some(Fill::gradient(vec![(0.0, Color::rgb(1.0, 0.0, 0.0)), (1.0, Color::rgb(0.0, 0.0, 1.0))], 90.0, 1.0, Default::default(), false)),
+        ..ShapeLayer::default()
+    };
+    d.layers.push(shape_layer(solid.clone()));
+    d.layers.push(shape_layer(gradient));
+    let mut masked = shape_layer(solid);
+    masked.vector_mask = Some(VectorMask::new(path()));
+    d.layers.push(masked);
+
+    let bytes = export(&d, "x.psd", &ExportOptions::default()).unwrap().bytes;
+    let file = photocraft_psd::PsdFile::from_bytes(&bytes).unwrap();
+    let flags: Vec<bool> = file.layers().iter().map(|record| record.flags.pixel_data_irrelevant()).collect();
+    assert_eq!(flags, [false, true, true, false], "Background, solid shape, gradient shape, masked shape written as pixels");
 }
 
 #[test]

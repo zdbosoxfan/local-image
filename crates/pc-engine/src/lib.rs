@@ -207,6 +207,9 @@ pub struct DocState {
     pub symmetry_path: Option<symmetry_cmds::SymmetryAxis>,
     /// local-image: History panel snapshots (view state; not saved with the file).
     pub snapshots: Vec<history_cmds::Snapshot>,
+    /// The document as opened: the History Brush's default source, kept when the history drops
+    /// its opening state.
+    pub(crate) opened: Arc<Document>,
     /// Layers panel: layers whose effects list is collapsed under their row (the fx triangle;
     /// view state, not history). Effects lists start open.
     pub fx_collapsed: Vec<LayerId>,
@@ -218,22 +221,28 @@ pub struct DocState {
     pub floating: Option<float_cmds::Floating>,
 }
 
+/// The documents that outlive the history's states: the one as opened and the History panel
+/// snapshots.
+pub(crate) fn kept_documents<'a>(opened: &'a Document, snapshots: &'a [history_cmds::Snapshot]) -> Vec<&'a Document> {
+    std::iter::once(opened).chain(snapshots.iter().map(|s| &*s.doc)).collect()
+}
+
 impl DocState {
-    /// Trim the history to its budget, counting the allocations only History panel snapshots
-    /// hold against it too. Returns how many states were dropped.
+    /// Trim the history to its budget, counting the allocations only the document as opened and
+    /// the History panel snapshots hold against it too. Returns how many states were dropped.
     pub fn trim_history(&mut self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).collect();
-        self.history.trim_with(&self.doc, &snaps)
+        self.history.trim_with(&self.doc, &kept_documents(&self.opened, &self.snapshots))
     }
 
-    /// Backing bytes of the document, those only its history holds and those only its History
-    /// panel snapshots hold.
+    /// Backing bytes of the document, those only its history holds and those only the document as
+    /// opened and its History panel snapshots hold.
     pub fn memory_bytes(&self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).collect();
-        self.history.pixel_bytes(&self.doc).saturating_add(self.history.extra_bytes(&self.doc, &snaps))
+        let kept = kept_documents(&self.opened, &self.snapshots);
+        self.history.pixel_bytes(&self.doc).saturating_add(self.history.extra_bytes(&self.doc, &kept))
     }
 
     pub fn new(doc: Document, path: Option<String>) -> Self {
+        let doc = Arc::new(doc);
         let active_layer = doc.top_layer();
         let mut history = History::default();
         history.set_current_layers(LayerTarget { active: active_layer, selected: active_layer.into_iter().collect() });
@@ -242,7 +251,8 @@ impl DocState {
             vector_selection_scope: Default::default(),
             vector_isolation: Default::default(),
             vector_view: Default::default(),
-            doc: Arc::new(doc),
+            opened: doc.clone(),
+            doc,
             history,
             active_layer,
             selected_layers: active_layer.into_iter().collect(),

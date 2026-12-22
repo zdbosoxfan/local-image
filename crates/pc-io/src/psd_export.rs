@@ -25,6 +25,8 @@ const PSD_SAVE_HEADROOM: u64 = 1024 * 1024;
 /// How many times larger than the tiles holding its pixels a layer's box must be to count as
 /// sparse ([`gather_refused`]).
 const SPARSE_GATHER_FACTOR: u64 = 8;
+/// Layer record flag Photoshop reads to show the saved effects as an editable style.
+const LAYER_HAS_EFFECTS: u8 = 1 << 5;
 
 /// Options for [`document_to_psd_with`].
 #[derive(Debug, Clone)]
@@ -286,7 +288,13 @@ fn to_psd_rect(r: photocraft_geom::Rect) -> PsdRect {
     PsdRect { top: r.y0, left: r.x0, bottom: r.y1, right: r.x1 }
 }
 
+/// A 0..1 value as the byte PSD stores it, clamped: a mask density, a layer opacity. A value that
+/// is not a number counts as full, so a layer whose opacity arrived broken is saved visible: `as
+/// u8` alone turns NaN into 0, which hides it.
 fn q255(v: f32) -> u8 {
+    if v.is_nan() {
+        return 255;
+    }
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
@@ -295,7 +303,10 @@ impl Ex {
         if self.fmt.sample == SampleType::F32 { Compression::ZipPrediction } else { Compression::Rle }
     }
 
-    fn encode(&self, id: i16, plane: &[u8], w: usize, h: usize) -> ChannelData {
+    /// One channel, compressed, else raw. An error when even raw encoding fails: writing the
+    /// plane anyway would store a channel the reader rejects, so the layer would reopen empty
+    /// without a warning.
+    fn encode(&self, id: i16, plane: &[u8], w: usize, h: usize) -> Result<ChannelData, String> {
         let depth = psd_depth(self.fmt.sample);
         // Photoshop writes empty layer/mask channels as just the raw compression code.
         // A ZIP stream for a zero-sized channel makes readers try to decompress an
@@ -303,24 +314,29 @@ impl Ex {
         let compression = if w == 0 || h == 0 { Compression::Raw } else { self.compression() };
         ChannelData::encode(id, compression, plane, w, h, depth, self.version)
             .or_else(|_| ChannelData::encode(id, Compression::Raw, plane, w, h, depth, self.version))
-            .unwrap_or_else(|_| ChannelData::new(id, Some(Compression::Raw), plane.to_vec()))
+            .map_err(|e| e.to_string())
     }
 
     fn empty_channels(&self) -> Vec<ChannelData> {
-        (-1..self.cc as i16).map(|id| self.encode(id, &[], 0, 0)).collect()
+        // A zero-sized channel is just its compression code: there is no plane to encode.
+        (-1..self.cc as i16).map(|id| ChannelData::new(id, Some(Compression::Raw), Vec::new())).collect()
     }
 
-    fn pixel_channels(&mut self, s: &Surface, name: &str) -> (PsdRect, Vec<ChannelData>) {
+    /// `stored` is the rect the layer was read with (see `Layer::psd_rect`): kept while the
+    /// pixels fit inside it, so margins of untouched pixels aren't cropped on resave.
+    fn pixel_channels(&mut self, s: &Surface, stored: Option<photocraft_geom::Rect>, name: &str) -> (PsdRect, Vec<ChannelData>) {
         let s = if s.format() != self.fmt {
             self.warnings.push(format!("layer \"{name}\": pixels converted from {:?} to {:?}", s.format(), self.fmt));
             s.convert(self.fmt)
         } else {
             s.clone()
         };
-        let r = s.content_bounds();
-        if r.is_empty() {
+        let content = s.content_bounds();
+        if content.is_empty() {
             return (PsdRect::default(), self.empty_channels());
         }
+        // A stored rect too large to gather (a crafted record around a few pixels) is not reused.
+        let r = stored.filter(|k| k.contains_rect(&content) && !sparse_gather(&s, *k, self.memory_budget, self.canvas)).unwrap_or(content);
         if sparse_gather(&s, r, self.memory_budget, self.canvas) {
             self.warnings.push(format!(
                 "layer \"{name}\": its pixels are scattered over {}×{} px, too large to write: saved without its pixels (delete the stray pixels far from the rest and save again)",
@@ -342,10 +358,16 @@ impl Ex {
         let order: Vec<(i16, &Vec<u8>)> =
             std::iter::once((-1, &planes[self.cc])).chain(planes.iter().take(self.cc).enumerate().map(|(c, p)| (c as i16, p))).collect();
         let ch = crate::pixels::par_map(order, |(id, plane)| self.encode(id, plane, w, h));
-        (to_psd_rect(r), ch)
+        match ch.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(ch) => (to_psd_rect(r), ch),
+            Err(e) => {
+                self.warnings.push(format!("layer \"{name}\": its pixels could not be encoded ({e}): saved without its pixels"));
+                (PsdRect::default(), self.empty_channels())
+            }
+        }
     }
 
-    fn mask(&mut self, m: &LayerMask, vector: Option<(f32, f32)>, name: &str) -> (MaskData, Option<ChannelData>) {
+    fn mask(&mut self, m: &LayerMask, vector: Option<(f32, f32)>, name: &str) -> Result<(MaskData, ChannelData), String> {
         let s = if m.surface.format() != self.mask_fmt { m.surface.convert(self.mask_fmt) } else { m.surface.clone() };
         let default = s.default_pixel().first().copied().unwrap_or(0.0);
         let mut r = s.content_bounds();
@@ -379,7 +401,7 @@ impl Ex {
             real: None,
             real_first: true,
         };
-        (MaskData::Mask(pm), Some(self.encode(-2, &plane, w, h)))
+        Ok((MaskData::Mask(pm), self.encode(-2, &plane, w, h)?))
     }
 
     /// Ids for section dividers: above every layer id, wrapping past `u32::MAX` to the lowest
@@ -402,17 +424,23 @@ impl Ex {
 
     fn record(&mut self, l: &Layer, extra: Vec<TaggedBlock>, pixels: Option<&Surface>) -> LayerRecord {
         let id = self.layer_id(l);
+        // A Background has no transparency channel, so a margin past the canvas would turn opaque.
+        let stored = l.psd_rect.filter(|_| self.background != Some(l.id));
         let (rect, mut channels) = match pixels {
-            Some(s) => self.pixel_channels(s, &l.name),
+            Some(s) => self.pixel_channels(s, stored, &l.name),
             None => (PsdRect::default(), self.empty_channels()),
         };
         let mut mask = MaskData::None;
         // Vector mask density/feather live in the mask parameters, with or without a user mask.
         let vector = l.vector_mask.as_ref().map(|vm| (vm.density, vm.feather));
-        if let Some(m) = &l.mask {
-            let (md, ch) = self.mask(m, vector, &l.name);
+        let user = l.mask.as_ref().and_then(|m| {
+            self.mask(m, vector, &l.name)
+                .map_err(|e| self.warnings.push(format!("layer \"{}\": its layer mask could not be encoded ({e}): saved without it", l.name)))
+                .ok()
+        });
+        if let Some((md, ch)) = user {
             mask = md;
-            channels.extend(ch);
+            channels.push(ch);
         } else if let Some(parameters) = mask_parameters(None, vector) {
             // Parameters only: no user mask channel, so nothing hides on re-import.
             mask = MaskData::Mask(PsdMask {
@@ -430,9 +458,11 @@ impl Ex {
             channels.retain(|c| c.id != -1);
         }
         // As Photoshop writes them: bit 4 is meaningful, and set for layers whose pixels do not
-        // show (adjustment layers).
+        // show (adjustment layers and shapes). A shape with its own vector mask is written as
+        // plain pixels (see `content_blocks`), which do show.
         let mut flags = LayerFlags(LayerFlags::BIT4_USEFUL);
-        if matches!(l.content, LayerContent::Adjustment(_)) {
+        let vector_shape = matches!(l.content, LayerContent::Shape(_)) && l.vector_mask.is_none();
+        if vector_shape || matches!(l.content, LayerContent::Adjustment(_)) {
             flags.0 |= LayerFlags::PIXEL_DATA_IRRELEVANT;
         }
         flags.set_hidden(!l.visible);
@@ -449,10 +479,23 @@ impl Ex {
         // Effects: the original lfx2 while the effects are unchanged (or
         // could not be decoded at all); otherwise regenerated.
         let fx = &l.effects;
+        let multi = extra.iter().any(|b| &b.key == b"lmfx");
+        // An unedited style read from `lrFX` is written as that block alone: a generated `lfx2`
+        // would supersede it on reopen and lose the effects the import skips (bevels).
+        let legacy_only = fx.psd_raw.is_none() && !multi && extra.iter().any(|b| &b.key == b"lrFX");
         let lfx2 = match effects_unchanged(l) {
+            _ if legacy_only => None,
             Some(true) | None if fx.psd_raw.is_some() => fx.psd_raw.as_ref().map(|r| r.to_vec()),
-            _ => (!fx.items.is_empty()).then(|| crate::effects_map::write_lfx2(fx.enabled, &fx.items)),
+            _ => (!fx.items.is_empty()).then(|| {
+                let mut data = crate::effects_map::write_lfx2(fx.enabled, &fx.items);
+                // Photoshop counts the padding to 4 bytes in a layer block's length.
+                data.resize(data.len().next_multiple_of(4), 0);
+                data
+            }),
         };
+        if lfx2.is_some() || multi {
+            flags.0 |= LAYER_HAS_EFFECTS;
+        }
         if let Some(d) = lfx2 {
             let key = if l.is_group() { *b"lfxs" } else { *b"lfx2" };
             blocks.push(TaggedBlock::new(key, d));
@@ -517,6 +560,10 @@ impl Ex {
         if effects_unchanged(l) == Some(false) {
             raw.retain(|(k, _)| k != b"lmfx");
         }
+        // A stale legacy block would be read back once no `lfx2` is written (Clear Layer Style).
+        if !legacy_effects_current(l) {
+            raw.retain(|(k, _)| k != b"lrFX");
+        }
         let mut regenerated: Vec<([u8; 4], Vec<u8>)> = Vec::new();
         // `keys` is in the importer's priority order (`psd_raw` came from the first key present),
         // not file order: Photoshop writes `PlLd` before `SoLd`, and overwriting the first match
@@ -564,7 +611,13 @@ impl Ex {
             LayerContent::Shape(sh) => {
                 let mirror = fallback::shape_mirror(l, sh);
                 let sh = &mirror;
-                if let Some(f) = &sh.fill {
+                // Photoshop CS6 and later keep a shape's fill in `vscg` alone, and `shape_blocks`
+                // rewrites that block when the fill changes. A standalone fill block an earlier
+                // save left beside it is dropped: it would go stale once the fill changes.
+                let in_vscg = raw.iter().any(|(k, d)| k == b"vscg" && crate::vector_map::fill_from_vscg(d).is_some());
+                if in_vscg {
+                    raw.retain(|(k, _)| !matches!(k, b"SoCo" | b"GdFl" | b"PtFl"));
+                } else if let Some(f) = &sh.fill {
                     fill_rule(&mut raw, &mut regenerated, f);
                 }
                 if l.vector.appearance.is_some() && sh.fill.is_none() {
@@ -1000,6 +1053,23 @@ fn effects_unchanged(l: &Layer) -> Option<bool> {
     let src = l.psd_blocks.iter().find(|(k, _)| k == b"lmfx").map(|(_, d)| d.clone()).or_else(|| l.effects.psd_raw.clone())?;
     let (m, items) = crate::effects_map::parse_lfx2(&src)?;
     Some(m == l.effects.enabled && items == l.effects.items)
+}
+
+/// Whether a preserved legacy `lrFX` may be written back: the layer's effects are still the ones
+/// read with it, judged by the preserved `lmfx`/`lfx2` when there is one, else by the `lrFX` itself
+/// (one that can't be decoded gave the layer no effects). Groups never read their effects from it,
+/// so theirs stays until they have a style.
+fn legacy_effects_current(l: &Layer) -> bool {
+    let Some((_, legacy)) = l.psd_blocks.iter().find(|(k, _)| k == b"lrFX") else { return true };
+    let fx = &l.effects;
+    let modern = fx.psd_raw.is_some() || l.psd_blocks.iter().any(|(k, _)| k == b"lmfx");
+    if l.is_group() {
+        return !modern && fx.items.is_empty();
+    }
+    if modern {
+        return effects_unchanged(l) != Some(false);
+    }
+    crate::effects_map::parse_lrfx(legacy).map_or(fx.items.is_empty(), |(enabled, items)| enabled == fx.enabled && items == fx.items)
 }
 
 fn cmyk_of(fmt: &PixelFormat) -> bool {

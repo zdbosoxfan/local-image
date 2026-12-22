@@ -167,6 +167,11 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether the record holds data for a colour channel or the transparency.
+    fn has_pixel_channel(&self, rec: &LayerRecord) -> bool {
+        (0..self.cc as i16).chain([CHANNEL_TRANSPARENCY]).any(|id| rec.channel(id).is_some())
+    }
+
     fn record_surface(&mut self, rec: &LayerRecord, name: &str) -> Surface {
         let r = rec.rect;
         if r.is_empty() || r.size().is_err() || rec.channels.is_empty() {
@@ -175,7 +180,7 @@ impl Ctx<'_> {
         let (w, h) = r.size().unwrap_or((0, 0));
         // Only channel data justifies a buffer: a bare rectangle can declare 300000^2 pixels in a
         // few bytes (upstream #755), and a layer holding only mask channels has no pixels either.
-        if !(0..self.cc as i16).chain([CHANNEL_TRANSPARENCY]).any(|id| rec.channel(id).is_some()) {
+        if !self.has_pixel_channel(rec) {
             self.warn(format!("layer \"{name}\": no channel data for its {w}x{h} bounds; treated as empty"));
             return Surface::new(self.fmt);
         }
@@ -302,6 +307,10 @@ impl Ctx<'_> {
         if let Some(fx) = rec.block(b"lmfx").or(single) {
             let (enabled, items) = crate::effects_map::parse_lfx2(&fx.data).unwrap_or_else(|| (blocks::effects_enabled(&fx.data), Vec::new()));
             l.effects = Effects { enabled, items, psd_raw: single.map(|b| Arc::new(b.data.clone())), reference: None };
+            // A group uses only its modern style; the legacy copy would outlive it once cleared.
+            if rec.section_type().is_folder() {
+                l.psd_blocks.retain(|(key, _)| key != b"lrFX");
+            }
         } else if let Some(fx) = rec.block(b"lrFX")
             && !rec.section_type().is_folder()
             && let Some((enabled, items)) = crate::effects_map::parse_lrfx(&fx.data)
@@ -326,6 +335,11 @@ impl Ctx<'_> {
         // Blend If lives in the layer record's blending ranges.
         l.blend_if = crate::blocks::blend_if_from_ranges(&rec.blending_ranges);
         l.psd_id = rec.layer_id();
+        let r = rec.rect;
+        // Bounds `record_surface` reads no pixels for are not kept: they were never charged, so a
+        // save that filled them could write a layer the next open refuses.
+        let stored = !r.is_empty() && r.size().is_ok() && self.has_pixel_channel(rec);
+        l.psd_rect = stored.then(|| Rect::new(r.left, r.top, r.right, r.bottom));
         let name = l.name.clone();
         l.mask = self.record_mask(rec, &name);
     }
@@ -418,7 +432,10 @@ impl Ctx<'_> {
                 _ => stored,
             };
             LayerContent::Smart(SmartObject {
+                // The uuid of the file in the linked-layer blocks, embedded (`liFD`) or not: the
+                // bytes stay in the preserved block, and `linked::is_embedded` tells them apart.
                 source: SmartSource::Linked { path: id },
+                source_size: None,
                 transform,
                 smart_filters: stack.filters,
                 cache: Some(cache),
