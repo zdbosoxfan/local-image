@@ -1019,6 +1019,32 @@ mod tests {
     }
 
     #[test]
+    fn rgba_read_matches_the_per_sample_read_for_every_16_bit_value() {
+        let r = TileCoord::new(0, 0).rect();
+        for fmt in [PixelFormat::RGBA16, PixelFormat::new(ColorMode::Grayscale, SampleType::U16, true), PixelFormat::RGBA32F] {
+            let n = fmt.channels();
+            let mut bytes = Vec::new();
+            for i in 0..=u16::MAX {
+                for shift in (0..16).step_by(4).take(n) {
+                    // Another order in every channel, so swapped channels show.
+                    let v = i.rotate_left(shift);
+                    match fmt.sample {
+                        // The high half covers negative, above-white, infinite and NaN floats.
+                        SampleType::F32 => bytes.extend((u32::from(v) * 0x1_0001).to_ne_bytes()),
+                        _ => bytes.extend(v.to_ne_bytes()),
+                    }
+                }
+            }
+            let s = Surface::from_interleaved(fmt, r, &bytes);
+            let mut rgba = vec![[0.0; 4]; (r.width() * r.height()) as usize];
+            s.read_rgba_into(r, &mut rgba);
+            for (i, (got, px)) in rgba.iter().zip(s.read_region(r).chunks_exact(n)).enumerate() {
+                assert_eq!(got.map(f32::to_bits), to_rgba(&fmt, px).map(f32::to_bits), "{fmt:?} px {i}");
+            }
+        }
+    }
+
+    #[test]
     fn fill_rect_shares_covered_tiles_and_edits_stay_local() {
         // Upstream 87486746 (#705): a 300000² background used to materialize ~360 GB of tiles.
         let mut s = Surface::new(PixelFormat::RGBA8);
