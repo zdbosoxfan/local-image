@@ -65,7 +65,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (w, h) = (side("width", aw)?, side("height", ah)?);
     let canvas = Rect::new(0, 0, w as i32, h as i32);
     crate::allocation::check_dense(canvas, doc.pixel_format().bytes_per_pixel() as u64, "Perspective Crop")?;
-    let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)?;
+    let interp = match Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(bad)? {
+        Interp::Bilinear => Interp::BilinearAveraged,
+        other => other,
+    };
     // Output rectangle → quad, inverted: the image's quad onto the new canvas.
     let to_quad = Homography::rect_to_quad([0.0, 0.0, f64::from(w), f64::from(h)], q).ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let hm = to_quad.inverse().ok_or_else(|| bad("the corners don't make a usable shape"))?;
@@ -168,6 +171,33 @@ mod tests {
         s.execute(CMD, json!({"quad": [[40, 70], [60, 70], [90, 95], [10, 95]], "width": 50, "height": 39})).unwrap();
         let px = s.active().unwrap().doc.layers[0].surface().unwrap().rgba(25, 20);
         assert_eq!(px, [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// A 1 px line anywhere in the 4 px an output pixel covers counts for a quarter of it, on the
+    /// Background and on other layers.
+    #[test]
+    fn a_bilinear_reduction_averages_the_pixels_it_covers() {
+        use photocraft_color::{Color, ColorMode, SampleType};
+        let gray = 64.0 / 255.0;
+        for line in 0..16 {
+            let mut doc = photocraft_doc::Document::with_background("line", Size::new(16, 16), ColorMode::Rgb, SampleType::U8, Color::rgb(gray, gray, gray));
+            let background = doc.layers[0].surface_mut().unwrap();
+            background.fill_rect(Rect::new(line, 0, line + 1, 16), &vec![1.0; background.channels()]);
+            let copy = background.clone();
+            let mut layer = photocraft_doc::Layer::raster("Layer 1", copy.format());
+            *layer.surface_mut().unwrap() = copy;
+            doc.layers.push(layer);
+            let mut s = Session::new();
+            s.add_document(doc, None);
+            s.execute(CMD, json!({"quad": [[0, 0], [16, 0], [16, 16], [0, 16]], "width": 4, "height": 4, "interpolation": "bilinear"})).unwrap();
+            for layer in &s.active().unwrap().doc.layers {
+                for x in 0..4 {
+                    let want = if x == line / 4 { 112.0 } else { 64.0 };
+                    let px = layer.surface().unwrap().rgba(x, 1);
+                    assert!((px[0] * 255.0 - want).abs() <= 1.0 && px[3] == 1.0, "{} line {line}, column {x}: {px:?}", layer.name);
+                }
+            }
+        }
     }
 
     /// A size that is not a whole number of pixels within the canvas limit, or one past the dense

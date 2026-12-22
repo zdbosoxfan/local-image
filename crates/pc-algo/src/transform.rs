@@ -415,6 +415,11 @@ fn folded_triangles(src_rect: Rect, m: &QuadMap) -> (Vec<([f64; 2], [f64; 2])>, 
 pub enum Interp {
     Nearest,
     Bilinear,
+    /// Bilinear that averages the source pixels an output pixel covers where it reduces below half
+    /// size, as Image Size does. Perspective Crop uses it; commands can't name it, and Free
+    /// Transform's Bilinear always samples directly.
+    #[serde(skip)]
+    BilinearAveraged,
     #[default]
     Bicubic,
 }
@@ -439,6 +444,62 @@ pub(crate) fn bicubic(t: f64) -> [f64; 4] {
     let near = |x: f64| (A + 2.0) * x * x * x - (A + 3.0) * x * x + 1.0;
     let far = |x: f64| A * (x * x * x - 5.0 * x * x + 8.0 * x - 4.0);
     [far(1.0 + t), near(t), near(1.0 - t), far(2.0 - t)]
+}
+
+/// Source pixels averaged per axis at most: a wider footprint reads this many, spread evenly over it.
+const MAX_AVERAGED: i64 = 64;
+
+/// The source pixels an output pixel of [`Interp::BilinearAveraged`] reads along one axis.
+#[derive(Clone, Copy)]
+struct AveragedAxis {
+    first: i64,
+    span: i64,
+    /// Bilinear's weight of the second pixel where the output pixel covers at most two; where it
+    /// covers more they all count the same.
+    second: Option<f64>,
+    /// How much of the output pixel lies inside the source, where it covers more than two pixels.
+    inside: Option<f64>,
+}
+
+impl AveragedAxis {
+    /// For an output pixel with these source positions of its `corners` and its `centre`, in a
+    /// source that spans `edge`.
+    fn new(corners: [f64; 4], centre: f64, edge: (i32, i32)) -> Self {
+        // Near the horizon the corners map without bound; source pixels lie within `i32`.
+        let limit = |t: f64| t.clamp(f64::from(i32::MIN), f64::from(i32::MAX));
+        let lo = limit(corners.into_iter().fold(f64::MAX, f64::min));
+        let hi = limit(corners.into_iter().fold(f64::MIN, f64::max));
+        if hi - lo <= 2.0 + 1e-9 {
+            let sample = limit(centre - 0.5);
+            return Self { first: sample.floor() as i64, span: 2, second: Some(sample - sample.floor()), inside: None };
+        }
+        let first = (lo + 1e-9).floor() as i64;
+        let inside = ((hi.min(f64::from(edge.1)) - lo.max(f64::from(edge.0))) / (hi - lo)).clamp(0.0, 1.0);
+        Self { first, span: (hi + 1e-9).floor() as i64 - first, second: None, inside: Some(inside) }
+    }
+
+    /// Each pixel read, with its weight.
+    fn samples(self) -> impl Iterator<Item = (i32, f64)> {
+        let count = self.span.min(MAX_AVERAGED);
+        (0..count).map(move |i| {
+            let weight = match self.second {
+                Some(w) if i == 1 => w,
+                Some(w) => 1.0 - w,
+                None => 1.0 / count as f64,
+            };
+            ((self.first + (2 * i + 1) * self.span / (2 * count)) as i32, weight)
+        })
+    }
+}
+
+/// The horizontal and vertical samples of output pixel `(x, y)` under the inverse map `inv`, or
+/// `None` where it covers at most two pixels of `src_rect` each way and plain Bilinear reads them.
+fn averaged_axes(inv: &Homography, x: i32, y: i32, src_rect: Rect) -> Option<[AveragedAxis; 2]> {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let corners = [(x, y), (x + 1.0, y), (x + 1.0, y + 1.0), (x, y + 1.0)].map(|(x, y)| inv.apply(x, y));
+    let (u, v) = inv.apply(x + 0.5, y + 0.5);
+    let axes = [AveragedAxis::new(corners.map(|c| c.0), u, (src_rect.x0, src_rect.x1)), AveragedAxis::new(corners.map(|c| c.1), v, (src_rect.y0, src_rect.y1))];
+    axes.iter().any(|a| a.inside.is_some()).then_some(axes)
 }
 
 /// Destination bounds of a projective warp, including filter support.
@@ -491,7 +552,7 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
     let mut src_rect = src_rect;
     // A Bicubic reduction first resizes the source by the whole local scale with the same Keys
     // cubic widened by 1 / scale (`BicubicSharper` is a = −0.75), so the warp samples it at about
-    // 1:1; a plain 4×4 kernel aliases at 50 %. Bilinear samples the source directly. With a clip,
+    // 1:1; a plain 4×4 kernel aliases at 50 %. The others sample the source directly. With a clip,
     // the scale that matters is the one at the source point landing in the clip's centre.
     let (cx, cy) = match clip.and_then(|c| Some((c, h.inverse()?))) {
         Some((c, inv)) => inv.apply((f64::from(c.x0) + f64::from(c.x1)) / 2.0, (f64::from(c.y0) + f64::from(c.y1)) / 2.0),
@@ -577,7 +638,8 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                 }
                 let (u, v) = inv.apply(x as f64 + 0.5, y as f64 + 0.5);
                 let (u, v) = (u - 0.5, v - 0.5);
-                if u < src_rect.x0 as f64 - 1.0 || v < src_rect.y0 as f64 - 1.0 || u > src_rect.x1 as f64 || v > src_rect.y1 as f64 {
+                let averaged = if interp == Interp::BilinearAveraged { averaged_axes(&inv, x, y, src_rect) } else { None };
+                if averaged.is_none() && (u < src_rect.x0 as f64 - 1.0 || v < src_rect.y0 as f64 - 1.0 || u > src_rect.x1 as f64 || v > src_rect.y1 as f64) {
                     continue;
                 }
                 acc[..n].fill(0.0);
@@ -588,13 +650,23 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                             *s = at(ix, iy, c);
                         }
                     }
-                    Interp::Bilinear => {
-                        let (ix, iy) = (u.floor() as i32, v.floor() as i32);
-                        let (fx, fy) = (u - ix as f64, v - iy as f64);
-                        for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
-                            for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
-                                for (c, s) in acc.iter_mut().enumerate().take(n) {
-                                    *s += clamped(ix + dx, iy + dy, c) * wx * wy;
+                    Interp::Bilinear | Interp::BilinearAveraged => {
+                        if let Some([across, down]) = averaged {
+                            for (sy, wy) in down.samples() {
+                                for (sx, wx) in across.samples() {
+                                    for (c, s) in acc.iter_mut().enumerate().take(n) {
+                                        *s += clamped(sx, sy, c) * wx * wy;
+                                    }
+                                }
+                            }
+                        } else {
+                            let (ix, iy) = (u.floor() as i32, v.floor() as i32);
+                            let (fx, fy) = (u - ix as f64, v - iy as f64);
+                            for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+                                for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+                                    for (c, s) in acc.iter_mut().enumerate().take(n) {
+                                        *s += clamped(ix + dx, iy + dy, c) * wx * wy;
+                                    }
                                 }
                             }
                         }
@@ -615,8 +687,9 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                 if interp != Interp::Nearest {
                     // How much of this pixel the warped source rect covers, per axis.
                     let (uc, vc) = (u + 0.5, v + 0.5);
-                    let cu = ((uc - src_rect.x0 as f64).min(src_rect.x1 as f64 - uc) / foot_u + 0.5).clamp(0.0, 1.0);
-                    let cv = ((vc - src_rect.y0 as f64).min(src_rect.y1 as f64 - vc) / foot_v + 0.5).clamp(0.0, 1.0);
+                    let [inside_u, inside_v] = averaged.map_or([None; 2], |axes| axes.map(|a| a.inside));
+                    let cu = inside_u.unwrap_or_else(|| ((uc - src_rect.x0 as f64).min(src_rect.x1 as f64 - uc) / foot_u + 0.5).clamp(0.0, 1.0));
+                    let cv = inside_v.unwrap_or_else(|| ((vc - src_rect.y0 as f64).min(src_rect.y1 as f64 - vc) / foot_v + 0.5).clamp(0.0, 1.0));
                     for s in acc.iter_mut().take(n) {
                         *s *= cu * cv;
                     }
@@ -837,6 +910,49 @@ mod tests {
         let o = warp_surface(&s, s.content_bounds(), &h, Interp::Bicubic);
         let p = o.pixel(4, 4);
         assert!((p[0] - 0.5).abs() < 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn averaged_bilinear_evens_out_stripes_under_a_projective_skew() {
+        let mut s = Surface::new(PixelFormat::RGBA32F);
+        s.fill_rect(Rect::new(0, 0, 64, 64), &[0.25, 0.25, 0.25, 1.0]);
+        for x in (0..64).step_by(2) {
+            s.fill_rect(Rect::new(x, 0, x + 1, 64), &[1.0; 4]);
+        }
+        let h = Homography([4.0, 0.8, 0.0, 0.2, 4.0, 0.0, 0.002, 0.0, 1.0]).inverse().unwrap();
+        let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(1, 1, 8, 8));
+        for y in 1..8 {
+            for x in 1..8 {
+                let p = out.pixel(x, y);
+                assert!((0.5..0.8).contains(&p[0]) && (p[3] - 1.0).abs() < 1e-6, "({x}, {y}): {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn averaged_bilinear_gives_a_thin_line_its_coverage_wherever_it_lies() {
+        let h = Homography([0.25, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0]);
+        for line in 0..4 {
+            let mut s = Surface::new(PixelFormat::RGBA32F);
+            s.fill_rect(Rect::new(line, 0, line + 1, 16), &[1.0, 0.0, 0.0, 1.0]);
+            let out = warp_surface_clipped(&s, s.content_bounds(), &h, Interp::BilinearAveraged, Rect::new(0, 0, 4, 4));
+            assert_eq!(out.pixel(0, 1), vec![1.0, 0.0, 0.0, 0.25], "line {line}");
+        }
+    }
+
+    /// Down to half size there is nothing to average; below it only the averaged kind does.
+    #[test]
+    fn averaged_bilinear_is_plain_bilinear_from_half_size_up() {
+        let mut s = Surface::new(PixelFormat::RGBA32F);
+        let r = Rect::new(0, 0, 16, 16);
+        s.fill_rect(r, &[0.25, 0.5, 0.75, 1.0]);
+        s.fill_rect(Rect::new(3, 0, 4, 16), &[1.0, 0.0, 0.0, 0.5]);
+        for scale in [0.5, 1.0, 2.0] {
+            let h = Homography([scale, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 1.0]);
+            assert!(warp_surface(&s, r, &h, Interp::BilinearAveraged) == warp_surface(&s, r, &h, Interp::Bilinear), "scale {scale}");
+        }
+        let quarter = Homography([0.25, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(warp_surface(&s, r, &quarter, Interp::Bilinear).pixel(0, 1), vec![0.25, 0.5, 0.75, 1.0], "direct sampling misses the line");
     }
 
     fn poly_contains(q: &[[f64; 2]; 4], p: [f64; 2]) -> bool {

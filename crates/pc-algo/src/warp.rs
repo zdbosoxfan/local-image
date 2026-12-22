@@ -308,7 +308,7 @@ pub fn warp_triangles(src: &Surface, src_rect: Rect, verts: &[([f64; 2], [f64; 2
                         *s = at(ix, iy, c);
                     }
                 }
-                Interp::Bilinear => {
+                Interp::Bilinear | Interp::BilinearAveraged => {
                     let (ix, iy) = (u.floor() as i32, v.floor() as i32);
                     let (fx, fy) = (u - f64::from(ix), v - f64::from(iy));
                     for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
