@@ -135,6 +135,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      # The fuzz crates are standalone workspaces: a dependency change that forgets one of their
+      # lockfiles would otherwise fail only in the nightly fuzz job.
+      - name: Fuzz lockfiles match their manifests
+        if: runner.os == 'Linux'
+        run: |
+          for manifest in crates/*/fuzz/Cargo.toml; do
+            cargo fetch --locked --manifest-path "$manifest"
+          done
       - name: Fetch locked dependencies (all following Cargo work is offline)
         run: cargo fetch --locked
       - name: Format
