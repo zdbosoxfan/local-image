@@ -105,13 +105,18 @@ fn take_keys_on_entry(app: &LightcraftApp, ctx: &egui::Context, blocked: bool) {
     }
 }
 
+/// Whether the photo is shown on its own beside the panels, where the canvas tools act.
+fn in_detail(app: &LightcraftApp) -> bool {
+    app.ui.view == crate::state::ViewMode::Detail && !app.ui.fullscreen
+}
+
 /// The right panel whose tool is on screen and so owns the keys it shares with the library. `ui.right` itself
 /// is saved and outlives its view, so outside the single-photo view there is none; except Edit while its
 /// layer list, which shows beside every view, has the focus.
 fn tool_panel(app: &LightcraftApp) -> crate::state::RightPanel {
     use crate::state::RightPanel as R;
-    let layer_list = app.ui.right == R::Edit && app.ui.layer_bar_focus;
-    if !app.ui.fullscreen && (app.ui.view == crate::state::ViewMode::Detail || layer_list) { app.ui.right } else { R::None }
+    let layer_list = app.ui.right == R::Edit && app.ui.layer_bar_focus && !app.ui.fullscreen;
+    if in_detail(app) || layer_list { app.ui.right } else { R::None }
 }
 
 pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
@@ -322,6 +327,11 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                 continue;
             }
             if f == "crop.rotateAspect" && right != crate::state::RightPanel::Crop {
+                continue;
+            }
+            // A is both Visualize Spots and the crop aspect lock: in the grids and the full-screen
+            // preview neither tool is on screen, so neither runs
+            if f == "view.visualizeSpots" && !in_detail(app) {
                 continue;
             }
             // / refreshes the selected spot's source in the Remove tool (the filmstrip elsewhere)
@@ -569,6 +579,28 @@ mod catalog_tests {
         app.run("photo.unflag", json!({})).unwrap();
         frame(&mut app, vec![press(Key::X, Modifiers::NONE)]);
         assert_eq!(app.session.catalog.photo(app.session.active().unwrap()).unwrap().flag, lightcraft_catalog::Flag::Reject);
+    }
+
+    /// A does not trigger Visualize Spots or the crop aspect lock in the grids or the full-screen preview:
+    /// the hidden tool state is left unchanged.
+    #[test]
+    fn a_leaves_hidden_tool_state_unchanged_outside_single_photo_view() {
+        use crate::state::{RightPanel as R, ViewMode as V};
+        for view in [V::PhotoGrid, V::SquareGrid, V::Compare, V::Survey] {
+            for right in [R::Crop, R::Edit, R::None, R::Masking] {
+                let mut app = library_in(view, right);
+                let spots_before = app.ui.visualize_spots;
+                frame(&mut app, vec![press(Key::A, Modifiers::NONE)]);
+                assert_eq!(app.ui.right, right, "view {view:?}, right {right:?}");
+                assert_eq!(app.ui.visualize_spots, spots_before, "view {view:?}");
+            }
+        }
+        let mut app = library_in(V::Detail, R::Crop);
+        app.ui.fullscreen = true;
+        let spots_before = app.ui.visualize_spots;
+        frame(&mut app, vec![press(Key::A, Modifiers::NONE)]);
+        assert_eq!(app.ui.right, R::Crop, "full screen preview keeps saved right");
+        assert_eq!(app.ui.visualize_spots, spots_before);
     }
 
     #[test]
