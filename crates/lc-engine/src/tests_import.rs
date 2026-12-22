@@ -1069,6 +1069,48 @@ fn importing_a_deleted_photo_from_its_new_place_restores_and_relinks_it() {
     let _ = std::fs::remove_dir_all(&src);
 }
 
+/// Copy and Move bring a deleted photo back on the file they put in the library, not on the card it came from: when
+/// the card has the photo's own file, and when that file is gone and the card has its content. Another photo that
+/// took the deleted one's file name is imported as new.
+#[test]
+fn copying_or_moving_a_deleted_photo_restores_it_on_the_library_copy() {
+    use lightcraft_catalog::{PhotoId, Source};
+    for mode in ["copy", "move"] {
+        let card = temp_dir(&format!("trash-{mode}-card"));
+        let lib = temp_dir(&format!("trash-{mode}-lib"));
+        let mut s = Session::new().with_fs();
+        s.open_library(&lib, false).unwrap();
+        let add = |s: &mut Session, name: &str, seed: u8| {
+            write_png(&card.join(name), seed);
+            let r = s.execute("library.import", &json!({"paths": [card.join(name)]})).unwrap();
+            let id = r["imported"][0].as_u64().unwrap();
+            s.execute("photo.rate", &json!({"ids": [id], "rating": 4})).unwrap();
+            id
+        };
+        let (own, gone, reused) = (add(&mut s, "own.png", 1), add(&mut s, "gone.png", 2), add(&mut s, "reused.png", 3));
+        let virtual_copy = s.execute("photo.virtualCopy", &json!({"ids": [own]})).unwrap()["ids"][0].as_u64().unwrap();
+        s.execute("photo.delete", &json!({"ids": [own, gone, reused]})).unwrap();
+        std::fs::rename(card.join("gone.png"), card.join("again.png")).unwrap();
+        write_png(&card.join("reused.png"), 4);
+
+        let r = s.execute("library.import", &json!({"paths": [card], "mode": mode})).unwrap();
+        assert_eq!(r["restored"], json!([gone, own]), "{mode}: {r}");
+        assert_eq!((ids(&r, "imported"), ids(&r, "duplicates"), ids(&r, "failed")), (1, 0, 0), "{mode}: {r}");
+        assert!(s.catalog.photo(PhotoId(reused)).unwrap().deleted, "{mode}: another photo has its file name");
+        assert!([own, gone].iter().all(|id| s.catalog.photo(PhotoId(*id)).unwrap().rating == 4), "{mode}: back with their edits");
+        // the card is formatted: every photo has its own content in the library
+        std::fs::remove_dir_all(&card).unwrap();
+        for id in [own, virtual_copy, gone, r["imported"][0].as_u64().unwrap()] {
+            let p = s.catalog.photo(PhotoId(id)).unwrap();
+            let Source::File { path } = &p.source else { panic!("{:?}", p.source) };
+            assert!(!p.deleted && Path::new(path).starts_with(lib.join("Originals")), "{mode}: {path}");
+            assert_eq!(p.content_hash, Some(lightcraft_preview::ContentId::of(&std::fs::read(path).unwrap()).to_string()), "{mode}: {path}");
+        }
+        s.close_library().unwrap();
+        let _ = std::fs::remove_dir_all(&lib);
+    }
+}
+
 /// Only an import the user asked for brings a deleted photo back: browsing its folder leaves it in
 /// Recently Deleted, and `onDeleted: skip` (Auto Import) reports the duplicate with `existingDeleted`.
 #[test]
