@@ -768,35 +768,11 @@ pub fn families() -> &'static [String] {
     FAMILIES.get_or_init(|| photocraft_text::shared().lock().map(|mut e| e.fonts.families()).unwrap_or_default())
 }
 
-fn weight_name(w: f32) -> &'static str {
-    match w.round() as i32 {
-        ..=150 => "Thin",
-        151..=250 => "ExtraLight",
-        251..=350 => "Light",
-        351..=450 => "Regular",
-        451..=550 => "Medium",
-        551..=650 => "SemiBold",
-        651..=750 => "Bold",
-        751..=850 => "ExtraBold",
-        _ => "Black",
-    }
-}
-
 /// Style names ("Regular", "Bold Italic", …) available for a family.
 pub fn styles(family: &str) -> Vec<String> {
     let faces = photocraft_text::shared().lock().map(|mut e| e.fonts.faces(family)).unwrap_or_default();
-    let mut v: Vec<(i32, bool, String)> = faces
-        .iter()
-        .map(|f| {
-            let w = weight_name(f.weight);
-            let name = match (w, f.italic) {
-                ("Regular", true) => "Italic".to_string(),
-                (w, true) => format!("{w} Italic"),
-                (w, false) => w.to_string(),
-            };
-            (f.weight.round() as i32, f.italic, name)
-        })
-        .collect();
+    let mut v: Vec<(i32, bool, String)> =
+        faces.iter().map(|f| (f.weight.round() as i32, f.italic, photocraft_text::fonts::fallback_style(f.weight, f.italic))).collect();
     v.sort();
     v.dedup_by(|a, b| a.2 == b.2);
     let v: Vec<String> = v.into_iter().map(|x| x.2).collect();
