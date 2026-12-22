@@ -666,6 +666,25 @@ fn the_crop_box_turns_the_way_the_pointer_does() {
     assert!(turn < -1.0, "the box turned {turn:.2} degrees");
 }
 
+/// The turn is the pointer's travel about the middle of the crop box, also when that is off the
+/// photo's. It counts from where the drag begins, past the click distance.
+#[test]
+fn a_rotate_drag_turns_about_the_crop_box() {
+    let mut h = setup(400.0, true, 1.0);
+    exec(&mut h, "panel.crop", json!({}));
+    exec(&mut h, "crop.set", json!({"rect":[0.05,0.3,0.45,0.7]}));
+    assert!(h.settle(T));
+    let centre = rect(&h, "cropHandle:0").center().lerp(rect(&h, "cropHandle:2").center(), 0.5);
+    let img = h.app.image_rect.unwrap();
+    let at = |kind: &str, degrees: f32| {
+        let q = centre + egui::Vec2::angled(degrees.to_radians()) * (0.3 * img.width());
+        json!({"kind":kind,"x":(q.x - img.left()) / img.width(),"y":(q.y - img.top()) / img.height()})
+    };
+    pointer(&mut h, json!([at("down", 10.0), at("move", 6.0), at("move", -25.0), at("up", -25.0)]));
+    let angle = d(&h).crop.geometry.angle;
+    assert!((angle - 31.0).abs() < 0.01, "{angle}");
+}
+
 #[test]
 fn auto_straighten_says_when_it_finds_nothing() {
     let (session, dir) = flat_session("auto_straighten_says_when_it_finds_nothing");

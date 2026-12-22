@@ -58,9 +58,12 @@ pub enum Gesture {
     AreaPick {
         a: Pos2,
     },
+    /// Turning the crop: the pointer started at angle `a0` about `pivot`, the middle of the crop
+    /// box on screen.
     CropRotate {
         start_angle: f64,
         a0: f32,
+        pivot: Pos2,
     },
     Pan {
         start: (f32, f32),
@@ -1149,8 +1152,8 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             Some(h) => Gesture::CropHandle { handle: h as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if inside(q) => Gesture::CropHandle { handle: 8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - c).angle() }
+                let pivot = lerp(pts[0], pts[2], 0.5);
+                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - pivot).angle(), pivot }
             }
         });
     }
@@ -1172,9 +1175,8 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
                     }
                 }
             }
-            Some(Gesture::CropRotate { start_angle, a0 }) => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                let a = (q - c).angle();
+            Some(Gesture::CropRotate { start_angle, a0, pivot }) => {
+                let a = (q - pivot).angle();
                 // the crop angle is the correction: the box turns against it on screen
                 let ang = (start_angle - (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
                 let _ = app.run("crop.straighten", json!({"angle": (ang * 100.0).round() / 100.0}));
