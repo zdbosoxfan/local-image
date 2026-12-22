@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use lightcraft_catalog::{MediaKind, PhotoId, Source};
 
-use super::file_sources;
+use super::{MoveFs, file_sources, has_packet};
 use crate::sidecar::{ImportStems, SidecarNaming, StemOwners, same_stem};
 use crate::{Session, UndoEntry};
 
@@ -70,7 +70,7 @@ pub(crate) fn overlay_shares(shares: &mut StemShares, decided: &StemShares) {
 impl Session {
     /// How each file `moves` takes from the library stands to the stem sidecar of its stem, worked out while the library
     /// still has the files at their old paths.
-    pub(crate) fn stem_shares(&self, moves: &[(String, String)]) -> StemShares {
+    pub(crate) fn stem_shares(&self, fs: &dyn MoveFs, moves: &[(String, String)]) -> StemShares {
         if moves.is_empty() {
             return StemShares::new();
         }
@@ -103,7 +103,8 @@ impl Session {
         for (a, b) in moves {
             let Some((mut share, _)) = by_path.get(a.as_str()).copied() else { continue };
             if share == StemShare::Owner && !same_stem(a, b) && at_destination.as_ref().is_some_and(|stems| !stems.owns(b)) {
-                share = StemShare::Demoted;
+                // with no stem sidecar to take along there is nothing to demote, and nothing for undo to promote
+                share = if has_packet(fs, a, SidecarNaming::Stem) { StemShare::Demoted } else { StemShare::Sibling };
             }
             shares.insert(share_key(a, b), share);
         }
@@ -124,7 +125,7 @@ impl Session {
     /// The stem shares of the undo steps `steps` (oldest first) merged into one. The merged step moves each photo once,
     /// from its path before the first of the steps that moved it to its path now, and that move takes the decision
     /// that first step took for that photo, read from that step alone: another photo's step can have moved between the
-    /// same two paths.
+    /// same two paths. A packet that a later step took under the file's own name stays a demoted one.
     pub(crate) fn merged_stem_shares(&self, steps: &[UndoEntry]) -> StemShares {
         // per photo: each step that sets its path, in order, with the path it had before
         let mut paths: HashMap<PhotoId, Vec<(&UndoEntry, String)>> = HashMap::new();
@@ -140,14 +141,23 @@ impl Session {
             if start == now {
                 continue;
             }
-            // the first step that moved the photo: one that brought it back where it was (a merged a → b → a) decided nothing
+            // a step that brought the photo back where it was (a merged a → b → a) decided nothing; taking the packet under
+            // the file's own name, or back under the stem, carries through the steps after it unless one reverses it
             let afters = befores.iter().skip(1).map(|(_, path)| path).chain(std::iter::once(now));
-            let decided = befores
-                .iter()
-                .zip(afters)
-                .find(|((_, before), after)| before != *after)
-                .and_then(|((step, before), after)| share_of(&step.stem_shares, before, after));
-            if let Some(share) = decided {
+            let mut first: Option<StemShare> = None;
+            let mut carried: Option<StemShare> = None;
+            for ((step, before), after) in befores.iter().zip(afters).filter(|((_, before), after)| before != *after) {
+                match share_of(&step.stem_shares, before, after) {
+                    Some(share @ (StemShare::Demoted | StemShare::Promoted)) => {
+                        carried = if carried.is_some_and(|c| c != share) { None } else { Some(share) };
+                    }
+                    Some(share) => {
+                        first.get_or_insert(share);
+                    }
+                    None => {}
+                }
+            }
+            if let Some(share) = carried.or(first) {
                 shares.insert(share_key(start, now), share);
             }
         }

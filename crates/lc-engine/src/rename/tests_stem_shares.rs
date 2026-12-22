@@ -252,6 +252,55 @@ fn a_round_trip_merged_step_does_not_hide_the_later_decision() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Two renames merged into one undo step, the first an owner's plain move and the second a demotion beside a raw, undo as
+/// the demotion did: the raw's own `c.xmp` stays.
+#[test]
+fn a_merged_undo_step_keeps_a_later_demotion() {
+    let on_disk = [("a.jpg", "jpeg"), ("a.tif", "tiff"), ("b.tif", "tiff b"), ("a.xmp", "jpeg edits"), ("c.dng", "raw"), ("c.xmp", "raw edits")];
+    let (dir, mut s) = library("stem-share-merged-demotion", &on_disk, &["a.jpg", "a.tif", "b.tif", "c.dng"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1], "b");
+    rename(&mut s, &[1], "c");
+    s.merge_undo(2, "Rename Photo");
+    let after = listing(&dir);
+    assert!(has(&dir, "c.jpg.xmp", "jpeg edits"), "{after:?}");
+    assert!(has(&dir, "c.xmp", "raw edits"), "{after:?}");
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    redo(&mut s);
+    assert_eq!(listing(&dir), after);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A demoted file that has a stem sidecar and its own `<file>.xmp` would send both to one name: the move is refused, and
+/// nothing is moved or reported as done.
+#[test]
+fn a_demotion_with_two_packets_is_refused_before_anything_moves() {
+    let fs = FakeFs::new(false, &[("/p/a.jpg", "Jpeg"), ("/p/a.tif", "Tiff"), ("/p/a.xmp", "stem packet"), ("/p/a.jpg.xmp", "own packet")]);
+    let before = fs.listing();
+    let error = move_file_shared(&fs, "/p/a.jpg", "/p/b.jpg", StemShare::Demoted).unwrap_err();
+    assert!(!error.moved);
+    assert_eq!(fs.listing(), before);
+}
+
+/// Undo of a demotion puts back only a packet the rename took from the stem name: a photo whose only packet is its own
+/// `<file>.xmp` keeps it under that name through rename and undo, and no `a.xmp` appears for the other file of the stem
+/// to read.
+#[test]
+fn undo_leaves_an_own_packet_under_its_own_name() {
+    let on_disk = [("a.jpg", "jpeg"), ("a.tif", "tiff"), ("a.jpg.xmp", "jpeg edits"), ("b.dng", "raw")];
+    let (dir, mut s) = library("stem-share-own-packet", &on_disk, &["a.jpg", "a.tif", "b.dng"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1], "b");
+    let after = listing(&dir);
+    assert!(has(&dir, "b.jpg.xmp", "jpeg edits"), "{after:?}");
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    redo(&mut s);
+    assert_eq!(listing(&dir), after);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Each move of a batch keeps its own stem share, also when its destination is the source of another move
 /// (`a.jpg` → `c.jpg`, then `b.jpg` → `a.jpg`).
 #[test]

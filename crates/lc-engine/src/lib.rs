@@ -811,7 +811,7 @@ impl Session {
         };
         let moves = self.file_moves(op);
         // the step's own decisions first; a move it has none for is decided by the library as it is now
-        let mut shares = self.stem_shares(&moves);
+        let mut shares = self.stem_shares(fs, &moves);
         rename::overlay_shares(&mut shares, &step.stem_shares);
         if let Err(e) = rename::move_all(fs, &moves, &shares) {
             if e.stuck.is_empty() {
