@@ -1359,6 +1359,7 @@
     "Saving is unavailable in this session.",
     "Finish or cancel the current transform first.",
     "Rasterize the type layer first.",
+    "Some images could not be automatically aligned",
     "There are no recent files to clear.",
     "Copy a matching path style first.",
     "Select a suitable path first.",

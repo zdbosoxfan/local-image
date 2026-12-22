@@ -511,6 +511,46 @@ pub(crate) fn seam_order(warped: &[Surface], reference: usize) -> Vec<usize> {
 
 // Photomerge
 
+/// The result's `warning` when some or all of the images could not be aligned. Every source still
+/// gets a layer; `failed` names the unaligned ones.
+const PHOTOMERGE_UNALIGNED: &str = "Some images could not be automatically aligned";
+
+/// The gap between two sources in [`unaligned_merge`]'s canvas, in pixels.
+const UNALIGNED_GAP: usize = 10;
+
+/// Refuses a panorama canvas larger than a document can be.
+fn check_canvas(cw: f64, ch: f64) -> Result<()> {
+    if !(cw.is_finite() && ch.is_finite()) || cw > 30_000.0 || ch > 30_000.0 || cw * ch > 6.0e8 {
+        return Err(EngineError::Other(format!("the panorama would be {cw}×{ch} px; try another layout")));
+    }
+    Ok(())
+}
+
+/// Photomerge when no image could be aligned: a canvas as wide as the sources side by side with a
+/// gap between each two and as tall as the tallest, every source a layer of its own at 0,0, the
+/// first on top. Nothing is blended: there is no known overlap to blend over.
+fn unaligned_merge(srcs: Vec<Source>, fmt: PixelFormat, icc: Option<std::sync::Arc<Vec<u8>>>, doc_name: String, layout: Layout) -> Result<(Document, Value)> {
+    let cw = srcs.iter().map(|s| s.w).sum::<usize>() + UNALIGNED_GAP * srcs.len().saturating_sub(1);
+    let ch = srcs.iter().map(|s| s.h).max().unwrap_or(0);
+    check_canvas(cw as f64, ch as f64)?;
+    let mut doc = Document::new(doc_name, Size::new(cw as u32, ch as u32), fmt.mode, fmt.sample);
+    doc.icc_profile = icc;
+    let failed: Vec<String> = srcs.iter().map(|s| s.name.clone()).collect();
+    // `layers[0]` is the bottom layer.
+    doc.layers.extend(srcs.into_iter().rev().map(|s| Layer::new(s.name, LayerContent::Raster(s.surf))));
+    let info = json!({
+        "document": Value::Null,
+        "layout": layout.name(),
+        "placed": [],
+        "failed": failed,
+        "warning": PHOTOMERGE_UNALIGNED,
+        "width": cw,
+        "height": ch,
+        "layers": doc.layers.len(),
+    });
+    Ok((doc, info))
+}
+
 fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.automate.photomerge";
     let t0 = Stopwatch::start();
@@ -539,8 +579,9 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             ctx.report(0.0, "Photomerge: aligning images");
             let focal35 = focal_param.or_else(|| exif_focal(&srcs));
             let images: Vec<(&Surface, Rect)> = srcs.iter().map(|s| (&s.surf, Rect::new(0, 0, s.w as i32, s.h as i32))).collect();
-            let al = register(&images, layout, None, geometric, focal35)
-                .ok_or_else(|| EngineError::Other("Photomerge couldn't find enough matching detail between the images".into()))?;
+            let Some(al) = register(&images, layout, None, geometric, focal35) else {
+                return unaligned_merge(srcs, fmt, icc, doc_name, layout);
+            };
             let t_reg = t0.ms() / 1000.0;
             ctx.check()?;
             ctx.report(0.35, "Photomerge: warping images");
@@ -561,17 +602,21 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                 y1 = y1.max(b[3]);
             }
             let (cw, ch) = ((x1 - x0).ceil(), (y1 - y0).ceil());
-            if !(cw.is_finite() && ch.is_finite()) || cw > 30_000.0 || ch > 30_000.0 || cw * ch > 6.0e8 {
-                return Err(EngineError::Other(format!("the panorama would be {cw}×{ch} px; try another layout")));
-            }
+            check_canvas(cw, ch)?;
             let canvas = Rect::new(0, 0, cw as i32, ch as i32);
             let offset = (-x0.floor(), -y0.floor());
             // Refused here, before the warp and blend buffers exist. The estimate follows the
             // warped images (a pixel of slack for sub-pixel bounds), clipped to the canvas.
-            let source_sizes: Vec<(usize, usize)> = srcs.iter().map(|s| (s.w, s.h)).collect();
+            let sizes: Vec<(usize, usize)> = placed.iter().map(|&i| (srcs[i].w, srcs[i].h)).collect();
             let warped_sizes: Vec<(usize, usize)> =
                 extents.iter().map(|&(w, h)| ((w.ceil() + 1.0).max(0.0).min(cw) as usize, (h.ceil() + 1.0).max(0.0).min(ch) as usize)).collect();
-            let needed = estimate_photomerge_memory(&source_sizes, &warped_sizes, (cw as usize, ch as usize), fmt, blend, fill);
+            // The unplaced sources are held throughout: each stays as a layer of its own.
+            let unplaced = srcs
+                .iter()
+                .zip(&al.placements)
+                .filter(|(_, pl)| pl.is_none())
+                .fold(0u64, |a, (s, _)| a.saturating_add((s.w as u64).saturating_mul(s.h as u64).saturating_mul(fmt.bytes_per_pixel() as u64)));
+            let needed = estimate_photomerge_memory(&sizes, &warped_sizes, (cw as usize, ch as usize), fmt, blend, fill).saturating_add(unplaced);
             if needed > budget {
                 return Err(crate::allocation::error(
                     "Photomerge",
@@ -582,17 +627,12 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                     ),
                 ));
             }
-            // A source is freed once it is warped (an unplaced one now), as the estimate assumes.
-            for (i, src) in srcs.iter_mut().enumerate() {
-                if al.placements[i].is_none() {
-                    src.surf = Surface::new(fmt);
-                }
-            }
             let mut warped: Vec<Surface> = Vec::with_capacity(placed.len());
             for (k, (&i, pl)) in placed.iter().zip(&placements).enumerate() {
                 ctx.check()?;
                 ctx.report(0.35 + 0.25 * k as f32 / placed.len().max(1) as f32, "");
                 warped.push(warp_placed(&srcs[i].surf, Rect::new(0, 0, srcs[i].w as i32, srcs[i].h as i32), (0.0, 0.0), pl, offset, Interp::Bicubic));
+                // A source is freed once it is warped, as the estimate assumes.
                 srcs[i].surf = Surface::new(fmt);
             }
             let t_warp = t0.ms() / 1000.0;
@@ -601,33 +641,39 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             let mut doc = Document::new(doc_name, Size::new(cw as u32, ch as u32), fmt.mode, fmt.sample);
             doc.icc_profile = icc;
             let mut info = json!({});
+            // The sources' layers, by source index.
+            let mut layers: Vec<(usize, Layer)> = Vec::with_capacity(srcs.len());
+            let mut fill_layer = None;
             let ref_pos = placed.iter().position(|&i| i == al.reference).unwrap_or(0);
             if blend {
                 let pls: Vec<Placement> = placements.iter().map(|p| (*p).clone()).collect();
-                let sizes: Vec<(usize, usize)> = placed.iter().map(|&i| (srcs[i].w, srcs[i].h)).collect();
                 let order = seam_order(&warped, ref_pos);
                 let geo = vignette.then_some((pls.as_slice(), sizes.as_slice(), offset));
                 let b = seam_blend(&warped, canvas, &order, true, true, geo);
-                // `layers[0]` is the bottom layer, and the first source goes on top.
-                for (k, (px, mask)) in b.layers.into_iter().enumerate().rev() {
-                    let mut l = Layer::new(srcs[placed[k]].name.clone(), LayerContent::Raster(px));
+                for (&i, (px, mask)) in placed.iter().zip(b.layers) {
+                    let mut l = Layer::new(srcs[i].name.clone(), LayerContent::Raster(px));
                     let mut m = LayerMask::hide_all();
                     m.surface = mask;
                     l.mask = Some(m);
-                    doc.layers.push(l);
+                    layers.push((i, l));
                 }
                 info = json!({"gains": b.gains, "vignette": b.vignette});
                 ctx.check()?;
                 if fill {
                     ctx.report(0.85, "Photomerge: filling edges");
                     let filled = content_aware_fill(&b.composite, canvas);
-                    doc.layers.push(Layer::new("Content-Aware Fill", LayerContent::Raster(filled)));
+                    fill_layer = Some(Layer::new("Content-Aware Fill", LayerContent::Raster(filled)));
                 }
             } else {
-                for (k, px) in warped.into_iter().enumerate().rev() {
-                    doc.layers.push(Layer::new(srcs[placed[k]].name.clone(), LayerContent::Raster(px)));
-                }
+                layers.extend(placed.iter().zip(warped).map(|(&i, px)| (i, Layer::new(srcs[i].name.clone(), LayerContent::Raster(px)))));
             }
+            // A source that could not be aligned still gets its layer, unwarped at 0,0.
+            for (i, src) in srcs.iter().enumerate().filter(|(i, _)| al.placements[*i].is_none()) {
+                layers.push((i, Layer::new(src.name.clone(), LayerContent::Raster(src.surf.clone()))));
+            }
+            // `layers[0]` is the bottom layer: the first source goes on top, the fill above it.
+            layers.sort_by_key(|(i, _)| std::cmp::Reverse(*i));
+            doc.layers.extend(layers.into_iter().map(|(_, l)| l).chain(fill_layer));
             let n = doc.layers.len();
             ctx.check()?;
             ctx.report(1.0, "");
@@ -642,6 +688,7 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
                     "rms": al.rms,
                     "pairs": al.pairs,
                     "placed": placed.iter().map(|&i| srcs[i].name.clone()).collect::<Vec<_>>(),
+                    "warning": (!failed.is_empty()).then_some(PHOTOMERGE_UNALIGNED),
                     "failed": failed,
                     "width": cw as u32,
                     "height": ch as u32,
@@ -1036,6 +1083,8 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod photomerge_unaligned;
 
     /// A textured RGB scene (deterministic blobs on a gradient).
     fn scene(w: usize, h: usize, seed: u64) -> Vec<[f32; 4]> {
