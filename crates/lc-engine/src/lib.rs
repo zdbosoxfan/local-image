@@ -810,6 +810,13 @@ impl Session {
             if o.get("enhance").is_some_and(|e| e.as_object().is_some_and(|e| e.is_empty())) {
                 o.remove("enhance");
             }
+            // The crop rectangle is defined in the frame rotated by the straighten angle, so the two go
+            // over together; the aspect lock and the flips stay leaf-wise.
+            if let Some(crop) = o.get_mut("crop").and_then(Value::as_object_mut)
+                && crop.contains_key("geometry")
+            {
+                crop.insert("geometry".into(), serde_json::json!(new.crop.geometry));
+            }
             if o.is_empty() {
                 return Vec::new();
             }

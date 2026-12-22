@@ -750,6 +750,25 @@ fn auto_sync_carries_only_the_changed_settings() {
     assert_eq!(s.develop_of(PhotoId(ids[1])).unwrap().light.exposure, 0.7);
 }
 
+/// An edit of only the active photo's crop rectangle gives the others that rectangle and its
+/// straighten angle, not the rectangle in their own rotated frame.
+#[test]
+fn auto_sync_carries_the_crop_rectangle_with_its_angle() {
+    let mut s = demo();
+    let ids: Vec<_> = s.catalog.photos().take(2).map(|p| p.id).collect();
+    let (a, b) = (ids[0], ids[1]);
+    s.selection = crate::Selection::single(b);
+    s.execute("crop.straighten", &json!({"angle": 7.0})).unwrap();
+    let b_angle = s.develop_of(b).unwrap().crop.geometry.angle;
+    s.selection = crate::Selection { ids: vec![a, b], active: Some(a) };
+    s.execute("develop.autoSync", &json!({"on": true})).unwrap();
+    assert_ne!(s.develop_of(a).unwrap().crop.geometry.angle, b_angle, "the angles differ");
+    s.execute("crop.set", &json!({"rect": [0.2, 0.2, 0.7, 0.8]})).unwrap();
+    let (ga, gb) = (s.develop_of(a).unwrap().crop.geometry, s.develop_of(b).unwrap().crop.geometry);
+    assert_eq!(gb.rect, ga.rect, "the rectangle reached the other photo");
+    assert_eq!(gb.angle, ga.angle, "and its angle came with it");
+}
+
 #[test]
 fn json_delta_keeps_only_changes() {
     let a = json!({"light": {"exposure": 0, "contrast": 5}, "masks": [1], "x": 1});
