@@ -630,6 +630,11 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let name = doc.name.clone();
     let index = s.add_document(doc, None);
+    if let Some(st) = s.active_mut() {
+        st.history.set_current_label("Duplicate Image");
+        // The copy has never been saved; closing it must ask before discarding its content.
+        st.saved_revision = 0;
+    }
     Ok(json!({ "document": index, "name": name }))
 }
 
@@ -712,6 +717,9 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!("image.duplicate", "Duplicate…", ["Image"], r##"{"name":str,"mergedOnly":bool=false}"##, has_doc, duplicate),
     ]
 }
+
+#[cfg(test)]
+mod duplicate_history_tests;
 
 #[cfg(test)]
 mod tests {
