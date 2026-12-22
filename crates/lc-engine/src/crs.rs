@@ -109,10 +109,10 @@ fn put(out: &mut Value, path: &str, v: Value) {
     }
 }
 
-/// Relative temperature (−100..100, used for rendered files) → Kelvin, matching the UI's scale
-/// (a mired shift around 6500 K).
+/// Relative temperature (−100..100, used for rendered files) → Kelvin. Lightroom's incremental unit
+/// is 100 K per step around 6500 K, not the Temp slider's mired shift: −15 is 5000 K.
 pub fn rel_to_kelvin(r: f64) -> f64 {
-    1e6 / (1e6 / 6500.0 - r.clamp(-100.0, 100.0) * 0.8)
+    (6500.0 + r.clamp(-100.0, 100.0) * 100.0).max(2000.0)
 }
 
 /// Parse a point curve stored as an `rdf:Seq` of `"x, y"` strings in 0..255.
@@ -651,6 +651,14 @@ mod tests {
         assert_eq!(rendered.wb.tint, -6.0);
         let raw = apply_partial(&DevelopSettings::default(), &to_partial(&p, Some(true)), 1.0);
         assert_eq!(raw.wb.temp, 4800.0);
+    }
+
+    #[test]
+    fn incremental_temperature_minus_15_gives_5000k() {
+        let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:IncrementalTemperature="-15"/>"#;
+        let rendered = apply_partial(&DevelopSettings::default(), &to_partial(&props(x), Some(false)), 1.0);
+        assert!((rendered.wb.temp - 5000.0).abs() < 50.0, "{}", rendered.wb.temp);
     }
 
     #[test]
