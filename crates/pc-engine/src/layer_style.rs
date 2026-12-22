@@ -714,6 +714,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.edit("Clear Layer Style", |doc, _| {
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     l.effects = photocraft_doc::Effects { enabled: true, ..Default::default() };
+                    // A legacy block kept beside the modern style would bring a cleared bevel back on export.
+                    l.psd_blocks.retain(|(key, _)| key != b"lrFX");
                     Ok(())
                 })?;
                 Ok(Value::Null)
@@ -823,6 +825,23 @@ mod tests {
         assert!(effects(&s).is_empty());
         s.execute("edit.undo", json!({})).unwrap();
         assert_eq!(effects(&s).len(), 1);
+    }
+
+    /// A legacy `lrFX` block kept beside a modern style goes with the style it described: the export
+    /// writes it as it came, so it would bring the cleared style back.
+    #[test]
+    fn clearing_the_style_drops_the_kept_legacy_block() {
+        let mut s = session();
+        s.execute("layer.layerStyle.colorOverlay", json!({"color": "#ff0000"})).unwrap();
+        let id = s.active().unwrap().active_layer.unwrap();
+        s.edit("Keep lrFX", |doc, _| {
+            doc.layer_mut(id).unwrap().psd_blocks.push((*b"lrFX", std::sync::Arc::new(vec![0, 0, 0, 0])));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("layer.layerStyle.clear", json!({})).unwrap();
+        let d = s.active().unwrap();
+        assert!(!d.doc.layer(id).unwrap().psd_blocks.iter().any(|(k, _)| k == b"lrFX"));
     }
 
     #[test]
