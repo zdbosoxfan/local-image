@@ -892,6 +892,8 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
         }
         "file.export.layersToFiles" => {
             let (_, _, name) = doc?;
+            // An unsaved document has no folder of its own: the user names one.
+            let dir = if app.session.active().is_some_and(|d| d.path.is_some()) { dir } else { String::new() };
             dialog(
                 app,
                 json!({"dir": dir, "prefix": name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), "format": "png", "visibleOnly": true}),

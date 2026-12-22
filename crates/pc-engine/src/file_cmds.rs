@@ -1067,7 +1067,16 @@ pub(crate) fn extension_param(p: &Value, cmd: &str) -> Result<String> {
 
 fn layers_to_files(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export.layersToFiles";
-    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd))?.to_string();
+    // Checked before the first write: with no folder the files would land in the working folder,
+    // and writing into a missing one would create it.
+    let dir = str_param(p, "dir", cmd).or_else(|_| str_param(p, "output", cmd)).unwrap_or_default().to_string();
+    if dir.trim().is_empty() {
+        return Err(EngineError::Other("Please specify destination.".into()));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(std::path::Path::new(&dir).try_exists(), Ok(false)) {
+        return Err(EngineError::Other(format!("Destination does not exist: {dir}")));
+    }
     let format = extension_param(p, cmd)?;
     let visible_only = p.get("visibleOnly").and_then(Value::as_bool).unwrap_or(true);
     let d = s.active().ok_or(EngineError::NoDocument)?;
@@ -1434,6 +1443,10 @@ mod place_resolution_tests;
 #[cfg(test)]
 #[path = "file_cmds/layers_to_files_groups_tests.rs"]
 mod layers_to_files_groups_tests;
+
+#[cfg(test)]
+#[path = "file_cmds/layers_to_files_destination_tests.rs"]
+mod layers_to_files_destination_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

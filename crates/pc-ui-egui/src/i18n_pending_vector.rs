@@ -1407,4 +1407,7 @@
     "Keep colour numbers (appearance may change)",
     "Cancel leaves the document unchanged.",
     "{layer} Mask",
+    // Layers to Files alerts.
+    "Please specify destination.",
+    "Destination does not exist.",
 ]

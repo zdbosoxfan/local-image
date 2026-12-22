@@ -174,6 +174,25 @@ fn engine_commands_open_their_dialogs() {
 }
 
 #[test]
+fn layers_to_files_keeps_its_dialog_until_the_destination_exists() {
+    let (mut app, ctx) = app_with(1);
+    let id = menu(&mut app, &ctx, "file.export.layersToFiles", json!({})).unwrap()["dialog"].as_u64().unwrap();
+    let fields = &mut app.ui.dialog_mut(id).unwrap().fields;
+    assert_eq!(fields["dir"], "", "an unsaved document has no folder to suggest");
+    fields.insert("prefix".into(), json!("mine"));
+    let missing = std::env::temp_dir().join(format!("photocraft-l2f-dialog-{}", std::process::id())).join("nope");
+    for (dir, message) in [(json!(""), "Please specify destination."), (json!(missing.to_string_lossy()), "Destination does not exist.")] {
+        app.ui.dialog_mut(id).unwrap().fields.insert("dir".into(), dir.clone());
+        assert!(crate::dialogs::confirm(&mut app, id).is_err(), "{dir}");
+        let alert = app.ui.dialogs.pop().unwrap();
+        assert_eq!((alert.kind, &alert.fields["message"]), (DialogKind::Error, &json!(message)));
+        let dialog = app.ui.dialogs.last().unwrap();
+        assert_eq!((dialog.id, &dialog.fields["dir"], &dialog.fields["prefix"]), (id, &dir, &json!("mine")));
+        assert_eq!(app.ui.dialogs.len(), 1);
+    }
+}
+
+#[test]
 fn apply_image_and_calculations_open_dialogs_without_editing() {
     for id in ["image.applyImage", "image.calculations"] {
         let (mut app, ctx) = app_with(1);
