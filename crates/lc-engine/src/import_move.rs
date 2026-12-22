@@ -370,7 +370,7 @@ fn sync_destination(path: &Path, expected: &FileIdentity, content: lightcraft_pr
     if injected(Fault::FailDestinationFileSync) {
         return Err(io::Error::other("destination file sync failed (injected)"));
     }
-    expected.handle.as_file().sync_all()?;
+    li_fs::sync_file(expected.handle.as_file())?;
     if injected(Fault::FailDestinationDirSync) {
         return Err(io::Error::other("destination directory sync failed (injected)"));
     }

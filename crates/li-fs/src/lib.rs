@@ -101,13 +101,31 @@ pub fn preserve_access(file: &File, mut mode: u32, group: u32, read_acl: impl Fn
 pub fn syncs_on_this_thread() -> u64 {
     SYNCS.with(Cell::get)
 }
-fn sync_file(file: &File) -> io::Result<()> {
+/// Flush `file` to stable storage. On macOS that is `F_FULLFSYNC`, which an SMB share refuses with
+/// ENOTSUP: such a volume gets a plain `fsync`, the strongest flush it offers.
+pub fn sync_file(file: &File) -> io::Result<()> {
+    flush(file, File::sync_all)
+}
+/// As [`sync_file`], without metadata that reading the content back does not need.
+pub fn sync_file_data(file: &File) -> io::Result<()> {
+    flush(file, File::sync_data)
+}
+fn flush(file: &File, sync: fn(&File) -> io::Result<()>) -> io::Result<()> {
     SYNCS.with(|n| n.set(n.get() + 1));
+    let flushed = sync(file);
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    if NO_FULL_FLUSH.with(Cell::get) {
-        return Err(rustix::io::Errno::NOTSUP.into());
+    let flushed = if NO_FULL_FLUSH.with(Cell::get) { Err(io::Error::from(rustix::io::Errno::NOTSUP)) } else { flushed };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Err(error) = &flushed
+        && [rustix::io::Errno::NOTSUP, rustix::io::Errno::OPNOTSUPP].iter().any(|e| error.raw_os_error() == Some(e.raw_os_error()))
+    {
+        #[cfg(test)]
+        if file.metadata()?.is_file() {
+            FILE_FSYNCS.with(|n| n.set(n.get() + 1));
+        }
+        return rustix::io::retry_on_intr(|| rustix::fs::fsync(file)).map_err(Into::into);
     }
-    file.sync_all()
+    flushed
 }
 /// Thread-local fault injection: file writes by this crate on this thread fail after `bytes` bytes.
 #[doc(hidden)]
