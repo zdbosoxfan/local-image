@@ -72,7 +72,8 @@ impl SettingsHashes {
 // 28: a raw whose JPEG fits no camera look keeps its camera profile's colour.
 // 29: a fitted camera look matrix whose rows aren't led by their own channel is refused.
 // 30: a camera look matrix that tinted grey is fitted with grey kept neutral.
-pub const RENDER_CACHE_VERSION: u64 = 30;
+// 31: a camera look keeps a small subject's colour in a mostly neutral photo.
+pub const RENDER_CACHE_VERSION: u64 = 31;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
 pub const THUMB_SIZES: [usize; 4] = [128, 256, 384, 512];
