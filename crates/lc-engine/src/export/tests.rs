@@ -277,7 +277,7 @@ fn the_conflict_policy_still_applies_to_files_already_on_disk() {
 /// Write `batch` (name, bytes) into `out` on a fake disk that holds `before` and tells letter case
 /// apart or not (`blind`); the disk afterwards, sorted, and whether any photo was skipped.
 fn export_on_disk(blind: bool, before: &[(&str, &[u8])], batch: &[(&str, &[u8])], conflict: Conflict) -> (Vec<(String, Vec<u8>)>, bool) {
-    let same = |a: &str, b: &str| if blind { a.eq_ignore_ascii_case(b) } else { a == b };
+    let same = |a: &str, b: &str| if blind { a.to_lowercase() == b.to_lowercase() } else { a == b };
     let disk = std::cell::RefCell::new(before.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect::<Vec<_>>());
     let exists = |p: &str| disk.borrow().iter().any(|(q, _)| same(q, p));
     let guard = std::sync::Arc::new(crate::originals::OriginalGuard::default());
@@ -317,17 +317,20 @@ fn export_on_disk(blind: bool, before: &[(&str, &[u8])], batch: &[(&str, &[u8])]
 /// holds the file from an earlier export.
 #[test]
 fn photos_of_one_batch_whose_names_differ_only_in_case_never_replace_or_skip_each_other() {
-    let batch: &[(&str, &[u8])] = &[("Sunset.jpg", b"one"), ("sunset.jpg", b"two")];
-    for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
-        for before in [&[][..], &[("out/Sunset.jpg", &b"old"[..])][..]] {
-            // Skip keeps the file that was there, and the second photo's name in another case is that file
-            if conflict == Conflict::Skip && !before.is_empty() {
-                continue;
+    // also letters that are upper case already and fold to another one: the Kelvin sign, `ϴ`, `ẞ`
+    for (first, second) in [("Sunset.jpg", "sunset.jpg"), ("\u{212a}.jpg", "k.jpg"), ("\u{3f4}.jpg", "\u{3b8}.jpg"), ("\u{1e9e}.jpg", "\u{df}.jpg")] {
+        let at = format!("out/{first}");
+        for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Unique] {
+            for before in [&[][..], &[(at.as_str(), &b"old"[..])][..]] {
+                // Skip keeps the file that was there, and the second photo's name in another case is that file
+                if conflict == Conflict::Skip && !before.is_empty() {
+                    continue;
+                }
+                let (disk, skipped) = export_on_disk(true, before, &[(first, b"one"), (second, b"two")], conflict);
+                let ours = disk.iter().filter(|(_, b)| b.as_slice() != b"old").count();
+                assert!(!skipped, "{first:?} {conflict:?} {before:?}: {disk:?}");
+                assert_eq!(ours, 2, "{first:?} {conflict:?} {before:?}: both photos are on disk: {disk:?}");
             }
-            let (disk, skipped) = export_on_disk(true, before, batch, conflict);
-            let ours = disk.iter().filter(|(_, b)| b.as_slice() != b"old").count();
-            assert!(!skipped, "{conflict:?} {before:?}: {disk:?}");
-            assert_eq!(ours, 2, "{conflict:?} {before:?}: both photos are on disk: {disk:?}");
         }
     }
 }
@@ -352,11 +355,17 @@ fn on_a_case_sensitive_disk_names_that_differ_only_in_case_stay_two_files() {
 
 /// The same on the disk the tests run on, whichever kind it is (APFS on macOS doesn't tell case
 /// apart, most Linux file systems do): two exports of `Sunset` and `sunset` (or Greek `Φως` and
-/// `ΦΩΣ`, whose lower case differs in the final sigma) with Overwrite keep both photos and their
-/// sidecars.
+/// `ΦΩΣ`, whose lower case differs in the final sigma, or the Kelvin sign and `k`, whose upper case
+/// differs) with Overwrite keep both photos and their sidecars.
 #[test]
 fn names_that_differ_only_in_case_keep_both_photos_on_the_real_disk() {
-    for (tag, first, second) in [("latin", "Sunset", "sunset"), ("greek", "Φως", "ΦΩΣ")] {
+    for (tag, first, second) in [
+        ("latin", "Sunset", "sunset"),
+        ("greek", "Φως", "ΦΩΣ"),
+        ("kelvin", "\u{212a}", "k"),
+        ("theta", "\u{3f4}", "\u{3b8}"),
+        ("sharp-s", "\u{1e9e}", "\u{df}"),
+    ] {
         names_keep_both_photos_on_the_real_disk(tag, first, second);
     }
 }

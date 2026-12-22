@@ -709,9 +709,11 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 
 /// `path` in one case, so names that differ only in letter case share it (`Sunset.jpg`,
 /// `sunset.jpg`). Upper case: lower case tells the Greek final sigma apart (`Φως`, `ΦΩΣ` → `φως`,
-/// `φωσ`). Wider than a disk's own folding, which only costs a same-file question.
+/// `φωσ`). Lower case first: some letters are upper case already and still fold to another one, as
+/// a disk folds them (the Kelvin sign and `k`, `ϴ` and `θ`, `ẞ` and `ß`). Wider than a disk's own
+/// folding, which only costs a same-file question.
 fn case_key(path: &str) -> String {
-    path.to_uppercase()
+    path.to_lowercase().to_uppercase()
 }
 
 /// Run prepared exports in order: pick each one's path, and hand the bytes (and sidecars) to
