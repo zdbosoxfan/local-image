@@ -96,8 +96,8 @@ fn desc_bool(d: &Descriptor, key: &str) -> Option<bool> {
 pub enum Channels {
     /// Records 1..=3 are R, G, B.
     Rgb,
-    /// Record 1 is the gray channel (Levels read it into `master` when record 0 is neutral, else it
-    /// applies to all three display channels).
+    /// Record 1 is the gray channel (read into `master` when record 0 is neutral, else applied to all
+    /// three display channels).
     Gray,
     /// Records 1..=4 are cyan, magenta, yellow, black ([`ToneSpace::Cmyk`]).
     Cmyk,
@@ -138,6 +138,7 @@ pub fn parse(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>, channels: Channels
         (Adjustment::Curves { black, .. }, _) => black.clear(),
         _ => {}
     }
+    let line = || vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 1.0, output: 1.0 }];
     match (&mut a, channels) {
         (_, Channels::Rgb | Channels::Cmyk | Channels::Lab) => {}
         (Adjustment::Levels { master, per_channel, .. }, Channels::Gray) => {
@@ -151,15 +152,18 @@ pub fn parse(key: &[u8; 4], data: &[u8], cged: Option<&[u8]>, channels: Channels
                 *per_channel = [g.clone(), g.clone(), g];
             }
         }
-        (Adjustment::Curves { per_channel, .. }, Channels::Gray) => {
-            let g = per_channel[0].clone();
-            *per_channel = [g.clone(), g.clone(), g];
+        (Adjustment::Curves { master, per_channel, .. }, Channels::Gray) => {
+            // The same record-1 layout as Levels, behind a straight record 0.
+            if photocraft_doc::adjust::is_identity_curve(master) {
+                *master = per_channel[0].clone();
+                *per_channel = [line(), line(), line()];
+            } else {
+                let g = per_channel[0].clone();
+                *per_channel = [g.clone(), g.clone(), g];
+            }
         }
         (Adjustment::Levels { per_channel, .. }, Channels::Other) => *per_channel = Default::default(),
-        (Adjustment::Curves { per_channel, .. }, Channels::Other) => {
-            let line = || vec![CurvePoint { input: 0.0, output: 0.0 }, CurvePoint { input: 1.0, output: 1.0 }];
-            *per_channel = [line(), line(), line()];
-        }
+        (Adjustment::Curves { per_channel, .. }, Channels::Other) => *per_channel = [line(), line(), line()],
         _ => {}
     }
     a
@@ -1194,6 +1198,33 @@ mod tests {
         assert_eq!(read(&gray, &neutral()), (gray.clone(), [neutral(), neutral(), neutral()]));
         // Both records set: both kept, so the rendering does not change.
         let extra = LevelsChannel { in_white: 230.0 / 255.0, ..Default::default() };
+        assert_eq!(read(&gray, &extra), (gray, [extra.clone(), extra.clone(), extra]));
+    }
+
+    #[test]
+    fn gray_curves_reads_first_channel_record_into_master() {
+        let pts = |v: &[(u8, u8)]| v.iter().map(|&(i, o)| CurvePoint { input: f32::from(i) / 255.0, output: f32::from(o) / 255.0 }).collect::<Vec<_>>();
+        let line = || pts(&[(0, 0), (255, 255)]);
+        let gray = pts(&[(0, 20), (128, 160), (255, 240)]);
+        let read = |master: &[CurvePoint], first: &[CurvePoint]| {
+            let a = Adjustment::Curves {
+                master: master.to_vec(),
+                per_channel: [first.to_vec(), pts(&[(0, 40), (255, 255)]), line()],
+                space: ToneSpace::Rgb,
+                black: Vec::new(),
+            };
+            let b = write(&a);
+            match parse(&b[0].0, &b[0].1, None, Channels::Gray) {
+                Adjustment::Curves { master, per_channel, .. } => (master, per_channel),
+                other => panic!("{other:?}"),
+            }
+        };
+        // Photoshop's layout: the gray curve in record 1 behind a straight record 0.
+        assert_eq!(read(&line(), &gray), (gray.clone(), [line(), line(), line()]));
+        // A gray curve already in record 0 stays there.
+        assert_eq!(read(&gray, &line()), (gray.clone(), [line(), line(), line()]));
+        // Both records bent: both kept, so the rendering does not change.
+        let extra = pts(&[(0, 0), (200, 255)]);
         assert_eq!(read(&gray, &extra), (gray, [extra.clone(), extra.clone(), extra]));
     }
 
