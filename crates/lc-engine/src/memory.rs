@@ -19,7 +19,8 @@ use serde::Serialize;
 /// - an eighth for the GPU renderer's pool of recycled buffers (trimmed when the app is idle).
 ///
 /// The rest is headroom for what isn't cached (renders in progress, textures, the UI). Default:
-/// a quarter of the machine's RAM, at most 1.5 GiB (`LIGHTCRAFT_MEMORY_MB` overrides it).
+/// a quarter of the machine's RAM (of a container's or cgroup's memory limit when that is
+/// smaller), at most 1.5 GiB (`LIGHTCRAFT_MEMORY_MB` overrides it).
 pub fn default_budget() -> usize {
     if let Some(mb) = std::env::var("LIGHTCRAFT_MEMORY_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|m| *m >= 64) {
         return mb << 20;
@@ -31,13 +32,13 @@ pub fn default_budget() -> usize {
     }
 }
 
-/// Physical memory (bytes), when the platform tells us without native calls.
+/// Memory the process may use (bytes), when the platform tells us without native calls: physical
+/// RAM, held on Linux to the memory limit of the process's cgroup (a container, a Flatpak, a
+/// systemd scope with `MemoryMax`, a CI runner) when that is smaller.
 pub(crate) fn total_ram() -> Option<usize> {
     #[cfg(target_os = "linux")]
     {
-        let s = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let kb: usize = s.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse().ok()?;
-        Some(kb * 1024)
+        lightcraft_sysmem::effective_total().map(|b| usize::try_from(b).unwrap_or(usize::MAX))
     }
     #[cfg(target_os = "macos")]
     {
@@ -292,5 +293,21 @@ impl crate::Session {
         let b = set_budget(bytes);
         self.media.set_budget(cache_share(b));
         b
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    /// Inside a container or a systemd scope with `MemoryMax`, the budget is sized from the limit,
+    /// not the machine's RAM.
+    #[test]
+    fn total_ram_honours_the_cgroup_limit() {
+        let ram = super::total_ram().unwrap() as u64;
+        let info = std::fs::read_to_string("/proc/meminfo").unwrap();
+        let physical = lightcraft_sysmem::profile::parse_meminfo(&info).0.unwrap();
+        assert!(ram <= physical, "total_ram {ram} above the installed {physical}");
+        if let Some(limit) = lightcraft_sysmem::limits::cgroup_memory().limit {
+            assert!(ram <= limit, "total_ram {ram} above the cgroup limit {limit}");
+        }
     }
 }
