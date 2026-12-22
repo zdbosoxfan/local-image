@@ -23,6 +23,8 @@ fn bad(msg: impl Into<String>) -> EngineError {
 pub fn transform_bounds(doc: &Document, layer: &Layer) -> Rect {
     let content = match &layer.content {
         LayerContent::Group(g) => g.children.iter().map(|l| transform_bounds(doc, l)).fold(Rect::EMPTY, |a, b| a.union(&b)),
+        // The pixels it shows: the Eraser leaves its colour in pixels at alpha 0.
+        LayerContent::Raster(s) => photocraft_compose::bounds::painted_bounds(s),
         _ => layer.surface().map_or(Rect::EMPTY, photocraft_compose::bounds::content_bounds),
     };
     let content =
