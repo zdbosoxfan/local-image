@@ -234,6 +234,19 @@ fn for_each_pos(frame: &Frame, w: usize, h: usize, out: &mut GrayFrame, f: impl 
     });
 }
 
+/// Whether [`shape_alpha_tone`] may read `img` and `log_l` for `shape`: the one it never reads can
+/// be left empty.
+pub fn shape_reads(shape: &MaskShape) -> (bool, bool) {
+    match shape {
+        MaskShape::Subject { seg: Some(_) }
+        | MaskShape::Sky { seg: Some(_), .. }
+        | MaskShape::Landscape { seg: Some(_), .. }
+        | MaskShape::Background { seg: Some(_) } => (false, false),
+        MaskShape::Object { .. } | MaskShape::Prompt { .. } | MaskShape::People { .. } => (false, true),
+        _ => (true, true),
+    }
+}
+
 pub fn shape_alpha(shape: &MaskShape, frame: &Frame, w: usize, h: usize, img: &RgbFrame, log_l: &GrayFrame, ev: f32) -> GrayFrame {
     shape_alpha_tone(shape, frame, w, h, img, log_l, ev, None)
 }

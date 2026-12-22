@@ -1553,8 +1553,8 @@ fn masks_impl(
         }
         let plane_index = offset as usize / n;
         if lightcraft_pipeline::masks::uses_subject_matting(m) {
-            // The iterative matting solver is shared with CPU rendering. AI shapes already
-            // use host RGB/log-luminance; retain that cache and upload the finalized plane.
+            // The iterative matting solver is shared with CPU rendering: it reads the image and
+            // its log luminance on the host, and the finalized plane is uploaded.
             crate::record_cpu_stage("mask matting");
             let img = host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone();
             let l = host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone();
@@ -1713,9 +1713,10 @@ fn masks_impl(
                 }
                 None => {
                     crate::record_cpu_stage("mask shape");
-                    // no kernel: evaluate on the CPU
-                    let img = host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone();
-                    let l = host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone();
+                    // no kernel: evaluate on the CPU, copying back only what the shape reads
+                    let (reads_img, reads_log) = lightcraft_pipeline::masks::shape_reads(&comp.shape);
+                    let img = if reads_img { host.lin.get_or_insert_with(|| Arc::new(cx.read_rgb(lin, w, h))).clone() } else { Arc::default() };
+                    let l = if reads_log { host.log_l.get_or_insert_with(|| Arc::new(cx.read_plane(log_l, w, h))).clone() } else { Arc::default() };
                     let mut v = lightcraft_pipeline::masks::shape_alpha_tone(
                         &comp.shape,
                         frame,
