@@ -5,7 +5,7 @@
 //!   fits a local linear model `α ≈ aᵀI + b` in every window, so the mask takes on the image's
 //!   soft transitions (hair, blur) inside a band of `radius` pixels around the selection edge.
 //!   "Smart radius" adapts the band per pixel to the transition width observed in the image.
-//! * Then, in Photoshop's order: Smooth, Feather (Gaussian, σ = feather / 2), Contrast and
+//! * Then, in Photoshop's order: Smooth, Feather (Gaussian, σ from `FEATHER_SIGMAS`), Contrast and
 //!   Shift Edge (a curve on each pixel's coverage).
 //! * **Decontaminate colours** replaces fringe colours by the normalised-convolution average of
 //!   nearby fully selected pixels, blended by `amount` and the fringe's transparency.
@@ -49,6 +49,10 @@ impl Default for RefineParams {
 
 /// Guided-filter regulariser (colour guide, samples in 0–1).
 pub const EPS: f32 = 1e-4;
+/// Feather (px) → Gaussian σ (px), fitted so a straight 8-bit edge reproduces the reference
+/// application's coverage at its measured feathers: the two pixels beside the edge, and the width
+/// of the transition. σ between points is interpolated linearly.
+const FEATHER_SIGMAS: [(f32, f32); 5] = [(0.0, 0.0), (0.5, 0.7), (1.0, 1.07), (2.0, 1.79), (4.0, 4.07)];
 
 impl RefineParams {
     fn gf_radius(&self) -> usize {
@@ -58,7 +62,15 @@ impl RefineParams {
         self.smooth.clamp(0.0, 100.0) / 100.0 * 4.0
     }
     fn feather_sigma(&self) -> f32 {
-        self.feather.max(0.0) / 2.0
+        let f = self.feather.max(0.0);
+        let (last_f, last_sigma) = FEATHER_SIGMAS[FEATHER_SIGMAS.len() - 1];
+        if f >= last_f {
+            // Not measured past the table: σ grows by half the feather, continuing from the last point.
+            return last_sigma + (f - last_f) / 2.0;
+        }
+        let i = FEATHER_SIGMAS.partition_point(|&(x, _)| x <= f);
+        let ((f0, s0), (f1, s1)) = (FEATHER_SIGMAS[i - 1], FEATHER_SIGMAS[i]);
+        s0 + (s1 - s0) * (f - f0) / (f1 - f0)
     }
     /// The factor Shift Edge multiplies each pixel's odds by: `49^(shift / 100)`, 1 at 0%.
     fn shift_odds(&self) -> f32 {
@@ -345,6 +357,17 @@ fn shift_coverage(v: f32, k: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feather_sigma_grows_with_feather_past_the_measured_table() {
+        let mut last = 0.0;
+        for feather in [0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 4.5, 6.0, 10.0] {
+            let sigma = RefineParams { feather, ..Default::default() }.feather_sigma();
+            assert!(sigma > last, "feather {feather}: sigma {sigma} did not grow past {last}");
+            last = sigma;
+        }
+    }
+
     #[test]
     fn max_square_matches_naive() {
         let (w, h) = (17, 11);

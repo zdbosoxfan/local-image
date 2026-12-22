@@ -145,7 +145,7 @@ pub fn apply_output(doc: &mut Document, id: LayerId, mask: Surface, output: &Bac
 
 /// Edge refinement after Select Subject: a narrow smart radius and a little smoothing, so soft
 /// edges and hair get partial coverage instead of a hard cut.
-const REFINE: RefineParams = RefineParams { radius: 2.0, smart_radius: true, smooth: 10.0, feather: 0.5, contrast: 10.0, shift_edge: 0.0 };
+const REFINE: RefineParams = RefineParams { radius: 2.0, smart_radius: true, smooth: 10.0, feather: 0.18, contrast: 10.0, shift_edge: 0.0 };
 
 /// Remove Background needs an unlocked pixel or smart object layer. The pixel lock does not hold a
 /// smart object back: its pixels stay as they are.
@@ -268,6 +268,15 @@ mod tests {
     use photocraft_algo::segment::Rng;
     use photocraft_doc::LayerId;
     use photocraft_geom::Rect;
+
+    /// The feather alone barely reaches past a hard edge, so Remove Background keeps no fringe.
+    #[test]
+    fn the_cutout_feather_leaves_a_hard_edge_hard() {
+        let (w, h) = (24, 5);
+        let hard: Vec<f32> = (0..w * h).map(|i| if i % w < 12 { 1.0 } else { 0.0 }).collect();
+        let soft = matting::refine_buffer(None, &hard, w, h, &RefineParams { feather: REFINE.feather, ..Default::default() });
+        assert!(soft[2 * w + 12] < 0.01, "{}", soft[2 * w + 12]);
+    }
 
     fn session_with(w: u32, h: u32, depth: u32, px: impl Fn(u32, u32) -> [f32; 3]) -> Session {
         let mut s = Session::new();

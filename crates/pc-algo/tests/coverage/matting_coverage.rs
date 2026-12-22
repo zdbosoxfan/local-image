@@ -9,8 +9,8 @@ use photocraft_raster::Surface;
 #[test]
 fn refine_params_halo_and_spread_reflect_parameters() {
     let p = RefineParams { radius: 10.0, smart_radius: true, smooth: 50.0, feather: 6.0, contrast: 10.0, shift_edge: 20.0 };
-    assert_eq!(p.halo(), 48);
-    assert_eq!(p.spread(), 26);
+    assert_eq!(p.halo(), 55);
+    assert_eq!(p.spread(), 33);
 }
 
 /// Parameters far outside the UI range saturate the sums instead of overflowing them.

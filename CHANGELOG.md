@@ -176,6 +176,7 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- Select and Mask's Feather matches the measured edge at 0.5 to 4 px, and is wider above that.
 - Merge to HDR Pro keeps the white balance of the source photos; greys in a colourful scene no longer
   pick up a cast.
 - A brush whose Angle follows Pen Tilt lays the tip across the pen's lean instead of along it.
