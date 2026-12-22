@@ -164,7 +164,7 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
         written.push(path.to_string());
         Ok(())
     };
-    let to = crate::export::Destination { dir, exact: None };
+    let to = crate::export::Destination { dir: dir.clone(), exact: None };
     crate::export::export_batch(s, &[id], &opts, &to, &mut write, &|path| Path::new(path).exists()).map_err(|e| bad(C, e))?;
     let out = written.into_iter().find(|w| w.ends_with(".tif")).ok_or_else(|| bad(C, "nothing was written"))?;
     let r = s.execute("library.import", &json!({"paths": [out]}))?;
@@ -179,8 +179,9 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
             .and_then(|i| s.catalog.photo(lightcraft_catalog::PhotoId(i)))
             .filter(|p| !p.deleted)
             .and_then(|p| match &p.source {
-                Source::File { path } => Some((p.id, path.clone())),
-                Source::Demo { .. } => None,
+                // the same bytes alone don't make another photo this one's copy, and the editor needs a file that exists
+                Source::File { path } if is_edit_copy(&opts, &ph, &dir, path) && Path::new(path).is_file() => Some((p.id, path.clone())),
+                _ => None,
             });
         if existing.as_ref().is_none_or(|(_, path)| *path != out)
             && let Err(e) = std::fs::remove_file(&out)
@@ -198,6 +199,15 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
     stack_on_top(s, new, id.0);
     s.selection = crate::Selection::single(lightcraft_catalog::PhotoId(new));
     Ok(json!({"path": out, "id": new, "original": id.0}))
+}
+
+/// Whether the file `copy` is where and as [`edit_external`] writes the copies of `original`: in `dir`, with the name
+/// `opts` gives it (a `-2` for a taken name follows it).
+fn is_edit_copy(opts: &crate::export::ExportOptions, original: &lightcraft_catalog::Photo, dir: &str, copy: &str) -> bool {
+    use lightcraft_catalog::query::folder_key;
+    let stem = |path: &str| Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Path::new(copy).parent().is_some_and(|p| folder_key(&p.to_string_lossy()) == folder_key(dir))
+        && stem(copy).starts_with(&stem(&opts.file_name_for(original, 1)))
 }
 
 /// Stack an edit copy on top of its original, expanded so both show.
