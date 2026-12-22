@@ -383,6 +383,43 @@ fn merge_down_keeps_pixels_of_both_layers_including_off_canvas() {
 }
 
 #[test]
+fn merging_clipped_layers_keeps_the_image() {
+    use photocraft_geom::Rect;
+    for command in ["layer.mergeDown", "layer.mergeLayers"] {
+        let mut s = session();
+        let mut painted = |area: Rect, color: [f32; 4]| {
+            let id = s.execute("layer.new.layer", json!({})).unwrap()["layer"].as_u64().unwrap();
+            s.edit("Paint", |doc, _| {
+                doc.layer_mut(photocraft_doc::LayerId(id)).unwrap().surface_mut().unwrap().fill_rect(area, &color);
+                Ok(())
+            })
+            .unwrap();
+            id
+        };
+        // Both clipped layers are wider than their base, and the upper one's shadow also falls on
+        // the base below them, where neither has pixels.
+        painted(Rect::new(4, 4, 16, 16), [1.0, 0.0, 0.0, 1.0]);
+        let lower = painted(Rect::new(0, 0, 20, 10), [0.0, 1.0, 0.0, 1.0]);
+        let upper = painted(Rect::new(10, 2, 20, 8), [0.0, 0.0, 1.0, 1.0]);
+        for id in [lower, upper] {
+            s.execute("layer.setProps", json!({"layer": id, "clipped": true})).unwrap();
+        }
+        s.execute("layer.layerStyle.globalLight", json!({"angle": 45})).unwrap();
+        s.execute("layer.layerStyle.dropShadow", json!({"layer": upper, "distance": 5, "size": 2})).unwrap();
+        s.execute("layer.select", json!({"layer": upper})).unwrap();
+        if command == "layer.mergeLayers" {
+            s.execute("layer.select", json!({"layer": lower, "mode": "add"})).unwrap();
+        }
+        let before = photocraft_compose::flatten(&s.active().unwrap().doc);
+        s.execute(command, json!({})).unwrap();
+        let after = photocraft_compose::flatten(&s.active().unwrap().doc);
+        // The blended shadow is stored at the document's 8 bits.
+        let worst = before.px.iter().flatten().zip(after.px.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst <= 1.0 / 255.0, "{command} changed the image by {worst}");
+    }
+}
+
+#[test]
 fn multiple_layers_align_to_active_selection() {
     let mut s = session();
     let mut ids = Vec::new();
