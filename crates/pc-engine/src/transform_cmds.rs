@@ -258,13 +258,13 @@ pub(crate) fn transform_layer(doc_sel: Option<&Surface>, group: Locks, l: &mut L
     transform_layer_map(doc_sel, group, l, &m, affine, interp, None)
 }
 
-/// [`transform_layer`] of a whole layer for a Perspective Crop of a document whose canvas was
-/// `canvas`: its pixels keep their colour and opacity up to that canvas's edges
-/// ([`warp_surface_in_canvas`]).
-pub(crate) fn transform_layer_in_canvas(l: &mut Layer, h: &Homography, interp: Interp, canvas: Rect) -> Result<()> {
+/// [`transform_layer`] of a whole layer from a document whose canvas is `canvas` (the one a
+/// Perspective Crop cuts, or a smart object's unpacked contents): its pixels keep their colour and
+/// opacity up to that canvas's edges ([`warp_surface_in_canvas`]).
+pub(crate) fn transform_layer_in_canvas(l: &mut Layer, h: &Homography, affine: Option<Affine>, interp: Interp, canvas: Rect) -> Result<()> {
     let m = QuadMap::Projective(*h);
     check_layer_budget(None, l, &m)?;
-    transform_layer_map(None, Locks::default(), l, &m, None, interp, Some(canvas))
+    transform_layer_map(None, Locks::default(), l, &m, affine, interp, Some(canvas))
 }
 
 /// local-image: [`transform_layer`] through a [`QuadMap`]: a folded (concave or self-crossing)

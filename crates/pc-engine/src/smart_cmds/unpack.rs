@@ -10,6 +10,7 @@ use photocraft_algo::transform::Interp;
 use photocraft_cms::Intent;
 use photocraft_color::BlendMode;
 use photocraft_doc::{Document, Group, Layer, LayerContent, LayerId, Metadata, Pattern, SmartObject, SmartSource};
+use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
 use super::{decode_source, detach_psd, other, placement, shift_layer, smart, source_bytes};
@@ -18,8 +19,9 @@ use crate::{EngineError, Result, Session};
 
 /// The smart object's contents as layers in `doc`'s colour model, profile and depth, still in
 /// source pixel coordinates, with the contents' patterns (pattern fills and effects reference
-/// them by id). A Background becomes a normal layer (it can't sit above others).
-fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<(Vec<Layer>, Vec<Pattern>)> {
+/// them by id) and the contents' canvas. A Background becomes a normal layer (it can't sit above
+/// others).
+fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<(Vec<Layer>, Vec<Pattern>, Rect)> {
     let (name, bytes) = source_bytes(&doc.metadata, &sm.source).ok_or_else(|| other("the smart object's contents are unavailable (missing linked file?)"))?;
     let mut src = decode_source(&name, &bytes)?;
     let mode = doc.pixel_format().mode;
@@ -40,7 +42,8 @@ fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Resu
         }
         embed_nested(&src.metadata, l);
     }
-    Ok((layers, src.patterns))
+    let canvas = src.bounds();
+    Ok((layers, src.patterns, canvas))
 }
 
 /// Nested PSD placed layers find their files in the contents' own global blocks, which stay
@@ -63,8 +66,9 @@ fn embed_nested(meta: &Metadata, l: &mut Layer) {
 
 /// Moves unpacked layers from source pixels to where the smart object placed them: an exact
 /// shift for whole-pixel moves, else its transform (type, shapes and nested smart objects stay
-/// live; Distort and Perspective need them rasterized, as Free Transform does).
-fn place(doc: &Document, sm: &SmartObject, layers: &mut [Layer]) -> Result<()> {
+/// live; Distort and Perspective need them rasterized, as Free Transform does). Pixels repeat the
+/// contents' `canvas` edge when shrunk, as the smart object's own render does.
+fn place(doc: &Document, sm: &SmartObject, layers: &mut [Layer], canvas: Rect) -> Result<()> {
     if sm.warp.as_ref().is_some_and(|w| !w.is_identity()) {
         return Err(other("a warped smart object can't be converted to layers; rasterize it instead (Layer › Smart Objects › Rasterize)"));
     }
@@ -78,7 +82,7 @@ fn place(doc: &Document, sm: &SmartObject, layers: &mut [Layer]) -> Result<()> {
     let h = placement(sm);
     let affine = sm.perspective.is_none().then_some(sm.transform);
     for l in layers {
-        released(l, |l| crate::transform_cmds::transform_layer(None, photocraft_doc::Locks::default(), l, &h, affine, Interp::Bicubic))?;
+        released(l, |l| crate::transform_cmds::transform_layer_in_canvas(l, &h, affine, Interp::Bicubic, canvas))?;
         crate::transform_cmds::refresh_text(doc, l)?;
     }
     Ok(())
@@ -161,8 +165,8 @@ pub(super) fn convert_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = &st.doc;
     let so = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     let sm = smart(doc, id)?;
-    let (mut layers, patterns) = contents(doc, sm, intent, bpc)?;
-    place(doc, sm, &mut layers)?;
+    let (mut layers, patterns, canvas) = contents(doc, sm, intent, bpc)?;
+    place(doc, sm, &mut layers, canvas)?;
     let discarded = sm.smart_filters.len();
     let out = unpacked(so, layers);
     let (new_id, group) = (out.id, out.is_group());

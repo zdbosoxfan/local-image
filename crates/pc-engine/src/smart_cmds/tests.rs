@@ -322,6 +322,28 @@ fn transforms_re_render_from_source_losslessly() {
     assert!(active_smart(&smart).perspective.is_some());
 }
 
+/// An opaque placed image scaled down so its edges land on pixel boundaries keeps its border
+/// pixels as opaque as its interior, at every depth.
+#[test]
+fn a_scaled_down_opaque_source_keeps_its_border_opaque() {
+    let image = photocraft_codecs::Image::from_u8(32, 32, photocraft_codecs::ChannelLayout::Rgb, [200, 90, 40].repeat(32 * 32)).unwrap();
+    let png = photocraft_codecs::encode(&image, photocraft_codecs::Format::Png, &Default::default()).unwrap();
+    for depth in DEPTHS {
+        for scale in [0.25, 0.5, 0.75] {
+            let mut s = session(depth);
+            let placed = crate::file_cmds::place_bytes(&mut s, "tile.png", png.clone(), None, &json!({"scale": 100, "center": [32, 24]})).unwrap();
+            s.execute("edit.transform", json!({"layer": placed["layer"], "matrix": [scale, 0, 0, scale, 0, 0], "interpolation": "bicubic"})).unwrap();
+            let surface = active_smart(&s).cache.unwrap();
+            let alpha = |x: i32, y: i32| surface.rgba(x, y)[3];
+            let b = surface.content_bounds();
+            let (cx, cy) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            let inside = alpha(cx, cy);
+            let border = [(b.x0, cy), (b.x1 - 1, cy), (cx, b.y0), (cx, b.y1 - 1), (b.x0, b.y0), (b.x1 - 1, b.y1 - 1)].map(|(x, y)| alpha(x, y));
+            assert!(border.iter().all(|&a| a >= inside - 1e-6), "depth {depth}, scale {scale}: border {border:?} fainter than interior {inside} in {b:?}");
+        }
+    }
+}
+
 /// The contents' box centre in document pixels under `sm`'s placement: what Reset Transform keeps.
 fn placed_centre(s: &Session, sm: &SmartObject) -> (f64, f64) {
     let b = source_box(&s.active().unwrap().doc, sm).unwrap().unwrap();

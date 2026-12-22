@@ -113,7 +113,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 let locks = l.locks;
                 l.locks.position = false;
                 l.locks.all = false;
-                crate::transform_cmds::transform_layer_in_canvas(l, &hm, interp, old_canvas)?;
+                crate::transform_cmds::transform_layer_in_canvas(l, &hm, None, interp, old_canvas)?;
                 l.locks = locks;
             }
         }
