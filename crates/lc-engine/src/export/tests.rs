@@ -742,6 +742,20 @@ fn naming_uses_the_rename_tokens() {
     assert_eq!(o("{title}").file_name_for(&p, 1), "DSC_0815.jpg");
 }
 
+/// A name made only of dots (a creator of `.` or `..` under `{creator}`) never becomes a hidden
+/// file: the original name is used.
+#[test]
+fn a_dots_only_creator_does_not_make_a_hidden_file_name() {
+    for (format, want) in [(ExportFormat::Jpeg, "IMG_1.jpg"), (ExportFormat::Original, "IMG_1.cr2")] {
+        for dots in [".", "..", " . "] {
+            let mut p = named("IMG_1.cr2");
+            p.meta.creator = dots.into();
+            let o = ExportOptions { format, naming: "{creator}".into(), ..Default::default() };
+            assert_eq!(o.file_name_for(&p, 1), want, "{dots:?}");
+        }
+    }
+}
+
 #[test]
 fn params_round_trip() {
     let o = ExportOptions {
