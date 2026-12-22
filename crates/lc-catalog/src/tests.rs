@@ -642,3 +642,19 @@ fn date_groups_ignores_a_non_ascii_captured() {
     assert_eq!((g[0].year.as_str(), g[0].count), ("2026", 1));
     assert_eq!(g[0].days.iter().map(|d| d.1).sum::<usize>(), 1);
 }
+
+/// A batch that succeeded inside a batch that fails is taken back by its inverse, which is a batch
+/// too. When that inverse cannot go through as a whole (it puts the stack back before the photo the
+/// stack holds), its ops are taken back one by one, so the photo is not lost with the stack.
+#[test]
+fn the_inverse_of_a_nested_batch_is_taken_back_op_by_op() {
+    let mut c = Catalog::new();
+    let ids = ["a.jpg", "b.jpg"].map(|name| photo(&mut c, name, "2026-01-01T10:00:00"));
+    let stack = c.alloc_stack_id();
+    c.apply(Op::AddStack { stack: Stack { id: stack, photos: ids.to_vec(), collapsed: false } }).unwrap();
+    let before = c.clone();
+    // the inner batch goes through (the photo goes, then its stack); the outer one fails after it
+    let inner = Op::Batch { ops: vec![Op::RemovePhoto { id: ids[0] }, Op::RemoveStack { id: stack }] };
+    c.apply(Op::Batch { ops: vec![inner, Op::SetRating { id: PhotoId(9_999), rating: 1 }] }).unwrap_err();
+    assert_eq!(c.photos().collect::<Vec<_>>(), before.photos().collect::<Vec<_>>());
+}

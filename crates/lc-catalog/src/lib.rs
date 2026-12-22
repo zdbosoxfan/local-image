@@ -274,6 +274,15 @@ impl std::fmt::Debug for AlbumIndex {
     }
 }
 
+/// `op` and, when it is a batch, the ops in it (nested batches too), each alone and in the order the
+/// batch lists them.
+fn unbatch(op: Op, out: &mut Vec<Op>) {
+    match op {
+        Op::Batch { ops } => ops.into_iter().for_each(|op| unbatch(op, out)),
+        op => out.push(op),
+    }
+}
+
 impl Catalog {
     pub fn new() -> Catalog {
         Catalog { next_photo: 1, next_album: 1, next_stack: 1, ..Default::default() }
@@ -664,8 +673,13 @@ impl Catalog {
                     match self.apply_inner(op) {
                         Ok(inv) => inverses.push(inv),
                         Err(e) => {
-                            // roll back what was applied
-                            for inv in inverses.into_iter().rev() {
+                            // Roll back what was applied, newest first. A batch among the inverses
+                            // (that of a nested batch that went through) goes op by op, in the order
+                            // it lists them: as a whole it would stop at the first op that cannot go
+                            // yet, and its later ops (the one that makes the first possible) never run.
+                            let mut todo = Vec::new();
+                            inverses.into_iter().rev().for_each(|inv| unbatch(inv, &mut todo));
+                            for inv in todo {
                                 let _ = self.apply_inner(inv);
                             }
                             return Err(e);
