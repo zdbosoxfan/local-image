@@ -627,7 +627,7 @@ fn photomerge(s: &mut Session, p: &Value) -> Result<Value> {
             ))
         },
         |s, (doc, mut info): (Document, Value)| {
-            info["document"] = json!(s.add_document(doc, None));
+            info["document"] = json!(s.add_unsaved_document(doc));
             Ok(info)
         },
     )
@@ -722,7 +722,7 @@ fn merge_to_hdr(s: &mut Session, p: &Value) -> Result<Value> {
         false,
         move |ctx| merge_hdr_document(srcs, icc, &params, &name, t0, ctx),
         |s, (doc, mut info)| {
-            info["document"] = json!(s.add_document(doc, None));
+            info["document"] = json!(s.add_unsaved_document(doc));
             Ok(info)
         },
     )
@@ -957,7 +957,7 @@ fn crop_and_straighten(s: &mut Session, _p: &Value) -> Result<Value> {
         bg.locks.transparency = true;
         bg.locks.position = true;
         nd.layers.push(bg);
-        let idx = s.add_document(nd, None);
+        let idx = s.add_unsaved_document(nd);
         out.push(json!({"document": idx, "width": pw, "height": ph, "angle": f.angle, "center": f.center}));
     }
     Ok(json!({"photos": out}))

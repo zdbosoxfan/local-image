@@ -573,6 +573,28 @@ fn selecting_a_layer_does_not_dirty_the_document() {
 }
 
 #[test]
+fn documents_made_from_channels_start_unsaved() {
+    for (id, params, made) in [
+        ("channel.duplicate", json!({"channel": "red", "document": "new"}), 1),
+        ("channel.split", json!({}), 3),
+        ("channel.merge", json!({"mode": "rgb", "documents": [1, 2, 3]}), 1),
+        ("image.calculations", json!({"source1": {"channel": "red"}, "source2": {"channel": "green"}, "result": "newDocument"}), 1),
+    ] {
+        let mut s = session_with_doc();
+        for _ in 0..3 {
+            s.execute("file.new", json!({"width": 64, "height": 48, "mode": "gray"})).unwrap();
+        }
+        s.set_active(0);
+        let blank: Vec<_> = s.documents().iter().map(|d| d.doc.id).collect();
+        s.execute(id, params).unwrap();
+        let (kept, new): (Vec<_>, Vec<_>) = s.documents().iter().partition(|d| blank.contains(&d.doc.id));
+        assert_eq!(new.len(), made, "{id}");
+        assert!(new.iter().all(|d| d.is_dirty()), "{id}: closing the result must ask to save it");
+        assert!(kept.iter().all(|d| !d.is_dirty()), "{id}: untouched blank documents stay clean");
+    }
+}
+
+#[test]
 fn coalesced_edits_share_one_history_step() {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": 20, "height": 20})).unwrap();
