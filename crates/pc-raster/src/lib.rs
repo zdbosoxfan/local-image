@@ -8,7 +8,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![expect(clippy::let_underscore_must_use, clippy::map_err_ignore, reason = "baseline 2026-10-25: unreviewed")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -778,20 +778,30 @@ impl Surface {
 
     /// Convert to another pixel format (depth and/or model; colour models via [`convert_pixel`]).
     pub fn convert(&self, to: PixelFormat) -> Surface {
-        let mut out = Surface::with_default(to, &convert_pixel(&self.format, &to, &self.default_pixel()));
+        let mut px = convert_pixel(&self.format, &to, &self.default_pixel());
+        let mut out = Surface::with_default(to, &px);
         let from_n = self.channels();
         let mut src = vec![0.0f32; from_n];
+        // Coordinates that share a tile (a solid fill) share its converted tile too.
+        let mut converted: HashMap<*const Tile, Arc<Tile>> = HashMap::new();
         for (c, t) in &self.tiles {
+            if let Some(tile) = converted.get(&Arc::as_ptr(t)) {
+                out.tiles.insert(*c, tile.clone());
+                continue;
+            }
             let dst = out.tile_mut(*c);
             let px_count = (TILE_SIZE * TILE_SIZE) as usize;
             for i in 0..px_count {
                 for (k, v) in src.iter_mut().enumerate() {
                     *v = read_sample(&t.data, self.format.sample, i * from_n + k);
                 }
-                let px = convert_pixel(&self.format, &to, &src);
+                convert_pixel_into(&self.format, &to, &src, &mut px);
                 for (k, v) in px.iter().enumerate() {
                     write_sample(&mut dst.data, to.sample, i * to.channels() + k, *v);
                 }
+            }
+            if let Some(tile) = out.tiles.get(c) {
+                converted.insert(Arc::as_ptr(t), tile.clone());
             }
         }
         out
@@ -818,16 +828,22 @@ pub fn decode_pixel(format: &PixelFormat, bytes: &[u8]) -> Vec<f32> {
 /// Convert one pixel between formats via sRGB RGBA (CMYK through the built-in CMYK profile;
 /// the engine's mode conversions use the document's profiles instead).
 pub fn convert_pixel(from: &PixelFormat, to: &PixelFormat, px: &[f32]) -> Vec<f32> {
+    let mut out = vec![0.0; to.channels()];
+    convert_pixel_into(from, to, px, &mut out);
+    out
+}
+
+/// [`convert_pixel`] without allocating: fills the `to.channels()` values of `out`.
+fn convert_pixel_into(from: &PixelFormat, to: &PixelFormat, px: &[f32], out: &mut [f32]) {
     if from.mode == to.mode {
         let n = from.mode.color_channels();
-        let mut out: Vec<f32> = px[..n].to_vec();
+        out[..n].copy_from_slice(&px[..n]);
         if to.alpha {
-            out.push(if from.alpha { px[n] } else { 1.0 });
+            out[n] = if from.alpha { px[n] } else { 1.0 };
         }
-        return out;
+    } else {
+        from_rgba_into(to, to_rgba(from, px), out);
     }
-    let rgba = to_rgba(from, px);
-    from_rgba(to, rgba)
 }
 
 pub fn to_rgba(format: &PixelFormat, px: &[f32]) -> [f32; 4] {
