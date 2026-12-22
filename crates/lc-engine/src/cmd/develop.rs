@@ -737,7 +737,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .iter()
                     .filter_map(|id| {
                         let d = s.develop_of(*id)?;
-                        let settings = s.transfer_settings(*id, &d, &partial);
+                        let settings = s.paste_settings(*id, &d, &partial);
                         s.develop_op(*id, settings, "Paste from Previous")
                     })
                     .collect::<Vec<_>>();
@@ -770,7 +770,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .iter()
                     .filter_map(|id| {
                         let d = s.develop_of(*id)?;
-                        let settings = s.transfer_settings(*id, &d, &clip);
+                        let settings = s.paste_settings(*id, &d, &clip);
                         s.develop_op(*id, settings, "Paste Settings")
                     })
                     .collect::<Vec<_>>();
@@ -799,7 +799,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let ops = targets
                     .into_iter()
                     .filter_map(|(x, d)| {
-                        let settings = s.transfer_settings(x, &d, &partial);
+                        let settings = s.paste_settings(x, &d, &partial);
                         s.develop_op(x, settings, "Sync Settings")
                     })
                     .collect::<Vec<_>>();
