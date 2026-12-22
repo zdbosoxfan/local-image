@@ -153,10 +153,7 @@ fn forget(spec: &ModelSpec) {
         denoise::greycard::forget();
     }
     for slot in [&SUBJECT, &SKY, &DEPTH] {
-        let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if g.as_ref().is_some_and(|(key, _)| key.model == spec.id) {
-            *g = None;
-        }
+        slot.forget_if(|key| key.model == spec.id);
     }
 }
 
@@ -170,9 +167,9 @@ pub(crate) fn forget_group(group: Group) {
         sam::forget();
         return;
     }
-    let Some(slot) = slot(group) else { return };
-    let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *g = None;
+    if let Some(slot) = slot(group) {
+        slot.forget();
+    }
 }
 
 #[cfg(test)]
