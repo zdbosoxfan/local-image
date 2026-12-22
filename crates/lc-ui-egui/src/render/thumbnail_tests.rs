@@ -474,6 +474,42 @@ fn raw_quick_path_frames_build_no_jobs() {
     assert_eq!(app.renderer.pending.get(&Slot::Thumb(PhotoId(1))).map(|p| p.1), Some(crate::panels::grid::BACKGROUND_THUMB_PRIORITY));
 }
 
+/// A thumbnail that failed while its drive was away is asked for again once the file is back, with
+/// no change to the library: an unedited raw from its camera preview on. The failure stands while
+/// the file is missing, and when it is there but can't be read.
+#[test]
+fn a_missing_file_found_back_is_asked_again() {
+    let (thumb, quick) = (Slot::Thumb(PhotoId(1)), Slot::ThumbQuick(PhotoId(1)));
+    for raw in [false, true] {
+        let (mut s, mut p) = (Session::new(), (*photo()).clone());
+        if raw {
+            s.media.preview_loader = Some(Arc::new(|_: &str, _| None));
+            p.kind = lightcraft_catalog::MediaKind::Raw;
+            p.develop = Arc::new(p.camera_defaults());
+        }
+        let here = Arc::new(AtomicBool::new(false));
+        let probe = here.clone();
+        s.media.availability.set_probe(Arc::new(move |_| probe.load(Ordering::SeqCst)));
+        let (mut app, work, ctx) = fixture_with(s, p);
+        let fail = |app: &mut crate::LightcraftApp| {
+            request(app);
+            poll_until(app, &ctx, |r| !r.is_pending(quick));
+            request(app);
+            let (slot, job) = take_job(&work);
+            assert_eq!(slot, thumb);
+            finish(app, &work, &ctx, slot, RenderResult { rendered: Err("No such file or directory (os error 2)".into()), ..job.cancelled() });
+            request(app);
+        };
+        fail(&mut app);
+        assert!(!app.renderer.is_pending(thumb) && !app.renderer.is_pending(quick), "raw {raw}: still missing");
+        here.store(true, Ordering::SeqCst);
+        request(&mut app);
+        assert!(app.renderer.is_pending(if raw { quick } else { thumb }), "raw {raw}: found back");
+        fail(&mut app);
+        assert!(!app.renderer.is_pending(thumb) && !app.renderer.is_pending(quick), "raw {raw}: there but unreadable");
+    }
+}
+
 #[test]
 fn closing_import_review_cancels_queued_and_running_identities() {
     let (mut app, work, ctx) = fixture();
