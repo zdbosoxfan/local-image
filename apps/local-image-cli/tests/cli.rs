@@ -485,6 +485,32 @@ fn run_refuses_to_write_over_photos_a_merge_reads() {
     assert_ne!(std::fs::read(&second).unwrap(), before, "--in-place left the original unchanged");
 }
 
+/// `--out` to the file of an open document that a merge uses is refused too, also when an earlier
+/// command opened it.
+#[test]
+fn run_refuses_to_write_over_an_open_photo_a_merge_uses() {
+    let d = tmp("run-merge-open");
+    let (first, second) = (d.join("first.png"), d.join("second.png"));
+    write_png(&first, 16, 16, 1);
+    write_png(&second, 16, 16, 2);
+    let before = std::fs::read(&second).unwrap();
+    let open = json!({"path": second, "as": "png"}).to_string();
+    for id in ["file.automate.photomerge", "file.automate.mergeToHdrPro"] {
+        let o = bin()
+            .arg("run")
+            .arg(&first)
+            .args(["--cmd", "file.openAs", "--params", &open, "--cmd", id, "--params", r#"{"useOpenDocuments":true}"#, "--out"])
+            .arg(d.join(".").join("second.png"))
+            .output()
+            .unwrap();
+        let (stdout, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(o.status.code(), Some(1), "{id}: {err}");
+        assert!(stdout.contains(r#""command":"file.openAs""#) && !stdout.contains(id), "{id}: {stdout}");
+        assert!(err.contains("is the input file") && err.contains("--in-place"), "{id}: {err}");
+        assert_eq!(std::fs::read(&second).unwrap(), before, "{id} changed the original");
+    }
+}
+
 /// An `--out` folder that is the `--in` folder, however it is spelt, is refused before
 /// anything is written, unless `--in-place` asks for it.
 #[test]

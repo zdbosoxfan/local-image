@@ -34,8 +34,8 @@ USAGE:
       [--in-place] [--tiff-layers] [--tiff-compression <none|lzw|zip>] [--tiff-transparency <on|off>] [--tiff-pyramid]
       Open a file, run engine commands in order, save the result. Each --params
       applies to the preceding --cmd. Prints each command's JSON result. An --out that is the
-      <file>, or a file Photomerge or Merge to HDR Pro reads, is refused, as the result would replace
-      the original; --in-place allows it.
+      <file>, or a file or open document Photomerge or Merge to HDR Pro merges, is refused, as the
+      result would replace the original; --in-place allows it.
   local-image-cli batch --actions <actions.json> --in <dir> --out <dir> [--recursive] [--naming <template>] [--start-serial <n>]
       [--stop-on-error] [--error-log <file>] [--format <ext>] [--quality <1-100>] [--in-place] [--tiff-layers]
       [--tiff-compression <none|lzw|zip>] [--tiff-transparency <on|off>] [--tiff-pyramid]
@@ -434,6 +434,11 @@ fn run_cmds(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> R {
         if let Some(dest) = a.get("--out")
             && matches!(id.as_str(), "file.automate.photomerge" | "file.automate.mergeToHdrPro")
         {
+            if photo_cmds::uses_open_documents(&params) {
+                for input in h.session.documents().iter().filter_map(|doc| doc.path.as_deref()) {
+                    refuse_overwriting_input(a, input, dest)?;
+                }
+            }
             for input in photo_cmds::input_files(&params).map_err(|e| format!("`{id}`: {e}"))? {
                 refuse_overwriting_input(a, &input, dest)?;
             }
