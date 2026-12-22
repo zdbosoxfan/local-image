@@ -132,3 +132,45 @@ fn the_smart_object_contents_are_16_bit() {
     let SmartSource::Embedded { file_name, bytes } = &smart.source else { panic!("not embedded") };
     assert_eq!(import(file_name, bytes).unwrap().depth, SampleType::U16);
 }
+
+/// Two photos focused on opposite halves, stacked and blended: the saved JPEG keeps the bottom
+/// photo's camera (EXIF) and title (XMP).
+#[test]
+fn a_blended_stack_saves_the_bottom_photos_metadata() {
+    let dir = tmp("stack-metadata");
+    let photo = |name: &str, title: &str, sharp_left: bool| {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 48, "height": 32, "background": "#808080"})).unwrap();
+        s.edit("focused half", |doc, active| {
+            let fmt = doc.pixel_format();
+            let surf = doc.layer_mut(active.unwrap()).and_then(Layer::surface_mut).unwrap();
+            for y in 0..32 {
+                for x in (0..48).filter(|x| (*x < 24) == sharp_left) {
+                    let v = if (x / 3 + y / 3) % 2 == 0 { 0.2 } else { 0.8 };
+                    surf.fill_rect(Rect::new(x, y, x + 1, y + 1), &photocraft_raster::from_rgba(&fmt, [v, v, v, 1.0]));
+                }
+            }
+            let camera = photocraft_algo::exif::CameraInfo { model: Some(title.into()), ..Default::default() };
+            doc.metadata.exif = Some(photocraft_algo::exif::build(&camera).into());
+            Ok(())
+        })
+        .unwrap();
+        s.execute("file.fileInfo", json!({"title": title})).unwrap();
+        let path = join(&dir, name);
+        save_doc(doc(&s), &path, None).unwrap();
+        path
+    };
+    let left = photo("left.png", "Left frame", true);
+    let right = photo("right.jpg", "Right frame", false);
+    for (top, bottom, title) in [(&left, &right, "Right frame"), (&right, &left, "Left frame")] {
+        let mut s = load(json!({"paths": [top, bottom]}));
+        s.execute("select.allLayers", json!({})).unwrap();
+        s.execute("edit.autoBlendLayers", json!({"method": "stack"})).unwrap();
+        let out = join(&dir, "blended.jpg");
+        s.execute("file.saveACopy", json!({"path": out})).unwrap();
+        let saved = import("blended.jpg", &std::fs::read(&out).unwrap()).unwrap();
+        let camera = photocraft_algo::exif::read(saved.metadata.exif.as_ref().unwrap());
+        assert_eq!(camera.model.as_deref(), Some(title));
+        assert_eq!(read_file_info(saved.metadata.xmp.as_deref())["title"], title);
+    }
+}

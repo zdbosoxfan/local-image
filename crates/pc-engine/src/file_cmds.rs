@@ -942,6 +942,9 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
     let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), base.mode, depth);
     stack.resolution_dpi = base.resolution_dpi;
     stack.icc_profile = base.icc_profile.clone();
+    // The base's camera and photo details too, but not its PSD resources: they describe its own layers.
+    stack.metadata.exif = base.metadata.exif.clone();
+    stack.metadata.xmp = base.metadata.xmp.clone();
     let fmt = stack.pixel_format();
     // Layers are stored bottom first, so the first file goes in last.
     for (name, d) in docs.iter().rev() {
@@ -1382,7 +1385,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Files into Stack…",
             &["File", "Scripts"],
             None,
-            r##"{"paths":[str]|folder,"createSmartObject":bool=false} → new document with one layer per file (inside one smart object with createSmartObject)"##,
+            r##"{"paths":[str]|folder,"createSmartObject":bool=false} → new document with one layer per file (inside one smart object with createSmartObject). Photographic metadata comes from the bottom layer's source file"##,
             native,
             load_files_into_stack
         ),
