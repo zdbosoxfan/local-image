@@ -1511,8 +1511,10 @@ fn alpha_len(s: &DevelopSettings, n: usize) -> usize {
 /// followed by the blurred chromaticity when local Moiré / Noise need it) and their adjustment
 /// terms. Shapes without a kernel (Sky, Subject, …) run on the CPU.
 fn masks(cx: &mut Cx<'_>, lin: &Buf, prep: &Prep, plan: &Plan<'_>, host: &mut Host, info: &SourceInfo) -> (Option<Buf>, Vec<[f32; MASK_TERMS]>) {
-    masks_impl(cx, lin, prep, plan, host, info, false)
+    masks_impl(cx, lin, prep, plan, host, info, None)
 }
+/// [`masks`]; for a develop layer's masks on the finished image below it, `photo` is what Color
+/// Range compares instead: the photo before the stack, its settings and its source.
 #[allow(clippy::too_many_arguments)]
 fn masks_impl(
     cx: &mut Cx<'_>,
@@ -1521,7 +1523,7 @@ fn masks_impl(
     plan: &Plan<'_>,
     host: &mut Host,
     info: &SourceInfo,
-    developed: bool,
+    photo: Option<(&Buf, &DevelopSettings, &SourceInfo)>,
 ) -> (Option<Buf>, Vec<[f32; MASK_TERMS]>) {
     use lightcraft_develop::{MaskOp, MaskShape};
     let s = &*plan.settings;
@@ -1610,11 +1612,9 @@ fn masks_impl(
                 MaskShape::ColorRange { samples, refine } => {
                     let samples = &samples[..samples.len().min(lightcraft_pipeline::masks::MAX_COLOR_RANGE_SAMPLES)];
                     if selection.is_none() {
+                        let (lin, s, info) = photo.unwrap_or((lin, s, info));
                         let mut fp = FinishParams::new(s, frame, info, w, h, plan.px_per_long, lightcraft_pipeline::OutputSpace::Srgb);
                         fp.tone = lightcraft_pipeline::masks::selection_tone(s, info);
-                        if developed {
-                            fp.mode = FinishMode::Layer;
-                        }
                         let present = Present { clarity: false, texture: false, dark: false, sharp: false, chroma: false };
                         let (block, tab) = finish_block(&fp, &[], &present);
                         let tab = cx.gpu.upload(&tab);
@@ -2363,6 +2363,7 @@ fn render_stack(
         }
     };
     let mut keep = vec![base];
+    let photo = (prep.selection.as_ref().map_or(&**prepared_lin, |(img, _)| &**img), original, info);
     let mut overlay = if req.overlay == lightcraft_pipeline::Overlay::SkinToneRange(None) {
         req.overlay
             .skin(original)
@@ -2422,7 +2423,7 @@ fn render_stack(
                 ms.masks[0].tools = Default::default();
                 let mp = layer_plan(plan, ms, ik);
                 let p = prepare(cx, &input, &mp, req, &mut Planes::default(), info.sensor_scale);
-                let (a, _) = masks_impl(cx, &input, &p, &mp, &mut Host::default(), &li, true);
+                let (a, _) = masks_impl(cx, &input, &p, &mp, &mut Host::default(), &li, Some(photo));
                 a.map(Arc::new)
             };
             let scalar = lightcraft_pipeline::masks::scalar_alpha(m).unwrap_or(0.0);
@@ -2522,7 +2523,7 @@ fn render_stack(
             settings.masks.push(mask);
             let mp = Plan { settings: std::borrow::Cow::Owned(settings), ..plan.clone() };
             let p = prepare(cx, input, &mp, req, &mut Planes::default(), info.sensor_scale);
-            masks_impl(cx, input, &p, &mp, &mut Host::default(), &SourceInfo::default(), true)
+            masks_impl(cx, input, &p, &mp, &mut Host::default(), &SourceInfo::default(), Some(photo))
         };
         overlay = alpha.map(Arc::new);
     }

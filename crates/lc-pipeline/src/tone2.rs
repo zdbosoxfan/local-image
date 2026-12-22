@@ -421,17 +421,11 @@ pub fn tone_map(s: &lightcraft_develop::DevelopSettings, info: &crate::SourceInf
 /// The global tone of scene-linear `c` (see the module docs); display linear out, in 0..1.
 #[inline]
 pub fn tone_px(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] {
-    if tone.is_working_identity() {
-        return c;
-    }
     crate::finish::gamut_map(tone_px_working(tone, v, c), [0.2627, 0.6780, 0.0593]).0
 }
 
 /// Tone response before display gamut containment, for a developed stack's Background.
 pub fn tone_px_working(tone: &ToneMap, v: &ToneMethod, c: [f32; 3]) -> [f32; 3] {
-    if tone.is_working_identity() {
-        return c;
-    }
     if v.agx {
         let y = li_color::luminance_2020(c);
         let c = if y > 0.0 { c.map(|x| x * decode_scene(tone.apply(y)) / y) } else { c };

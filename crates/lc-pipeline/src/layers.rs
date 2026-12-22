@@ -6,7 +6,8 @@
 //! proofing and quantization run once, after the stack. Imported `Mask::adjust` stays in the
 //! Background's established stages; it is not converted into a stacked tool set.
 //!
-//! Spatial tools build their fields from this layer's input, not from the source. Exposure is
+//! Spatial tools and masks read this layer's input, not the source; only a Color Range mask
+//! compares the photo's own colours, which are the ones the picker samples. Exposure is
 //! a linear gain; contrast is log slope about 0.18 without a second camera tone map. WB is a
 //! chromatic adaptation relative to the Background white. RAW reconstruction is Background-only.
 //! Filled coverage uses a scalar, including the exposure-only fast path. Cached prefixes are
@@ -332,6 +333,10 @@ pub(crate) fn stack(
     } else {
         None
     };
+    let coverage = |m: &Mask, input: &RgbFrame| match crate::masks::scalar_alpha(m) {
+        Some(a) => crate::masks::Alpha::Scalar(a),
+        None => crate::masks::Alpha::Spatial(crate::masks::evaluate_layer(m, input, prep, plan, original, info)),
+    };
     for m in evaluated(original).filter(|m| !m.tools.is_empty()) {
         let k = key(ik, m);
         if req.overlay == crate::Overlay::SkinToneRange(Some(m.id)) {
@@ -339,37 +344,12 @@ pub(crate) fn stack(
         }
         if let Some((_, Some(out))) = cache.outputs.get(keep.len()).filter(|p| p.0 == k) {
             if req.overlay.mask(original).is_some_and(|mask| mask.id == m.id) {
-                let log = input.map(crate::local::log_lum);
-                let alpha = crate::masks::scalar_alpha(m).map(crate::masks::Alpha::Scalar).unwrap_or_else(|| {
-                    crate::masks::Alpha::Spatial(crate::masks::evaluate_one_tone(
-                        m,
-                        &plan.frame,
-                        plan.w,
-                        plan.h,
-                        &input,
-                        &log,
-                        0.0,
-                        Some(&crate::ToneMap::working_identity()),
-                    ))
-                });
-                masks.push(crate::masks::Evaluated { id: m.id, alpha, adjust: m.adjust });
+                masks.push(crate::masks::Evaluated { id: m.id, alpha: coverage(m, &input), adjust: m.adjust });
             }
             input = out.clone();
         } else {
             layer_renders += 1;
-            let log = if crate::masks::scalar_alpha(m).is_none() { input.map(crate::local::log_lum) } else { li_raster::GrayFrame::new(0, 0) };
-            let alpha = crate::masks::scalar_alpha(m).map(crate::masks::Alpha::Scalar).unwrap_or_else(|| {
-                crate::masks::Alpha::Spatial(crate::masks::evaluate_one_tone(
-                    m,
-                    &plan.frame,
-                    plan.w,
-                    plan.h,
-                    &input,
-                    &log,
-                    0.0,
-                    Some(&crate::ToneMap::working_identity()),
-                ))
-            });
+            let alpha = coverage(m, &input);
             let mut out = (*input).clone();
             if matches!(alpha, crate::masks::Alpha::Scalar(0.0)) {
                 // No covered pixels: no tool field or pixel evaluation is needed.

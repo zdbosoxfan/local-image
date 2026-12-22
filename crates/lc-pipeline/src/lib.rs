@@ -1014,8 +1014,7 @@ fn finish_stack(prep: &Prepared, plan: &Plan<'_>, info: &SourceInfo, req: &Rende
             && !prep.masks.iter().any(|mask| mask.id == m.id)
         {
             // A hidden layer selects on the finished layers below it, approximated by the stack.
-            let log = prep.img.map(local::log_lum);
-            Some(masks::evaluate_one_tone(m, &plan.frame, plan.w, plan.h, &prep.img, &log, 0.0, Some(&ToneMap::working_identity())))
+            Some(masks::evaluate_layer(m, &prep.img, prep, plan, &plan.settings, info))
         } else {
             overlay_alpha(req.overlay, plan, prep, info)
         };

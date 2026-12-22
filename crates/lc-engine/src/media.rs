@@ -71,6 +71,7 @@ impl SettingsHashes {
 // The Camera look follows a DNG's own profile curve under Automatic.
 // 28: Basic and Color switched off are left out of the render. The switches were in the settings
 // before, so such a photo keeps its hash while it now renders differently.
+// Color Range layers select by the photo's own colours, not the finished image's below them.
 pub const RENDER_CACHE_VERSION: u64 = 28;
 
 /// Thumbnails render at one of these long edges (so window/cell size changes reuse the cache).
