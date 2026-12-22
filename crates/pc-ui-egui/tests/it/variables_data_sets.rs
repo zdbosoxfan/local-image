@@ -93,3 +93,26 @@ fn malformed_variable_entries_are_dropped_before_an_edit() {
         assert!(state["dataSets"].as_array().unwrap().iter().all(|s| s["values"].as_array().unwrap().iter().all(|v| v.is_object())), "{page}: {state}");
     }
 }
+
+#[test]
+fn ok_drops_a_variable_whose_layer_was_deleted() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), photocraft_ui_egui::Services::default());
+    app.run("file.new", json!({"width": 64, "height": 64})).unwrap();
+    let kept = app.run("layer.new.layer", json!({})).unwrap()["layer"].clone();
+    let deleted = app.run("layer.new.layer", json!({})).unwrap()["layer"].clone();
+    app.run(
+        "image.variables.define",
+        json!({"defs": [{"name": "kept", "layer": kept, "type": "visibility"}, {"name": "deleted", "layer": deleted, "type": "visibility"}]}),
+    )
+    .unwrap();
+    let values = json!([{"variable": "kept", "kind": "visibility", "value": false}, {"variable": "deleted", "kind": "visibility", "value": false}]);
+    app.run("image.variables.dataSets", json!({"dataSets": [{"name": "A", "values": values}]})).unwrap();
+    app.run("layer.delete", json!({"layer": deleted})).unwrap();
+
+    let opened = photocraft_ui_egui::menus::invoke(&mut app, &egui::Context::default(), "image.variables.define", json!({})).unwrap();
+    photocraft_ui_egui::dialogs::confirm(&mut app, opened["dialog"].as_u64().unwrap()).unwrap();
+
+    let variables = &app.session.active().unwrap().doc.variables;
+    assert_eq!(variables.defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["kept"]);
+    assert_eq!(variables.data_sets[0].values.iter().map(|v| v.variable.as_str()).collect::<Vec<_>>(), ["kept"]);
+}
