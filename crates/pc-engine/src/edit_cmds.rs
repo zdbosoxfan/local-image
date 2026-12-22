@@ -6,6 +6,7 @@ use photocraft_doc::adjust::LevelsChannel;
 use photocraft_doc::{Adjustment, Document, Layer, LayerContent, LayerId};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -53,7 +54,8 @@ fn active_id(s: &Session) -> Result<LayerId> {
     s.active().and_then(|d| d.active_layer).ok_or(EngineError::Other("no active layer".into()))
 }
 
-/// The pixels of `src` inside the selection (or all of them), as a straight-alpha surface.
+/// The pixels of `src` inside the selection (or all of them), as a straight-alpha surface. Tiles
+/// the copy takes whole and unchanged are shared with `src`; only the others are read and written.
 fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
     let fmt = src.format();
     let with_alpha = PixelFormat::new(fmt.mode, fmt.sample, true);
@@ -67,7 +69,37 @@ fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
     }
     // Only the selected area is read: converting the whole layer (a 24 MP Background gaining
     // alpha) cost about a second per Layer via Copy (#668).
-    let n = with_alpha.channels();
+    let mut shared = Vec::new();
+    let mut convert = crate::allocation::capacity(area.tiles().count(), "copying pixels")?;
+    let blank_default = fmt.alpha && src.default_bytes() == out.default_bytes();
+    for tc in area.tiles() {
+        let tr = tc.rect().intersect(&area);
+        match src.tile(tc) {
+            Some(tile) if fmt.alpha && tr == tc.rect() && sel.is_none_or(|m| crate::fill_cmds::Mask::of(m, tc).full(tr)) => {
+                shared.push((tc, tile.clone()));
+            }
+            // Transparent in the layer, as it already is in the clip.
+            None if blank_default => {}
+            _ => convert.push(tr),
+        }
+    }
+    // A bounded batch at a time, so at most a few tiles per thread are held as `f32`.
+    for batch in convert.chunks(rayon::current_num_threads().max(1) * 4) {
+        let lifted = batch.par_iter().map(|r| lift_region(src, sel, *r, with_alpha.channels())).collect::<Result<Vec<_>>>()?;
+        for (r, px) in batch.iter().zip(&lifted) {
+            out.try_write_region(*r, px).map_err(|e| crate::allocation::error("copying pixels", &e.to_string()))?;
+        }
+    }
+    out.put_tiles(shared);
+    out.prune();
+    let bounds = out.content_bounds();
+    Ok(Clip::new(out, bounds))
+}
+
+/// [`lift`] over one rectangle: `src`'s pixels with alpha (`n` channels), the selection
+/// multiplied into it.
+fn lift_region(src: &Surface, sel: Option<&Surface>, area: Rect, n: usize) -> Result<Vec<f32>> {
+    let fmt = src.format();
     let mut px = if fmt.alpha {
         crate::allocation::read_region(src, area, "copying pixels")?
     } else {
@@ -88,10 +120,7 @@ fn lift(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Result<Clip> {
             p[n - 1] *= a[0];
         }
     }
-    out.try_write_region(area, &px).map_err(|e| crate::allocation::error("copying pixels", &e.to_string()))?;
-    out.prune();
-    let bounds = out.content_bounds();
-    Ok(Clip::new(out, bounds))
+    Ok(px)
 }
 
 fn copy(s: &mut Session, merged: bool) -> Result<Value> {
@@ -911,6 +940,77 @@ mod tests {
             }
             assert!((half[3] - 0.5).abs() < 0.01 && (half[0] - 0.2).abs() < 0.01, "@{depth}: {half:?}");
             assert_eq!(surf.content_bounds(), Rect::new(5, 5, 20, 15), "@{depth}");
+        }
+    }
+
+    /// The whole area lifted through one buffer: the oracle for the tiled [`lift`].
+    fn lift_reference(src: &Surface, sel: Option<&Surface>, canvas: Rect) -> Clip {
+        let fmt = src.format();
+        let with_alpha = PixelFormat::new(fmt.mode, fmt.sample, true);
+        let area = match sel {
+            Some(m) => m.content_bounds().intersect(&canvas),
+            None => src.content_bounds().intersect(&canvas),
+        };
+        let mut out = Surface::new(with_alpha);
+        let px = lift_region(src, sel, area, with_alpha.channels()).unwrap();
+        out.try_write_region(area, &px).unwrap();
+        out.prune();
+        let bounds = out.content_bounds();
+        Clip::new(out, bounds)
+    }
+
+    fn noise(fmt: PixelFormat, r: Rect, seed: u32) -> Surface {
+        let mut s = Surface::new(fmt);
+        let n = r.width() as usize * r.height() as usize * fmt.channels();
+        let data: Vec<f32> = (0..n as u32)
+            .map(|i| {
+                let mut h = seed.wrapping_mul(0x9e37_79b9) ^ i.wrapping_mul(0x85eb_ca6b);
+                h ^= h >> 13;
+                h = h.wrapping_mul(0xc2b2_ae35);
+                (h >> 16) as f32 / 65535.0
+            })
+            .collect();
+        s.write_region(r, &data);
+        s
+    }
+
+    /// The tiled `lift` gives exactly the whole-area result: with and without alpha, at every
+    /// depth, with no selection, Select All, a partial feathered selection and a selection off
+    /// the tile grid, and for content reaching past the canvas.
+    #[test]
+    fn tiled_lift_matches_the_whole_area_lift() {
+        use photocraft_color::{ColorMode, SampleType};
+        let canvas = Rect::new(0, 0, 700, 600);
+        for sample in [SampleType::U8, SampleType::U16, SampleType::F32] {
+            for alpha in [true, false] {
+                let src = noise(PixelFormat::new(ColorMode::Rgb, sample, alpha), Rect::new(-40, -30, 760, 640), 7);
+                let mut all = Surface::new(PixelFormat::GRAY8);
+                all.fill_rect(canvas, &[1.0]);
+                let mut partial = Surface::new(PixelFormat::GRAY8);
+                partial.fill_rect(Rect::new(100, 50, 600, 550), &[1.0]);
+                partial.write_region(Rect::new(90, 40, 610, 50), &vec![0.5; 520 * 10]);
+                let off_grid = noise(PixelFormat::GRAY8, Rect::new(13, 270, 333, 290), 9);
+                for (name, sel) in [("no selection", None), ("select all", Some(&all)), ("partial", Some(&partial)), ("off grid", Some(&off_grid))] {
+                    let what = format!("{sample:?} alpha {alpha} {name}");
+                    let (new, old) = (lift(&src, sel, canvas).unwrap(), lift_reference(&src, sel, canvas));
+                    assert_eq!(new.bounds, old.bounds, "{what}: bounds");
+                    assert!(new.surface == old.surface, "{what}: pixels differ");
+                }
+            }
+        }
+    }
+
+    /// Copy shares the layer's whole tiles instead of copying them.
+    #[test]
+    fn copy_shares_whole_tiles_with_the_layer() {
+        let canvas = Rect::new(0, 0, 1024, 768);
+        let src = noise(PixelFormat::RGBA8, canvas, 3);
+        let mut all = Surface::new(PixelFormat::GRAY8);
+        all.fill_rect(canvas, &[1.0]);
+        for sel in [None, Some(&all)] {
+            let clip = lift(&src, sel, canvas).unwrap();
+            let shared = src.tiles().filter(|(c, t)| clip.surface.tile(**c).is_some_and(|o| std::sync::Arc::ptr_eq(o, t))).count();
+            assert_eq!(shared, src.tile_count(), "every tile is shared");
         }
     }
 
