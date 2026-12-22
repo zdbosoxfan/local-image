@@ -179,6 +179,7 @@ fn instance_group(id: LayerId, index: usize, children: Vec<Layer>) -> Layer {
         content: LayerContent::Group(Group { children, expanded: false, artboard: None, isolation: photocraft_doc::GroupIsolation::Auto }),
         psd_blocks: Vec::new(),
         psd_id: None,
+        psd_rect: None,
         fill_cache: None,
         link_group: None,
         excluded_channels: 0,

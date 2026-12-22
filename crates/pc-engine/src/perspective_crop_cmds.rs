@@ -72,6 +72,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let bg = s.tools.background;
     s.edit("Perspective Crop", |doc, _| {
         doc.size = Size::new(w, h);
+        crate::image_cmds::clear_psd_rects(&mut doc.layers);
         let fmt = doc.pixel_format();
         for l in doc.layers.iter_mut() {
             let background = l.name == "Background" && l.locks.position && matches!(l.content, LayerContent::Raster(_));

@@ -320,17 +320,21 @@ impl Ex {
         (-1..self.cc as i16).map(|id| ChannelData::new(id, Some(Compression::Raw), Vec::new())).collect()
     }
 
-    fn pixel_channels(&mut self, s: &Surface, name: &str) -> (PsdRect, Vec<ChannelData>) {
+    /// `stored` is the rect the layer was read with (see `Layer::psd_rect`): kept while the
+    /// pixels fit inside it, so margins of untouched pixels aren't cropped on resave.
+    fn pixel_channels(&mut self, s: &Surface, stored: Option<photocraft_geom::Rect>, name: &str) -> (PsdRect, Vec<ChannelData>) {
         let s = if s.format() != self.fmt {
             self.warnings.push(format!("layer \"{name}\": pixels converted from {:?} to {:?}", s.format(), self.fmt));
             s.convert(self.fmt)
         } else {
             s.clone()
         };
-        let r = s.content_bounds();
-        if r.is_empty() {
+        let content = s.content_bounds();
+        if content.is_empty() {
             return (PsdRect::default(), self.empty_channels());
         }
+        // A stored rect too large to gather (a crafted record around a few pixels) is not reused.
+        let r = stored.filter(|k| k.contains_rect(&content) && !sparse_gather(&s, *k, self.memory_budget, self.canvas)).unwrap_or(content);
         if sparse_gather(&s, r, self.memory_budget, self.canvas) {
             self.warnings.push(format!(
                 "layer \"{name}\": its pixels are scattered over {}×{} px, too large to write: saved without its pixels (delete the stray pixels far from the rest and save again)",
@@ -418,8 +422,10 @@ impl Ex {
 
     fn record(&mut self, l: &Layer, extra: Vec<TaggedBlock>, pixels: Option<&Surface>) -> LayerRecord {
         let id = self.layer_id(l);
+        // A Background has no transparency channel, so a margin past the canvas would turn opaque.
+        let stored = l.psd_rect.filter(|_| self.background != Some(l.id));
         let (rect, mut channels) = match pixels {
-            Some(s) => self.pixel_channels(s, &l.name),
+            Some(s) => self.pixel_channels(s, stored, &l.name),
             None => (PsdRect::default(), self.empty_channels()),
         };
         let mut mask = MaskData::None;

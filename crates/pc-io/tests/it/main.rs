@@ -35,6 +35,7 @@ mod psd_embedded_smart;
 mod psd_empty_channels;
 mod psd_font_identity;
 mod psd_kerning;
+mod psd_layer_rect;
 mod psd_structure;
 mod psd_type_bounds;
 mod psd_vertical_type;
