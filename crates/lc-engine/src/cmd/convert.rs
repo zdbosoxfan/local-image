@@ -188,13 +188,21 @@ fn edit_external(s: &mut Session, p: &Value) -> Result<Value> {
             log::warn!("{out}: the unused edit copy could not be removed: {e}");
         }
         let (copy, path) = existing.ok_or_else(|| bad(C, "the edit copy could not be added"))?;
+        // one taken out of the original's stack goes back on top of it; one still in it stays as it is
+        if !s.catalog.stack_of(copy).is_some_and(|st| st.photos.contains(&id)) {
+            stack_on_top(s, copy.0, id.0);
+        }
         s.selection = crate::Selection::single(copy);
         return Ok(json!({"path": path, "id": copy.0, "original": id.0}));
     };
-    // stack: the edit on top of the original, expanded so both show
-    let _ = s.execute("stack.group", &json!({"ids": [new, id.0], "top": new, "collapsed": false}));
+    stack_on_top(s, new, id.0);
     s.selection = crate::Selection::single(lightcraft_catalog::PhotoId(new));
     Ok(json!({"path": out, "id": new, "original": id.0}))
+}
+
+/// Stack an edit copy on top of its original, expanded so both show.
+fn stack_on_top(s: &mut Session, copy: u64, original: u64) {
+    let _ = s.execute("stack.group", &json!({"ids": [copy, original], "top": copy, "collapsed": false}));
 }
 
 /// The op that brings a photo up to date with what its file is now (`info`, a fresh probe), or

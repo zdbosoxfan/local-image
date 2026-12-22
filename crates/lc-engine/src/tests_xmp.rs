@@ -815,6 +815,8 @@ fn external_edit_again_after_the_copy_was_trashed_keeps_the_file_the_restored_co
     let orig = s.active().unwrap();
     let first = s.execute("photo.editExternal", &json!({})).unwrap();
     let copy = first["id"].as_u64().unwrap();
+    // taken out of the original's stack, then deleted
+    s.execute("stack.remove", &json!({"ids": [copy]})).unwrap();
     s.execute("photo.delete", &json!({"ids": [copy]})).unwrap();
     std::fs::remove_file(first["path"].as_str().unwrap()).unwrap();
     s.execute("library.select", &json!({"ids": [orig.0]})).unwrap();
@@ -825,6 +827,8 @@ fn external_edit_again_after_the_copy_was_trashed_keeps_the_file_the_restored_co
     let photo = s.catalog.photo(id).expect("in the library");
     assert!(!photo.deleted, "restored from Recently Deleted");
     assert_eq!(photo.source, lightcraft_catalog::Source::File { path: path.to_string() }, "and its file is there");
+    let st = s.catalog.stack_of(id).expect("stacked on the original again");
+    assert_eq!((st.top(), st.photos.contains(&orig)), (id, true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
