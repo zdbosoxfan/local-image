@@ -61,6 +61,29 @@ fn get_set_reset_by_path() {
 }
 
 #[test]
+fn reset_rejects_an_empty_selector_before_changing_preferences() {
+    let mut s = session();
+    s.execute("prefs.set", json!({"values": {"performance.historyStates": 17, "general.beepWhenDone": true, "colorSettings.bpc": false}})).unwrap();
+    let prefs = s.prefs().clone();
+    let color = s.color.settings.clone();
+    let revision = s.prefs.rev();
+    for params in [json!({"path": "", "section": "performance"}), json!({"section": ""}), json!({"path": null, "section": ""})] {
+        let err = s.execute("prefs.reset", params).unwrap_err().to_string();
+        assert!(err.contains("the selected preference path must not be empty"), "{err}");
+        assert_eq!(s.prefs(), &prefs);
+        assert_eq!(s.color.settings, color);
+        assert_eq!(s.prefs.rev(), revision);
+    }
+
+    for section in ["colorSettings", ""] {
+        s.execute("prefs.set", json!({"path": "performance.historyStates", "value": 17})).unwrap();
+        s.execute("prefs.reset", json!({"path": "performance", "section": section})).unwrap();
+        assert_eq!(s.prefs().performance.history_states, 50);
+        assert_eq!(s.color.settings, color);
+    }
+}
+
+#[test]
 fn reset_one_colour_setting() {
     let mut s = session();
     s.execute("prefs.set", json!({"values": {"colorSettings.bpc": false, "colorSettings.workingRgb": "display-p3"}})).unwrap();

@@ -1725,7 +1725,10 @@ fn prefs_set(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn prefs_reset(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = p.get("path").or_else(|| p.get("section")).and_then(Value::as_str);
+    let path = ["path", "section"].into_iter().find_map(|key| p.get(key)?.as_str());
+    if path == Some("") {
+        return Err(bad("prefs.reset", "the selected preference path must not be empty"));
+    }
     match path {
         Some("colorSettings") => s.color.settings = Default::default(),
         // One colour setting: `Preferences` has no `colorSettings`, so take the default
