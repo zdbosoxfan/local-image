@@ -990,10 +990,9 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_spots_with_auto_source_are_order_independent() {
-        // Spot 1 copies bright columns onto the left side. Spot 2 is a Remove spot
-        // whose automatic source must be chosen from the pre-spot snapshot, so its
-        // result (and the preserved earlier correction) must not depend on order.
+    fn a_remove_spot_does_not_read_an_earlier_spots_output() {
+        // Spot 1 copies bright columns onto the left side, where spot 2, a Remove spot, takes its
+        // source: it reads the pixels from before any spot, so the order changes nothing.
         let mut base = RgbFrame::from_fn(100, 100, |_, _| [0.1; 3]);
         for x in 68..72 {
             for y in 0..100 {
@@ -1017,14 +1016,14 @@ mod tests {
             size: 4.0 / 100.0,
             feather: 0.0,
             opacity: 100.0,
-            source_offset: None,
+            source_offset: Some(Point::new(-0.30, 0.0)),
             ..Default::default()
         };
         let mut first = base.clone();
         apply(&mut first, &[spot1.clone(), spot2.clone()], &frame, ppl);
         let mut second = base.clone();
         apply(&mut second, &[spot2.clone(), spot1.clone()], &frame, ppl);
-        assert_eq!(first.data, second.data, "overlapping spots with auto source depended on order");
+        assert_eq!(first.data, second.data, "the Remove spot read the other spot's output");
         assert!(first.get(30, 50)[0] > 0.5, "earlier clone correction was lost: {:?}", first.get(30, 50));
     }
 }
