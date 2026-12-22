@@ -292,6 +292,7 @@ pub fn proxy_plan<'a>(src: &RgbFrame, plan: &Plan<'a>) -> Plan<'a> {
         px_per_long,
         src_long: plan.src_long,
         geo: 0,
+        nr_key: plan.nr_key,
         lin_key: 0,
         eyes: Vec::new(),
     };

@@ -404,6 +404,7 @@ pub(crate) fn stack(
                     px_per_long: plan.px_per_long,
                     src_long: plan.src_long,
                     geo: plan.geo,
+                    nr_key: None,
                     lin_key: ik,
                     eyes: Vec::new(),
                 };

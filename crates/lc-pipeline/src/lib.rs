@@ -531,7 +531,7 @@ impl StageCache {
         };
         for e in self.lock().iter() {
             add(Arc::as_ptr(&e.sampled) as usize, size(&e.sampled));
-            if let Some((_, l)) = &e.lin {
+            for (_, l) in e.denoised.iter().chain(&e.lin) {
                 add(Arc::as_ptr(l) as usize, size(l));
             }
             if let Some((_, p)) = &e.primary {
@@ -593,6 +593,8 @@ struct CacheEntry {
     src: Arc<RgbFrame>,
     geo: u64,
     sampled: Arc<RgbFrame>,
+    /// `sampled` after [`source_stage`], under [`Plan::nr_key`].
+    denoised: Option<(u64, Arc<RgbFrame>)>,
     lin: Option<(u64, Arc<RgbFrame>)>,
     planes: local::Planes,
     primary: primary::Cached,
@@ -619,6 +621,9 @@ pub struct Plan<'a> {
     pub src_long: usize,
     /// Key of the resampled source (together with the source buffer's identity).
     pub geo: u64,
+    /// Key of the resampled source after [`source_stage`], which white balance, profile and
+    /// retouching changes leave alone. `None` when that stage has nothing to do.
+    pub nr_key: Option<u64>,
     /// Key of the white-balanced, retouched, denoised image (and of the planes computed from it).
     pub lin_key: u64,
     /// Red eye / pet eye corrections with their detected pupils, in output pixels.
@@ -641,6 +646,16 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
     let (wb_t, wb_tint) = local::effective_wb(info, s);
     let eyes = redeye::resolve(src, &s.red_eye, s.orientation, &frame, w, h, px_per_long);
     let d = &s.detail;
+    let nr = (
+        [d.nr_luminance, d.nr_detail, d.nr_color, d.nr_color_detail, d.nr_color_smoothness, d.nr_contrast].map(f64::to_bits),
+        (src_long, s.section_enabled("detail")),
+    );
+    let noise = info.camera_noise.map(|n| (n.a.map(f32::to_bits), n.b.map(f32::to_bits), n.camera_to_working.map(|r| r.map(f32::to_bits))));
+    let nr_key = {
+        let patched: Vec<_> = s.spots.iter().filter(|spot| spot.is_ai() && spot.opacity > 0.0 && spot.patch.is_some()).collect();
+        (!patched.is_empty() || detail::nr_params(s, 1.0).is_some())
+            .then(|| hash_of((geo, format!("{patched:?}"), nr, info.sensor_scale.to_bits(), noise)))
+    };
     let lin_key = hash_of((
         geo,
         [wb_t, wb_tint, info.as_shot_temp, info.as_shot_tint].map(f64::to_bits),
@@ -651,16 +666,11 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
         // the negative conversion runs in this stage (only while it is on: its sliders change
         // nothing while it is off)
         format!("{:?}", negative::params(s)),
-        [d.nr_luminance, d.nr_detail, d.nr_color, d.nr_color_detail, d.nr_color_smoothness, d.nr_contrast].map(f64::to_bits),
-        (src_long, s.section_enabled("detail")),
+        nr,
         // colour calibration runs with the white balance
         format!("{:?}", colorcal::of(info, s)),
         format!("{:?}", info.camera_color),
-        (
-            info.camera_profile.as_ref().map(|p| p.hash64()),
-            info.source_hue_sat.as_ref().map(|p| Arc::as_ptr(p) as usize),
-            info.camera_noise.map(|n| (n.a.map(f32::to_bits), n.b.map(f32::to_bits), n.camera_to_working.map(|r| r.map(f32::to_bits)))),
-        ),
+        (info.camera_profile.as_ref().map(|p| p.hash64()), info.source_hue_sat.as_ref().map(|p| Arc::as_ptr(p) as usize), noise),
         (
             info.baseline_gain.to_bits(),
             info.sensor_scale.to_bits(),
@@ -668,7 +678,7 @@ pub fn plan<'a>(src: &RgbFrame, info: &SourceInfo, s: &'a DevelopSettings, req: 
             info.camera_profile.as_ref().filter(|p| p.look_table.is_some()).map(|_| s.light.exposure.to_bits()),
         ),
     ));
-    Plan { settings, frame, w, h, px_per_long, src_long, geo, lin_key, eyes }
+    Plan { settings, frame, w, h, px_per_long, src_long, geo, nr_key, lin_key, eyes }
 }
 
 /// Whether scene-linear pixel tools still require the host inside a GPU render.
@@ -694,9 +704,12 @@ pub fn layers_need_cpu(_s: &DevelopSettings) -> bool {
 ///
 /// Patches are cut from the resampled source without the camera's look or NR
 /// ([`patches::transformed`]), so they go in first and get denoised like the pixels around them.
-pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) {
-    patches::apply_spots(img, &p.settings.spots, &p.frame);
+///
+/// `false` when a patch couldn't be found: a later render may find it, so don't keep this image.
+pub fn source_stage(img: &mut RgbFrame, info: &SourceInfo, p: &Plan<'_>) -> bool {
+    let found = patches::apply_spots(img, &p.settings.spots, &p.frame);
     denoise_sampled(img, &p.frame, &p.settings, p.src_long, p.px_per_long, info);
+    found
 }
 
 /// The white-balanced, negative-converted, defringed, retouched image: the CPU part of the
@@ -881,12 +894,20 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
     };
     lap("sample", &mut t);
 
+    let mut denoised = cached.as_ref().and_then(|e| e.denoised.clone()).filter(|(k, _)| Some(*k) == plan.nr_key);
     let lin = match cached.as_ref().and_then(|e| e.lin.clone()).filter(|(k, _)| *k == lin_key) {
         Some((_, img)) => img,
         None => {
-            // Without a cache the resampled buffer is ours: work on it in place.
-            let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
-            source_stage(&mut img, info, &plan);
+            let mut img = match &denoised {
+                Some((_, img)) => (**img).clone(),
+                None => {
+                    // Without a cache the resampled buffer is ours: work on it in place.
+                    let mut img = if shared.is_some() { (*sampled).clone() } else { Arc::unwrap_or_clone(sampled.clone()) };
+                    let found = source_stage(&mut img, info, &plan);
+                    denoised = plan.nr_key.filter(|_| found && shared.is_some()).map(|k| (k, Arc::new(img.clone())));
+                    img
+                }
+            };
             lin_cpu(&mut img, info, &plan);
             Arc::new(img)
         }
@@ -940,7 +961,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         finish_prepared(&prep, &plan, info, req)
     };
     if let Some((a, c)) = shared {
-        c.put(CacheEntry { src: a.clone(), geo, sampled, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
+        c.put(CacheEntry { src: a.clone(), geo, sampled, denoised, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
     }
     result
 }

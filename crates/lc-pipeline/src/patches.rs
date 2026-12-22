@@ -188,12 +188,18 @@ pub fn apply(img: &mut RgbFrame, placements: &[Placement<'_>], frame: &Frame) {
 }
 
 /// Composite the patches of the AI spots among `spots` (other spots are `spots::apply`'s).
-pub fn apply_spots(img: &mut RgbFrame, spots: &[lightcraft_develop::Spot], frame: &Frame) {
+/// Returns whether every one of them was found.
+pub fn apply_spots(img: &mut RgbFrame, spots: &[lightcraft_develop::Spot], frame: &Frame) -> bool {
+    let mut found = true;
     for spot in spots.iter().filter(|s| s.is_ai() && s.opacity > 0.) {
         let Some(placement) = spot.patch.as_ref() else { continue };
-        let Some(patch) = lookup_oriented(&placement.key, placement.orientation) else { continue };
+        let Some(patch) = lookup_oriented(&placement.key, placement.orientation) else {
+            found = false;
+            continue;
+        };
         composite(img, &patch, placement.rect, (spot.opacity / 100.).clamp(0., 1.) as f32, frame);
     }
+    found
 }
 
 /// Composite one patch raster (see [`apply`]).
