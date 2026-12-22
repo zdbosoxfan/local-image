@@ -19882,7 +19882,7 @@
         },
         {
           "name": "LightCraft",
-          "used_for": "LR-EDIT-GEOM-UPRIGHT: Vertical follows long posts, not decks, drapes or gown folds",
+          "used_for": "LR-EDIT-GEOM-UPRIGHT: Vertical follows long posts, not decks, drapes or gown folds (adapted: the test weighs a post's edge pixels where upstream counts pixels over 235)",
           "commit": "73488c1d430d672d082c41ffb3e5da09dedb2997",
           "ours": "crates/lc-pipeline/src/tests_geometry.rs, crates/lc-pipeline/src/upright.rs",
           "licence": "MIT OR Apache-2.0",

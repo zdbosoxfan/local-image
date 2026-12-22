@@ -1,7 +1,6 @@
 use super::*;
 use photocraft_color::{ColorMode, SampleType};
-use photocraft_doc::adjust::ToneSpace;
-use photocraft_doc::adjust::{CurvePoint, LevelsChannel};
+use photocraft_doc::adjust::{CurvePoint, LevelsChannel, ToneSpace};
 
 #[test]
 fn float_curve_cache_discriminates_document_mode() {

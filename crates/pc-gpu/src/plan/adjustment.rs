@@ -3,8 +3,8 @@ use photocraft_compose::adjust::{self, Transfer};
 use photocraft_doc::Adjustment;
 use photocraft_doc::adjust::ToneSpace;
 
-pub type Program = (i32, [[f32; 4]; 4], Option<Vec<[f32; 4096]>>);
-pub(super) type SharedProgram = (i32, [[f32; 4]; 4], Option<std::sync::Arc<Vec<[f32; 4096]>>>);
+type Program = (i32, [[f32; 4]; 4], Option<Vec<[f32; 4096]>>);
+type SharedProgram = (i32, [[f32; 4]; 4], Option<std::sync::Arc<Vec<[f32; 4096]>>>);
 
 /// A tone transfer as the shader's `t_decode`/`t_encode` exponent (0: the sRGB curve).
 fn transfer_exponent(t: Transfer) -> f32 {

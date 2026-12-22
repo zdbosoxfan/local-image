@@ -248,6 +248,20 @@ fn placement_guards_empty_and_huge_boxes() {
     assert_eq!((p.shift, p.origin, p.size), ((0, 0), (0, 0), (425, 317)));
 }
 
+/// An unselected Background grows to a canvas whose pixels would take 15 GB if they were all stored:
+/// the white border shares its tiles.
+#[test]
+fn a_background_grows_to_a_canvas_too_large_to_store_whole() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 256, "height": 256, "background": "black"})).unwrap();
+    let bg = s.active().unwrap().doc.layers[0].id;
+    let p = Placement { shift: (0, 0), origin: (0, 0), size: (61_440, 61_440) };
+    s.edit("grow", |doc, _| place_aligned(doc, "layer.autoAlign", &[], &[], p)).unwrap();
+    assert_eq!(canvas(&s), (61_440, 61_440));
+    let surf = s.active().unwrap().doc.layer(bg).unwrap().surface().unwrap();
+    assert_eq!((surf.sample_channel(255, 255, 0), surf.sample_channel(61_439, 61_439, 0)), (0.0, 1.0));
+}
+
 /// The corner box that trims a planar warp's resampling fringe: exact for whole-pixel moves,
 /// within 0.05 px of them, and nothing past a horizon or for an empty layer.
 #[test]

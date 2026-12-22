@@ -996,8 +996,8 @@ fn upright_vertical_follows_the_posts_not_the_deck_or_the_drapes() {
     assert!(a.vertical_vp.is_some(), "the posts give a vertical vanishing point: {:?}", a.vertical_why);
     let post_x = |img: &Rgba8, y: usize, right: bool| {
         let (a, b) = if right { (img.width * 3 / 4, img.width) } else { (0, img.width / 4) };
-        // Weighted by how far above the sky and the drapes (218 of 255) each pixel is, so a post's edge
-        // pixels count by the part they cover: a whole-pixel count moves the middle in half-pixel steps.
+        // Weighted by how far above the sky and the drapes (218 of 255) each pixel is, so an edge pixel
+        // counts more the more of it the post covers: a whole-pixel count moves the middle in half-pixel steps.
         let (mut s, mut n) = (0.0f64, 0.0f64);
         for x in a..b {
             let post = f64::from(img.get(x, y)[1].saturating_sub(222));

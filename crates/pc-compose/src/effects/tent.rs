@@ -3,7 +3,7 @@
 use super::{MAX_REACH, Map};
 
 /// A box width as the blurs use it: at least 1, at most [`MAX_REACH`] (an effect never reaches
-/// further, see [`margin`]), and 1 for NaN. A size or softness from a command or a file can be
+/// further, see [`super::margin`]), and 1 for NaN. A size or softness from a command or a file can be
 /// anything, and an unbounded width sizes the kernel and its buffers (upstream f82a55f0, #1543).
 fn box_width(w: f32) -> f32 {
     if w.is_nan() { 1.0 } else { w.clamp(1.0, MAX_REACH) }
