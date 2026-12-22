@@ -1,7 +1,7 @@
 //! Import: files and folders (recursive) → photos.
 //!
 //! 1. Expand folders recursively into supported files (hidden entries and the library's own
-//!    folder are skipped), sorted for a stable order.
+//!    data are skipped, see [`expand`]), sorted for a stable order.
 //! 2. Skip paths already in the catalog.
 //! 3. Probe the rest — dimensions, metadata, and the **content hash** of the bytes — in parallel
 //!    on native targets.
@@ -35,6 +35,7 @@ use crate::media::ProbeInfo;
 
 #[cfg(test)]
 mod tests;
+mod watch;
 
 /// File extensions LightCraft imports (lower case).
 pub const EXTENSIONS: &[&str] = lightcraft_codecs::PHOTO_EXTENSIONS;
@@ -260,9 +261,10 @@ pub fn import_defaults(p: &Photo) -> lightcraft_develop::DevelopSettings {
 }
 
 /// Does the photo still look as the camera rendered it (its embedded camera preview is then a
-/// fair stand-in)? Not when a default preset changed it on import.
+/// fair stand-in)? Not when a default preset changed it on import. As Shot counts as As Shot
+/// whatever numbers it stores ([`Photo::develop_matches`]), as for [`Photo::is_edited`].
 pub fn has_import_look(p: &Photo) -> bool {
-    *p.develop == p.camera_defaults()
+    p.develop_matches(p.camera_defaults())
 }
 
 /// User defaults applied on import (Settings → Import; saved in the library's `prefs.json`).
@@ -359,16 +361,17 @@ pub fn is_supported(path: &Path) -> bool {
     path.extension().is_some_and(|e| lightcraft_codecs::is_readable_extension(&e.to_string_lossy(), true))
 }
 
-/// Expand files and folders (recursively) into supported files. `skip` (e.g. the library folder)
-/// is never descended into. Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32
-/// folder levels, 1,000,000 entries, links to folders followed once so a link loop ends); a walk
-/// that stops at a bound is logged.
-pub fn expand(paths: &[String], skip: Option<&Path>) -> Vec<String> {
-    expand_within(paths, skip, crate::walk::Limits::default()).0
+/// Expand files and folders (recursively) into supported files. The open `library` is never
+/// descended into from outside, nor its data folders from inside ([`crate::walk::files_in`]).
+/// Each folder's walk is bounded ([`crate::walk::Limits::default`]: 32 folder levels, 1,000,000
+/// entries, links to folders followed once so a link loop ends); a walk that stops at a bound is
+/// logged.
+pub fn expand(paths: &[String], library: Option<&Path>) -> Vec<String> {
+    expand_within(paths, library, crate::walk::Limits::default()).0
 }
 
 /// [`expand`] with the walk bounded by `limits` → (files, whether a walk stopped at a bound).
-pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
+pub fn expand_within(paths: &[String], library: Option<&Path>, limits: crate::walk::Limits) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
     for p in paths {
@@ -376,11 +379,8 @@ pub fn expand_within(paths: &[String], skip: Option<&Path>, limits: crate::walk:
         if p.components().any(|part| part.as_os_str().to_string_lossy().starts_with("Local Image Move Recovery - ")) {
             continue;
         }
-        if skip.is_some_and(|s| p == s) {
-            continue;
-        }
         if p.is_dir() {
-            let w = crate::walk::files_in(p, skip, limits, is_supported);
+            let w = crate::walk::files_in(p, library, limits, is_supported);
             if w.truncated {
                 log::warn!(
                     "import: stopped looking in {} after {} entries (limits: {} entries, {} folder levels)",
@@ -481,7 +481,8 @@ fn copy_into(root: &Path, src: &str, folders: &[String], name: Option<&str>, pro
 /// share can take minutes to read).
 pub struct ScanInput {
     probe: Option<crate::media::FileProbe>,
-    skip: Option<PathBuf>,
+    /// The library's folder, when it is on disk.
+    lib_dir: Option<PathBuf>,
     /// path → (photo, its summary, its content hash) for files the catalog has (browsed ones too).
     by_path: HashMap<PathBuf, (PhotoId, ImportCandidate, Option<String>)>,
     /// content hash → photo of the library (a copy that was only browsed in Local isn't in it)
@@ -506,7 +507,7 @@ pub struct ScanOutput {
 
 impl ScanInput {
     pub fn new(s: &mut Session, paths: &[String]) -> (Self, Vec<String>) {
-        let skip = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
+        let lib_dir = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.clone());
         let mut by_path = HashMap::new();
         let mut by_hash = HashMap::new();
         for p in s.catalog.photos() {
@@ -539,7 +540,7 @@ impl ScanInput {
                 by_hash.insert(h.clone(), p.id);
             }
         }
-        let input = ScanInput { probe: s.media.file_probe.clone(), skip, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
+        let input = ScanInput { probe: s.media.file_probe.clone(), lib_dir, by_path, by_hash, cache: std::mem::take(&mut s.import_probes) };
         (input, paths.to_vec())
     }
 }
@@ -564,7 +565,7 @@ pub fn scan(s: &mut Session, paths: &[String]) -> Vec<ImportCandidate> {
 /// [`scan`] without the session, so it can run on a worker thread. Stops early (returning what it
 /// has) when `progress.cancel` is set.
 pub fn scan_with(input: ScanInput, paths: &[String], progress: &ScanProgress) -> ScanOutput {
-    let files = expand(paths, input.skip.as_deref());
+    let files = expand(paths, input.lib_dir.as_deref());
     scan_listed(input, files, progress, false)
 }
 
@@ -764,6 +765,8 @@ enum PreparedItem {
         hash: Option<String>,
     },
     Failed(String, String),
+    /// The file could be read, but its destination couldn't take the copy.
+    TransferFailed(String, String),
     Kept(Kept),
     Ready(Box<ReadyFile>),
 }
@@ -924,7 +927,7 @@ impl ImportJob {
         self.prepare_files(files, cancel)
     }
 
-    /// Expand `paths` (folders recursively, the library's own folder skipped) into the files an
+    /// Expand `paths` (folders recursively, the library's own data skipped) into the files an
     /// import would handle; counted in [`ImportJob::total`].
     pub fn expand(&self, paths: &[String]) -> Vec<String> {
         if self.mode == ImportMode::Move {
@@ -1130,16 +1133,14 @@ impl ImportJob {
                 // the XMP sidecar (or a file's embedded XMP), read before copying: its capture time files
                 // and names the copy when the file itself has none
                 let raw = info.kind == MediaKind::Raw;
-                let has_embedded_xmp = raw || matches!(info.format.to_ascii_uppercase().as_str(), "JPEG" | "JPG" | "TIFF" | "TIF" | "PNG" | "WEBP");
-                let mut embedded_sidecar =
-                    info.xmp.as_deref().filter(|_| has_embedded_xmp).and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
-                        Ok(sc) => Some(sc),
-                        Err(e) => {
-                            log::warn!("import {path}: embedded XMP: {e}");
-                            None
-                        }
-                    });
-                // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP) has develop adjustments
+                let mut embedded_sidecar = info.xmp.as_deref().and_then(|x| match crate::sidecar::parse_sidecar(x, raw) {
+                    Ok(sc) => Some(sc),
+                    Err(e) => {
+                        log::warn!("import {path}: embedded XMP: {e}");
+                        None
+                    }
+                });
+                // Embedded XMP on a rendered file (JPEG, TIFF, PNG, WebP, HEIF, PSD) has develop adjustments
                 // already baked into the pixels; only raws/DNGs keep foreign develop settings from embedded XMP.
                 if !raw && let Some(sc) = &mut embedded_sidecar {
                     sc.develop = None;
@@ -1197,7 +1198,7 @@ impl ImportJob {
                             let name = name.unwrap_or(own);
                             // a copy queued before it that could take the same name goes first
                             copies.wait_for_name(&name_key(&dir, &name));
-                            match crate::import_move::place(Path::new(&path), &dir, &name) {
+                            match crate::import_move::place(Path::new(&path), &dir, &name, stems.owns(&path)) {
                                 Ok(pl) => {
                                     let dst = pl.dst.to_string_lossy().to_string();
                                     placed = Some(pl);
@@ -1294,7 +1295,7 @@ fn append_completed_entries(
                         }
                         items.push(PreparedItem::Ready(Box::new(ReadyFile { path, stored, info, sidecar, placed: None, restore })));
                     }
-                    CopyOutcome::Failed(error) => items.push(PreparedItem::Failed(path, error)),
+                    CopyOutcome::Failed(error) => items.push(PreparedItem::TransferFailed(path, error)),
                     CopyOutcome::Skipped => {}
                 }
             }
@@ -1583,6 +1584,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     // records whose file is another one now (browsed and replaced since, or restored on its copy): their cached
     // previews are stale
     let mut stale: Vec<PhotoId> = Vec::new();
+    let settled = watch::settled(s, opts, &prepared.items);
     for it in prepared.items {
         match it {
             PreparedItem::Promote(id, fresh) => {
@@ -1624,7 +1626,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     _ => report.duplicates.push(Duplicate { path, existing: existing.map(|i| i.0), reason, existing_deleted: trashed.is_some() }),
                 }
             }
-            PreparedItem::Failed(path, e) => report.failed.push((path, e)),
+            PreparedItem::Failed(path, e) | PreparedItem::TransferFailed(path, e) => report.failed.push((path, e)),
             PreparedItem::Kept(k) => report.kept.push(k),
             PreparedItem::Ready(r) => {
                 let ReadyFile { path, stored, info, sidecar, placed: pl, restore } = *r;
@@ -1739,6 +1741,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
     }
+    s.auto_import_seen.extend(settled.into_iter().map(|path| (path, u64::MAX)));
     for id in stale {
         s.media.forget(id);
     }
@@ -1769,9 +1772,14 @@ fn finish_moves(s: &mut Session, placed: Vec<crate::import_move::Placed>, log0: 
         }
         return;
     }
-    for p in placed {
+    // A shared stem sidecar leaves the source once no photo is left beside it: its owner is finished
+    // after the others, and the report keeps the order of the import.
+    let (owners, others): (Vec<_>, Vec<_>) = placed.iter().enumerate().partition(|(_, p)| p.sidecars.iter().any(|sc| sc.stem));
+    let mut finished: Vec<_> = others.into_iter().chain(owners).map(|(i, p)| (i, p, crate::import_move::finish(p))).collect();
+    finished.sort_by_key(|(i, ..)| *i);
+    for (_, p, result) in finished {
         let from = p.src.to_string_lossy().to_string();
-        match crate::import_move::finish(&p) {
+        match result {
             Ok(kept) => {
                 let sidecars = p.sidecars.iter().map(|sc| sc.dst.to_string_lossy().to_string()).collect();
                 report.moved.push(Moved { from, to: p.dst.to_string_lossy().to_string(), sidecars });
@@ -1864,7 +1872,8 @@ impl Session {
 
 fn probe_file(probe: &crate::media::FileProbe, path: &str) -> Result<ProbeInfo, String> {
     let before = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut info = probe(path)?;
+    // last-resort guard: a panic is this file's failure, not the whole batch's
+    let mut info = crate::guard::catch("reading the file", || probe(path)).and_then(|r| r)?;
     let after = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     info.modified = before.filter(|t| Some(*t) == after);
     Ok(info)

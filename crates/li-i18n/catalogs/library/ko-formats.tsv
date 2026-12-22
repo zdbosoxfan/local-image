@@ -21,6 +21,7 @@
 	Analyse {n} Photos	사진 {n}장 분석
 	Analysing {done} of {total} — {file}	분석 중 {done}/{total} — {file}
 	Auto ({})	자동 ({})
+	Auto Import: {} added, {} failed	자동 가져오기: {}개 추가, {}개 실패
 	Auto Sync: edits apply to {n} photos	자동 동기화: 편집 사항이 사진 {n}장에 적용됩니다.
 	Auto: {lens}	자동: {lens}
 	Automatic ({} MB)	자동 ({} MB)

@@ -14,12 +14,17 @@ use std::sync::Arc;
 use li_raster::{RgbFrame, Rgba8};
 use lightcraft_catalog::{PhotoId, Source};
 use lightcraft_develop::DevelopSettings;
+use lightcraft_merge::pano::MIN_MEGAPIXELS;
 use lightcraft_merge::{Deghost, Frame, HdrOptions, PanoOptions, Projection};
 use lightcraft_pipeline::{Quality, RenderRequest, SourceInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{EngineError, Result, Session};
+
+mod pano_memory;
+
+use pano_memory::{check_floor, fit_in_memory, pixels, size_limit};
 
 /// Long edge of the frames of a preview merge.
 pub const PREVIEW_EDGE: usize = 1024;
@@ -529,10 +534,14 @@ impl MergeJob {
             }
             MergeKind::Panorama { pano } => {
                 lightcraft_merge::pano::check_frame_count(self.sources.len()).map_err(err)?;
+                // Read before the photos are loaded: the size that fits is counted beside them.
+                let room = lightcraft_sysmem::heavy_jobs().headroom();
                 let frames = self.load(true, true, progress, (0.0, 0.25))?;
                 let p = sub(0.25, 0.9);
-                let r = lightcraft_merge::stitch(frames, pano, &p).map_err(err)?;
-                let info = pano_info(&r, &self.sources);
+                let frame_px = pixels(&frames);
+                let fit = fit_in_memory(pano, frame_px, room)?;
+                let r = lightcraft_merge::stitch_with(frames, &fit, &p, &|mp| check_floor(pano, frame_px, room, mp)).map_err(err)?;
+                let info = pano_info(&r, &self.sources, 1, pano, &fit);
                 (
                     r.image,
                     r.color,
@@ -570,6 +579,8 @@ impl MergeJob {
                 }
                 let groups = self.sources.len() / b;
                 lightcraft_merge::pano::check_frame_count(groups).map_err(err)?;
+                // Read before the first bracket is merged: the size that fits is counted beside them all.
+                let room = lightcraft_sysmem::heavy_jobs().headroom();
                 let mut merged = Vec::new();
                 let mut raw_domains = Vec::with_capacity(groups);
                 for g in 0..groups {
@@ -596,8 +607,10 @@ impl MergeJob {
                     drop(permit);
                 }
                 let p = sub(0.6, 0.9);
-                let r = lightcraft_merge::stitch(merged, pano, &p).map_err(err)?;
-                let mut info = pano_info(&r, &self.sources);
+                let frame_px = pixels(&merged);
+                let fit = fit_in_memory(pano, frame_px, room)?;
+                let r = lightcraft_merge::stitch_with(merged, &fit, &p, &|mp| check_floor(pano, frame_px, room, mp)).map_err(err)?;
+                let mut info = pano_info(&r, &self.sources, b, pano, &fit);
                 info["bracket"] = json!(b);
                 info["rawDomain"] = json!(raw_domains.iter().all(|raw| *raw));
                 info["rawDomainBrackets"] = json!(raw_domains);
@@ -713,14 +726,23 @@ pub(crate) fn pixelshift_memory_bytes(width: usize, height: usize, shots: usize)
         .ok_or_else(|| "Pixel Shift working memory estimate overflowed".into())
 }
 
-fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)]) -> Value {
+/// The stitched frames are brackets of `bracket` consecutive sources (1 for a plain panorama);
+/// the caller gets photo ids, in source order. `fit` is `asked` held to the memory.
+fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)], bracket: usize, asked: &PanoOptions, fit: &PanoOptions) -> Value {
+    let (used, omitted): (Vec<_>, Vec<_>) = sources.iter().enumerate().partition(|(i, _)| r.used.contains(&(i / bracket)));
+    let ids = |frame: usize| sources[frame * bracket..][..bracket].iter().map(|(id, _)| id.0).collect::<Vec<_>>();
     json!({
         "projection": r.projection,
-        "used": r.used.iter().filter_map(|&i| sources.get(i).map(|s| s.0.0)).collect::<Vec<_>>(),
+        "used": used.iter().map(|(_, (id, _))| id.0).collect::<Vec<_>>(),
+        "omitted": omitted.iter().map(|(_, (id, path))| json!({"id": id.0, "path": path, "reason": "notRegistered"})).collect::<Vec<_>>(),
+        "pairs": r.pairs.iter().map(|p| json!({
+            "a": ids(p.i), "b": ids(p.j), "matches": p.matches, "inliers": p.inliers, "status": p.status,
+        })).collect::<Vec<_>>(),
         "fov": [r.fov.0, r.fov.1],
         "rmsPx": r.rms,
         "gains": r.gains,
         "crop": r.crop,
+        "limit": size_limit(asked.max_megapixels, fit.max_megapixels, r.native_megapixels),
     })
 }
 
@@ -815,12 +837,20 @@ pub fn parse(id: &str, p: &Value) -> Result<(MergeKind, MergeFinish)> {
     let hdr = HdrOptions { align: p.get("align").and_then(Value::as_bool).unwrap_or(true), deghost };
     let projection: Projection =
         serde_json::from_value(p.get("projection").cloned().unwrap_or(json!("auto"))).map_err(|e| bad(format!("projection: {e}")))?;
+    // The stitch raises a smaller cap to MIN_MEGAPIXELS, so one couldn't be kept: refused, not exceeded.
+    let max_megapixels = match p.get("maxMegapixels").and_then(Value::as_f64) {
+        Some(v) if v > 0.0 && v < MIN_MEGAPIXELS => {
+            return Err(bad(format!("maxMegapixels: {v} is below {MIN_MEGAPIXELS} MP, the smallest size limit the stitch keeps")));
+        }
+        Some(v) if v > 0.0 => v,
+        _ => PanoOptions::default().max_megapixels,
+    };
     let pano = PanoOptions {
         projection,
         boundary_warp: p.get("boundaryWarp").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 100.0),
         auto_crop: p.get("autoCrop").and_then(Value::as_bool).unwrap_or(false),
         fill_edges: p.get("fillEdges").and_then(Value::as_bool).unwrap_or(false),
-        max_megapixels: p.get("maxMegapixels").and_then(Value::as_f64).unwrap_or(40.0),
+        max_megapixels,
     };
     let kind = match id {
         "merge.pixelShift" => MergeKind::PixelShift,
@@ -1343,6 +1373,22 @@ mod tests {
             assert!(error.contains("refused"), "{error}");
         }
         assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    /// A cap below 0.1 MP, the smallest the stitch keeps, is refused, not exceeded.
+    #[test]
+    fn a_max_megapixels_below_the_stitch_minimum_is_refused() {
+        let cap = |p: Value| match parse("merge.panorama", &p).map(|(kind, _)| kind) {
+            Ok(MergeKind::Panorama { pano }) => Ok(pano.max_megapixels),
+            Ok(_) => Err("not a panorama".to_owned()),
+            Err(e) => Err(e.to_string()),
+        };
+        let refused = cap(json!({"maxMegapixels": 0.05})).unwrap_err();
+        assert!(refused.contains("maxMegapixels") && refused.contains("0.1 MP"), "{refused}");
+        assert_eq!(cap(json!({"maxMegapixels": 0.1})), Ok(0.1));
+        assert_eq!(cap(json!({"maxMegapixels": 24.0})), Ok(24.0));
+        assert_eq!(cap(json!({})), Ok(40.0), "missing: the default");
+        assert_eq!(cap(json!({"maxMegapixels": 0})), Ok(40.0), "0: the default");
     }
 
     #[test]

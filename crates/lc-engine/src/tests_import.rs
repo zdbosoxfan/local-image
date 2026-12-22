@@ -124,6 +124,30 @@ fn copy_into_library_and_persist() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// A library made in a folder of photos (`TAKEN/` holds the catalog and `TAKEN/misc/`): importing
+/// `misc/` or the library's whole folder finds the photo added to `misc/`, and takes neither the
+/// thumbnail cache nor the copied originals for new photos.
+#[test]
+fn a_photo_folder_inside_the_library_folder_finds_new_files() {
+    let library = temp_dir("in-library");
+    let mut s = Session::new().with_fs();
+    s.open_library(&library, false).unwrap();
+    write_png(&library.join("misc/a.png"), 1);
+    s.execute("library.import", &json!({"paths": [library.join("misc/a.png")]})).unwrap();
+    write_png(&library.join("misc/b.png"), 2);
+    write_png(&library.join("thumbs/cached.png"), 3);
+    write_png(&library.join("Originals/copied.png"), 4);
+
+    for root in [library.join("misc"), library.clone()] {
+        let candidates = crate::import::scan(&mut s, &[root.to_string_lossy().into_owned()]);
+        let found: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(found, ["a.png", "b.png"], "{}", root.display());
+    }
+    let r = s.execute("library.import", &json!({"paths": [library]})).unwrap();
+    assert_eq!((ids(&r, "imported"), s.catalog.len()), (1, 2), "{r}");
+    let _ = std::fs::remove_dir_all(&library);
+}
+
 #[test]
 fn civil_dates() {
     assert_eq!(crate::import::civil(0), "1970-01-01T00:00:00");

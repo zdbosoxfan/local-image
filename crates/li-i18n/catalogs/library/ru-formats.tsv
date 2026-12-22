@@ -21,6 +21,7 @@
 	Analyse {n} Photos	Анализировать {n} фото
 	Analysing {done} of {total} — {file}	Анализ {done} из {total} — {file}
 	Auto ({})	Авто ({})
+	Auto Import: {} added, {} failed	Автоимпорт: добавлено {}, с ошибкой {}
 	Auto Sync: edits apply to {n} photos	Автосинхронизация: изменения применяются к {n} фото
 	Auto: {lens}	Авто: {lens}
 	Automatic ({} MB)	Автоматически ({} МБ)

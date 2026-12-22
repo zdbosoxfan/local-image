@@ -354,7 +354,8 @@ pub struct UiState {
     pub external_edits: Vec<u64>,
     #[serde(skip)]
     pub was_focused: bool,
-    /// When the watched folder was last scanned (egui time).
+    /// When the watched folder was last scanned (egui time); in the future while Auto Import waits to
+    /// try files again.
     #[serde(skip)]
     pub auto_import_at: f64,
     /// The develop control whose slider is being dragged (geometry sliders show a grid).

@@ -85,7 +85,7 @@ fn cancellation_keeps_later_completed_copies_and_prepared_moves_after_a_skipped_
         }
         // A Move prepared before cancellation also remains a completed file effect after the
         // skipped copy, as can happen when Move falls back to copying a symlink first.
-        completed_move = Some(crate::import_move::place(&source.join("moved.png"), &destination, "moved.png"));
+        completed_move = Some(crate::import_move::place(&source.join("moved.png"), &destination, "moved.png", true));
         cancel.store(true, Ordering::Relaxed);
     });
     let outcomes = copies.into_outcomes();

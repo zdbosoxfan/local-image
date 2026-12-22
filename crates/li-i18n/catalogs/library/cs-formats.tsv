@@ -21,6 +21,7 @@
 	Analyse {n} Photos	Analyzovat {n} snímků
 	Analysing {done} of {total} — {file}	Probíhá analýza: {done} z {total} — {file}
 	Auto ({})	Auto ({})
+	Auto Import: {} added, {} failed	Automatický import: přidáno {}, selhalo {}
 	Auto Sync: edits apply to {n} photos	Automatická synchronizace: úpravy se použijí na {n} snímků
 	Auto: {lens}	Auto: {lens}
 	Automatic ({} MB)	Automaticky ({} MB)

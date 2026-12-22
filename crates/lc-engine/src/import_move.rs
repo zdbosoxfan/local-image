@@ -14,8 +14,9 @@
 //!    still there with the original identity and bytes. A source that can't be removed (a read-only card, a
 //!    locked file) stays and is reported; the photo is then imported from the copy.
 //!
-//! A `IMG_1.xmp` sidecar is shared by `IMG_1.CR3` and `IMG_1.JPG`: it is copied along with each,
-//! and removed from the source only once no photo with that name is left beside it.
+//! A `IMG_1.xmp` sidecar is shared by `IMG_1.CR3` and `IMG_1.JPG`: it goes along with the one that
+//! owns it (the raw, [`crate::sidecar::ImportStems`]), never under the JPEG's new name, and is
+//! removed from the source only once no photo with that name is left beside it.
 //!
 //! (Not `std::fs::rename`: it would remove the source before the catalog knows the new place,
 //! and on Unix it silently replaces an existing destination.)
@@ -197,8 +198,10 @@ pub(crate) fn sidecars_of(src: &Path) -> Vec<(PathBuf, bool)> {
 }
 
 /// Put `src` into `dir` as `name` (-1, -2… when taken) with its sidecars, leaving the source
-/// untouched. On failure nothing is left at the destination.
-pub(crate) fn place(src: &Path, dir: &Path, name: &str) -> Result<Placed, String> {
+/// untouched. On failure nothing is left at the destination. The shared stem sidecar goes along only
+/// when `owns_stem`: a JPEG beside its raw never takes a copy of the raw's packet under its own new
+/// name.
+pub(crate) fn place(src: &Path, dir: &Path, name: &str, owns_stem: bool) -> Result<Placed, String> {
     if let Some(parent) = src.parent() {
         recover_pending(parent);
     }
@@ -228,7 +231,7 @@ pub(crate) fn place(src: &Path, dir: &Path, name: &str) -> Result<Placed, String
         }
     };
     let mut placed = Placed { src: src.to_path_buf(), dst, sidecars: Vec::new(), source };
-    for (sc, stem_named) in sidecars_of(src) {
+    for (sc, stem_named) in sidecars_of(src).into_iter().filter(|(_, stem_named)| owns_stem || !stem_named) {
         let sc_ext = sc.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "xmp".into());
         let sc_dst =
             if stem_named { placed.dst.with_extension(&sc_ext) } else { PathBuf::from(format!("{}.{sc_ext}", placed.dst.to_string_lossy())) };

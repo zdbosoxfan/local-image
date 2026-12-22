@@ -47,6 +47,52 @@ fn import_preserves_embedded_exif_rating() {
     let _ = std::fs::remove_dir_all(&src);
 }
 
+/// The checker HEIC fixture with `exif` as an `Exif` item: an `infe` and an `iloc` entry for it, and its bytes in an
+/// `mdat` at the end of the file.
+fn heic_with_exif(exif: &[u8]) -> Vec<u8> {
+    const HEIC: &[u8] = include_bytes!("../../lc-codecs/tests/fixtures/shared-decode-heic/checker-64.heic");
+    let be32 = |v: usize| u32::try_from(v).unwrap().to_be_bytes();
+    let size_at = |at: usize| u32::from_be_bytes(HEIC[at..at + 4].try_into().unwrap()) as usize;
+    let find = |kind: &[u8; 4]| HEIC.windows(4).position(|w| w == kind).unwrap() - 4;
+    let (meta, iinf, iloc) = (find(b"meta"), find(b"iinf"), find(b"iloc"));
+    let infe = [&be32(21)[..], b"infe\x02\0\0\0\0\x02\0\0Exif\0"].concat();
+    // item 2, in this file, one extent: a four-byte offset to the TIFF header, then the Exif
+    let extent = |at: usize| [&[0u8, 2, 0, 0, 0, 1][..], &be32(at), &be32(exif.len() + 4)].concat();
+    let grown = infe.len() + extent(0).len();
+    let entry = extent(HEIC.len() + grown + 8);
+
+    let mut out = HEIC.to_vec();
+    // the boxes' sizes, and where the picture's own bytes start (item 1's extent)
+    for (at, by) in [(meta, grown), (iinf, infe.len()), (iloc, entry.len()), (iloc + 22, grown)] {
+        out[at..at + 4].copy_from_slice(&be32(size_at(at) + by));
+    }
+    // the item counts (16-bit)
+    out[iinf + 13] = 2;
+    out[iloc + 15] = 2;
+    // the later box first, so the earlier one's end stays put
+    for (end, bytes) in [(iloc + size_at(iloc), entry), (iinf + size_at(iinf), infe)] {
+        out.splice(end..end, bytes);
+    }
+    [&out[..], &be32(exif.len() + 12), b"mdat\0\0\0\0", exif].concat()
+}
+
+/// A rating set on the camera comes through a HEIF's import as a JPEG's does; this one carries it as Exif `Rating`.
+#[test]
+fn import_preserves_a_heifs_embedded_rating() {
+    let exif = lightcraft_meta::write_exif(&lightcraft_meta::Metadata { rating: Some(4), ..Default::default() });
+    let bytes = heic_with_exif(&exif);
+    assert_eq!(lightcraft_meta::extract(&bytes).rating, Some(4), "the reader finds it");
+    let src = temp_dir("heic-embedded-rating");
+    std::fs::write(src.join("photo.heic"), &bytes).unwrap();
+
+    let mut s = Session::new().with_fs();
+    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    assert_eq!(ids(&r, "imported"), 1, "{r}");
+    assert_eq!(s.catalog.photos().next().unwrap().rating, 4);
+
+    let _ = std::fs::remove_dir_all(&src);
+}
+
 #[test]
 fn import_preserves_embedded_rejected_rating() {
     use lightcraft_codecs::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_jpeg};

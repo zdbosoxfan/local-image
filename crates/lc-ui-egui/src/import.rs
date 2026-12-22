@@ -833,6 +833,9 @@ pub fn tick(app: &mut LightcraftApp, ctx: &egui::Context) {
             Err(e) => {
                 log::warn!("import: {e}");
                 app.toast(ctx, format!("Import failed: {e}"));
+                if task.auto {
+                    pause_auto_import(app, ctx);
+                }
                 return;
             }
         }
@@ -885,7 +888,13 @@ fn commit_batch(app: &mut LightcraftApp, task: &mut ImportTask, prepared: lightc
             task.restored += len("restored");
             task.duplicates += len("duplicates");
             task.existing.extend(v["duplicates"].as_array().into_iter().flatten().filter_map(|d| d["existing"].as_u64()));
-            task.failed += len("failed");
+            // Auto Import passes over a file that is no photo without a word; a photo it can't read is
+            // counted, and so is any file it will try again
+            let passed_over = |f: &Value| {
+                let done_with = |p: &str| app.session.auto_import_seen.get(p) == Some(&u64::MAX);
+                task.auto && f[0].as_str().is_some_and(|p| done_with(p) && !lightcraft_engine::import::is_supported(std::path::Path::new(p)))
+            };
+            task.failed += v["failed"].as_array().into_iter().flatten().filter(|f| !passed_over(f)).count();
             for failure in v["failed"].as_array().into_iter().flatten() {
                 let reason = failure[1].as_str().unwrap_or("");
                 if reason.starts_with("second copy:") {
@@ -928,6 +937,11 @@ fn tick_previews(app: &mut LightcraftApp, ctx: &egui::Context) {
     }
 }
 
+/// Files Auto Import didn't get into the library (a full or unplugged drive) are tried again in a while.
+fn pause_auto_import(app: &mut LightcraftApp, ctx: &egui::Context) {
+    app.ui.auto_import_at = ctx.input(|i| i.time) + 30.0;
+}
+
 /// The import is done (or cancelled): select the first photo if appropriate and say what happened.
 fn finish(app: &mut LightcraftApp, ctx: &egui::Context, task: ImportTask) {
     if task.library_generation != app.session.library_generation {
@@ -941,7 +955,12 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, task: ImportTask) {
         ));
     }
     if task.auto {
-        if task.imported > 0 {
+        if task.failed > 0 || task.cancelled {
+            pause_auto_import(app, ctx);
+        }
+        if task.failed > 0 {
+            app.toast_for(ctx, li_i18n::tr_format!("Auto Import: {} added, {} failed", task.imported, task.failed), 8.0);
+        } else if task.imported > 0 {
             app.toast(ctx, format!("Auto Import: added {} photo{}", task.imported, if task.imported == 1 { "" } else { "s" }));
         }
         return;
@@ -1979,3 +1998,6 @@ mod trashed_review_tests;
 
 #[cfg(test)]
 mod admission_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod auto_import_tests;

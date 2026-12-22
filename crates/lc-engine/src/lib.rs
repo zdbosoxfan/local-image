@@ -276,7 +276,7 @@ pub struct Session {
     /// The target album B adds to (`None` = the Quick Collection).
     pub target_album: Option<lightcraft_catalog::AlbumId>,
     /// Auto import: files seen in the watched folder and their size then (a file is imported once
-    /// its size held between two scans).
+    /// its size held between two scans), or `u64::MAX` for one that isn't tried again.
     pub auto_import_seen: std::collections::HashMap<String, u64>,
     /// Keyword sets (⌥1–⌥9 apply the current set's keywords), the one in use (`None` = Recent
     /// Keywords) and the recently added keywords, newest first.
@@ -1010,6 +1010,8 @@ pub fn json_delta(old: &Value, new: &Value) -> Option<Value> {
 mod test_log;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_auto_import;
 #[cfg(test)]
 mod tests_camera_noise;
 #[cfg(test)]

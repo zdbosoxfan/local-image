@@ -49,6 +49,10 @@ impl Default for PanoOptions {
     }
 }
 
+/// The smallest output size limit the stitch keeps, in megapixels: a smaller one is raised to it.
+/// Photos with fewer pixels still make a smaller panorama (they are never scaled up).
+pub const MIN_MEGAPIXELS: f64 = 0.1;
+
 /// Limit pairwise registration work before features are computed for a panorama.
 pub const MAX_FRAMES: usize = 256;
 
@@ -65,6 +69,8 @@ pub struct PanoResult {
     pub projection: Projection,
     /// Indices (into the inputs) of the frames in the panorama; the others didn't connect.
     pub used: Vec<usize>,
+    /// Measurements of every pair of inputs, rejected pairs included.
+    pub pairs: Vec<camera::PairDiagnostic>,
     /// Cameras of the inputs (`None` = not used), in their full-resolution pixels, straightened.
     pub cameras: Vec<Option<Camera>>,
     /// Per-input exposure gains applied.
@@ -78,6 +84,8 @@ pub struct PanoResult {
     /// pixel (x, y) (before boundary warp) shows surface point (x + 0.5 + origin.0, y + 0.5 + origin.1).
     pub focal: f64,
     pub origin: (f64, f64),
+    /// The panorama's size at its photos' own resolution, before the size limit (megapixels).
+    pub native_megapixels: f64,
     pub color: FrameColor,
     pub metadata: lightcraft_meta::Metadata,
     pub raw: bool,
@@ -224,8 +232,9 @@ impl Tile {
     }
 }
 
-/// Register the frames: cameras for the connected set.
-pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Camera>>, f64, f64)> {
+/// Register the frames: cameras for the connected set, the RMS error before and after bundle
+/// adjustment, and the measurements of every pair.
+pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Camera>>, f64, f64, Vec<camera::PairDiagnostic>)> {
     let n = frames.len();
     let work: Vec<(crate::features::Features, f64)> = frames
         .par_iter()
@@ -238,10 +247,10 @@ pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Cam
     check(progress, 0.2, "Matching")?;
     let feats: Vec<_> = work.iter().map(|(f, _)| f.clone()).collect();
     let scales: Vec<f64> = work.iter().map(|(_, s)| *s).collect();
-    let pairs = camera::match_pairs(&feats, &scales);
+    let (pairs, diagnostics) = camera::match_pairs(&feats, &scales);
     let ids = camera::largest_component(n, &pairs);
     if ids.len() < 2 {
-        return Err(MergeError::NoOverlap("the photos don't overlap enough to be stitched".into()));
+        return Err(MergeError::NoOverlap("could not align at least two photos for a panorama".into()));
     }
     check(progress, 0.3, "Aligning")?;
     // focal length: EXIF 35 mm equivalent, else the homographies, else ~50° horizontal
@@ -270,7 +279,7 @@ pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Cam
     let adj = camera::bundle_adjust(&cams, &pairs, anchor, 60);
     let mut cams = adj.cameras;
     camera::straighten(&mut cams);
-    Ok((cams, adj.rms_before, adj.rms))
+    Ok((cams, adj.rms_before, adj.rms, diagnostics))
 }
 
 /// A frame's focal length in pixels, from EXIF's 35 mm equivalent.
@@ -291,11 +300,24 @@ pub fn check_frame_count(n: usize) -> Result<()> {
 }
 
 /// Stitch `frames` (oriented, linear) into a panorama.
-pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Result<PanoResult> {
+    stitch_with(frames, opts, progress, &|_| Ok(()))
+}
+
+/// [`stitch`], asking `canvas` before the photos are projected whether the panorama may be made:
+/// it gets the panorama's size at the photos' own resolution, before the size limit (megapixels),
+/// known only once the canvas is laid out (overlapping photos make it smaller than the sum of their
+/// pixels). An `Err` from it is returned as [`MergeError::Refused`], and nothing is projected.
+pub fn stitch_with(
+    mut frames: Vec<Frame>,
+    opts: &PanoOptions,
+    progress: &Progress,
+    canvas: &dyn Fn(f64) -> std::result::Result<(), String>,
+) -> Result<PanoResult> {
     let n = frames.len();
     check_frame_count(n)?;
     check(progress, 0.01, "Finding features")?;
-    let (cams, rms_before, rms) = register(&frames, progress)?;
+    let (cams, rms_before, rms, pairs) = register(&frames, progress)?;
     let used: Vec<usize> = (0..n).filter(|&i| cams[i].is_some()).collect();
     let fov = fov(&frames, &cams);
     let projection = match opts.projection {
@@ -311,14 +333,17 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         return Err(MergeError::NoOverlap(format!("the field of view ({:.0}°) is too wide for a perspective projection", fov.0)));
     }
     // output scale: native resolution, limited to max_megapixels
-    let max_px = (opts.max_megapixels.max(0.1) * 1e6).min(400e6);
+    let max_px = (opts.max_megapixels.max(MIN_MEGAPIXELS) * 1e6).min(400e6);
     // Bundle adjustment fits the focal length freely, and a few wide frames can settle it below the
     // lens's: the canvas, sized from it, then holds fewer pixels than the photos do. The lens's own
     // focal length, where EXIF gives it, sets the native scale instead: a canvas pixel at the centre
     // of a frame is then one pixel of the photo, and nothing is upsampled past that.
     let lens = used.iter().filter_map(|&i| exif_focal(&frames[i])).fold(0.0, f64::max);
     let native = if fmed > 0.0 { (lens / fmed).max(1.0) } else { 1.0 };
-    let s = (max_px / ((bx1 - bx0) * (by1 - by0))).sqrt().min(native);
+    let surface = (bx1 - bx0) * (by1 - by0);
+    let native_megapixels = surface * native * native / 1e6;
+    canvas(native_megapixels).map_err(MergeError::Refused)?;
+    let s = (max_px / surface).sqrt().min(native);
     let f_out = fmed * s;
     let (ox, oy) = (bx0 * s, by0 * s);
     let (cw, ch) = (((bx1 - bx0) * s).ceil() as usize + 1, ((by1 - by0) * s).ceil() as usize + 1);
@@ -347,9 +372,9 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         .collect();
     check(progress, 0.6, "Exposure compensation")?;
     compensate_gains(&tiles, &mut gains, &frames);
-    // The tiles hold every pixel the blend needs: free the photos' own before it takes its memory.
-    for frame in &mut frames {
-        frame.image = RgbFrame::new(0, 0);
+    // The blend reads only the tiles: free the photos' pixels before it allocates its own.
+    for f in &mut frames {
+        f.image = RgbFrame::new(0, 0);
     }
 
     // seams: label = max feather weight
@@ -460,6 +485,7 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         crop,
         projection,
         used,
+        pairs,
         cameras: cams,
         gains,
         rms_before,
@@ -467,6 +493,7 @@ pub fn stitch(mut frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -
         fov,
         focal: f_out,
         origin: (ox, oy),
+        native_megapixels,
         color: r.color.clone(),
         metadata,
         raw: r.raw,
