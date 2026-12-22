@@ -733,6 +733,8 @@ pub struct PhotocraftApp {
     /// When (in `egui::InputState::time`) to save unsaved work for recovery after a panic in GPU
     /// work (see `gpu_status`); `None` when nothing is due.
     gpu_panic_recovery: Option<f64>,
+    /// Failed attempts at that save; it is given up after `gpu_status::PANIC_RECOVERY_ATTEMPTS`.
+    gpu_panic_attempts: u32,
     /// Run once the first frames have rendered (see [`Self::on_started`]).
     started: Option<gpu_status::StartedHook>,
     /// Frame and canvas-upload timings (exposed via `ui.inspect`).
@@ -879,6 +881,7 @@ impl PhotocraftApp {
             window_lost: false,
             window_recovery_retry: None,
             gpu_panic_recovery: None,
+            gpu_panic_attempts: 0,
             started: None,
             perf: Default::default(),
             prefs_rt: Default::default(),

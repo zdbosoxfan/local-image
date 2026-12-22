@@ -34,13 +34,23 @@ pub fn check(app: &mut PhotocraftApp, ctx: &egui::Context) {
         app.proxy_uploaded = None;
         ctx.request_repaint();
     }
-    if let Some(fault) = app.gpu.as_ref().and_then(|g| g.fault()) {
+    let fault = app.gpu.as_ref().and_then(|g| {
+        let fault = g.fault()?;
+        // A `Lost` fault can be recorded without a real loss (an error's text, a simulated loss) and
+        // must not make a panic skip its save, so the device decides.
+        Some(match g.health().panicked() {
+            Some(detail) if !g.health().device_lost() => li_gpu::Fault::Panicked(detail),
+            _ => fault,
+        })
+    });
+    if let Some(fault) = fault {
         fall_back(app, &fault);
         // The window can still be drawn, so the app stays open, but the CPU canvas runs the same
         // compositor: save unsaved work now, in case the bug takes the process down next. A device
         // that is lost, now or on a later frame, takes the loss path in `check_window` instead.
         if matches!(fault, li_gpu::Fault::Panicked(_)) {
             app.gpu_panic_recovery = Some(0.0);
+            app.gpu_panic_attempts = 0;
             recover_after_panic(app, ctx);
         }
         ctx.request_repaint();
@@ -107,8 +117,9 @@ pub fn check_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
 /// Save unsaved work for recovery after a panic in GPU work, once it is due
 /// (`gpu_panic_recovery`), without closing: the window can still draw. A host without crash-recovery
-/// autosave (the web build) has nowhere to save to and says nothing; a save that fails is tried
-/// again every [`RECOVERY_RETRY_SECS`]. Once the window's device is lost, `check_window` saves.
+/// autosave (the web build) has nowhere to save to and says nothing; a save that fails is reported
+/// once and tried again every [`RECOVERY_RETRY_SECS`], up to [`PANIC_RECOVERY_ATTEMPTS`] times. Once
+/// the window's device is lost, `check_window` saves.
 fn recover_after_panic(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let Some(at) = app.gpu_panic_recovery else { return };
     let now = ctx.input(|i| i.time);
@@ -126,12 +137,25 @@ fn recover_after_panic(app: &mut PhotocraftApp, ctx: &egui::Context) {
             app.gpu_panic_recovery = None;
         }
         Err(e) => {
-            log::error!("{e} (after a panic in GPU work); trying again in {RECOVERY_RETRY_SECS} s");
-            app.gpu_panic_recovery = Some(now + RECOVERY_RETRY_SECS);
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(RECOVERY_RETRY_SECS));
+            app.gpu_panic_attempts += 1;
+            log::error!("{e} (after a panic in GPU work; attempt {} of {PANIC_RECOVERY_ATTEMPTS})", app.gpu_panic_attempts);
+            if app.gpu_panic_attempts == 1 {
+                let title = tl!("Local Image could not save your unsaved work for recovery after a graphics error; save it yourself.");
+                crate::notices::post(app, title, vec![e], true, None);
+            }
+            if app.gpu_panic_attempts >= PANIC_RECOVERY_ATTEMPTS {
+                app.gpu_panic_recovery = None;
+            } else {
+                app.gpu_panic_recovery = Some(now + RECOVERY_RETRY_SECS);
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(RECOVERY_RETRY_SECS));
+            }
         }
     }
 }
+
+/// How many times the recovery save after a panic in GPU work is tried before it is left to the
+/// user: each attempt queues every unsaved document again and waits for the writes on this thread.
+const PANIC_RECOVERY_ATTEMPTS: u32 = 3;
 
 /// Seconds between attempts to save unsaved work for recovery after the window's device was lost
 /// or GPU work panicked.
@@ -500,12 +524,57 @@ mod tests {
         let ctx = egui::Context::default();
         check(&mut app, &ctx);
         assert!(app.gpu_panic_recovery.is_some() && saved.borrow().is_empty(), "the failed save is scheduled again");
+        assert_eq!(app.ui.notices.len(), 1, "the first failure is said once");
         assert!(!app.window_lost() && !app.allow_close);
         // Due now: the second attempt works.
         app.gpu_panic_recovery = Some(0.0);
         check(&mut app, &ctx);
         assert!(app.gpu_panic_recovery.is_none(), "saved");
         assert_eq!(*saved.borrow(), [unsaved(&app)]);
+        li_gpu::device::release_window();
+    }
+
+    /// A save that keeps failing is reported once and given up after [`PANIC_RECOVERY_ATTEMPTS`].
+    #[test]
+    fn a_recovery_save_that_keeps_failing_is_reported_once_and_given_up() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, _) = app_with_unsaved_work();
+        let attempts = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = attempts.clone();
+        app.services.autosave = Some(Box::new(move |_, _, _| {
+            count.set(count.get() + 1);
+            Err("disk full".into())
+        }));
+        panic_in_upload(&app, "boom");
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        for _ in 0..PANIC_RECOVERY_ATTEMPTS + 2 {
+            if app.gpu_panic_recovery.is_some() {
+                app.gpu_panic_recovery = Some(0.0);
+            }
+            check(&mut app, &ctx);
+        }
+        assert_eq!(attempts.get(), PANIC_RECOVERY_ATTEMPTS, "stops after the attempts");
+        assert!(app.gpu_panic_recovery.is_none());
+        assert_eq!(app.ui.notices.len(), 1, "said once, not on every attempt");
+        li_gpu::device::release_window();
+    }
+
+    /// A `Lost` fault recorded without a real loss (an error's text, a simulated loss) doesn't make a
+    /// recorded panic skip its save: the device decides.
+    #[test]
+    fn a_panic_then_a_loss_text_on_a_healthy_device_still_saves_for_recovery() {
+        let _gate = crate::gpu_test_support::lock();
+        let (mut app, _rs, saved) = app_with_unsaved_work();
+        let health = app.gpu_health().expect("health");
+        health.note_panic(&"boom".to_string(), None);
+        health.mark(li_gpu::Fault::Lost("simulated (the text of an uncaptured error)".into()));
+        assert!(!health.device_lost());
+        let ctx = egui::Context::default();
+        check(&mut app, &ctx);
+        check_window(&mut app, &ctx);
+        assert_eq!(*saved.borrow(), [unsaved(&app)], "saved for recovery");
+        assert!(!app.window_lost() && !app.allow_close, "the window stays open");
         li_gpu::device::release_window();
     }
 

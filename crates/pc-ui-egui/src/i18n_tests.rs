@@ -376,9 +376,14 @@ fn every_tl_literal_is_translated() {
         "Remove the background using the chosen model and output",
         "Subject & Background model: {model}",
     ];
-    // Notice and status text: the notices history window's "warnings" count label and the open
-    // path's messages. English until translations resume.
-    const PENDING_NOTICE_TRANSLATIONS: &[&str] = &["warnings", "Opened {name}", "Colour conversion was not applied: {error}"];
+    // Notice and status text: the notices history window's "warnings" count label, the open path's
+    // messages and a failed recovery save's. English until translations resume.
+    const PENDING_NOTICE_TRANSLATIONS: &[&str] = &[
+        "warnings",
+        "Opened {name}",
+        "Colour conversion was not applied: {error}",
+        "Local Image could not save your unsaved work for recovery after a graphics error; save it yourself.",
+    ];
     // The batch dialog's conflict-action help. English until translations resume.
     const PENDING_BATCH_TRANSLATIONS: &[&str] = &["If an output file exists, overwrite it, skip it, or save under a new name."];
     let mut literals = std::collections::BTreeSet::new();
