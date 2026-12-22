@@ -144,20 +144,14 @@ pub(super) fn merge_layers(s: &mut Session) -> Result<Value> {
             return Err(EngineError::Other("the selected layers are all hidden".into()));
         }
         let area = crate::pixels::merged_area(&solo, "merging layers")?;
-        let buf = photocraft_compose::render(&solo, area);
         let fmt = doc.pixel_format();
         let fmt = PixelFormat::new(fmt.mode, fmt.sample, true);
-        let mut data = crate::allocation::capacity(buf.px.len().saturating_mul(fmt.channels()), "merging layers")?;
-        data.extend(buf.px.iter().flat_map(|p| photocraft_raster::from_rgba(&fmt, *p)));
-        let mut merged = Layer::raster(top.name.clone(), fmt);
+        let mut merged = Layer::new(top.name.clone(), LayerContent::Raster(photocraft_compose::composite_to_surface(&solo, area, fmt, None)));
         merged.locks = top.locks;
         // Layers clipped to one base merge into a layer still clipped to it; with several bases the
         // result is unclipped, since it would clip them all to the top layer's.
         let base = clip_base(doc, top_id);
         merged.clipped = base.is_some() && solo.layers.iter().all(|l| l.clipped && clip_base(doc, l.id) == base);
-        let surf = crate::pixels_mut(&mut merged)?;
-        surf.write_region(area, &data);
-        surf.prune();
         let mid = merged.id;
         // Hidden selected layers are discarded, as in Photoshop.
         for id in &ids[..ids.len() - 1] {

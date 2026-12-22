@@ -595,9 +595,9 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(other("the layer's effects are hidden"));
         }
         let area = l.surface().map_or(canvas, |s| s.content_bounds().union(&canvas)).inflate(256);
-        // Each effect is rendered over the whole area (an RGBA f32 buffer) and turned into the
-        // document's samples at once: refused before anything is rendered when that is past the
-        // dense budget (#25484), as the other render callers are.
+        // Each effect is rendered over the whole area: refused before anything is rendered when
+        // its RGBA f32 pixels and the document's samples would be past the dense budget (#25484),
+        // as the other render callers are.
         let bytes_per_px = 16 + 4 * fmt.channels() as u64;
         crate::allocation::check_dense(area, bytes_per_px, "Layer Style › Create Layer")?;
         let light = doc.global_light;
@@ -627,15 +627,9 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             let mut tmp = Document::new("fx", doc.size, doc.mode, doc.depth);
             tmp.global_light = light;
             tmp.patterns = doc.patterns.clone();
+            tmp.icc_profile = doc.icc_profile.clone();
             tmp.layers = vec![alone];
-            let buf = photocraft_compose::render(&tmp, area);
-            let mut surf = Surface::new(fmt);
-            let data: Vec<f32> = buf.px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
-            // The buffer's own rect: the renderer gives an empty one past its cap.
-            if !buf.rect.is_empty() {
-                surf.write_region(buf.rect, &data);
-            }
-            surf.prune();
+            let surf = photocraft_compose::composite_to_surface(&tmp, area, fmt, None);
             let mut nl = Layer::new(format!("{}'s {}", l.name, e.label()), LayerContent::Raster(surf));
             nl.blend = blend;
             nl.opacity = opacity;
@@ -713,13 +707,16 @@ pub fn layer_document(doc: &Document, id: LayerId) -> Result<Document> {
     out.resolution_dpi = doc.resolution_dpi;
     out.icc_profile = doc.icc_profile.clone();
     let mut surf = Surface::new(fmt);
-    let rows: Vec<f32> = (b.y0..b.y1)
-        .flat_map(|y| {
-            let row = (y - area.y0) as usize * w;
-            let px = &buf.px;
-            (b.x0..b.x1).flat_map(move |x| photocraft_raster::from_rgba(&fmt, px[row + (x - area.x0) as usize]))
-        })
-        .collect();
+    // Back to ink through the profile the composite was read with.
+    let rows: Vec<f32> = photocraft_compose::with_cmyk_space(photocraft_compose::cmyk_space(doc).as_ref(), || {
+        (b.y0..b.y1)
+            .flat_map(|y| {
+                let row = (y - area.y0) as usize * w;
+                let px = &buf.px;
+                (b.x0..b.x1).flat_map(move |x| photocraft_raster::from_rgba(&fmt, px[row + (x - area.x0) as usize]))
+            })
+            .collect()
+    });
     surf.write_region(Rect::from_xywh(0, 0, b.width(), b.height()), &rows);
     out.layers.push(Layer::new(l.name.clone(), LayerContent::Raster(surf)));
     Ok(out)
