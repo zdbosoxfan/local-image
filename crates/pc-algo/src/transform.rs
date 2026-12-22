@@ -135,53 +135,30 @@ fn turn_signs(q: &[[f64; 2]; 4]) -> [f64; 4] {
 }
 
 /// How much the depth must change across the quad, as a fraction, for a pair of sides to count as
-/// converging. Below this the recovered proportions are dominated by a pixel of click error.
-const MIN_FORESHORTENING: f64 = 0.005;
+/// converging. Below this they are treated as parallel, so an almost rectangular quad stays near its
+/// edge lengths.
+const MIN_FORESHORTENING: f64 = 2e-5;
 /// How many times larger or smaller than the quad's longest edge an estimated side may be.
 const MAX_ESTIMATE_RATIO: f64 = 4.0;
-/// How far, as a fraction, one pixel of error on one corner may move the recovered proportions.
-/// Quads from a camera model move about 1 %; the skewed quad of the engine's free-crop test moves
-/// 5.3 %.
-const MAX_ASPECT_SWING: f64 = 0.1;
 
 /// The free output size of a Perspective Crop of `q` (TL, TR, BR, BL) in an image centred on
 /// `center`: the rectangle the quad shows in perspective, or the quad's longest edges when its
-/// sides are too close to parallel to recover that, the estimate would not survive a pixel of
-/// click error, or it is implausible. Plausibility is judged on the horizontal-only width; a size
-/// past [`MAX_ESTIMATE_RATIO`] times the longest edges is scaled down to that limit with its
-/// proportions kept, so a strongly foreshortened quad still grows instead of dropping back to its
-/// edges.
+/// sides are effectively parallel or the estimate has no real, plausible solution. Plausibility is
+/// judged on the horizontal-only width; a size past [`MAX_ESTIMATE_RATIO`] times the longest edges
+/// is scaled down to that limit with its proportions kept, so a strongly foreshortened quad still
+/// grows instead of dropping back to its edges.
 pub fn quad_free_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> (f64, f64) {
     let len = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
     let [tl, tr, br, bl] = *q;
     let (edge_w, edge_h) = (len(tl, tr).max(len(bl, br)), len(tl, bl).max(len(tr, br)));
     let near = |v: f64, edge: f64| (edge / MAX_ESTIMATE_RATIO..=edge * MAX_ESTIMATE_RATIO).contains(&v);
-    match perspective_size(q, center) {
+    match perspective_estimate(q, center) {
         Some((width, horizontal, aspect)) if near(horizontal, edge_w) && near(horizontal / aspect, edge_h) => {
             let width = width.min(edge_w * MAX_ESTIMATE_RATIO).min(edge_h * MAX_ESTIMATE_RATIO * aspect);
             (width, width / aspect)
         }
         _ => (edge_w, edge_h),
     }
-}
-
-/// What [`perspective_estimate`] gives `q`, or `None` when moving any corner one pixel along
-/// either axis loses the estimate or swings its proportions by more than [`MAX_ASPECT_SWING`].
-fn perspective_size(q: &[[f64; 2]; 4], center: [f64; 2]) -> Option<(f64, f64, f64)> {
-    let estimate = perspective_estimate(q, center)?;
-    for corner in 0..4 {
-        for axis in 0..2 {
-            for step in [-1.0, 1.0] {
-                let mut nudged = *q;
-                nudged[corner][axis] += step;
-                let (.., other) = perspective_estimate(&nudged, center)?;
-                if (other / estimate.2 - 1.0).abs() > MAX_ASPECT_SWING {
-                    return None;
-                }
-            }
-        }
-    }
-    Some(estimate)
 }
 
 /// The width, the horizontal-only width and the aspect ratio of the rectangle `q` shows. The width
@@ -768,21 +745,71 @@ mod tests {
         assert!(Interp::parse("lanczos").is_err());
     }
 
-    /// One pixel on one corner carried this quad across the parallel-sides limit and swung its
-    /// free crop size from 602 x 400 to 719 x 289. Both sides of the limit keep the longest edges.
-    #[test]
-    fn a_pixel_of_click_error_cannot_swing_a_free_crop_size() {
-        for x in [697.0, 698.0] {
-            let q = [[100.0, 50.0], [700.0, 50.0], [x, 384.0], [100.0, 450.0]];
-            let (w, h) = quad_free_size(&q, [400.0, 250.0]);
-            let bottom = (x - 100.0_f64).hypot(66.0);
-            assert!((w - bottom).abs() < 1e-9 && (h - 400.0).abs() < 1e-9, "bottom right at x = {x}: {w} x {h}");
-        }
-    }
-
     /// The centre of the 800 x 500 document the free crop sizes below were measured in.
     const CENTER: [f64; 2] = [400.0, 250.0];
     const SKEWED: [[f64; 2]; 4] = [[100.0, 50.0], [700.0, 80.0], [760.0, 450.0], [40.0, 420.0]];
+
+    /// Mild convergence still gives the size the perspective shows: the width that keeps both
+    /// projected axes' detail (the horizontal-only width, 719 and 721, is smaller).
+    #[test]
+    fn mildly_foreshortened_quads_use_their_recovered_proportions() {
+        for (x, width, height) in [(697.0, 1002.6, 402.4), (698.0, 1124.9, 401.6)] {
+            let q = [[100.0, 50.0], [700.0, 50.0], [x, 384.0], [100.0, 450.0]];
+            let (w, h) = quad_free_size(&q, CENTER);
+            assert!((w - width).abs() <= 1.0 && (h - height).abs() <= 1.0, "bottom right at x = {x}: {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn measured_foreshortened_quads_recover_size_instead_of_using_longest_edges() {
+        for (quad, (width, height), height_tolerance) in [
+            ([[250.0, 150.0], [550.0, 165.0], [580.0, 350.0], [220.0, 335.0]], (366.0, 294.0), 294.0 * 0.05),
+            ([[200.0, 60.0], [650.0, 120.0], [620.0, 440.0], [160.0, 380.0]], (466.0, 352.0), 352.0 * 0.05),
+            ([[50.0, 200.0], [750.0, 220.0], [740.0, 260.0], [60.0, 250.0]], (853.0, 55.0), 1.0),
+        ] {
+            let (w, h) = quad_free_size(&quad, CENTER);
+            let (w, h) = (w.round(), h.round());
+            assert!(((w / h) / (width / height) - 1.0).abs() <= 0.01, "{quad:?}: {w} x {h}");
+            assert!((w / width - 1.0).abs() <= 0.05, "{quad:?}: width {w}, want {width}");
+            assert!((h - height).abs() <= height_tolerance, "{quad:?}: height {h}, want {height}");
+        }
+    }
+
+    #[test]
+    fn parallel_sides_or_no_real_focal_length_keep_the_longest_edges() {
+        for (quad, (width, height)) in [
+            ([[100.0, 100.0], [500.0, 100.0], [600.0, 400.0], [200.0, 400.0]], (400.0, 316.0)),
+            ([[300.0, 100.0], [500.0, 100.0], [700.0, 400.0], [100.0, 400.0]], (600.0, 361.0)),
+            ([[100.0, 50.0], [872.0, 50.0], [872.0, 550.0], [100.0, 450.0]], (778.0, 500.0)),
+            ([[150.0, 100.0], [600.0, 60.0], [700.0, 420.0], [120.0, 380.0]], (581.0, 374.0)),
+            ([[50.0, 200.0], [750.0, 220.0], [740.0, 262.0], [60.0, 250.0]], (700.0, 51.0)),
+        ] {
+            let (w, h) = quad_free_size(&quad, CENTER);
+            assert!((w - width).abs() <= 1.0 && (h - height).abs() <= 1.0, "{quad:?}: {w} x {h}, want {width} x {height}");
+        }
+    }
+
+    /// A 600 x 400 rectangle turned by `yaw` and `pitch` degrees, as a camera of focal length
+    /// `focal` centred on the image sees it.
+    fn photographed(focal: f64, yaw: f64, pitch: f64) -> [[f64; 2]; 4] {
+        let ((sy, cy), (sp, cp)) = (yaw.to_radians().sin_cos(), pitch.to_radians().sin_cos());
+        [[-300.0, -200.0], [300.0, -200.0], [300.0, 200.0], [-300.0, 200.0]].map(|[x, y]: [f64; 2]| {
+            let (px, py, pz) = (cy * x, sy * sp * x + cp * y, -sy * cp * x + sp * y);
+            let k = focal / (pz + focal * 1.2);
+            [CENTER[0] + px * k, CENTER[1] + py * k]
+        })
+    }
+
+    /// A known rectangle's proportions come back with pronounced and mild convergence.
+    #[test]
+    fn a_photographed_rectangle_keeps_its_proportions() {
+        for focal in [600.0, 1000.0, 1600.0] {
+            for (yaw, pitch) in [(20.0, 15.0), (30.0, 10.0), (-25.0, 20.0), (15.0, -30.0), (3.0, 2.0), (1.0, 1.0)] {
+                let (w, h) = quad_free_size(&photographed(focal, yaw, pitch), CENTER);
+                assert!((w / h - 1.5).abs() < 1e-3, "focal {focal}, {yaw} / {pitch} degrees: {w} x {h}");
+            }
+        }
+    }
 
     #[test]
     fn the_larger_vertical_scale_keeps_detail_in_a_foreshortened_crop() {
