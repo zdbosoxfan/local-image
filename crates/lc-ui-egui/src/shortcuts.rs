@@ -196,6 +196,8 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
                 && !app.ui.fullscreen
                 && app.session.active().is_some()
             {
+                // fitted to the window, whatever the zoom was left at (it is shared with Detail)
+                app.ui.zoom = crate::state::Zoom::Fit;
                 let _ = app.run("view.detail", json!({}));
                 continue;
             }
