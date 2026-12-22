@@ -615,18 +615,6 @@ fn graphic_watermark_is_placed_scaled_and_blended() {
 }
 
 #[test]
-fn only_a_missing_export_folder_requires_replacement() {
-    use std::io::{Error, ErrorKind};
-    assert!(is_missing(Err(ErrorKind::NotFound.into())).unwrap());
-    assert!(!is_missing(Ok(true)).unwrap());
-    assert_eq!(is_missing(Ok(false)).unwrap_err().kind(), ErrorKind::NotADirectory);
-
-    let err = is_missing(Err(Error::new(ErrorKind::PermissionDenied, "permission to inspect the folder was denied"))).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
-    assert_eq!(err.to_string(), "permission to inspect the folder was denied");
-}
-
-#[test]
 fn naming_and_params() {
     let o = ExportOptions::from_json(&serde_json::json!({"format": "jpg", "quality": 150, "longEdge": 2048, "naming": "{name}-{seq}"}));
     assert_eq!(o.format, ExportFormat::Jpeg);

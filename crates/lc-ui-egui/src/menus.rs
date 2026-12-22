@@ -1409,36 +1409,22 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
             crate::links::open(app, url)
         }
         "app.exportPrevious" => match app.session.last_export.clone() {
-            Some(prev) => export_previous(app, &ctx, &prev),
+            Some(prev) => {
+                let dir = prev.get("dir").and_then(Value::as_str).map(str::to_string).unwrap_or_else(crate::control::default_export_dir);
+                let mut dlg = crate::panels::export_dialog::new_dialog(dir);
+                crate::panels::export_dialog::apply_export_params(&mut dlg, &prev, true);
+                if !crate::panels::export_dialog::ready_to_export(app, &mut dlg) {
+                    app.ui.dialog = Some(dlg);
+                    Ok(json!({"needsConflictChoice": true}))
+                } else {
+                    crate::control::export_active(app, &prev)
+                }
+            }
             None => Err("nothing exported yet — use Export…".into()),
         },
         _ => return None,
     };
     Some(r)
-}
-
-/// File → Export with Previous: `prev` (the last export's params) again. When its folder is gone
-/// (renamed, or on a drive that isn't mounted) the Export dialog opens to choose another one.
-fn export_previous(app: &mut LightcraftApp, ctx: &egui::Context, prev: &Value) -> Result<Value, String> {
-    use crate::panels::export_dialog::{apply_export_params, new_dialog, ready_to_export};
-    use lightcraft_engine::export::{ExportOptions, folder_is_missing};
-    let folder = prev.get("dir").and_then(Value::as_str);
-    // (Same folder as original photo doesn't use it)
-    let used = folder.map(str::trim).filter(|d| !d.is_empty() && !ExportOptions::from_json(prev).same_folder);
-    let missing = used.map(folder_is_missing).transpose()?.unwrap_or(false);
-    let dir = if missing { String::new() } else { folder.map(str::to_string).unwrap_or_else(crate::control::default_export_dir) };
-    let mut dlg = new_dialog(dir);
-    apply_export_params(&mut dlg, prev, true);
-    if missing {
-        app.ui.dialog = Some(dlg);
-        app.toast_error(ctx, li_i18n::library::t("The previous export folder is no longer available. Choose another folder."));
-        return Ok(json!({"dialog": "export"}));
-    }
-    if !ready_to_export(app, &mut dlg) {
-        app.ui.dialog = Some(dlg);
-        return Ok(json!({"needsConflictChoice": true}));
-    }
-    crate::control::export_active(app, prev)
 }
 
 const NO_FILE_DIALOG: &str = "no file dialog on this platform";
