@@ -236,6 +236,39 @@ fn curves_fast_release_commits_one_edit_and_undo_restores_the_curve() {
     assert_eq!(layer(&h).1, before);
 }
 
+/// Editing the Red curve of a layer that carries an imported composite curve (19 points, or finer
+/// than the editor's hundredths of a level) leaves that composite curve exactly as the file had it.
+#[test]
+fn curves_properties_edit_of_red_keeps_an_imported_master_exact() {
+    let nineteen: Vec<[f64; 2]> = (0..19).map(|k| [f64::from(k) * 14.0, (f64::from(k) * 14.0 + 6.0).min(255.0)]).collect();
+    let fine: Vec<[f64; 2]> = vec![[0.0, 0.0], [43.123, 33.207], [255.0, 255.0]];
+    for (name, points) in [("19 points", nineteen), ("thousandths of a level", fine)] {
+        let mut h = app_harness("curves", "rgb", 8);
+        let (id, _) = layer(&h);
+        let imported = photocraft_engine::adjust_params::from_params("curves", &json!({"points": points}), None, photocraft_color::ColorMode::Rgb).unwrap();
+        let Adjustment::Curves { master: file_master, .. } = &imported else { panic!("{imported:?}") };
+        let file_master = file_master.clone();
+        h.state_mut()
+            .session
+            .edit("Import", |doc, _| {
+                doc.layer_mut(id).ok_or(photocraft_engine::EngineError::NoLayer(id))?.content = LayerContent::Adjustment(imported.clone());
+                Ok(())
+            })
+            .unwrap();
+        // The Channel dropdown's choice lives in egui memory: 1 = Red.
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("adjust-layer", id.0)).with("curves-ch"), 1usize));
+        h.run_steps(4);
+        let steps = h.state().session.active().unwrap().history.past_len();
+        let g = curves_graph(&h, id);
+        click(&mut h, g.center());
+        let (_, after) = layer(&h);
+        let Adjustment::Curves { master, per_channel, .. } = &after else { panic!("{after:?}") };
+        assert_eq!(per_channel[0].len(), 3, "{name}: the Red curve got its new point");
+        assert_eq!(*master, file_master, "{name}: the composite curve is exactly the file's");
+        assert_eq!(h.state().session.active().unwrap().history.past_len(), steps + 1, "{name}: one history step");
+    }
+}
+
 /// In a Hue/Saturation layer's Properties, dragging the zones between the range handles moves them
 /// as Photoshop does: the fully-on span all four, a fade its own two; one history step per drag.
 #[test]
