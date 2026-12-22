@@ -499,15 +499,17 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
     if fs.exists(t) && !is_respelling(fs, f, t) {
         return Err(fail(format!("{to} already exists")));
     }
-    // a demoted file's stem sidecar and its own one would both become `<file>.xmp`, and one of them would stay behind
-    if matches!(share, StemShare::Demoted | StemShare::DemotedAlone)
-        && !one_sidecar_name(from)
-        && has_packet(fs, from, SidecarNaming::Stem)
-        && has_packet(fs, from, SidecarNaming::Full)
-    {
-        return Err(fail(format!(
-            "rename {from}: its stem sidecar and its own sidecar would both become the sidecar of {to}; move one of them aside first"
-        )));
+    if matches!(share, StemShare::Demoted | StemShare::DemotedAlone) && has_packet(fs, from, SidecarNaming::Stem) {
+        // its stem sidecar and its own one would both become `<file>.xmp`, and one of them would stay behind
+        if !one_sidecar_name(from) && has_packet(fs, from, SidecarNaming::Full) {
+            return Err(fail(format!(
+                "rename {from}: its stem sidecar and its own sidecar would both become the sidecar of {to}; move one of them aside first"
+            )));
+        }
+        // `<file>.xmp` is the stem sidecar there, which the file that owns that stem reads
+        if one_sidecar_name(to) {
+            return Err(fail(format!("rename {from}: its sidecar would become the stem sidecar of another file at {to}; move it aside first")));
+        }
     }
     move_one(fs, f, t).map_err(|e| fail(format!("rename {from}: {e}")))?;
     // sidecars moved (or copied: `true`)

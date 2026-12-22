@@ -211,6 +211,20 @@ fn a_lone_photo_copies_a_stem_sidecar_a_disk_sibling_shares_when_demoted() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A photo alone with its stem, renamed beside a raw that has a stem sidecar, leaves that sidecar to the raw and takes its
+/// own under its own name; undo takes back only the photo's.
+#[test]
+fn a_lone_file_with_a_stem_packet_is_demoted_beside_a_raw() {
+    let on_disk = [("b.jpg", "jpeg"), ("b.xmp", "jpeg edits"), ("c.dng", "raw"), ("c.xmp", "raw edits")];
+    let (dir, mut s) = library("stem-share-lone-demotion", &on_disk, &["b.jpg", "c.dng"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1], "c");
+    assert_eq!(listing(&dir), files(&[("c.dng", "raw"), ("c.jpg", "jpeg"), ("c.jpg.xmp", "jpeg edits"), ("c.xmp", "raw edits")]));
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Two renames of one photo merged into one undo step move it once, from its last name to its first; that move treats
 /// the stem sidecar as the first rename did, also when a raw of the last name now ranks above it.
 #[test]
@@ -330,13 +344,24 @@ fn a_demotion_with_two_packets_is_refused_before_anything_moves() {
     assert_eq!(fs.listing(), before);
 }
 
-/// The stem sidecar of a file without an extension and its own sidecar are one path: a demotion carries that one packet and
-/// is not refused as two colliding ones.
+/// A file demoted to a name without an extension would put its packet at `b.xmp`, the stem sidecar of the file that owns
+/// that stem: the move is refused before anything moves.
 #[test]
-fn a_demotion_of_an_extensionless_file_with_one_packet_goes_ahead() {
-    let fs = FakeFs::new(false, &[("/p/a", "Image"), ("/p/a.xmp", "packet")]);
-    move_file_shared(&fs, "/p/a", "/p/b", StemShare::Demoted).unwrap();
-    assert_eq!(fs.listing(), files(&[("/p/b", "Image"), ("/p/b.xmp", "packet")]));
+fn a_demotion_to_an_extensionless_name_is_refused() {
+    let fs = FakeFs::new(false, &[("/p/a", "Image"), ("/p/a.xmp", "packet"), ("/p/b.dng", "Raw")]);
+    let before = fs.listing();
+    let error = move_file_shared(&fs, "/p/a", "/p/b", StemShare::Demoted).unwrap_err();
+    assert!(!error.moved);
+    assert_eq!(fs.listing(), before);
+}
+
+/// The stem sidecar of a file without an extension and its own sidecar are one path, and on a case-insensitive volume its
+/// packet answers to `a.XMP` and `a.xmp`: that is one packet, not two colliding ones, and a demotion takes it along once.
+#[test]
+fn a_demotion_with_one_packet_in_two_spellings_goes_ahead() {
+    let fs = FakeFs::new(true, &[("/p/a", "Image"), ("/p/a.XMP", "packet")]);
+    move_file_shared(&fs, "/p/a", "/p/b.jpg", StemShare::Demoted).unwrap();
+    assert_eq!(fs.listing(), files(&[("/p/b.jpg", "Image"), ("/p/b.jpg.XMP", "packet")]));
 }
 
 /// Undo of a demotion puts back only a packet the rename took from the stem name: a photo whose only packet is its own
