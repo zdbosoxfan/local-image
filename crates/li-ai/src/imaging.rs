@@ -546,6 +546,20 @@ mod poisson_tests {
     }
 
     #[test]
+    fn poisson_repairs_a_selection_that_touches_the_photo_border() {
+        // A red object over the left 16 columns of a grey photo; the generated patch is the grey
+        // background, 0.08 too bright. Matched to its surroundings, the repair is grey everywhere.
+        let grey = [0.5f32; 3];
+        let original = RgbFrame::from_fn(64, 64, |x, _| if x < 16 { [0.9, 0.1, 0.1] } else { grey });
+        let generated = RgbFrame::filled(64, 64, [0.58; 3]);
+        let mask = GrayImage::from_fn(64, 64, |x, _| Luma([if x < 16 { 255 } else { 0 }]));
+        let out = poisson_blend_frame(&original, &generated, &mask);
+        for (i, p) in out.data.iter().enumerate() {
+            assert!(p.iter().all(|v| (v - 0.5).abs() < 0.02), "({}, {}) is {p:?}", i % 64, i / 64);
+        }
+    }
+
+    #[test]
     fn poisson_float_meets_the_unquantized_document() {
         let (truth, generated, mask) = case(160, 120);
         let old = previous_poisson_blend(&truth.to_rgb8(), &generated, &mask);
