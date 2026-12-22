@@ -126,13 +126,12 @@ fn deriche_rounding(cx: &mut Cx<'_>, a: &Buf, w: usize, h: usize, nc: usize, sig
 }
 fn transpose(cx: &mut Cx<'_>, src: &Buf, w: usize, h: usize, nc: usize) -> Buf {
     let out = cx.gpu.buffer(w * h * nc);
-    cx.run(
-        "p_transpose",
-        &[(w * h) as u32, w as u32, h as u32, nc as u32],
-        &[Some(src), None, None, None, None, Some(&out)],
-        groups2(w, h, [16, 16]),
-    );
+    transpose_into(cx, src, &out, w, h, nc);
     out
+}
+/// The transpose of a `w × h` image of up to four interleaved channels, `src → dst`.
+pub(crate) fn transpose_into(cx: &mut Cx<'_>, src: &Buf, dst: &Buf, w: usize, h: usize, nc: usize) {
+    cx.run("p_transpose", &[(w * h) as u32, w as u32, h as u32, nc as u32], &[Some(src), None, None, None, None, Some(dst)], groups2(w, h, [16, 16]));
 }
 fn interpolate(cx: &mut Cx<'_>, a: &Buf, dim: (usize, usize), out: (usize, usize), nc: usize) -> Buf {
     interpolate_rounding(cx, a, dim, out, nc, false)

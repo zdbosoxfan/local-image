@@ -100,8 +100,8 @@ fn native_develop_gaussian_policy_matches_cpu_reference() {
     let _scope = crate::ctx::RenderScope::new(g);
     let errors = crate::ctx::ErrorScopes::push(g);
     let mut cx = Cx::new(g);
-    let (w, h) = (53, 37);
-    for nc in [1, 2, 3, 4] {
+    // sizes that don't fill the transpose's 16 x 16 tiles, wide and tall
+    for ((w, h), nc) in [(53, 37), (300, 70), (70, 300)].into_iter().flat_map(|size| [1, 2, 3, 4].map(|nc| (size, nc))) {
         let input: Vec<f32> = (0..w * h)
             .flat_map(|i| {
                 let (x, y) = (i % w, i / w);
@@ -115,7 +115,8 @@ fn native_develop_gaussian_policy_matches_cpu_reference() {
             })
             .collect();
         let uploaded = g.upload(&input.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
-        for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 6.0] {
+        // from sigma 80 on the horizontal passes run transposed; at 250 the window is wider than either size
+        for sigma in [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 4.0, 6.0, 80.0, 250.0] {
             let out = gaussian(&mut cx, &uploaded, w, h, nc, sigma);
             let actual: Vec<f32> = cx.read(&out, w * h * nc);
             let mut expected = vec![0.0; input.len()];
@@ -129,8 +130,8 @@ fn native_develop_gaussian_policy_matches_cpu_reference() {
             }
             let max = actual.iter().zip(&expected).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             assert!(actual.iter().all(|v| v.is_finite()));
-            assert!(max < 3e-5, "nc={nc}, sigma={sigma}: max={max}");
-            eprintln!("Develop Gaussian nc={nc} sigma={sigma} max_abs={max:.9}");
+            assert!(max < 3e-5, "{w}x{h}, nc={nc}, sigma={sigma}: max={max}");
+            eprintln!("Develop Gaussian {w}x{h} nc={nc} sigma={sigma} max_abs={max:.9}");
         }
     }
     assert!(errors.pop().is_none());
