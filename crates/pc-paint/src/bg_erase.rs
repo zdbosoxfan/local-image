@@ -62,6 +62,13 @@ fn dist(a: &[f32], b: &[f32]) -> f32 {
     up + down
 }
 
+/// Distance of a pixel (colour `c`, alpha `alpha`) from the sample (colour `s`, alpha `s_alpha`):
+/// the colour distance, or how far the pixel is more than twice as opaque as the sample if that is
+/// larger. An opaque sample gives the colour distance alone.
+fn match_dist(c: &[f32], alpha: f32, s: &[f32], s_alpha: f32) -> f32 {
+    dist(c, s).max(alpha - 2.0 * s_alpha)
+}
+
 /// The largest per-channel difference of `a` from `b`: the distance Protect Foreground Color keeps
 /// using (#11901 measured only the sample match; #11903 keeps the earlier measure for the
 /// foreground).
@@ -105,7 +112,7 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
     let swatch = native(bs.background);
     let fg: Vec<f32> = native(bs.foreground).into_iter().map(|v| at_sample_precision(fmt.sample, v)).collect();
     let float = fmt.sample == SampleType::F32;
-    let mut once: Option<Option<Vec<f32>>> = None;
+    let mut once: Option<Option<(Vec<f32>, f32)>> = None;
     let match_w = |d: f32| -> f32 { graded_weight(d, tol) };
     let mut stroke = stroke.clone();
     stroke.brush.opacity = 1.0;
@@ -118,20 +125,24 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
         }
         let orig = &*orig.get_or_insert_with(|| work.clone());
         let (cx, cy) = (fp.dab.center.x.floor() as i32, fp.dab.center.y.floor() as i32);
-        // Sampling and matching use the pixels before any dab erased them.
-        let hotspot = || -> Option<Vec<f32>> {
+        // Sampling and matching use the pixels before any dab erased them. The sample is the
+        // hotspot's colour and alpha.
+        let hotspot = || -> Option<(Vec<f32>, f32)> {
             if !orig.rect.contains(cx, cy) {
                 return None;
             }
             let p = orig.px(cx, cy);
-            (p[a] > 0.0).then(|| p[..nc].to_vec())
+            (p[a] > 0.0).then(|| (p[..nc].to_vec(), p[a]))
         };
         let sampled = match bs.sampling {
             Sampling::Continuous => hotspot(),
             Sampling::Once => once.get_or_insert_with(hotspot).clone(),
-            Sampling::BackgroundSwatch => Some(swatch.clone()),
+            Sampling::BackgroundSwatch => Some((swatch.clone(), 1.0)),
         };
-        let Some(sampled) = sampled else { return };
+        let Some((sampled, sampled_alpha)) = sampled else { return };
+        // The alpha comparison was measured in 8 and 16 bit without Protect Foreground Color only;
+        // elsewhere the sample counts as opaque, which leaves the colour distance alone.
+        let sampled_alpha = if bs.protect_foreground || float { 1.0 } else { sampled_alpha };
         let (w, h) = (r.width() as usize, r.height() as usize);
         // Which pixels the contiguous fill may pass, from the pre-stroke colours: it passes
         // through pixels this stroke already erased.
@@ -152,11 +163,11 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
                 }
                 let i = (y - r.y0) as usize * w + (x - r.x0) as usize;
                 if !protected(&o[..nc]) {
-                    reach[i] = match_w(dist(&o[..nc], &sampled));
+                    reach[i] = match_w(match_dist(&o[..nc], o[a], &sampled, sampled_alpha));
                 }
                 let c = work.px(x, y);
                 if c[a] > 0.0 && !protected(&c[..nc]) {
-                    weight[i] = match_w(dist(&c[..nc], &sampled));
+                    weight[i] = match_w(match_dist(&c[..nc], c[a], &sampled, sampled_alpha));
                 }
             }
         }
@@ -301,6 +312,9 @@ mod decontamination_tests;
 
 #[cfg(test)]
 mod contiguous_barrier_tests;
+
+#[cfg(test)]
+mod semi_transparent_hotspot_tests;
 
 #[cfg(test)]
 mod tests {
