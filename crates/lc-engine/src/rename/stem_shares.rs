@@ -135,7 +135,8 @@ impl Session {
     /// from its path before the first of the steps that moved it to its path now, and that move takes the decision
     /// that first step took for that photo, read from that step alone: another photo's step can have moved between the
     /// same two paths. A packet that a later step took under the file's own name stays a demoted one, moved or copied as
-    /// the photo stood to it at its first path.
+    /// the photo stood to it at its first path. When none did, a step that left another file's stem sidecar alone makes
+    /// the merged one leave it alone too: its undo never takes a stem sidecar the photo doesn't own at its path now.
     pub(crate) fn merged_stem_shares(&self, steps: &[UndoEntry]) -> StemShares {
         // per photo: each step that sets its path, in order, with the path it had before
         let mut paths: HashMap<PhotoId, Vec<(&UndoEntry, String)>> = HashMap::new();
@@ -156,6 +157,7 @@ impl Session {
             let afters = befores.iter().skip(1).map(|(_, path)| path).chain(std::iter::once(now));
             let mut first: Option<StemShare> = None;
             let mut carried: Option<StemShare> = None;
+            let mut sibling = false;
             let mut owned_at_start: Option<bool> = None;
             for ((step, before), after) in befores.iter().zip(afters).filter(|((_, before), after)| before != *after) {
                 let Some(share) = share_of(&step.stem_shares, before, after) else { continue };
@@ -170,11 +172,12 @@ impl Session {
                         carried = if carried.is_some_and(|c| c != share) { None } else { Some(share) };
                     }
                     StemShare::Alone | StemShare::Owner | StemShare::Sibling => {
+                        sibling |= share == StemShare::Sibling;
                         first.get_or_insert(share);
                     }
                 }
             }
-            if let Some(share) = carried.or(first) {
+            if let Some(share) = carried.or(sibling.then_some(StemShare::Sibling)).or(first) {
                 shares.insert(share_key(start, now), share);
             }
         }
