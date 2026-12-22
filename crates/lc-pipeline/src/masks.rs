@@ -1165,6 +1165,7 @@ mod tests {
         let (img, l) = (RgbFrame::new(30, 30), GrayFrame::new(30, 30));
         for shape in [
             MaskShape::Object { hint: vec![], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
+            MaskShape::Object { hint: vec![Point::new(0.1, 0.5)], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: Some(SegMask { side: 4, data: "damaged!".into(), rect: None }), detail: vec![], edge: 0.0 },
         ] {
