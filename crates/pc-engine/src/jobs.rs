@@ -867,7 +867,7 @@ impl Session {
                 let kept = before.zip(self.active()).is_some_and(|(w, st)| still_is(&w, st));
                 // The command's edit is committed. A panic in the bookkeeping after it is logged, but
                 // the command still succeeds: reporting it as failed would invite a caller to apply
-                // the edit again.
+                // the edit again. The journal entry is made even then.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.after_command(id, params, spec.journal, kept)));
                 Ok(Started::Done(v))
             }
@@ -877,19 +877,23 @@ impl Session {
     /// Bookkeeping after a command (or a job's apply) succeeded. `kept`: the command left its
     /// document as it was.
     pub(crate) fn after_command(&mut self, id: &str, params: Value, journal: bool, kept: bool) {
-        #[cfg(test)]
-        tests::panic_after_command(id);
-        // A layer-mask view ends when another layer becomes active (#196).
-        if let Some(st) = self.active_mut() {
-            crate::mask_view_cmds::fix(st);
-        }
-        // A command that left the document as it was (Content-Aware Fill with the whole canvas
-        // selected, #14253) made no step for Edit › Fade to fade.
-        if !kept {
-            crate::edit_menu_cmds::after_command(self, id);
-        }
-        crate::automate_cmds::after_command(self, id);
-        self.sync_preset_store();
+        // The bookkeeping before the journal entry: a panic in it is logged, and the step is still
+        // journaled so an action recorded from it can replay the committed edit.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            tests::panic_after_command(id);
+            // A layer-mask view ends when another layer becomes active (#196).
+            if let Some(st) = self.active_mut() {
+                crate::mask_view_cmds::fix(st);
+            }
+            // A command that left the document as it was (Content-Aware Fill with the whole canvas
+            // selected, #14253) made no step for Edit › Fade to fade.
+            if !kept {
+                crate::edit_menu_cmds::after_command(self, id);
+            }
+            crate::automate_cmds::after_command(self, id);
+            self.sync_preset_store();
+        }));
         if journal && !crate::brush_cmds::coalesce_journal(self, id, &params) && !crate::type_cmds::coalesce_journal(self, id, &params) {
             let params = crate::actions_cmds::recorded_params(self, id, params);
             self.journal.push((id.to_string(), params));
