@@ -926,3 +926,38 @@ fn camera_profiled_nr_matches_cpu() {
         assert!(max <= 3, "profiled NR CPU/GPU max difference {max} (camera profile: {})", info.camera_profile.is_some());
     }
 }
+
+#[test]
+fn white_balance_change_reuses_the_denoised_image() {
+    let gpu_device = device();
+    let g = &*gpu_device;
+    let _scope = crate::ctx::RenderScope::new(g);
+    let src = input(96, 64);
+    let info = SourceInfo {
+        camera_noise: Some(lightcraft_pipeline::detail::nr::NoiseCalibration {
+            a: [0.002; 3],
+            b: [1e-6; 3],
+            camera_to_working: li_color::Mat3::IDENTITY.to_f32(),
+        }),
+        ..Default::default()
+    };
+    let req = RenderRequest::fit(96, 64);
+    let shot = |s: &DevelopSettings, stages: &GpuStages| render(g, &src, &info, s, &req, Some(stages), None).unwrap().image;
+    let errors = crate::ctx::ErrorScopes::push(g);
+    let stages = GpuStages::default();
+    let mut settings = DevelopSettings::default();
+    settings.detail.nr_luminance = 60.0;
+    // Highlights reads the tone proxy, which is denoised at its own size
+    settings.light.highlights = -40.0;
+    let as_shot = shot(&settings, &stages);
+    assert!(crate::last_cpu_stages().contains(&"profiled camera NR"));
+    settings.wb.mode = lightcraft_develop::WbMode::Custom;
+    settings.wb.temp = 4000.0;
+    crate::CPU_STAGES.with(|stages| stages.borrow_mut().clear());
+    let warm = shot(&settings, &stages);
+    assert!(!crate::last_cpu_stages().contains(&"profiled camera NR"), "a white balance change denoised the photo again");
+    let fresh = shot(&settings, &GpuStages::default());
+    assert!(warm == fresh, "the reused image renders like a fresh one");
+    assert!(warm != as_shot);
+    assert!(errors.pop().is_none());
+}
