@@ -788,12 +788,15 @@ pub struct ToolOptions {
     pub object_hard_edge: bool,
     /// Pen: "path" (work path) or "shape" (shape layer).
     pub vector_mode: String,
-    /// Shape tools: fill with the foreground colour, stroke width (0 = none), rectangle corner
-    /// radius, polygon sides, line weight.
+    /// Shape tools: fill on/off and colour, stroke width (0 = none) and colour, rectangle corner
+    /// radius, polygon sides, line weight. The colours are the tools' own, apart from the
+    /// foreground and background, as in Photoshop.
     pub shape_fill: bool,
+    pub shape_fill_color: [f32; 4],
     #[serde(default)]
     pub pen_options: crate::vector_packages::pen::Options,
     pub stroke_width: f32,
+    pub shape_stroke_color: [f32; 4],
     pub corner_radius: f32,
     pub polygon_sides: u32,
     pub line_weight: f32,
@@ -907,8 +910,10 @@ impl Default for ToolOptions {
             object_hard_edge: true,
             vector_mode: "path".into(),
             shape_fill: true,
+            shape_fill_color: [0.0, 0.0, 0.0, 1.0],
             pen_options: Default::default(),
             stroke_width: 0.0,
+            shape_stroke_color: [1.0, 1.0, 1.0, 1.0],
             corner_radius: 0.0,
             polygon_sides: 5,
             line_weight: 3.0,
@@ -1445,5 +1450,16 @@ mod tests {
         v.as_object_mut().unwrap().remove("object_hard_edge").expect("the field is saved");
         let back: ToolOptions = serde_json::from_value(v).unwrap();
         assert!(back.object_hard_edge);
+    }
+
+    #[test]
+    fn old_tool_options_load_with_black_and_white_shape_paint() {
+        let mut v = serde_json::to_value(ToolOptions { stroke_width: 7.0, ..Default::default() }).unwrap();
+        for key in ["shape_fill_color", "shape_stroke_color"] {
+            v.as_object_mut().unwrap().remove(key).expect("the field is saved");
+        }
+        let back: ToolOptions = serde_json::from_value(v).unwrap();
+        assert_eq!((back.shape_fill_color, back.shape_stroke_color), ([0.0, 0.0, 0.0, 1.0], [1.0; 4]));
+        assert_eq!(back.stroke_width, 7.0, "the saved options are kept");
     }
 }

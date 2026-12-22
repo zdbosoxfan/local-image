@@ -214,7 +214,11 @@ pub fn frame(app: &mut PhotocraftApp, ctx: &egui::Context) {
         _ => None,
     });
     live.set_targets(ids);
-    live.paint = crate::shared_tools::paints(app).0;
+    // Live Paint is not a shape tool: it fills with the foreground colour.
+    live.paint = app.ui.tool_options.shape_fill.then(|| {
+        let [r, g, b, a] = app.session.tools.foreground;
+        photocraft_doc::Fill::Solid(photocraft_doc::Color::rgba(r, g, b, a))
+    });
     live.frame(&app.session, ctx, live.tool.is_some());
     crate::live_paint::store(ctx, live);
     crate::repeat::app_hooks::frame(app, ctx);
@@ -813,10 +817,18 @@ pub fn context(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
             crate::live_paint::store(ui.ctx(), state);
         }
         _ => {
+            let id = format!("{tool:?}");
+            let family = handler(&id);
             if matches!(
-                handler(&format!("{tool:?}")),
+                family,
                 Some(Handler::Pen | Handler::Shape | Handler::VectorPencil | Handler::Corner | Handler::VectorPaint | Handler::PathText | Handler::Node)
             ) {
+                if family == Some(Handler::Shape) {
+                    let stroke_only = crate::vector_packages::drawing::parameters_for(&id)
+                        .is_some_and(|p| photocraft_engine::vector_packages::drawing::geometry::stroke_only(&p));
+                    crate::vector_ui::tool_paint::options(app, ui, stroke_only);
+                    crate::widgets::vline(ui, 22.0);
+                }
                 let mut state = std::mem::take(&mut app.shared_tools);
                 state.context(app, ui);
                 app.shared_tools = state;

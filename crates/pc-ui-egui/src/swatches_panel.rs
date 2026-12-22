@@ -84,6 +84,20 @@ fn tool_color(app: &PhotocraftApp, secondary: bool) -> Color {
     let c = if secondary { app.session.tools.background } else { app.session.tools.foreground };
     Color::rgba(c[0], c[1], c[2], c[3])
 }
+/// What a pick paints next while nothing is selected: the foreground or background, or in the
+/// Vector persona the shape tools' own Fill or Stroke.
+fn idle_color(app: &PhotocraftApp, secondary: bool) -> Color {
+    if !is_vector(app) {
+        return tool_color(app, secondary);
+    }
+    let o = &app.ui.tool_options;
+    let [r, g, b, a] = if secondary { o.shape_stroke_color } else { o.shape_fill_color };
+    Color::rgba(r, g, b, a)
+}
+fn set_shape_tool_color(app: &mut PhotocraftApp, secondary: bool, color: Color) {
+    let o = &mut app.ui.tool_options;
+    *(if secondary { &mut o.shape_stroke_color } else { &mut o.shape_fill_color }) = rgba(color);
+}
 fn current(app: &PhotocraftApp, secondary: bool) -> Color {
     if is_vector(app)
         && let Some(target) = targets(app, secondary).first()
@@ -93,7 +107,7 @@ fn current(app: &PhotocraftApp, secondary: bool) -> Color {
     {
         return color;
     }
-    tool_color(app, secondary)
+    idle_color(app, secondary)
 }
 fn remember(s: &mut State, c: Color) {
     s.recent.retain(|v| *v != c);
@@ -219,6 +233,9 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
 
     if let Fill::Solid(c) = w.paint {
         let c = display_color(&app.session, c, s.scope)?;
+        if is_vector(app) {
+            set_shape_tool_color(app, secondary, c);
+        }
         if secondary {
             app.session.tools.background = rgba(c);
         } else {
@@ -334,6 +351,7 @@ fn targets_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State) {
     let vector = is_vector(app);
     let saved_tools = vector.then_some((app.session.tools.foreground, app.session.tools.background));
     if vector {
+        (app.session.tools.foreground, app.session.tools.background) = (rgba(idle_color(app, false)), rgba(idle_color(app, true)));
         for secondary in [false, true] {
             if let Some(target) = targets(app, secondary).first()
                 && let Some(st) = app.session.active()
@@ -383,6 +401,7 @@ fn targets_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State) {
         }
         remember(s, after);
         if vector {
+            set_shape_tool_color(app, s.secondary, after);
             match native_color(&app.session, after, Scope::Document).and_then(|color| set_current_paint(app, s.secondary, color)) {
                 Ok(()) => {}
                 Err(e) => s.error = Some(e),
