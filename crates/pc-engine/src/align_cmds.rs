@@ -88,8 +88,11 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
     let focal35 = doc.metadata.exif.as_ref().and_then(|e| photocraft_algo::exif::read(e).focal_length_35mm);
     let geometric = p.get("geometricCorrection").and_then(Value::as_bool).unwrap_or(false);
     let interp = Interp::parse(p.get("interpolation").and_then(Value::as_str).unwrap_or("bicubic")).map_err(|e| bad(cmd, e))?;
-    let al = register(&images, layout, Some(ref_idx), geometric, focal35)
+    let mut al = register(&images, layout, Some(ref_idx), geometric, focal35)
         .ok_or_else(|| EngineError::Other("Auto-Align couldn't find enough matching detail between the layers".into()))?;
+    if al.layout == Layout::Reposition {
+        al.placements.iter_mut().flatten().for_each(snap_to_whole_pixels);
+    }
     let planar = matches!(al.layout, Layout::Perspective | Layout::Collage | Layout::Reposition);
     let mut inliers = vec![0usize; ids.len()];
     for &(a, b, n) in &al.pairs {
@@ -171,6 +174,18 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
     Ok(json!({"reference": reference.0, "layout": al.layout.name(), "focal": al.focal, "rms": al.rms, "aligned": aligned, "failed": failed}))
+}
+
+/// Makes a Reposition move whole when it is within 0.05 px of whole pixels (as [`mapped_bounds`]
+/// allows). Features are matched at sub-pixel positions, whose rounding leaves about 1e-6 px on a
+/// whole move; resampled by that, the layer gets a row and a column of colour under zero alpha.
+fn snap_to_whole_pixels(pl: &mut photocraft_algo::panorama::Placement) {
+    for (i, center) in [(2, pl.center[0]), (5, pl.center[1])] {
+        let whole = (pl.h.0[i] - center).round();
+        if (pl.h.0[i] - center - whole).abs() <= 0.05 {
+            pl.h.0[i] = center + whole;
+        }
+    }
 }
 
 /// The pixel box that `r`'s corners cover once mapped by `f`, within 0.05 px; `None` when `r` is
