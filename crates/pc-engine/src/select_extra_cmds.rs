@@ -451,6 +451,53 @@ mod tests {
         assert!(s.active().unwrap().isolated_layers.is_empty());
     }
 
+    #[test]
+    fn deleting_an_isolated_layer_drops_it_from_the_isolation() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 20, "height": 20})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let isolated = s.active().unwrap().active_layer.unwrap();
+        s.execute("select.isolateLayers", json!({})).unwrap();
+        s.execute("layer.delete", json!({"layer": isolated.0})).unwrap();
+        let d = s.active().unwrap();
+        assert!(d.doc.layer(isolated).is_none(), "the layer is gone");
+        assert!(d.isolated_layers.is_empty(), "isolation ends with its last isolated layer removed");
+        assert_eq!(crate::inspect::document(d)["isolatedLayers"], json!([]));
+        let bg = d.doc.layers[0].id;
+        assert!(isolation_shows(&d.doc, &d.isolated_layers, bg), "the panel lists the remaining rows again");
+    }
+
+    #[test]
+    fn undoing_past_an_isolated_layers_creation_drops_it_from_the_isolation() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 20, "height": 20})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let isolated = s.active().unwrap().active_layer.unwrap();
+        s.execute("select.isolateLayers", json!({})).unwrap();
+        assert!(s.undo(), "the New Layer step undoes");
+        let d = s.active().unwrap();
+        assert!(d.doc.layer(isolated).is_none(), "the undo took the layer back out");
+        assert!(d.isolated_layers.is_empty(), "isolation ends when the undo removed its last layer");
+    }
+
+    #[test]
+    fn deleting_one_of_several_isolated_layers_keeps_the_rest_isolated() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 20, "height": 20})).unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let first = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        let second = s.active().unwrap().active_layer.unwrap();
+        s.execute("layer.select", json!({"layer": first.0})).unwrap();
+        s.execute("layer.select", json!({"layer": second.0, "mode": "add"})).unwrap();
+        s.execute("select.isolateLayers", json!({})).unwrap();
+        assert_eq!(s.active().unwrap().isolated_layers, vec![first, second]);
+        s.execute("layer.delete", json!({"layer": first.0})).unwrap();
+        let d = s.active().unwrap();
+        assert_eq!(d.isolated_layers, vec![second], "the surviving isolated layer stays isolated");
+        assert!(isolation_shows(&d.doc, &d.isolated_layers, second));
+    }
+
     fn rect_sel() -> Session {
         let mut s = Session::new();
         s.execute("file.new", json!({"width": 100, "height": 100})).unwrap();
