@@ -210,8 +210,10 @@ pub fn deep_merge(base: &mut Value, patch: &Value) {
 /// patch when `t >= 0.5`. In an object where the patch changes a choice (a string such as the
 /// profile or LUT id, or its `enabled` switch), `amount` is that choice's strength: from half amount
 /// up, where the patch's choice applies, it fades in from 0; below, the base's choice keeps its own
-/// amount (upstream lightcraft #2669).
-fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
+/// amount (upstream lightcraft #2669). `path` is the dotted path of the object being scaled (empty at
+/// the top): the hue of a colour grading wheel is an angle and blends as one ([`blend_hue`]); the
+/// mixer's and the local adjustments' `hue` are linear shifts.
+fn scale_patch(base: &Value, patch: &Value, t: f64, path: &str) -> Value {
     if t > 0.0
         && let (Some(bc), Some(pc)) = (point_curve(base), point_curve(patch))
         && !(bc.is_empty() && pc.is_empty())
@@ -227,12 +229,20 @@ fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
                 let v = match pv {
                     Value::Number(_) if choice_changed && k == "amount" => {
                         if t >= 0.5 {
-                            scale_patch(&Value::from(0.0), pv, t)
+                            scale_patch(&Value::from(0.0), pv, t, path)
                         } else {
                             bv.clone()
                         }
                     }
-                    _ => scale_patch(bv, pv, t),
+                    Value::Number(hue) if k == "hue" && path.starts_with("grading.") => {
+                        let sat = |o: &Map<String, Value>| o.get("sat").and_then(Value::as_f64);
+                        blend_hue(bv.as_f64(), hue.as_f64().unwrap_or(0.0), t, sat(b), sat(p))
+                    }
+                    Value::Object(_) => {
+                        let child = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+                        scale_patch(bv, pv, t, &child)
+                    }
+                    _ => scale_patch(bv, pv, t, path),
                 };
                 out.insert(k.clone(), v);
             }
@@ -252,6 +262,23 @@ fn scale_patch(base: &Value, patch: &Value, t: f64) -> Value {
             }
         }
     }
+}
+
+/// A hue (degrees) at `t` from `base` to `patch` along the shorter arc, wrapped into 0..360. A hue
+/// whose saturation is 0 shows nothing, so the other side's hue is taken whole: a photo without a
+/// tint blends toward the preset's hue, not through the hues in between.
+fn blend_hue(base: Option<f64>, patch: f64, t: f64, base_sat: Option<f64>, patch_sat: Option<f64>) -> Value {
+    let base_shows = base_sat.is_some_and(|s| s != 0.0);
+    let patch_shows = patch_sat.is_none_or(|s| s != 0.0);
+    let hue = match base {
+        Some(b) if base_shows && patch_shows => {
+            let d = (patch - b + 540.0).rem_euclid(360.0) - 180.0;
+            b + d * t
+        }
+        Some(b) if !patch_shows => b,
+        _ => patch,
+    };
+    Value::from(hue.rem_euclid(360.0))
 }
 
 /// `v` as a point curve: a list whose items all are `{x, y}` numbers (empty: the identity).
@@ -314,7 +341,7 @@ fn apply_partial_on(s: &DevelopSettings, original: &DevelopSettings, partial: &V
                 }
             }
         }
-        scale_patch(&base, partial, amount)
+        scale_patch(&base, partial, amount, "")
     };
     let mut out = s.merged(&patch).unwrap_or_else(|_| s.clone());
     if partial.get("spots").is_some() {
@@ -541,6 +568,31 @@ mod tests {
         assert!((half.light.exposure - 0.5).abs() < 1e-9, "exposure {}", half.light.exposure);
         assert_eq!(half.grain.seed, 7);
         assert_eq!(p.apply(&DevelopSettings::default(), 0.4).grain.seed, 0);
+    }
+
+    /// Hues blend along the shorter arc, and a hue that shows nothing (saturation 0) gives way to the
+    /// other side's: a blue shadow tint at half strength is blue at half the saturation.
+    #[test]
+    fn amount_blends_a_hue_to_the_preset_hue_when_the_photo_has_no_tint() {
+        let base = DevelopSettings::default();
+        let out = apply_partial(&base, &json!({"grading": {"shadows": {"hue": 240.0, "sat": 40.0}}}), 0.5);
+        assert!((out.grading.shadows.hue - 240.0).abs() < 1e-9, "{}", out.grading.shadows.hue);
+        assert!((out.grading.shadows.sat - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn amount_blends_a_hue_across_zero_degrees() {
+        let mut base = DevelopSettings::default();
+        base.grading.highlights.hue = 350.0;
+        base.grading.highlights.sat = 30.0;
+        let partial = json!({"grading": {"highlights": {"hue": 10.0, "sat": 30.0}}});
+        let h = apply_partial(&base, &partial, 0.5).grading.highlights.hue;
+        assert!(h < 1e-9 || (360.0 - h) < 1e-9, "{h}");
+        let quarter = apply_partial(&base, &partial, 0.25);
+        assert!((quarter.grading.highlights.hue - 355.0).abs() < 1e-9, "{}", quarter.grading.highlights.hue);
+        // a mixer hue (a linear shift) is not wrapped
+        let mixer = apply_partial(&base, &json!({"mixer": {"red": {"hue": -40.0}}}), 0.5);
+        assert!((mixer.mixer.red.hue + 20.0).abs() < 1e-9);
     }
 
     fn pts(v: &[(f64, f64)]) -> Vec<lightcraft_geom::Point> {
