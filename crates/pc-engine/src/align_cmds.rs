@@ -137,6 +137,8 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
         };
         u.union(&b)
     });
+    // The layers the aligned box holds: only these move with it.
+    let placed: Vec<LayerId> = ids.iter().zip(&al.placements).filter(|(_, pl)| pl.is_some()).map(|(id, _)| *id).collect();
     let place = placement(doc.bounds(), aligned_box, pinned(&doc, reference))?;
     s.edit("Auto-Align Layers", |doc, _| {
         for (id, px, mask) in &warped {
@@ -150,7 +152,7 @@ fn auto_align(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         if let Some(p) = place {
-            place_aligned(doc, cmd, &ids, p)?;
+            place_aligned(doc, cmd, &ids, &placed, p)?;
         }
         clip_unselected(doc, &ids)
     })?;
@@ -232,10 +234,11 @@ fn placement(canvas: Rect, aligned: Rect, locked: bool) -> Result<Option<Placeme
 }
 
 /// Applies `p` inside Auto-Align's edit: everything moves with the canvas origin (as Canvas Size
-/// moves it), the aligned layers `ids` on to the box's place, the canvas takes its new size, a
-/// selected Background becomes "Layer 0", and an unselected Background grows with white, whatever
-/// its own colour.
-fn place_aligned(doc: &mut Document, cmd: &str, ids: &[LayerId], p: Placement) -> Result<()> {
+/// moves it), the `placed` layers (the selected ones Auto-Align aligned, reference included) on to
+/// the box's place, the canvas takes its new size, a selected (`ids`) Background becomes "Layer 0",
+/// and an unselected Background grows with white, whatever its own colour. A selected layer that
+/// wasn't placed only follows the canvas origin.
+fn place_aligned(doc: &mut Document, cmd: &str, ids: &[LayerId], placed: &[LayerId], p: Placement) -> Result<()> {
     let old = doc.bounds();
     let grew = p.size != (old.width(), old.height());
     if grew {
@@ -251,6 +254,8 @@ fn place_aligned(doc: &mut Document, cmd: &str, ids: &[LayerId], p: Placement) -
     crate::image_cmds::translate_doc(doc, cmd, ox, oy)?;
     for id in ids {
         crate::extra_cmds::background_to_layer(doc, *id);
+    }
+    for id in placed {
         let Some(l) = doc.layer_mut(*id) else { continue };
         if let Some(surf) = l.surface_mut() {
             *surf = translate_surface(surf, ex, ey);
