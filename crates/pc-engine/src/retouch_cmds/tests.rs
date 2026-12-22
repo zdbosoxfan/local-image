@@ -835,7 +835,7 @@ fn patch_fails_gracefully() {
 }
 
 /// A textured layer (its id is returned) below an empty layer, which is active, and a selection.
-fn patch_refusal_session() -> (Session, u64) {
+fn refusal_session() -> (Session, u64) {
     let mut s = session(128, 64, 8, "rgb");
     let paint = s.execute("layer.new.layer", json!({"name": "Paint"})).unwrap()["layer"].as_u64().unwrap();
     paint_layer(&mut s, texture);
@@ -844,9 +844,9 @@ fn patch_refusal_session() -> (Session, u64) {
     (s, paint)
 }
 
-fn assert_patch_refused(s: &mut Session, text: &str) {
+fn assert_refused(s: &mut Session, cmd: &str, text: &str) {
     let (doc, steps) = s.active().map(|d| (d.doc.clone(), d.history.past_len())).unwrap();
-    assert_eq!(s.execute("paint.patch", json!({"offset": [50, 0]})).unwrap_err().to_string(), text);
+    assert_eq!(s.execute(cmd, json!({"offset": [50, 0]})).unwrap_err().to_string(), text);
     let after = s.active().unwrap();
     assert!(std::sync::Arc::ptr_eq(&doc, &after.doc), "{text} Nothing changed.");
     assert_eq!(after.history.past_len(), steps, "{text} No History state.");
@@ -854,24 +854,24 @@ fn assert_patch_refused(s: &mut Session, text: &str) {
 
 #[test]
 fn patch_refuses_an_empty_area() {
-    let (mut s, _) = patch_refusal_session();
-    assert_patch_refused(&mut s, "Could not use the patch tool because the selected area is empty.");
+    let (mut s, _) = refusal_session();
+    assert_refused(&mut s, "paint.patch", "Could not use the patch tool because the selected area is empty.");
 }
 
 #[test]
 fn patch_refuses_a_locked_layer() {
-    let (mut s, paint) = patch_refusal_session();
+    let (mut s, paint) = refusal_session();
     s.execute("layer.select", json!({"layer": paint})).unwrap();
     s.execute("layer.setProps", json!({"layer": paint, "locks": {"pixels": true}})).unwrap();
-    assert_patch_refused(&mut s, "Could not complete your request because the layer \"Paint\" is locked");
+    assert_refused(&mut s, "paint.patch", "Could not complete your request because the layer \"Paint\" is locked");
 }
 
 #[test]
 fn patch_refuses_a_hidden_layer() {
-    let (mut s, paint) = patch_refusal_session();
+    let (mut s, paint) = refusal_session();
     s.execute("layer.select", json!({"layer": paint})).unwrap();
     s.execute("layer.setProps", json!({"layer": paint, "visible": false})).unwrap();
-    assert_patch_refused(&mut s, "Could not use the patch tool because the target layer is hidden.");
+    assert_refused(&mut s, "paint.patch", "Could not use the patch tool because the target layer is hidden.");
 }
 
 #[test]
@@ -880,12 +880,16 @@ fn patch_refuses_an_indexed_color_image() {
     s.execute("file.new", json!({"width": 128, "height": 64, "background": "#808080"})).unwrap();
     s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none", "dither": "none"})).unwrap();
     s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
-    assert_patch_refused(&mut s, "Could not use the patch tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).");
+    assert_refused(
+        &mut s,
+        "paint.patch",
+        "Could not use the patch tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).",
+    );
 }
 
 #[test]
 fn patch_runs_on_a_layer_with_pixels() {
-    let (mut s, paint) = patch_refusal_session();
+    let (mut s, paint) = refusal_session();
     s.execute("layer.select", json!({"layer": paint})).unwrap();
     let steps = s.active().unwrap().history.past_len();
     s.execute("paint.patch", json!({"offset": [50, 0]})).unwrap();
@@ -1056,15 +1060,59 @@ fn content_aware_move_samples_all_layers_onto_an_empty_layer() {
     paint_layer(&mut s, with_object(20, 26));
     s.execute("layer.new.layer", json!({})).unwrap();
     s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
-    // Without Sample All Layers the empty layer has nothing to move.
-    s.execute("paint.contentAwareMove", json!({"offset": [70, 0]})).unwrap();
+    // Without Sample All Layers the empty layer is refused: nothing is written and no History step.
+    let steps = s.active().unwrap().history.past_len();
+    let err = s.execute("paint.contentAwareMove", json!({"offset": [70, 0]})).unwrap_err().to_string();
+    assert_eq!(err, "Could not use the Content-Aware Move tool because the selected area is empty.");
+    assert_eq!(s.active().unwrap().history.past_len(), steps);
     assert!(rgba(&s, 95, 31)[3] < 0.01);
-    s.execute("edit.undo", json!({})).unwrap();
     s.execute("paint.contentAwareMove", json!({"offset": [70, 0], "sampleAllLayers": true})).unwrap();
     assert!(is_object(rgba(&s, 95, 31)), "the object is painted onto the empty layer: {:?}", rgba(&s, 95, 31));
     let fill = rgba(&s, 25, 31);
     assert!(fill[3] > 0.99 && !is_object(fill), "its old place is covered with fill: {fill:?}");
     assert!(rgba(&s, 2, 2)[3] < 0.01, "elsewhere the layer stays empty");
+}
+
+#[test]
+fn content_aware_move_refuses_a_locked_layer() {
+    let (mut s, paint) = refusal_session();
+    s.execute("layer.select", json!({"layer": paint})).unwrap();
+    s.execute("layer.setProps", json!({"layer": paint, "locks": {"pixels": true}})).unwrap();
+    assert_refused(&mut s, "paint.contentAwareMove", "Could not complete your request because the layer \"Paint\" is locked");
+}
+
+#[test]
+fn content_aware_move_refuses_a_hidden_layer_or_background() {
+    let (mut s, paint) = refusal_session();
+    let background = s.active().unwrap().doc.layers[0].id.0;
+    for layer in [paint, background] {
+        s.execute("layer.select", json!({"layer": layer})).unwrap();
+        s.execute("layer.setProps", json!({"layer": layer, "visible": false})).unwrap();
+        assert_refused(&mut s, "paint.contentAwareMove", "Could not use the Content-Aware Move tool because the target layer is hidden.");
+    }
+}
+
+#[test]
+fn content_aware_move_refuses_an_indexed_color_image() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 128, "height": 64, "background": "#808080"})).unwrap();
+    s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none", "dither": "none"})).unwrap();
+    s.execute("select.rect", json!({"x": 16, "y": 22, "width": 20, "height": 20})).unwrap();
+    assert_refused(
+        &mut s,
+        "paint.contentAwareMove",
+        "Could not use the Content-Aware Move tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).",
+    );
+}
+
+#[test]
+fn content_aware_move_errors_about_the_drag_keep_their_text() {
+    let mut s = session(80, 48, 8, "rgb");
+    s.execute("select.rect", json!({"x": 8, "y": 8, "width": 16, "height": 16})).unwrap();
+    for (p, text) in [(json!({"offset": [0, 0]}), "drag the selection"), (json!({"offset": [400, 0]}), "inside the canvas"), (json!({}), "missing `offset`")] {
+        let err = s.execute("paint.contentAwareMove", p).unwrap_err().to_string();
+        assert!(err.contains(text), "{err}");
+    }
 }
 
 #[test]
