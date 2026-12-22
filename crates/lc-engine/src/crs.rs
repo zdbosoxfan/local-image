@@ -229,9 +229,14 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     n(o, "ParametricMidtoneSplit", "curve.split_mid");
     n(o, "ParametricHighlightSplit", "curve.split_highlights");
     n(o, "CurveRefineSaturation", "curve.refine_saturation");
+    // Under the older process versions an untouched photo's curve is the one named "Medium
+    // Contrast", as Contrast 25, Blacks 5 and Brightness 50 are its sliders' defaults (read
+    // relative to them above): it is no edit, and our rendering has its own base contrast, so it
+    // is not applied. A changed curve is named otherwise ("Custom", "Strong Contrast").
+    let old_default_curve = first(props, "crs:ToneCurveName").is_some_and(|n| n.eq_ignore_ascii_case("Medium Contrast"));
     if let Some(c) = curve(props, "crs:ToneCurve").filter(|c| c.as_array().is_some_and(|a| !a.is_empty())) {
         // the older single curve, used when no 2012 curve is present
-        if !props.contains_key("crs:ToneCurvePV2012") {
+        if !props.contains_key("crs:ToneCurvePV2012") && !old_default_curve {
             put(o, "curve.master", c);
         }
     }
@@ -260,6 +265,10 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
     n(o, "SplitToningBalance", "grading.balance");
 
     // Detail (Lightroom's native units and ranges)
+    // An older process version's raw sharpening default (25) is an untouched photo's, like its
+    // tone sliders' defaults above: the photo keeps our own raw default. (Rendered files defaulted
+    // to 0 there, and 25 under the 2012 process is a choice: both are read as written.)
+    let old_default_sharpness = raw == Some(true) && !pv2012 && num(props, "crs:Sharpness") == Some(25.0);
     for (crs, path, lo, hi) in [
         ("Sharpness", "sharpen_amount", 0.0, 150.0),
         ("SharpenRadius", "sharpen_radius", 0.5, 3.0),
@@ -272,7 +281,9 @@ pub fn to_partial(props: &Props, raw: Option<bool>) -> Value {
         ("ColorNoiseReductionDetail", "nr_color_detail", 0.0, 100.0),
         ("ColorNoiseReductionSmoothness", "nr_color_smoothness", 0.0, 100.0),
     ] {
-        if let Some(v) = num(props, &format!("crs:{crs}")) {
+        if let Some(v) = num(props, &format!("crs:{crs}"))
+            && !(crs == "Sharpness" && old_default_sharpness)
+        {
             put(o, &format!("detail.{path}"), json!(v.clamp(lo, hi)));
         }
     }
@@ -572,6 +583,40 @@ mod tests {
         let bookkeeping = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
              xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Version="1" crs:HasSettings="True"/>"#;
         assert!(!has_adjustments(&props(bookkeeping)));
+    }
+
+    /// An older-process packet (written for this test, as old DNGs, sidecars and catalogs carry it) of
+    /// a photo nobody edited: its sliders and raw sharpening at their old defaults and its curve named
+    /// as the old default one. `extra`: more attributes.
+    fn old_process_packet(curve_name: &str, sharpness: &str, extra: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:Exposure="0.00" crs:HighlightRecovery="0" crs:FillLight="0" crs:Shadows="5" crs:Brightness="+50"
+             crs:Contrast="+25" crs:Sharpness="{sharpness}" crs:ToneCurveName="{curve_name}" {extra}>
+            <crs:ToneCurve><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>70, 58</rdf:li><rdf:li>180, 190</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurve>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    /// An untouched raw from an older process version keeps the look it is imported with (so it isn't
+    /// taken for an edited one, whose thumbnails need the whole raw decoded); what was changed there
+    /// still comes in, and so does a sharpening of 25 where it isn't that version's raw default.
+    #[test]
+    fn the_older_process_defaults_are_no_edit() {
+        let raw = DevelopSettings::for_raw(5000.0, 0.0);
+        let read = |base: &DevelopSettings, packet: String, is_raw: bool| apply_partial(base, &to_partial(&props(&packet), Some(is_raw)), 1.0);
+        let untouched = old_process_packet("Medium Contrast", "25", "");
+        assert_eq!(read(&raw, untouched, true), raw, "an untouched older-process raw is unchanged");
+        for changed in ["Custom", "Strong Contrast"] {
+            assert!(!read(&raw, old_process_packet(changed, "25", ""), true).curve.master.is_empty(), "{changed}: the curve is read");
+        }
+        let sharpening = |packet: String, base: &DevelopSettings, is_raw: bool| read(base, packet, is_raw).detail.sharpen_amount;
+        assert_eq!(sharpening(old_process_packet("Medium Contrast", "50", ""), &raw, true), 50.0, "a changed amount is read");
+        let current = old_process_packet("Medium Contrast", "25", r#"crs:ProcessVersion="11.0" crs:Contrast2012="0""#);
+        assert_eq!(sharpening(current, &raw, true), 25.0, "25 under the 2012 process is a choice");
+        let rendered = DevelopSettings::default();
+        assert_eq!(sharpening(old_process_packet("Medium Contrast", "25", ""), &rendered, false), 25.0, "a rendered file's old default was 0");
     }
 
     #[test]
