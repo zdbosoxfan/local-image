@@ -87,7 +87,7 @@ pub use visualize::{MaskView, Overlay};
 use lightcraft_develop::{DevelopSettings, Treatment};
 use std::any::Any;
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use li_raster::vectorscope::Vectorscope;
 use li_raster::{GrayFrame, Histogram, RgbFrame, Rgba8, par_rows};
@@ -475,7 +475,7 @@ pub struct StageCache {
     pre: Mutex<Option<CapturedSource>>,
 }
 
-type CapturedSource = (Arc<RgbFrame>, u64, Arc<RgbFrame>, Option<Arc<ClipConfidence>>);
+type CapturedSource = (Weak<RgbFrame>, u64, Arc<RgbFrame>, Option<Arc<ClipConfidence>>);
 
 impl Default for StageCache {
     fn default() -> Self {
@@ -516,7 +516,7 @@ impl StageCache {
     }
 
     /// Bytes of the intermediate images held (each buffer counted once; the sources they were
-    /// made from belong to their owner and are not counted).
+    /// made from are not held at all, so they are not counted).
     pub fn bytes(&self) -> usize {
         fn size<T>(i: &li_raster::Frame<T>) -> usize {
             i.data.len() * std::mem::size_of::<T>()
@@ -575,12 +575,12 @@ impl StageCache {
     }
 
     fn get(&self, src: &Arc<RgbFrame>, geo: u64) -> Option<CacheEntry> {
-        self.lock().iter().find(|e| e.geo == geo && Arc::ptr_eq(&e.src, src)).cloned()
+        self.lock().iter().find(|e| e.geo == geo && std::ptr::eq(e.src.as_ptr(), Arc::as_ptr(src))).cloned()
     }
 
     fn put(&self, e: CacheEntry) {
         let mut v = self.lock();
-        v.retain(|o| !(o.geo == e.geo && Arc::ptr_eq(&o.src, &e.src)));
+        v.retain(|o| o.src.strong_count() > 0 && !(o.geo == e.geo && std::ptr::eq(o.src.as_ptr(), e.src.as_ptr())));
         v.push(e);
         while v.len() > self.capacity {
             v.remove(0);
@@ -590,7 +590,9 @@ impl StageCache {
 
 #[derive(Clone)]
 struct CacheEntry {
-    src: Arc<RgbFrame>,
+    /// Identifies the source without keeping it alive (a source its owner evicted is freed, and its entries go at the
+    /// next put).
+    src: Weak<RgbFrame>,
     geo: u64,
     sampled: Arc<RgbFrame>,
     lin: Option<(u64, Arc<RgbFrame>)>,
@@ -779,7 +781,7 @@ fn presource_with(src: &Arc<RgbFrame>, info: &SourceInfo, p: &capture::CapturePa
     let key = hash_of((format!("{p:?}"), info.clip_confidence.as_ref().map(|c| Arc::as_ptr(c) as usize)));
     if let Some(c) = cache
         && let Some((s0, k, out, _)) = c.pre.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        && Arc::ptr_eq(s0, src)
+        && std::ptr::eq(s0.as_ptr(), Arc::as_ptr(src))
         && *k == key
     {
         return out.clone();
@@ -788,7 +790,7 @@ fn presource_with(src: &Arc<RgbFrame>, info: &SourceInfo, p: &capture::CapturePa
     timed("capture sharpening", || capture::sharpen_with_confidence(&mut img, p, info.clip_confidence.as_deref()));
     let out = Arc::new(img);
     if let Some(c) = cache {
-        *c.pre.lock().unwrap_or_else(|e| e.into_inner()) = Some((src.clone(), key, out.clone(), info.clip_confidence.clone()));
+        *c.pre.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::downgrade(src), key, out.clone(), info.clip_confidence.clone()));
     }
     out
 }
@@ -940,7 +942,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
         finish_prepared(&prep, &plan, info, req)
     };
     if let Some((a, c)) = shared {
-        c.put(CacheEntry { src: a.clone(), geo, sampled, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
+        c.put(CacheEntry { src: Arc::downgrade(a), geo, sampled, lin: Some((lin_key, lin)), planes, primary, stack: stack_cache });
     }
     result
 }

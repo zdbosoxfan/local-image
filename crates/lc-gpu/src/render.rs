@@ -2,7 +2,7 @@
 //! on the CPU otherwise (per-stage hybrid). Stage results stay on the device and are cached per
 //! view exactly like [`lightcraft_pipeline::StageCache`] (same keys, see [`lightcraft_pipeline::Plan`]).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use li_raster::resample::Filter;
 use li_raster::scope::ScopeGrid;
@@ -34,7 +34,7 @@ pub struct GpuStages {
 type CapturedSource = (CaptureParams, Option<Arc<lightcraft_pipeline::ClipConfidence>>, Arc<Buf>);
 
 struct Source {
-    src: Arc<RgbFrame>,
+    src: Weak<RgbFrame>,
     uploaded: Arc<Buf>,
     capture: Option<CapturedSource>,
 }
@@ -51,7 +51,9 @@ const CAPACITY: usize = 2;
 
 #[derive(Clone)]
 struct Entry {
-    src: Arc<RgbFrame>,
+    /// Identifies the source without keeping it alive (a source its owner evicted is freed, and its entries go at the
+    /// next put).
+    src: Weak<RgbFrame>,
     capture: Option<CaptureParams>,
     clip: Option<Arc<lightcraft_pipeline::ClipConfidence>>,
     geo: u64,
@@ -101,14 +103,17 @@ impl GpuStages {
         self.lock()
             .iter()
             .find(|e| {
-                e.geo == geo && e.capture == capture && (capture.is_none() || same_clip(&e.clip, &info.clip_confidence)) && Arc::ptr_eq(&e.src, src)
+                e.geo == geo
+                    && e.capture == capture
+                    && (capture.is_none() || same_clip(&e.clip, &info.clip_confidence))
+                    && std::ptr::eq(e.src.as_ptr(), Arc::as_ptr(src))
             })
             .cloned()
     }
 
     fn put(&self, e: Entry) {
         let mut v = self.lock();
-        v.retain(|o| !(o.geo == e.geo && Arc::ptr_eq(&o.src, &e.src)));
+        v.retain(|o| o.src.strong_count() > 0 && !(o.geo == e.geo && std::ptr::eq(o.src.as_ptr(), e.src.as_ptr())));
         v.push(e);
         while v.len() > CAPACITY {
             v.remove(0);
@@ -117,10 +122,10 @@ impl GpuStages {
 
     fn source(&self, cx: &mut Cx<'_>, src: &Arc<RgbFrame>, capture: Option<CaptureParams>, info: &SourceInfo) -> Arc<Buf> {
         let mut g = self.source.lock().unwrap_or_else(|e| e.into_inner());
-        if !g.as_ref().is_some_and(|s| Arc::ptr_eq(&s.src, src)) {
+        if !g.as_ref().is_some_and(|s| std::ptr::eq(s.src.as_ptr(), Arc::as_ptr(src))) {
             *g = None; // free the previous photo's buffers first
         }
-        let source = g.get_or_insert_with(|| Source { src: src.clone(), uploaded: Arc::new(cx.gpu.upload(rgb_words(src))), capture: None });
+        let source = g.get_or_insert_with(|| Source { src: Arc::downgrade(src), uploaded: Arc::new(cx.gpu.upload(rgb_words(src))), capture: None });
         let Some(p) = capture else { return source.uploaded.clone() };
         if let Some((key, clip, buf)) = &source.capture
             && *key == p
@@ -950,7 +955,7 @@ pub fn render(
     if let Some(c) = stages {
         *c.stack_renders.lock().unwrap_or_else(|e| e.into_inner()) = counts;
         c.put(Entry {
-            src: src.clone(),
+            src: Arc::downgrade(src),
             capture,
             clip: info.clip_confidence.clone(),
             geo: plan.geo,

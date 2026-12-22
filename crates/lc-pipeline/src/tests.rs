@@ -213,6 +213,25 @@ fn stage_cache_matches_uncached_render_through_a_slider_session() {
 }
 
 #[test]
+fn stage_cache_does_not_keep_its_source_alive() {
+    use crate::{StageCache, render_cached};
+    use std::sync::Arc;
+    let src = Arc::new(scene());
+    let info = SourceInfo { raw: true, ..Default::default() };
+    let cache = StageCache::default();
+    let req = RenderRequest::fit(200, 200);
+    render_cached(&src, &info, &typical_edits(), &req, &cache);
+    assert_eq!(cache.len(), 1);
+    let weak = Arc::downgrade(&src);
+    drop(src);
+    assert!(weak.upgrade().is_none(), "the stage cache kept an evicted source alive");
+    // the dead source's entry goes when the next photo is cached
+    let other = Arc::new(RgbFrame::filled(64, 48, [0.3, 0.3, 0.3]));
+    render_cached(&other, &info, &typical_edits(), &req, &cache);
+    assert_eq!(cache.len(), 1);
+}
+
+#[test]
 fn exposure_after_spatial_filters_equals_exposing_the_source() {
     // The pipeline filters the image before exposure and applies exposure per pixel; filters on
     // log luminance are shift-equivariant, so this must equal scaling the source.
