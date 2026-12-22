@@ -60,7 +60,7 @@ pub fn install() {
 /// another geometry no longer lines up and is offered for regeneration.
 pub fn geometry_tag(s: &DevelopSettings) -> String {
     let o = &s.optics;
-    let key = format!(
+    let mut key = format!(
         "{:?}|{}|{}|{:?}|{}|{:?}",
         s.orientation,
         s.section_enabled("optics"),
@@ -69,6 +69,17 @@ pub fn geometry_tag(s: &DevelopSettings) -> String {
         s.section_enabled("geometry"),
         s.geometry
     );
+    // Added only while in use, so patches made without them keep their stored tag. The database's
+    // vignetting and CA amounts move no content and are left out.
+    if o.lens_profile && s.section_enabled("optics") {
+        let l = &s.lens_db;
+        if l.enabled {
+            key += &format!("|{:?}", (&l.camera, &l.lens, l.distortion));
+        }
+        if !s.lens_profile.is_empty() {
+            key += &format!("|{}", s.lens_profile);
+        }
+    }
     Hasher128::new().str(&key).finish().to_string()
 }
 
@@ -140,7 +151,7 @@ impl Session {
         let job = Prepared {
             to: self.ai_store_root(),
             src: self.media.source_ref(&p, SourceLevel::Full),
-            header: crate::media::source_info(&p),
+            header: crate::media::job_info(&p, &settings),
             settings,
             source: super::source_hash(&p),
             develops_raw: p.develops_raw(),
