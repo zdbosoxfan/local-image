@@ -59,7 +59,7 @@ use std::sync::Arc;
 
 pub use cmd::{CommandSpec, command_specs, find_command};
 pub use fonts::{CRAFT_FONTS, CraftFont};
-use lightcraft_catalog::{Catalog, Filter, Op, PhotoId, Sort};
+use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
 pub use media::{RenderJob, SourceLevel};
 use serde_json::Value;
@@ -89,6 +89,25 @@ pub enum EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
+impl EngineError {
+    /// The change failed but part of it stays ([`CatalogError::PartlyApplied`]).
+    pub(crate) fn is_partly_applied(&self) -> bool {
+        matches!(self, EngineError::Catalog(CatalogError::PartlyApplied { .. }))
+    }
+
+    /// This error with `note` added to its message. A partly applied change stays one: what is left of its rollback must
+    /// still reach the undo and redo stacks.
+    pub(crate) fn with_note(self, note: &str) -> EngineError {
+        match self {
+            EngineError::Catalog(CatalogError::PartlyApplied { cause, remaining }) => {
+                let cause = Box::new(CatalogError::Invalid(format!("{cause}; {note}")));
+                EngineError::Catalog(CatalogError::PartlyApplied { cause, remaining })
+            }
+            e => EngineError::Other(format!("{e}; {note}")),
+        }
+    }
+}
+
 /// One undo step: the inverse op and a label.
 #[derive(Clone, Debug)]
 pub struct UndoEntry {
@@ -101,6 +120,15 @@ pub struct UndoEntry {
     pub folder: Option<FolderMove>,
     /// People identity changes share the catalog step without entering its op log.
     pub people: Option<smart_sort::people::PeopleData>,
+}
+
+impl UndoEntry {
+    /// The step that takes back what this one left in the catalog when it failed part-way with `err`; `None` when it
+    /// failed without changing anything. This step itself can't be tried again from where the catalog now is.
+    fn rest_after(&self, err: &EngineError) -> Option<UndoEntry> {
+        let EngineError::Catalog(CatalogError::PartlyApplied { remaining, .. }) = err else { return None };
+        Some(UndoEntry { group: self.group, label: self.label.clone(), op: (**remaining).clone(), folder: None, people: None })
+    }
 }
 
 /// A folder renamed or moved on disk as part of an undo step.
@@ -507,6 +535,9 @@ impl Session {
     }
 
     /// Apply an op as one undoable step.
+    ///
+    /// A batch that fails and can't be rolled back whole ([`CatalogError::PartlyApplied`]) did change the catalog: it is
+    /// journaled all the same, and what is left of its rollback is the undo step. The error still reaches the caller.
     pub fn commit(&mut self, label: &str, op: Op) -> Result<()> {
         let filter = self.ephemeral_photo();
         let scope = filter.map(|photo| ephemeral::op_scope(&op, photo)).unwrap_or((false, true));
@@ -514,7 +545,11 @@ impl Session {
             return Err(EngineError::Other("Camera Raw and Library edits must be separate operations".into()));
         }
         let fwd = op.clone();
-        let inv = self.catalog.apply(op)?;
+        let (inv, failure) = match self.catalog.apply(op) {
+            Ok(inv) => (inv, None),
+            Err(CatalogError::PartlyApplied { cause, remaining }) => ((*remaining).clone(), Some(CatalogError::PartlyApplied { cause, remaining })),
+            Err(e) => return Err(e.into()),
+        };
         self.pending_log.push(fwd);
         self.commits = self.commits.wrapping_add(1);
         self.undo.push(UndoEntry { group: self.undo_group, label: label.to_string(), op: inv, folder: None, people: None });
@@ -526,17 +561,31 @@ impl Session {
             self.undo.remove(index);
         }
         self.redo.retain(|e| !same_scope(e));
+        failure.map_or(Ok(()), |e| Err(e.into()))
+    }
+
+    /// Apply and journal an op that is not an undo step. A batch only partly taken back changed the catalog all the same,
+    /// so it is journaled too.
+    pub(crate) fn apply_system(&mut self, op: Op) -> Result<()> {
+        let applied = self.catalog.apply(op.clone());
+        if matches!(applied, Ok(_) | Err(CatalogError::PartlyApplied { .. })) {
+            self.pending_log.push(op);
+        }
+        applied?;
         Ok(())
     }
 
     /// [`Session::commit`] for an op that goes with a folder already renamed on disk; the undo
     /// step renames it back (`folder` is the undo direction: current place → old place).
     pub(crate) fn commit_with_folder(&mut self, label: &str, op: Op, folder: FolderMove) -> Result<()> {
-        self.commit(label, op)?;
-        if let Some(e) = self.undo.last_mut() {
+        let result = self.commit(label, op);
+        // (a batch only partly taken back has its undo step too, and that one moves the folder back)
+        if result.as_ref().err().is_none_or(EngineError::is_partly_applied)
+            && let Some(e) = self.undo.last_mut()
+        {
             e.folder = Some(folder);
         }
-        Ok(())
+        result
     }
 
     /// Leaving photo `id` after editing it: keep its settings as an automatic version (when they
@@ -604,9 +653,7 @@ impl Session {
         let undated = self.catalog.undated_deleted();
         for chunk in undated.chunks(2000) {
             let ops = chunk.iter().map(|id| Op::SetDeleted { id: *id, deleted: true, deleted_at: Some(now.clone()) }).collect();
-            let op = Op::Batch { ops };
-            self.catalog.apply(op.clone())?;
-            self.pending_log.push(op);
+            self.apply_system(Op::Batch { ops })?;
         }
         let ids = self.catalog.deleted_before(&now, days);
         if ids.is_empty() {
@@ -663,12 +710,20 @@ impl Session {
     }
 
     pub fn undo_step(&mut self) -> Result<String> {
+        self.undo_step_with(&rename::RealFs)
+    }
+
+    /// [`Session::undo_step`] on the file system `fs`. A step that fails part-way leaves what takes it back on the redo stack.
+    pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.undo).ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let e = self.undo.remove(index);
-        let (redo, people) = match self.apply_people_history(&e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let (redo, people) = match self.apply_people_history(fs, &e.op, e.folder.as_ref(), e.people.as_ref()) {
             Ok(r) => r,
             Err(err) => {
-                self.undo.insert(index, e);
+                match e.rest_after(&err) {
+                    Some(rest) => self.redo.push(rest),
+                    None => self.undo.insert(index, e),
+                }
                 return Err(err);
             }
         };
@@ -679,12 +734,20 @@ impl Session {
     }
 
     pub fn redo_step(&mut self) -> Result<String> {
+        self.redo_step_with(&rename::RealFs)
+    }
+
+    /// [`Session::redo_step`] on the file system `fs`. A step that fails part-way leaves what takes it back on the undo stack.
+    pub(crate) fn redo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         let index = self.history_index(&self.redo).ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         let e = self.redo.remove(index);
-        let (undo, people) = match self.apply_people_history(&e.op, e.folder.as_ref(), e.people.as_ref()) {
+        let (undo, people) = match self.apply_people_history(fs, &e.op, e.folder.as_ref(), e.people.as_ref()) {
             Ok(r) => r,
             Err(err) => {
-                self.redo.insert(index, e);
+                match e.rest_after(&err) {
+                    Some(rest) => self.undo.push(rest),
+                    None => self.redo.insert(index, e),
+                }
                 return Err(err);
             }
         };
@@ -698,8 +761,7 @@ impl Session {
     /// imply (all or nothing). Files that can't be moved back after a failure are reported and the
     /// library follows them (a logged change outside the undo history), so none goes missing; the
     /// folder is only moved back when no file was left behind at its new path.
-    fn apply_with_files(&mut self, op: &Op, folder: Option<&FolderMove>) -> Result<Op> {
-        let fs = rename::RealFs;
+    fn apply_with_files(&mut self, fs: &dyn rename::MoveFs, op: &Op, folder: Option<&FolderMove>) -> Result<Op> {
         if let Some(f) = folder {
             cmd::browse::rename_folder_on_disk(&f.from, &f.to).map_err(|e| EngineError::Other(format!("can't move the folder back: {e}")))?;
         }
@@ -709,7 +771,7 @@ impl Session {
             }
         };
         let moves = self.file_moves(op);
-        if let Err(e) = rename::move_all(&fs, &moves) {
+        if let Err(e) = rename::move_all(fs, &moves) {
             if e.stuck.is_empty() {
                 undo_folder();
             }
@@ -723,12 +785,23 @@ impl Session {
                 Ok(inv)
             }
             Err(e) => {
+                if matches!(e, CatalogError::PartlyApplied { .. }) {
+                    // the step changed the catalog in part: the journal has to say so
+                    self.pending_log.push(op.clone());
+                }
                 let back: Vec<(String, String)> = moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect();
-                if let Err(be) = rename::move_all(&fs, &back) {
-                    return Err(EngineError::Other(format!("{e}; the files could not all be moved back: {}", be.message)));
+                if let Err(be) = rename::move_all(fs, &back) {
+                    return Err(EngineError::from(e).with_note(&format!("the files could not all be moved back: {}", be.message)));
                 }
                 undo_folder();
-                Err(e.into())
+                Err(match e {
+                    // the files are back: what is left of the rollback must point the photos at them, not move them
+                    CatalogError::PartlyApplied { cause, remaining } => {
+                        CatalogError::PartlyApplied { cause, remaining: Box::new(rename::without_file_moves(*remaining)) }
+                    }
+                    e => e,
+                }
+                .into())
             }
         }
     }

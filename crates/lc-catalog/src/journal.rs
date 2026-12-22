@@ -439,10 +439,11 @@ impl Journal {
                     report.stale += 1;
                 }
                 Some((seq, op)) if j.seq.checked_add(1) == Some(seq) => {
-                    if catalog.apply(op).is_err() {
-                        report.failed += 1;
-                    } else {
-                        report.replayed += 1;
+                    match catalog.apply(op) {
+                        // a batch that was only partly taken back is logged as it was: failing the same way again,
+                        // and leaving the same changes, is its replay
+                        Ok(_) | Err(CatalogError::PartlyApplied { .. }) => report.replayed += 1,
+                        Err(_) => report.failed += 1,
                     }
                     j.seq = seq;
                 }

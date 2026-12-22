@@ -66,6 +66,11 @@ pub enum CatalogError {
         "this library was made by an earlier version of Local Image ({0}), which this version can't open. Create a new Library and import your photos again. The library was left unchanged."
     )]
     Older(String),
+    /// A batch failed, and so did part of its rollback: the catalog changed, and some of the batch stays. `remaining`,
+    /// applied in order, finishes the rollback. The batch itself is the record to keep of the change: applied again to the
+    /// same catalog, it fails the same way and leaves the same changes.
+    #[error("{cause}; the change was only partly taken back, so part of it stays")]
+    PartlyApplied { cause: Box<CatalogError>, remaining: Box<Op> },
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;
@@ -243,7 +248,7 @@ pub struct Catalog {
     /// When each Local folder was last browsed (folder path → ISO 8601), see [`local`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     browsed: BTreeMap<String, String>,
-    /// Increments on every applied op.
+    /// Increments on every applied op, and when a batch fails and part of it stays ([`CatalogError::PartlyApplied`]).
     #[serde(skip)]
     pub revision: u64,
     #[serde(skip)]
@@ -423,14 +428,26 @@ impl Catalog {
         self.albums.get_mut(&id).ok_or(CatalogError::NoAlbum(id))
     }
 
-    /// Apply an op; returns its inverse. On error nothing changes.
+    /// Apply an op; returns its inverse. On error nothing changes, except when a batch fails and can't be rolled back
+    /// whole: that is [`CatalogError::PartlyApplied`], and the caller must record the op as if it had gone through.
     pub fn apply(&mut self, op: Op) -> Result<Op> {
-        let inv = self.apply_inner(op)?;
-        self.revision += 1;
-        Ok(inv)
+        let mut leftover = Vec::new();
+        match self.apply_inner(op, &mut leftover) {
+            Ok(inv) => {
+                self.revision += 1;
+                Ok(inv)
+            }
+            Err(cause) if leftover.is_empty() => Err(cause),
+            Err(cause) => {
+                self.revision += 1;
+                Err(CatalogError::PartlyApplied { cause: Box::new(cause), remaining: Box::new(Op::Batch { ops: leftover }) })
+            }
+        }
     }
 
-    fn apply_inner(&mut self, op: Op) -> Result<Op> {
+    /// [`Self::apply`] without counting a revision. When a batch fails, `leftover` takes the inverses its rollback could
+    /// not apply, in the order they are to be applied; it stays empty otherwise.
+    fn apply_inner(&mut self, op: Op, leftover: &mut Vec<Op>) -> Result<Op> {
         Ok(match op {
             Op::AddPhoto { mut photo } => {
                 if self.photos.contains_key(&photo.id) {
@@ -661,13 +678,22 @@ impl Catalog {
             Op::Batch { ops } => {
                 let mut inverses = Vec::with_capacity(ops.len());
                 for op in ops {
-                    match self.apply_inner(op) {
+                    match self.apply_inner(op, leftover) {
                         Ok(inv) => inverses.push(inv),
                         Err(e) => {
-                            // roll back what was applied
-                            for inv in inverses.into_iter().rev() {
-                                let _ = self.apply_inner(inv);
+                            // roll back what was applied: first what a batch inside this one could not take back (it was
+                            // done last), then the inverses, newest first
+                            let mut todo = std::mem::take(leftover);
+                            todo.extend(inverses.into_iter().rev());
+                            let mut left = Vec::new();
+                            for inv in todo {
+                                if self.apply_inner(inv.clone(), leftover).is_err() {
+                                    // an inverse that is a batch can fail part-way too
+                                    left.append(leftover);
+                                    left.push(inv);
+                                }
                             }
+                            *leftover = left;
                             return Err(e);
                         }
                     }

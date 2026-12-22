@@ -628,6 +628,7 @@ impl Session {
     }
     pub(crate) fn apply_people_history(
         &mut self,
+        fs: &dyn crate::rename::MoveFs,
         op: &Op,
         folder: Option<&crate::FolderMove>,
         people: Option<&PeopleData>,
@@ -643,19 +644,17 @@ impl Session {
         if let Some(data) = &after {
             self.smart.people.save_data(data).map_err(EngineError::Other)?;
         }
-        match self.apply_with_files(op, folder) {
+        match self.apply_with_files(fs, op, folder) {
             Ok(inverse) => {
                 if let Some(data) = after {
                     self.smart.people.data = data;
                 }
                 Ok((inverse, before))
             }
-            Err(e) => {
-                if let Some(before) = before {
-                    self.smart.people.save_data(&before).map_err(EngineError::Other)?;
-                }
-                Err(e)
-            }
+            Err(e) => match before.map_or(Ok(()), |before| self.smart.people.save_data(&before)) {
+                Ok(()) => Err(e),
+                Err(unsaved) => Err(e.with_note(&unsaved)),
+            },
         }
     }
 }

@@ -546,6 +546,16 @@ pub(crate) fn move_all(fs: &dyn MoveFs, moves: &[(String, String)]) -> std::resu
     Ok(())
 }
 
+/// `op` with every `SetFile` a `Relink`: the same change to the catalog, but undo and redo move no file for it. For what is
+/// left of a rollback when the files it would move are already back where it puts the photos.
+pub(crate) fn without_file_moves(op: Op) -> Op {
+    match op {
+        Op::Batch { ops } => Op::Batch { ops: ops.into_iter().map(without_file_moves).collect() },
+        Op::SetFile { id, file_name, source } => Op::Relink { id, file_name, source, format: None },
+        op => op,
+    }
+}
+
 /// The `SetFile` ops in `op` (nested batches included) that point a photo at one of `to`.
 fn set_file_ops_to(op: &Op, to: &HashSet<&str>, out: &mut Vec<Op>) {
     match op {
@@ -701,6 +711,12 @@ impl Session {
             if let Err(e) = move_all(fs, &back) {
                 return Err(EngineError::Other(format!("{err}; the renamed files could not all be moved back: {}", e.message)));
             }
+            if err.is_partly_applied()
+                && let Some(step) = self.undo.last_mut()
+            {
+                // the files are back: what is left of the rollback must point the photos at them, not move them
+                step.op = without_file_moves(step.op.clone());
+            }
             return Err(err);
         }
         Ok(n)
@@ -721,17 +737,7 @@ impl Session {
         let n = e.stuck.len();
         let s = if n == 1 { "" } else { "s" };
         let fix = Op::Batch { ops: keep };
-        let applied = if undoable {
-            self.commit(&format!("Rename {n} Photo{s} (partly)"), fix)
-        } else {
-            match self.catalog.apply(fix.clone()) {
-                Ok(_) => {
-                    self.pending_log.push(fix);
-                    Ok(())
-                }
-                Err(e) => Err(e.into()),
-            }
-        };
+        let applied = if undoable { self.commit(&format!("Rename {n} Photo{s} (partly)"), fix) } else { self.apply_system(fix) };
         match applied {
             Ok(()) => msg
                 .push_str(&format!(". {n} file{s} could not be moved back and kept the new name; the library now points there: {}", list.join(", "))),
@@ -765,6 +771,9 @@ impl Session {
         v
     }
 }
+
+#[cfg(test)]
+mod tests_history;
 
 #[cfg(test)]
 mod tests {
