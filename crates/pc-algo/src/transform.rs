@@ -1321,7 +1321,7 @@ mod tests {
             assert_eq!(covered_bounds(&warped), Rect::new(27, 20, 373, 280), "{interp:?}");
             assert_eq!(warped.content_bounds(), covered_bounds(&warped), "{interp:?}: fully transparent pixels must not extend the layer");
             // A clip well past the result keeps the filter support, so both draw the same interior.
-            let padded = warp_surface_clipped(&src, area, &h, interp, Rect::new(0, 0, 400, 300));
+            let padded = warp_surface_clipped(&src, area, &h, interp, Rect::new(0, 0, 400, 300), None);
             let interior = Rect::new(28, 21, 372, 279);
             assert_eq!(warped.read_region(interior), padded.read_region(interior), "{interp:?}: interior is unchanged");
         }

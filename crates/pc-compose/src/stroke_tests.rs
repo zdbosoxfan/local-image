@@ -209,7 +209,7 @@ fn cached_pattern_fill_stays_beneath_clipped_layers_and_interior_effects() {
     let vs = ShapeStroke { width: 4.0, opacity: 0.5, align: StrokeAlign::Inside, paint: Fill::Solid(Color::BLACK), ..ShapeStroke::default() };
     // The pixels a pattern-filled shape stores: a red pattern under a translucent black stroke.
     let mut plain = shape(10.0, 30.0, Fill::Solid(Color::rgb(1.0, 0.0, 0.0)), Some(vs));
-    let LayerContent::Shape(sh) = &mut plain.content else { unreachable!() };
+    let LayerContent::Shape(sh) = &mut plain.content else { panic!("a shape layer") };
     sh.fill = Some(Fill::Pattern { name: "pattern".into(), id: "pattern".into(), scale: 1.0, angle: 0.0, link: true, phase: (0.0, 0.0) });
     let mut overlaid = plain.clone();
     overlaid.effects.items = vec![Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 0.5), color: Color::rgb(0.0, 0.0, 1.0) }];

@@ -284,8 +284,10 @@ fn export_on_disk(blind: bool, before: &[(&str, &[u8])], batch: &[(&str, &[u8])]
     let slots: Vec<_> = batch.iter().map(|_| Slot::Run { dir: "out".into(), has_subfolder: false }).collect();
     let heads: Vec<Head> =
         batch.iter().zip(1..).map(|((name, _), id)| (lightcraft_catalog::PhotoId(id), name.to_string(), guard.clone(), vec![])).collect();
+    let renders: Vec<_> = (0..batch.len()).map(|i| vec![i]).collect();
     let files = write_stage(
         &mut |i| Some(Ok(Exported { file_name: batch[i].0.into(), bytes: batch[i].1.to_vec(), width: 1, height: 1, sidecars: vec![] })),
+        &renders,
         &slots,
         &heads,
         &ExportOptions { conflict, ..Default::default() },

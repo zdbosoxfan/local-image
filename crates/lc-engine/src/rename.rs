@@ -842,11 +842,7 @@ fn file_sources(op: &Op) -> Vec<(PhotoId, String)> {
     fn rec<'a>(op: &'a Op, order: &mut Vec<PhotoId>, last: &mut HashMap<PhotoId, &'a String>) {
         match op {
             Op::Batch { ops } => ops.iter().for_each(|op| rec(op, order, last)),
-            Op::SetFile { id, source: Source::File { path }, .. } => {
-                if last.insert(*id, path).is_none() {
-                    order.push(*id);
-                }
-            }
+            Op::SetFile { id, source: Source::File { path }, .. } if last.insert(*id, path).is_none() => order.push(*id),
             _ => {}
         }
     }

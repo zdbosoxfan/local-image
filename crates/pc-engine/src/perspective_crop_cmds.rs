@@ -359,7 +359,7 @@ mod tests {
         s.edit_prefs(|prefs| prefs.general.image_interpolation = pref);
         s.add_document(doc.clone(), None);
         s.execute(CMD, p).unwrap();
-        s.active().unwrap().doc.clone()
+        Document::clone(&s.active().unwrap().doc)
     }
 
     fn background_pixels(doc: &Document) -> Vec<f32> {
