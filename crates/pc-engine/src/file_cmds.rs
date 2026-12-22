@@ -962,7 +962,7 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
         let smart = crate::smart_cmds::layer_to_smart(&stack, &group)?;
         stack.layers = vec![smart];
     }
-    let i = s.add_document(stack, None);
+    let i = s.add_unsaved_document(stack);
     Ok(json!({"document": i, "layers": n}))
 }
 

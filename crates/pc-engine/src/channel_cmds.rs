@@ -948,7 +948,7 @@ fn duplicate_channel(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(x)) if x == "new" => {
             // Photoshop makes a multichannel document; ours is grayscale with the channel as pixels.
             let doc = gray_document(&ch.name, &src.doc, &read_plane(&ch.surface, area));
-            let i = s.add_document(doc, None);
+            let i = s.add_unsaved_document(doc);
             Ok(json!({ "document": i }))
         }
         _ => {
@@ -1314,7 +1314,7 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("closeOriginal").and_then(Value::as_bool).unwrap_or(true) {
         crate::file_cmds::close_document(s, idx, p)?;
     }
-    let made: Vec<usize> = docs.into_iter().map(|d| s.add_document(d, None)).collect();
+    let made: Vec<usize> = docs.into_iter().map(|d| s.add_unsaved_document(d)).collect();
     Ok(json!({ "documents": made }))
 }
 
@@ -1398,7 +1398,7 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     for i in close.into_iter().rev() {
         s.close(i)?;
     }
-    let i = s.add_document(out, None);
+    let i = s.add_unsaved_document(out);
     Ok(json!({ "document": i }))
 }
 
@@ -1493,7 +1493,7 @@ fn calculations(s: &mut Session, p: &Value) -> Result<Value> {
         "newDocument" => {
             let like = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
             let d = gray_document(name.as_deref().unwrap_or("Untitled"), &like, &out);
-            let i = s.add_document(d, None);
+            let i = s.add_unsaved_document(d);
             Ok(json!({ "document": i }))
         }
         "selection" => {

@@ -490,6 +490,14 @@ impl Session {
         i
     }
 
+    /// [`Self::add_document`] for a result that exists nowhere on disk (a merge, a copy, an
+    /// enhanced image): it starts unsaved, so closing it asks first and autosave keeps it.
+    pub(crate) fn add_unsaved_document(&mut self, doc: Document) -> usize {
+        let i = self.add_document(doc, None);
+        self.docs[i].saved_revision = 0;
+        i
+    }
+
     /// Closes the document at `index`; None if there is none. Edited Edit Contents that can't
     /// update their smart object refuse the close with that error and stay open.
     pub fn close(&mut self, index: usize) -> Result<Option<DocState>> {

@@ -529,7 +529,7 @@ fn enhance(s: &mut Session, p: &Value) -> Result<Value> {
             let mut l = Layer::raster("Background", fmt);
             *crate::pixels_mut(&mut l)? = surf;
             d.layers.push(l);
-            let idx = s.add_document(d, None);
+            let idx = s.add_unsaved_document(d);
             Ok(json!({ "document": idx }))
         },
     )
