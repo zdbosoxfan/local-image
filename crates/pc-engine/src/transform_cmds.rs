@@ -1077,6 +1077,26 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_vector_mask_follows_a_perspective_transform() {
+        let mut s = session();
+        s.edit("mask", |doc, active| {
+            let path = photocraft_vector::shapes::rect(10.0, 10.0, 20.0, 10.0);
+            doc.layer_mut(active.unwrap()).unwrap().vector_mask = Some(photocraft_doc::VectorMask::new(path));
+            Ok(())
+        })
+        .unwrap();
+        // The mask frames the pixels exactly, so its corners go where the quad's do.
+        let quad = [[12.0, 40.0], [52.0, 44.0], [46.0, 70.0], [10.0, 66.0]];
+        s.execute("edit.transform", json!({ "quad": quad })).unwrap();
+        let st = s.active().unwrap();
+        let mask = st.doc.layer(st.active_layer.unwrap()).unwrap().vector_mask.as_ref().unwrap();
+        let anchors: Vec<_> = mask.path.subpaths[0].knots.iter().map(|k| k.anchor).collect();
+        for [x, y] in quad {
+            assert!(anchors.iter().any(|a| (a.x - x).abs() < 1e-6 && (a.y - y).abs() < 1e-6), "no corner at ({x}, {y}): {anchors:?}");
+        }
+    }
+
+    #[test]
     fn background_becomes_layer_0() {
         let mut s = Session::new();
         s.execute("file.new", json!({"width": 40, "height": 40})).unwrap();
