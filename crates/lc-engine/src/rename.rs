@@ -427,6 +427,11 @@ fn has_packet(fs: &dyn MoveFs, original: &str, naming: SidecarNaming) -> bool {
     sidecars(original).iter().any(|(sc, n, _)| *n == naming && fs.is_file(sc))
 }
 
+/// Whether the stem sidecar of the file at `original` and its own `<file>.xmp` are one path: a file without an extension.
+fn one_sidecar_name(original: &str) -> bool {
+    crate::sidecar::sidecar_path(original, SidecarNaming::Stem) == crate::sidecar::sidecar_path(original, SidecarNaming::Full)
+}
+
 /// `from` → `to` differs only in letter case and `to` is that very file (a case-insensitive
 /// volume): the rename must go through a temporary name.
 fn is_respelling(fs: &dyn MoveFs, from: &Path, to: &Path) -> bool {
@@ -496,6 +501,7 @@ fn move_file_shared(fs: &dyn MoveFs, from: &str, to: &str, share: StemShare) -> 
     }
     // a demoted file's stem sidecar and its own one would both become `<file>.xmp`, and one of them would stay behind
     if matches!(share, StemShare::Demoted | StemShare::DemotedAlone)
+        && !one_sidecar_name(from)
         && has_packet(fs, from, SidecarNaming::Stem)
         && has_packet(fs, from, SidecarNaming::Full)
     {

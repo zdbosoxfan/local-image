@@ -303,6 +303,22 @@ fn a_merged_undo_step_keeps_a_later_demotion() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Two renames merged into one undo step, the first an owner's move of its own `<file>.xmp` and the second beside a raw
+/// with no stem sidecar to demote, undo as the steps did: the raw keeps its `c.xmp`.
+#[test]
+fn a_merged_undo_step_keeps_a_later_sibling_step() {
+    let on_disk = [("a.jpg", "jpeg"), ("a.tif", "tiff"), ("a.jpg.xmp", "jpeg edits"), ("c.dng", "raw"), ("c.xmp", "raw edits")];
+    let (dir, mut s) = library("stem-share-merged-sibling", &on_disk, &["a.jpg", "a.tif", "c.dng"]);
+    let before = listing(&dir);
+    rename(&mut s, &[1], "b");
+    rename(&mut s, &[1], "c");
+    s.merge_undo(2, "Rename Photo");
+    assert!(has(&dir, "c.xmp", "raw edits"));
+    undo(&mut s);
+    assert_eq!(listing(&dir), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A demoted file that has a stem sidecar and its own `<file>.xmp` would send both to one name: the move is refused, and
 /// nothing is moved or reported as done.
 #[test]
@@ -312,6 +328,15 @@ fn a_demotion_with_two_packets_is_refused_before_anything_moves() {
     let error = move_file_shared(&fs, "/p/a.jpg", "/p/b.jpg", StemShare::Demoted).unwrap_err();
     assert!(!error.moved);
     assert_eq!(fs.listing(), before);
+}
+
+/// The stem sidecar of a file without an extension and its own sidecar are one path: a demotion carries that one packet and
+/// is not refused as two colliding ones.
+#[test]
+fn a_demotion_of_an_extensionless_file_with_one_packet_goes_ahead() {
+    let fs = FakeFs::new(false, &[("/p/a", "Image"), ("/p/a.xmp", "packet")]);
+    move_file_shared(&fs, "/p/a", "/p/b", StemShare::Demoted).unwrap();
+    assert_eq!(fs.listing(), files(&[("/p/b", "Image"), ("/p/b.xmp", "packet")]));
 }
 
 /// Undo of a demotion puts back only a packet the rename took from the stem name: a photo whose only packet is its own
