@@ -310,7 +310,12 @@ pub fn split(sh: &ShapeLayer, canvas: Rect, depth: SampleType) -> Option<(Surfac
     let mut parts = (fill.render(fmt, fb), stroke.render(fmt, sb));
     if let Some(cache) = &sh.cache {
         let region = cb.union(&sb);
-        fit_stroke(&parts.0, &mut parts.1, cache, if scoped { region.intersect(&canvas) } else { region });
+        let region = if scoped { region.intersect(&canvas) } else { region };
+        if matches!(sh.fill, Some(Fill::Pattern { .. })) {
+            split_cached_pattern(&mut parts.0, &mut parts.1, cache, region);
+        } else {
+            fit_stroke(&parts.0, &mut parts.1, cache, region);
+        }
     }
     let bounds = (crate::bounds::content_bounds(&parts.0), crate::bounds::content_bounds(&parts.1));
     let result = (placed(&parts.0, bounds.0, 0, 0, canvas), placed(&parts.1, bounds.1, 0, 0, canvas));
@@ -377,6 +382,45 @@ fn fit_stroke(fill: &Surface, stroke: &mut Surface, cache: &Surface, canvas: Rec
         out.extend_from_slice(&p);
     }
     stroke.write_region(r, &out);
+}
+
+/// [`fit_stroke`] for a pattern fill, which is not rendered here: only the shape's own pixels hold
+/// it, so the fill part becomes those pixels with the stroke part taken off.
+fn split_cached_pattern(fill: &mut Surface, stroke: &mut Surface, cache: &Surface, canvas: Rect) {
+    let r = crate::bounds::content_bounds(cache).union(&crate::bounds::content_bounds(stroke)).intersect(&canvas);
+    if r.is_empty() {
+        return;
+    }
+    let n = r.width() as usize * r.height() as usize;
+    let (mut f, mut s) = (vec![[0.0f32; 4]; n], vec![[0.0f32; 4]; n]);
+    cache.read_rgba_into(r, &mut f);
+    stroke.read_rgba_into(r, &mut s);
+    let float = stroke.format().sample == SampleType::F32;
+    for (fp, sp) in f.iter_mut().zip(&mut s) {
+        *fp = recover_pattern_fill(sp, *fp, float);
+    }
+    fill.write_region(r, f.as_flattened());
+    stroke.write_region(r, s.as_flattened());
+}
+
+/// The fill beneath `stroke` in the shape's pixel `pixel`: the pixel itself where there is no
+/// stroke, else source-over undone. A pixel that the stroke's coverage explains alone is all
+/// stroke.
+fn recover_pattern_fill(stroke: &mut [f32; 4], pixel: [f32; 4], hdr: bool) -> [f32; 4] {
+    let sa = stroke[3];
+    if sa <= 0.0 {
+        return pixel;
+    }
+    let under = pixel[3] - sa;
+    if under <= 0.0 {
+        *stroke = pixel;
+        return [0.0; 4];
+    }
+    let un = |i: usize| {
+        let v = (pixel[3] * pixel[i] - sa * stroke[i]) / under;
+        if hdr { v } else { v.clamp(0.0, 1.0) }
+    };
+    [un(0), un(1), un(2), under / (1.0 - sa)]
 }
 
 #[cfg(test)]
