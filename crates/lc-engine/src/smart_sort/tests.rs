@@ -596,6 +596,59 @@ fn folder_export_overlap_unsorted_custom_rules_and_guards() {
 }
 
 #[test]
+fn a_photo_in_several_folders_is_rendered_once() {
+    let mut s = Session::new();
+    // two cameras' photos of one name: in a folder with both, the first listed keeps the plain name
+    let ids: Vec<_> = [("a", "same.jpg"), ("a", "other.jpg"), ("b", "same.jpg")]
+        .into_iter()
+        .map(|(card, name)| {
+            let id = s.catalog.alloc_photo_id();
+            let source = Source::File { path: format!("/shoot/{card}/{name}") };
+            let photo = lightcraft_catalog::Photo::new(id, source, name, "JPEG", 64, 48, "2026-10-09");
+            s.commit("test photo", Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+            id
+        })
+        .collect();
+    let decodes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = decodes.clone();
+    s.media.file_loader = Some(Arc::new(move |path: &str, _| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        let level = if path.contains("/b/") { 0.5 } else { 0.1 };
+        Ok((li_raster::RgbFrame::filled(64, 48, [level; 3]), lightcraft_pipeline::SourceInfo::default()))
+    }));
+    let folders = [plan::Folder { name: "One".into(), ids: vec![ids[1], ids[2]] }, plan::Folder { name: "Two".into(), ids }];
+    let options = crate::export::ExportOptions::from_json(&json!({"format": "png"}));
+    let items = plan::prepare(&mut s, &folders, &options, "/exports").unwrap();
+    let (mut written, mut progress) = (std::collections::BTreeMap::new(), Vec::new());
+    let files = crate::export::run_batch(
+        items,
+        &options,
+        &crate::export::Destination { dir: "/exports".into(), exact: None },
+        &mut |path, bytes| {
+            written.insert(path.to_string(), bytes.to_vec());
+            Ok(())
+        },
+        &|_| false,
+        false,
+        &mut |done, _| {
+            progress.push(done);
+            true
+        },
+    )
+    .unwrap();
+    assert_eq!(decodes.load(Ordering::Relaxed), 3);
+    assert_eq!(progress, [0, 1, 2, 3, 4], "progress counts files");
+    let paths: Vec<_> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        paths,
+        ["/exports/One/other.png", "/exports/One/same.png", "/exports/Two/same.png", "/exports/Two/other.png", "/exports/Two/same-2.png"]
+    );
+    assert!(written["/exports/One/other.png"] == written["/exports/Two/other.png"]);
+    assert!(written["/exports/One/same.png"] == written["/exports/Two/same-2.png"]);
+    assert!(written["/exports/Two/same.png"] != written["/exports/Two/same-2.png"], "each name keeps its own photo");
+}
+
+#[test]
 fn category_whitespace_keeps_keywords_and_folder_rules_consistent() {
     let mut s = demo();
     let id = s.catalog.photos().find(|p| p.flag != Flag::Reject).unwrap().id;
