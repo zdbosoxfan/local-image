@@ -717,6 +717,32 @@ fn png24_embeds_the_profile_only_with_embed_color_profile_on() {
     s.execute("prefs.reset", json!({"path": "export"})).unwrap();
 }
 
+/// A Quick Export PNG carries the document's resolution whatever the metadata choice, and that
+/// choice still decides its descriptive metadata.
+#[test]
+fn quick_png_keeps_resolution_with_each_metadata_choice() {
+    let dir = tmp("quick_png_dpi");
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 8, "height": 4, "resolution": 300, "background": "transparent"})).unwrap();
+    s.execute("file.fileInfo", json!({"copyright": "Example copyright", "description": "Private notes"})).unwrap();
+    for (choice, copyright, description) in [("none", false, false), ("copyright", true, false), ("all", true, true)] {
+        s.execute("file.export.exportPreferences", json!({"quickExportFormat": "png", "metadata": choice})).unwrap();
+        let path = format!("{dir}/{choice}.png");
+        s.execute("file.export.quickExport", json!({"path": path})).unwrap();
+        let meta = decode(&path).meta;
+        let (x, y) = meta.dpi.unwrap_or_else(|| panic!("{choice}: missing PNG resolution"));
+        assert!((x - 300.0).abs() < 0.02 && (y - 300.0).abs() < 0.02, "{choice}: {x} x {y} ppi");
+        let xmp = meta.xmp.unwrap_or_default();
+        assert_eq!(xmp.contains("Example copyright"), copyright, "{choice}");
+        assert_eq!(xmp.contains("Private notes"), description, "{choice}");
+        if choice == "none" {
+            let chunks = png_chunks(&std::fs::read(&path).unwrap());
+            assert!(!chunks.iter().any(|c| ["tEXt", "zTXt", "iTXt", "eXIf"].contains(&c.as_str())), "{chunks:?}");
+        }
+    }
+    s.execute("prefs.reset", json!({"path": "export"})).unwrap();
+}
+
 /// Refuses to read the ICC file the working-space tests store in Color Settings.
 fn deny_profile_path(id: &str, params: &Value) -> crate::Result<()> {
     if id == "edit.profileInfo" && params.get("profile").and_then(Value::as_str).is_some_and(|p| p.ends_with("blocked-working.icc")) {
