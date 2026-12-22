@@ -33,8 +33,8 @@ fn style_row(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 8, bottom: 10 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(li_i18n::library::t("Style")).font(t.font(13.0)).color(t.text_dim));
-            let name = lightcraft_engine::presets::profile(&d.profile.id).map(|p| p.name).unwrap_or("Color");
-            let r = crate::widgets::dropdown(ui, "profile", li_i18n::library::t(name), t.font(15.0), t.text_label);
+            let name = super::profiles::applied_style_name(&app.session, d);
+            let r = crate::widgets::dropdown(ui, "profile", &name, t.font(15.0), t.text_label);
             egui::Popup::menu(&r).show(|ui| profile_menu(app, ui, d));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::widgets::icon_button(ui, "profileBrowser", Icon::ProfileGrid, vec2(28.0, 28.0), false, true, "Browse Styles").clicked() {
@@ -141,55 +141,52 @@ pub fn default_look_combo(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// The style dropdown: Favorites, Recent, one submenu per group, then favourite toggle and
 /// Browse….
 fn profile_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings) {
-    use lightcraft_engine::presets::{PROFILES, profile, profile_groups};
+    use super::profiles::{StyleItem, style_groups};
     let t = Tokens::get(ui.ctx());
     ui.set_min_width(200.0);
     let cur = d.profile.id.as_str();
     // (clicked, hovered)
-    let mut pick: (Option<&'static str>, Option<&'static str>) = (None, None);
-    let item = |ui: &mut egui::Ui,
-                key: &str,
-                p: &'static lightcraft_engine::presets::ProfileInfo,
-                pick: &mut (Option<&'static str>, Option<&'static str>)| {
-        let r = ui.selectable_label(p.id == cur, li_i18n::library::t(p.name));
+    let mut pick: (Option<String>, Option<String>) = (None, None);
+    let item = |ui: &mut egui::Ui, key: &str, p: &StyleItem, pick: &mut (Option<String>, Option<String>)| {
+        let r = ui.selectable_label(p.id == cur, p.name.as_str());
         register(ui.ctx(), format!("profileMenu:{key}:{}", p.id), r.rect);
         if r.clicked() {
-            pick.0 = Some(p.id);
+            pick.0 = Some(p.id.clone());
         }
         if r.hovered() {
-            pick.1 = Some(p.id);
+            pick.1 = Some(p.id.clone());
         }
     };
     let heading = |ui: &mut egui::Ui, s: &str| {
         ui.label(egui::RichText::new(li_i18n::library::t(s)).font(t.semibold(11.5)).color(t.text_dim));
     };
     for (title, key, ids) in [("Favorites", "fav", app.session.profile_favorites.clone()), ("Recent", "recent", app.session.profile_recent.clone())] {
-        let list: Vec<_> = ids.iter().filter_map(|id| profile(id)).collect();
+        let list: Vec<StyleItem> = ids.iter().filter_map(|id| StyleItem::find(&app.session, id)).collect();
         if list.is_empty() {
             continue;
         }
         heading(ui, title);
-        for p in list {
+        for p in &list {
             item(ui, key, p, &mut pick);
         }
         ui.separator();
     }
-    for g in profile_groups() {
-        let r = ui.menu_button(li_i18n::library::t(g), |ui| {
+    for g in style_groups(&app.session) {
+        let r = ui.menu_button(g.title.as_str(), |ui| {
             ui.set_min_width(170.0);
-            for p in PROFILES.iter().filter(|p| p.group == g) {
+            for p in &g.styles {
                 item(ui, "group", p, &mut pick);
             }
         });
-        register(ui.ctx(), format!("profileMenu:groupMenu:{g}"), r.response.rect);
+        register(ui.ctx(), format!("profileMenu:groupMenu:{}", g.key), r.response.rect);
     }
     ui.separator();
-    if let Some(p) = profile(cur) {
-        let fav = app.session.profile_favorites.iter().any(|f| f == p.id);
+    if let Some(p) = StyleItem::find(&app.session, cur) {
+        let fav = app.session.profile_favorites.contains(&p.id);
         let label = if fav {
-            li_i18n::tr_format!("Remove “{}” from Favorites", li_i18n::library::t(p.name))
+            li_i18n::tr_format!("Remove “{}” from Favorites", p.name)
         } else {
-            li_i18n::tr_format!("Add “{}” to Favorites", li_i18n::library::t(p.name))
+            li_i18n::tr_format!("Add “{}” to Favorites", p.name)
         };
         let r = ui.button(label);
         register(ui.ctx(), "profileMenu:toggleFavorite", r.rect);
@@ -203,13 +200,13 @@ fn profile_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings)
         let _ = app.run("panel.profiles", json!({}));
     }
     // resting on a profile previews it in the loupe
-    if let Some(p) = pick.1.and_then(profile)
+    if let Some(p) = pick.1.and_then(|id| StyleItem::find(&app.session, &id))
         && p.id != cur
     {
         let mut s = d.clone();
-        s.profile.id = p.id.to_string();
+        s.profile.id = p.id;
         s.profile.amount = 100.0;
-        app.hover_preview = Some(crate::HoverPreview { label: li_i18n::tr_format!("Style: {}", li_i18n::library::t(p.name)), settings: s });
+        app.hover_preview = Some(crate::HoverPreview { label: li_i18n::tr_format!("Style: {}", p.name), settings: s });
     }
     if let Some(id) = pick.0 {
         let _ = app.run("develop.profile", json!({"id": id}));
