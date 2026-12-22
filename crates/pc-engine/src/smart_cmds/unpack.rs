@@ -16,14 +16,15 @@ use super::{decode_source, detach_psd, other, placement, shift_layer, smart, sou
 use crate::commands::layer_param;
 use crate::{EngineError, Result, Session};
 
-/// The smart object's contents as layers in `doc`'s colour model, profile and depth, still in
-/// source pixel coordinates. A Background becomes a normal layer (it can't sit above others).
-fn contents(doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<Vec<Layer>> {
+/// The smart object's contents as layers in `doc`'s colour model, profile (its working space when it
+/// is untagged) and depth, still in source pixel coordinates. A Background becomes a normal layer (it
+/// can't sit above others).
+fn contents(s: &Session, doc: &Document, sm: &SmartObject, intent: Intent, bpc: bool) -> Result<Vec<Layer>> {
     let (name, bytes) = source_bytes(&doc.metadata, &sm.source).ok_or_else(|| other("the smart object's contents are unavailable (missing linked file?)"))?;
     let mut src = decode_source(&name, &bytes)?;
     let mode = doc.pixel_format().mode;
     if src.pixel_format().mode != mode || src.icc_profile != doc.icc_profile {
-        crate::color_cmds::convert_document(&mut src, &crate::color_cmds::document_profile(doc), intent, bpc)?;
+        crate::color_cmds::convert_document(&mut src, &s.color.document_profile(doc), intent, bpc)?;
         if src.pixel_format().mode != mode {
             return Err(other(format!("can't convert the smart object's contents to the document's {:?} mode", doc.mode)));
         }
@@ -160,7 +161,7 @@ pub(super) fn convert_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = &st.doc;
     let so = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     let sm = smart(doc, id)?;
-    let mut layers = contents(doc, sm, intent, bpc)?;
+    let mut layers = contents(s, doc, sm, intent, bpc)?;
     place(doc, sm, &mut layers)?;
     let discarded = sm.smart_filters.len();
     let out = unpacked(so, layers);

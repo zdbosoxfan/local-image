@@ -147,8 +147,11 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     let bounds = copies.layers.iter().filter_map(crate::layer_multi_cmds::layer_bounds).fold(Rect::EMPTY, |a, b| a.union(&b));
     let content = if bounds.is_empty() { sdoc.bounds() } else { bounds };
     if (copies.mode, &copies.icc_profile) != (ddoc.mode, &ddoc.icc_profile) {
-        let profile = crate::color_cmds::document_profile(&ddoc);
-        crate::color_cmds::convert_document(&mut copies, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
+        // Untagged documents are read in the working space they are shown in, so the copies keep
+        // their look on the destination's canvas.
+        let untagged = s.color.untagged_profile(&copies);
+        let profile = s.color.document_profile(&ddoc);
+        crate::color_cmds::convert_document_from(&mut copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
     }
     if copies.depth != ddoc.depth {
         crate::image_cmds::for_each_surface(&mut copies.layers, true, &mut |surf, _| {

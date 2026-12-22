@@ -1,3 +1,4 @@
+use photocraft_cms::{Builtin, Transform};
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, MAX_GROUP_DEPTH, Pattern};
 use photocraft_geom::Rect;
@@ -98,6 +99,29 @@ fn converts_to_the_destinations_depth_and_colour_mode() {
         let px = surf.read_region(Rect::new(5, 7, 6, 8));
         assert!(px[0] > 0.1 && px[0] < 0.9 && px[1] == 1.0, "red as a mid grey, opaque: {px:?}");
     }
+}
+
+#[test]
+fn a_layer_copied_into_an_untagged_document_lands_in_its_space() {
+    // Both documents are made under the default settings, so the destination stays untagged.
+    let (mut s, paint) = two_docs(40, 30, 8);
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    let v = [0.9, 0.2, 0.2];
+    s.edit("block", |doc, _| {
+        doc.layer_mut(paint).unwrap().surface_mut().unwrap().fill_rect(Rect::new(4, 6, 14, 16), &[v[0], v[1], v[2], 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    let id = copied(&s.execute("layer.copyToDocument", json!({"document": 1, "layers": [paint.0]})).unwrap());
+    assert!(doc(&s, 1).icc_profile.is_none(), "the destination is still untagged");
+    let px = doc(&s, 1).layer(id).unwrap().surface().unwrap().pixel(5, 7);
+    // It keeps its look, so it is re-encoded into the space the destination is shown in.
+    let mut want = [0.0f32; 3];
+    let (working, settings) = (s.color.working(ColorMode::Rgb), &s.color.settings);
+    Transform::new(Builtin::Srgb.profile(), &working, settings.intent(), settings.bpc).unwrap().eval(&v, &mut want).unwrap();
+    assert!((0..3).all(|c| (px[c] - want[c]).abs() <= 2.0 / 255.0), "the copy landed as {px:?}, not in the destination's space ({want:?})");
+    assert!((0..3).any(|c| (px[c] - v[c]).abs() > 8.0 / 255.0), "the fixture must tell a raw copy from a re-encoded one: {px:?} vs {v:?}");
 }
 
 #[test]

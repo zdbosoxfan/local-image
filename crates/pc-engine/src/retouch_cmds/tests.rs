@@ -1,4 +1,5 @@
 use super::*;
+use photocraft_cms::{Builtin, Transform};
 use photocraft_color::ColorMode;
 
 const DEPTHS: [u64; 3] = [8, 16, 32];
@@ -1201,6 +1202,28 @@ fn clone_stamp_samples_the_layer_and_document_its_source_was_picked_on() {
     assert!(s.close(0).unwrap().is_some());
     let err = s.execute("paint.cloneStamp", stamp).unwrap_err();
     assert!(matches!(err, EngineError::BadParams { .. }), "{err:?}");
+}
+
+#[test]
+fn a_cloned_block_lands_in_the_working_space_of_the_untagged_destination() {
+    let mut s = session(64, 64, 8, "rgb");
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    let v = [0.9, 0.2, 0.2];
+    paint_layer(&mut s, |_, _| [v[0], v[1], v[2], 1.0]);
+    s.execute("cloneSource.set", json!({"source": [16, 16]})).unwrap();
+    // Made under the default settings, so the document stays untagged.
+    s.execute("file.new", json!({"width": 64, "height": 64, "depth": 8, "mode": "rgb"})).unwrap();
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("edit.colorSettings", json!({"workingRgb": "prophoto-compat"})).unwrap();
+    assert!(s.active().unwrap().doc.icc_profile.is_none(), "the destination document is untagged");
+    s.execute("paint.cloneStamp", json!({"points": [[48, 48]], "size": 8, "hardness": 100})).unwrap();
+    let got = rgba(&s, 48, 48);
+    // The stamp keeps its look, so it is re-encoded into the space the destination is shown in.
+    let mut want = [0.0f32; 3];
+    let (working, settings) = (s.color.working(ColorMode::Rgb), &s.color.settings);
+    Transform::new(Builtin::Srgb.profile(), &working, settings.intent(), settings.bpc).unwrap().eval(&v, &mut want).unwrap();
+    assert!((0..3).any(|c| (got[c] - v[c]).abs() > 8.0 / 255.0), "the stamp kept the source samples: {got:?}");
+    assert!((0..3).all(|c| (got[c] - want[c]).abs() < 0.01), "the stamp landed at {got:?}, not in the destination's space {want:?}");
 }
 
 #[test]
