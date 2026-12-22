@@ -117,3 +117,55 @@ fn a_partly_applied_step_whose_files_cannot_be_moved_back_keeps_what_is_left_of_
         assert_eq!(memory_library(&store).catalog.to_snapshot(), s.catalog.to_snapshot(), "the journal and the memory agree");
     }
 }
+
+/// How [`what_is_left_of_a_rollback_follows_each_file_as_far_as_it_went_back`] makes the change that fails.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Through {
+    Undo,
+    Redo,
+    Rename,
+}
+
+/// The files go, the catalog fails on a later op and cannot put three photos back (each has an empty old file name, which
+/// `SetFile` refuses), then the files are moved back and one of the moves fails while undoing the move before it fails
+/// too: one file stays back, the others stay where they went. What is left of the rollback must follow each file.
+#[test]
+fn what_is_left_of_a_rollback_follows_each_file_as_far_as_it_went_back() {
+    for through in [Through::Undo, Through::Redo, Through::Rename] {
+        let fs = FakeFs::new(false, &[("/p/a.jpg", "A"), ("/p/c.jpg", "C"), ("/p/e.jpg", "E")]);
+        let mut s = Session::new();
+        let ops = vec![add_photo(1, "/p/a.jpg", ""), add_photo(2, "/p/c.jpg", ""), add_photo(3, "/p/e.jpg", ""), add_photo(4, "/p/g.jpg", "g.jpg")];
+        s.catalog.apply(Op::Batch { ops }).unwrap();
+        // renames 0 to 2 move the files; then the first move back works, the second fails and undoing the first fails too
+        *fs.fail_renames.borrow_mut() = vec![4, 5];
+        let error = if through == Through::Rename {
+            // the fourth photo's new name is empty, which the catalog refuses
+            let plans = [
+                plan(1, "", "b.jpg", "/p/a.jpg", "/p/b.jpg"),
+                plan(2, "", "d.jpg", "/p/c.jpg", "/p/d.jpg"),
+                plan(3, "", "f.jpg", "/p/e.jpg", "/p/f.jpg"),
+                plan(4, "g.jpg", "", "/p/g.jpg", "/p/g.jpg"),
+            ];
+            s.apply_rename_with(&fs, &plans).unwrap_err()
+        } else {
+            let redo = through == Through::Redo;
+            push_failing_step(&mut s, redo, vec![set_file(1, "/p/b.jpg"), set_file(2, "/p/d.jpg"), set_file(3, "/p/f.jpg")]);
+            history_step(&mut s, &fs, redo).unwrap_err()
+        };
+        let files: Vec<String> = fs.listing().into_iter().map(|(path, _)| path).collect();
+        assert_eq!(files, ["/p/b.jpg", "/p/d.jpg", "/p/e.jpg"], "{through:?}: two files stayed where they went, one is back: {error}");
+        assert!(error.to_string().contains("could not all be moved back"), "{through:?}: {error}");
+        // the photo whose file went back is pointed at it, the others still move
+        let step = if through == Through::Undo { s.redo.last() } else { s.undo.last() };
+        let Some(Op::Batch { ops }) = step.map(|e| &e.op) else { panic!("{through:?}: what is left is a batch") };
+        let kinds: Vec<(&str, u64)> = ops
+            .iter()
+            .map(|op| match op {
+                Op::Relink { id, .. } => ("relink", id.0),
+                Op::SetFile { id, .. } => ("move", id.0),
+                other => panic!("{through:?}: unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, [("relink", 3), ("move", 2), ("move", 1)], "{through:?}: {ops:?}");
+    }
+}

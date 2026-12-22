@@ -785,23 +785,22 @@ impl Session {
                 Ok(inv)
             }
             Err(e) => {
-                if matches!(e, CatalogError::PartlyApplied { .. }) {
-                    // the step changed the catalog in part: the journal has to say so
-                    self.pending_log.push(op.clone());
-                }
                 let back: Vec<(String, String)> = moves.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect();
-                if let Err(be) = rename::move_all(fs, &back) {
+                let moved_back = rename::move_all(fs, &back);
+                let e = match e {
+                    CatalogError::PartlyApplied { cause, remaining } => {
+                        // the step changed the catalog in part: the journal has to say so, and what is left of the rollback
+                        // must follow the files as far as they went back, not move them again
+                        self.pending_log.push(op.clone());
+                        CatalogError::PartlyApplied { cause, remaining: Box::new(rename::rest_after_move_back(*remaining, &moved_back)) }
+                    }
+                    e => e,
+                };
+                if let Err(be) = moved_back {
                     return Err(EngineError::from(e).with_note(&format!("the files could not all be moved back: {}", be.message)));
                 }
                 undo_folder();
-                Err(match e {
-                    // the files are back: what is left of the rollback must point the photos at them, not move them
-                    CatalogError::PartlyApplied { cause, remaining } => {
-                        CatalogError::PartlyApplied { cause, remaining: Box::new(rename::without_file_moves(*remaining)) }
-                    }
-                    e => e,
-                }
-                .into())
+                Err(e.into())
             }
         }
     }
