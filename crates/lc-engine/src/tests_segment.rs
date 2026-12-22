@@ -25,6 +25,8 @@ fn settle(s: &mut Session, limit: Duration) -> Vec<String> {
         messages.extend(s.segment_poll().messages);
         messages.extend(s.enhance_poll().errors);
         if !s.segmenter.busy() && s.segmenter.pending_clicks().is_none() && s.enhance.jobs().iter().all(|j| j.finished()) {
+            // what finished since the polls above
+            messages.extend(s.segment_poll().messages);
             messages.extend(s.enhance_poll().errors);
             return messages;
         }
