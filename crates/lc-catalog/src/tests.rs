@@ -658,3 +658,26 @@ fn the_inverse_of_a_nested_batch_is_taken_back_op_by_op() {
     c.apply(Op::Batch { ops: vec![inner, Op::SetRating { id: PhotoId(9_999), rating: 1 }] }).unwrap_err();
     assert_eq!(c.photos().collect::<Vec<_>>(), before.photos().collect::<Vec<_>>());
 }
+
+/// A Lightroom made in another language names its default colour labels in that language and keeps
+/// those names in its sidecars (`Rot`, `Rouge`, `Roja`, `Rossa`), so they stand for the colours too;
+/// a custom name still comes first, and a name no table has stays no label.
+#[test]
+fn lightroom_default_label_names_in_other_languages_stand_for_their_colours() {
+    let mut c = Catalog::new();
+    for (name, label) in [
+        ("Rot", ColorLabel::Red),
+        ("Jaune", ColorLabel::Yellow),
+        ("Grün", ColorLabel::Green),
+        ("Azul", ColorLabel::Blue),
+        ("Púrpura", ColorLabel::Purple),
+        ("Rossa", ColorLabel::Red),
+        ("gialla", ColorLabel::Yellow),
+        ("VIOLET", ColorLabel::Purple),
+    ] {
+        assert_eq!(c.label_from_name(name), Some(label), "{name}");
+    }
+    assert_eq!(c.label_from_name("Orange"), None);
+    c.apply(Op::SetLabelName { label: ColorLabel::Blue, name: Some("Rot".into()) }).unwrap();
+    assert_eq!(c.label_from_name("Rot"), Some(ColorLabel::Blue), "a custom name comes first");
+}
