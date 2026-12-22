@@ -1211,7 +1211,7 @@ mod drop_tests {
     }
 }
 
-/// Results recomputed only when the catalog (or their inputs) change.
+/// Results recomputed only when the catalog (or their inputs) change; a live edit counts once it ends.
 #[derive(Default)]
 pub struct Caches {
     keyword_tree: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>>)>,
@@ -1255,10 +1255,10 @@ impl Caches {
     /// The library's keyword tree.
     pub fn keyword_tree(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>> {
         match &self.keyword_tree {
-            Some((r, t)) if *r == cat.revision => t.clone(),
+            Some((r, t)) if *r == cat.settled_revision() => t.clone(),
             _ => {
                 let t = std::sync::Arc::new(cat.keyword_tree());
-                self.keyword_tree = Some((cat.revision, t.clone()));
+                self.keyword_tree = Some((cat.settled_revision(), t.clone()));
                 t
             }
         }
@@ -1272,10 +1272,10 @@ impl Caches {
     ) -> std::sync::Arc<Vec<lightcraft_catalog::Person>> {
         let key = lightcraft_catalog::Filter { person: None, ..filter.clone() };
         match &self.people {
-            Some((r, f, t)) if *r == cat.revision && *f == key => t.clone(),
+            Some((r, f, t)) if *r == cat.settled_revision() && *f == key => t.clone(),
             _ => {
                 let t = std::sync::Arc::new(cat.people_in(&key));
-                self.people = Some((cat.revision, key, t.clone()));
+                self.people = Some((cat.settled_revision(), key, t.clone()));
                 t
             }
         }
@@ -1289,7 +1289,7 @@ impl Caches {
     ) -> std::sync::Arc<Vec<lightcraft_catalog::Person>> {
         let source = self.people(cat, filter);
         if let Some((revision, cached_source, imported)) = &self.imported_people
-            && *revision == cat.revision
+            && *revision == cat.settled_revision()
             && std::sync::Arc::ptr_eq(cached_source, &source)
         {
             return imported.clone();
@@ -1297,13 +1297,13 @@ impl Caches {
         let known: std::collections::HashSet<_> = data.people.iter().map(|p| p.name.to_ascii_lowercase()).collect();
         let imported: std::sync::Arc<Vec<lightcraft_catalog::Person>> =
             std::sync::Arc::new(source.iter().filter(|p| !known.contains(&p.name.to_ascii_lowercase())).cloned().collect());
-        self.imported_people = Some((cat.revision, source, imported.clone()));
+        self.imported_people = Some((cat.settled_revision(), source, imported.clone()));
         imported
     }
     /// All Photos / Picks / Recently Deleted counts.
     pub fn counts(&mut self, cat: &lightcraft_catalog::Catalog) -> LibraryCounts {
         if let Some((r, c)) = self.counts
-            && r == cat.revision
+            && r == cat.settled_revision()
         {
             return c;
         }
@@ -1318,16 +1318,16 @@ impl Caches {
                 c.deleted += 1;
             }
         }
-        self.counts = Some((cat.revision, c));
+        self.counts = Some((cat.settled_revision(), c));
         c
     }
     /// The By Date tree.
     pub fn date_groups(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<lightcraft_catalog::DateGroup>> {
         match &self.date_groups {
-            Some((r, g)) if *r == cat.revision => g.clone(),
+            Some((r, g)) if *r == cat.settled_revision() => g.clone(),
             _ => {
                 let g = std::sync::Arc::new(cat.date_groups());
-                self.date_groups = Some((cat.revision, g.clone()));
+                self.date_groups = Some((cat.settled_revision(), g.clone()));
                 g
             }
         }
@@ -1335,7 +1335,7 @@ impl Caches {
     /// Cameras, lenses and keywords in the library (filter bar pickers).
     pub fn filter_values(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<FilterValues> {
         match &self.filter_values {
-            Some((r, v)) if *r == cat.revision => v.clone(),
+            Some((r, v)) if *r == cat.settled_revision() => v.clone(),
             _ => {
                 let distinct = |mut v: Vec<String>| {
                     v.retain(|s| !s.trim().is_empty());
@@ -1349,14 +1349,14 @@ impl Caches {
                     lenses: distinct(lib().map(|p| p.meta.lens.clone()).collect()),
                     keywords: cat.keywords().into_iter().map(|(k, _)| k).collect(),
                 });
-                self.filter_values = Some((cat.revision, v.clone()));
+                self.filter_values = Some((cat.settled_revision(), v.clone()));
                 v
             }
         }
     }
     /// Keyword suggestions for a photo with `current` keywords and the typed `prefix`.
     pub fn suggestions(&mut self, cat: &lightcraft_catalog::Catalog, current: &[String], prefix: &str, n: usize) -> std::sync::Arc<Vec<String>> {
-        let k = key_of((cat.revision, current, prefix, n));
+        let k = key_of((cat.settled_revision(), current, prefix, n));
         match &self.suggestions {
             Some((h, v)) if *h == k => v.clone(),
             _ => {
@@ -1368,7 +1368,7 @@ impl Caches {
     }
     /// Every album's photo count for the sidebar (a smart album evaluates its rules, which
     /// scans the catalog). Recomputed when the catalog changes (photos, metadata, album rules
-    /// all bump its revision) and — only while some smart album has an "in the last…" rule —
+    /// all bump its settled revision) and — only while some smart album has an "in the last…" rule —
     /// when `now` (the session clock, ISO) enters a new minute, so such counts follow the clock
     /// within a minute without rescanning every frame.
     pub fn album_counts(
@@ -1378,7 +1378,7 @@ impl Caches {
     ) -> std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>> {
         let relative = cat.albums().any(|a| a.smart.as_ref().is_some_and(|f| f.depends_on_now()));
         let minute = if relative { now.get(..16).unwrap_or(now) } else { "" };
-        let k = key_of((cat.revision, minute));
+        let k = key_of((cat.settled_revision(), minute));
         match &self.album_counts {
             Some((h, v)) if *h == k => v.clone(),
             _ => {

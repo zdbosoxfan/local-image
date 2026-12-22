@@ -188,7 +188,7 @@ pub struct Session {
     pub(crate) shelved_filter: Option<Filter>,
     pub sort: Sort,
     pub selection: Selection,
-    /// The grid order for the current source/filter/sort (cached by catalog revision).
+    /// The grid order for the current source/filter/sort (cached by the catalog's settled revision).
     /// Shared, so frontends can hold it across frames without copying ([`Session::visible_shared`]).
     visible: Arc<[PhotoId]>,
     visible_key: Option<(u64, String)>,
@@ -621,7 +621,7 @@ impl Session {
         Ok(ids)
     }
 
-    /// Apply without recording undo (interactive previews).
+    /// Apply without recording undo (taking an interaction's previews back).
     fn apply_silent(&mut self, op: Op) -> Result<()> {
         self.catalog.apply(op)?;
         Ok(())
@@ -770,7 +770,8 @@ impl Session {
         if let Some(i) = &self.interaction
             && i.photo == id
         {
-            return self.apply_silent(Op::SetDevelop { id, settings, label: label.into(), edited: Some(now) });
+            self.catalog.apply_preview(Op::SetDevelop { id, settings, label: label.into(), edited: Some(now) })?;
+            return Ok(());
         }
         let mut ops = vec![self.develop_op(id, (*settings).clone(), label).ok_or(lightcraft_catalog::CatalogError::NoPhoto(id))?];
         ops.extend(self.auto_sync_ops(id, &settings, label));
@@ -854,6 +855,8 @@ impl Session {
         let Some(i) = self.interaction.take() else { return Ok(()) };
         let Some(cur) = self.develop_of(i.photo) else { return Ok(()) };
         if *cur == *i.original {
+            // the previews still moved the edit date, which a list can be sorted or filtered by
+            self.catalog.settle_previews();
             return Ok(());
         }
         // Restore the original silently, then commit the final value as one step.
@@ -872,7 +875,7 @@ impl Session {
 
     /// Photos shown in the grid/filmstrip for the current source, filter and sort.
     pub fn visible(&mut self) -> &[PhotoId] {
-        let mut key = (self.catalog.revision, format!("{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.sort, self.browse));
+        let mut key = (self.catalog.settled_revision(), format!("{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.sort, self.browse));
         if self.source == LibrarySource::Missing && self.media.availability.is_background() {
             // the view fills in as the background checks find files gone
             key.1.push_str(&format!("|{}", self.media.availability.generation()));
@@ -940,7 +943,7 @@ impl Session {
         if self.source == LibrarySource::Missing {
             return None;
         }
-        let key = (self.catalog.revision, format!("{:?}|{:?}", self.source, self.browse));
+        let key = (self.catalog.settled_revision(), format!("{:?}|{:?}", self.source, self.browse));
         let key_changed = self.total.as_ref().map(|total| &total.0) != Some(&key);
         let cached_minute = self.total.as_ref().and_then(|total| total.2.as_deref());
         let current_now = cached_minute.map(|_| (self.clock)());
@@ -966,8 +969,8 @@ impl Session {
     }
 
     /// The visible photos without copying them, with their generation: equal generations mean
-    /// the very same list (same catalog revision, source, filter, sort), so a frontend can cache
-    /// whatever it derives from the list under that number.
+    /// the very same list (same settled catalog revision, source, filter, sort), so a frontend can
+    /// cache whatever it derives from the list under that number.
     pub fn visible_shared(&mut self) -> (u64, Arc<[PhotoId]>) {
         self.visible();
         (self.visible_gen, self.visible.clone())
