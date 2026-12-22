@@ -471,3 +471,13 @@ fn a_closed_gate_leaves_the_cache_folder_as_it_is() {
     assert!(!file(kept).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_cached_image_header_past_the_pixel_cap_is_refused_before_decoding() {
+    let mut jpeg = encode_jpeg(&gradient(8, 8, 3)).unwrap();
+    assert!(decode_jpeg(&jpeg).is_some());
+    // the frame header's height and width, patched to 16384 x 16384: the decoder's own limit per side
+    let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    jpeg[sof + 5..sof + 9].copy_from_slice(&[0x40, 0x00, 0x40, 0x00]);
+    assert!(decode_jpeg(&jpeg).is_none());
+}

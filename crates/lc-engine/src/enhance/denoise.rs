@@ -218,7 +218,7 @@ impl Session {
                 && family == DenoiseModel::Raw
                 && let Source::File { path } = &p.source
             {
-                let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                let bytes = crate::files::read_photo(path)?;
                 match lightcraft_raw::probe(&bytes) {
                     Some(_) => {
                         let raw = crate::files::prepare_raw(&bytes, &raw_opts)?;

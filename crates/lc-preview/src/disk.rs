@@ -21,6 +21,13 @@ use crate::Hash128;
 
 const QUALITY: u8 = 90;
 
+/// Most bytes of one entry read into memory (a thumbnail is a few hundred KB).
+const MAX_ENTRY_BYTES: u64 = 64 << 20;
+
+/// Most pixels of a cached image (8192 x 8192): the most Build 1:1 Previews stores, reached by a
+/// square crop of a 2:1 photo at the decoders' 128 Mi pixel limit.
+const MAX_ENTRY_PIXELS: usize = 1 << 26;
+
 /// How many files a prune or clear goes through between two looks at the gate
 /// ([`DiskCache::set_gate`]): a `stat` for every file would slow a pass over a big cache.
 const GATE_EVERY: usize = 256;
@@ -97,7 +104,8 @@ impl DiskCache {
 
     pub fn get(&self, key: Hash128) -> Option<Rgba8> {
         let p = self.path(key);
-        let Some(bytes) = p.parent().filter(|d| is_real_dir(d)).and_then(|_| std::fs::read(&p).ok()) else {
+        let read = || li_fs::read::file_with_chunk(&p, MAX_ENTRY_BYTES, 64 << 10).ok();
+        let Some(bytes) = p.parent().filter(|d| is_real_dir(d)).and_then(|_| read()) else {
             self.misses.fetch_add(1, Ordering::Relaxed);
             return None;
         };
@@ -294,9 +302,14 @@ pub fn decode_jpeg(bytes: &[u8]) -> Option<Rgba8> {
     use zune_core::options::DecoderOptions;
     let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
-    let px = d.decode().ok()?;
+    // the header's size is checked before any pixel is allocated
+    d.decode_headers().ok()?;
     let info = d.info()?;
     let (w, h) = (info.width as usize, info.height as usize);
+    if w.checked_mul(h)? > MAX_ENTRY_PIXELS {
+        return None;
+    }
+    let px = d.decode().ok()?;
     if px.len() < w * h * 3 {
         return None;
     }

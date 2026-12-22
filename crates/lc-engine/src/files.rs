@@ -821,7 +821,8 @@ pub fn fs_preview_loader() -> PreviewLoader {
     Arc::new(|path: &str, max_edge: usize| embedded_preview_srgb(&read_photo(path).ok()?, max_edge))
 }
 
-fn read_photo(path: &str) -> Result<Vec<u8>, String> {
+/// The whole photo file at `path`: a FIFO, device or oversized file is refused, not read.
+pub(crate) fn read_photo(path: &str) -> Result<Vec<u8>, String> {
     li_fs::read::file(std::path::Path::new(path), li_fs::read::MAX_FILE_BYTES, &lightcraft_sysmem::jobs::Interrupt::NONE)
         .map_err(|e| format!("{path}: {e}"))
 }
