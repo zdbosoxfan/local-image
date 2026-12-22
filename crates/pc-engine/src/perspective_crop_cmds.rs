@@ -367,7 +367,8 @@ mod tests {
 
     #[test]
     fn smoother_and_sharper_crops_follow_the_image_size_kernels() {
-        use photocraft_algo::resample::{Resample, resize_surface_in_canvas};
+        use li_raster::resample::Resample;
+        use photocraft_algo::resample::resize_surface_in_canvas;
         let doc = bright(SampleType::U8, false);
         for (name, method) in [("bicubicSmoother", Resample::BicubicSmoother), ("bicubicSharper", Resample::BicubicSharper)] {
             for size in [4, 64] {
