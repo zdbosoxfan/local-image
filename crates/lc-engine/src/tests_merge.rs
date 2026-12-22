@@ -93,6 +93,48 @@ fn panorama_command_with_auto_crop() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The middle position has no features and the two around it overlap: the result names its photos,
+/// every exposure of a bracket included, in the preview as in the merge.
+#[test]
+fn panorama_reports_omitted_source_photos() {
+    for bracket in [1, 2] {
+        let dir = temp_dir(&format!("omitted-{bracket}"));
+        let mut images = lightcraft_merge::synth::pano_views(400, 300, 350.0, &[-15.0, 15.0]).unwrap();
+        images.insert(1, li_raster::RgbFrame::from_fn(400, 300, |_, _| [0.2; 3]));
+        let mut paths = Vec::new();
+        for (i, image) in images.iter().enumerate() {
+            for exposure in 0..bracket {
+                let img = image.map(|p| p.map(|v| v * (1.0 + exposure as f32 * 0.1))).to_srgb8();
+                let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &Default::default()).unwrap();
+                let path = dir.join(format!("position-{i}-exposure-{exposure}.png"));
+                std::fs::write(&path, png).unwrap();
+                paths.push(path.to_string_lossy().to_string());
+            }
+        }
+        let mut s = Session::new().with_fs();
+        let ids = import(&mut s, paths.clone());
+        let [first, middle, last] = [0, 1, 2].map(|i| &ids[i * bracket..(i + 1) * bracket]);
+        let cmd = if bracket == 1 { "merge.panorama" } else { "merge.hdrPanorama" };
+        for preview in [true, false] {
+            let r = s.execute(cmd, &json!({"ids": ids, "bracket": bracket, "align": false, "autoSettings": false, "preview": preview})).unwrap();
+            assert_eq!(r["used"], json!([first, last].concat()), "{r}");
+            let omitted: Vec<_> =
+                middle.iter().zip(&paths[bracket..]).map(|(id, path)| json!({"id": id, "path": path, "reason": "notRegistered"})).collect();
+            assert_eq!(r["omitted"], json!(omitted));
+            let pairs: Vec<_> = r["pairs"].as_array().unwrap().iter().map(|p| (p["a"].clone(), p["b"].clone(), p["status"].clone())).collect();
+            assert_eq!(
+                pairs,
+                [
+                    (json!(first), json!(middle), json!("insufficientMatches")),
+                    (json!(first), json!(last), json!("accepted")),
+                    (json!(middle), json!(last), json!("insufficientMatches")),
+                ]
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn pixelshift_command_rejects_ordinary_bursts_without_writing_output() {
     let dir = temp_dir("pixelshift-invalid");

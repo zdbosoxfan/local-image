@@ -65,6 +65,8 @@ pub struct PanoResult {
     pub projection: Projection,
     /// Indices (into the inputs) of the frames in the panorama; the others didn't connect.
     pub used: Vec<usize>,
+    /// Measurements of every pair of inputs, rejected pairs included.
+    pub pairs: Vec<camera::PairDiagnostic>,
     /// Cameras of the inputs (`None` = not used), in their full-resolution pixels, straightened.
     pub cameras: Vec<Option<Camera>>,
     /// Per-input exposure gains applied.
@@ -224,8 +226,9 @@ impl Tile {
     }
 }
 
-/// Register the frames: cameras for the connected set.
-pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Camera>>, f64, f64)> {
+/// Register the frames: cameras for the connected set, the RMS error before and after bundle
+/// adjustment, and the measurements of every pair.
+pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Camera>>, f64, f64, Vec<camera::PairDiagnostic>)> {
     let n = frames.len();
     let work: Vec<(crate::features::Features, f64)> = frames
         .par_iter()
@@ -238,10 +241,10 @@ pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Cam
     check(progress, 0.2, "Matching")?;
     let feats: Vec<_> = work.iter().map(|(f, _)| f.clone()).collect();
     let scales: Vec<f64> = work.iter().map(|(_, s)| *s).collect();
-    let pairs = camera::match_pairs(&feats, &scales);
+    let (pairs, diagnostics) = camera::match_pairs(&feats, &scales);
     let ids = camera::largest_component(n, &pairs);
     if ids.len() < 2 {
-        return Err(MergeError::NoOverlap("the photos don't overlap enough to be stitched".into()));
+        return Err(MergeError::NoOverlap("could not align at least two photos for a panorama".into()));
     }
     check(progress, 0.3, "Aligning")?;
     // focal length: EXIF 35 mm equivalent, else the homographies, else ~50° horizontal
@@ -270,7 +273,7 @@ pub fn register(frames: &[Frame], progress: &Progress) -> Result<(Vec<Option<Cam
     let adj = camera::bundle_adjust(&cams, &pairs, anchor, 60);
     let mut cams = adj.cameras;
     camera::straighten(&mut cams);
-    Ok((cams, adj.rms_before, adj.rms))
+    Ok((cams, adj.rms_before, adj.rms, diagnostics))
 }
 
 /// A frame's focal length in pixels, from EXIF's 35 mm equivalent.
@@ -295,7 +298,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
     let n = frames.len();
     check_frame_count(n)?;
     check(progress, 0.01, "Finding features")?;
-    let (cams, rms_before, rms) = register(&frames, progress)?;
+    let (cams, rms_before, rms, pairs) = register(&frames, progress)?;
     let used: Vec<usize> = (0..n).filter(|&i| cams[i].is_some()).collect();
     let fov = fov(&frames, &cams);
     let projection = match opts.projection {
@@ -448,6 +451,7 @@ pub fn stitch(frames: Vec<Frame>, opts: &PanoOptions, progress: &Progress) -> Re
         crop,
         projection,
         used,
+        pairs,
         cameras: cams,
         gains,
         rms_before,

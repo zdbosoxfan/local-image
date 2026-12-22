@@ -3,10 +3,14 @@
 //! length. The stitch must recover the geometry and reproduce the environment without seams.
 
 use li_raster::RgbFrame;
+use lightcraft_geom::{Homography, Point};
+use lightcraft_merge::features::{Features, Keypoint};
 use lightcraft_merge::frame::Frame;
 use lightcraft_merge::linalg::{self, M3};
 use lightcraft_merge::no_progress;
+use lightcraft_merge::pano::camera::{PairStatus, match_pairs};
 use lightcraft_merge::pano::{PanoOptions, Projection, stitch};
+use lightcraft_merge::ransac::Rng;
 
 const THETA: f64 = 200.0; // degrees of longitude covered by the environment map
 const PHI: f64 = 70.0;
@@ -409,4 +413,35 @@ fn the_lens_focal_length_sets_the_native_scale() {
     // a spherical canvas is the field of view at the output focal length
     let native = res.fov.0.to_radians() * lens;
     assert!((res.image.width as f64 / native - 1.0).abs() < 0.02, "canvas {} px wide for {native} px at the lens's focal length", res.image.width);
+}
+
+/// `n` features with random distinct descriptors in two images, the first `inliers` of them moved by `h`
+/// and the rest to random places.
+fn correspondences(n: usize, inliers: usize, seed: u64, h: Homography) -> [Features; 2] {
+    let mut rng = Rng::new(seed);
+    let mut a = Features::default();
+    let mut b = Features::default();
+    for k in 0..n {
+        let p = Point::new(80.0 + rng.unit() * 640.0, 60.0 + rng.unit() * 480.0);
+        let q = if k < inliers { h.apply(p) } else { Point::new(rng.unit() * 800.0, rng.unit() * 600.0) };
+        let desc = std::array::from_fn(|_| rng.unit() as f32);
+        for (f, p) in [(&mut a, p), (&mut b, q)] {
+            f.points.push(Keypoint { x: p.x as f32, y: p.y as f32, level: 0, angle: 0.0, strength: 1.0 });
+            f.desc.push(desc);
+        }
+    }
+    [a, b]
+}
+
+#[test]
+fn rejected_and_unmatched_pairs_are_reported_in_input_order() {
+    let h = Homography([1.0, 0.0, 23.0, 0.0, 1.0, 7.0, 0.0, 0.0, 1.0]);
+    let [a, b] = correspondences(104, 31, 1765, h);
+    let (pairs, diagnostics) = match_pairs(&[a, b, Features::default()], &[1.0; 3]);
+    assert!(pairs.is_empty());
+    assert_eq!(diagnostics.iter().map(|d| (d.i, d.j)).collect::<Vec<_>>(), [(0, 1), (0, 2), (1, 2)]);
+    assert_eq!((diagnostics[0].matches, diagnostics[0].inliers, diagnostics[0].status), (104, Some(31), PairStatus::Rejected));
+    assert_eq!((diagnostics[1].matches, diagnostics[1].inliers, diagnostics[1].status), (0, None, PairStatus::InsufficientMatches));
+    let (_, diagnostics) = match_pairs(&correspondences(120, 0, 1, h), &[1.0; 2]);
+    assert_eq!((diagnostics[0].inliers, diagnostics[0].status), (None, PairStatus::NoModel));
 }

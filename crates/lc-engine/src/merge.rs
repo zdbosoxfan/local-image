@@ -509,7 +509,7 @@ impl MergeJob {
                 let frames = self.load(true, true, progress, (0.0, 0.25))?;
                 let p = sub(0.25, 0.9);
                 let r = lightcraft_merge::stitch(frames, pano, &p).map_err(err)?;
-                let info = pano_info(&r, &self.sources);
+                let info = pano_info(&r, &self.sources, 1);
                 (
                     r.image,
                     r.color,
@@ -564,7 +564,7 @@ impl MergeJob {
                 }
                 let p = sub(0.6, 0.9);
                 let r = lightcraft_merge::stitch(merged, pano, &p).map_err(err)?;
-                let mut info = pano_info(&r, &self.sources);
+                let mut info = pano_info(&r, &self.sources, b);
                 info["bracket"] = json!(b);
                 info["rawDomain"] = json!(raw_domains.iter().all(|raw| *raw));
                 info["rawDomainBrackets"] = json!(raw_domains);
@@ -680,10 +680,18 @@ pub(crate) fn pixelshift_memory_bytes(width: usize, height: usize, shots: usize)
         .ok_or_else(|| "Pixel Shift working memory estimate overflowed".into())
 }
 
-fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)]) -> Value {
+/// The stitched frames are brackets of `bracket` consecutive sources (1 for a plain panorama);
+/// the caller gets photo ids, in source order.
+fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)], bracket: usize) -> Value {
+    let (used, omitted): (Vec<_>, Vec<_>) = sources.iter().enumerate().partition(|(i, _)| r.used.contains(&(i / bracket)));
+    let ids = |frame: usize| sources[frame * bracket..][..bracket].iter().map(|(id, _)| id.0).collect::<Vec<_>>();
     json!({
         "projection": r.projection,
-        "used": r.used.iter().filter_map(|&i| sources.get(i).map(|s| s.0.0)).collect::<Vec<_>>(),
+        "used": used.iter().map(|(_, (id, _))| id.0).collect::<Vec<_>>(),
+        "omitted": omitted.iter().map(|(_, (id, path))| json!({"id": id.0, "path": path, "reason": "notRegistered"})).collect::<Vec<_>>(),
+        "pairs": r.pairs.iter().map(|p| json!({
+            "a": ids(p.i), "b": ids(p.j), "matches": p.matches, "inliers": p.inliers, "status": p.status,
+        })).collect::<Vec<_>>(),
         "fov": [r.fov.0, r.fov.1],
         "rmsPx": r.rms,
         "gains": r.gains,
