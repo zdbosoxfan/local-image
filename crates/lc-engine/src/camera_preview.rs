@@ -144,7 +144,7 @@ pub(crate) fn profile_pairs(raw: &RawImage, bytes: &[u8]) -> Option<Vec<([f64; 3
 /// A camera profile's colour model (matrix from white-balanced camera RGB, hue/saturation table)
 /// fitted to pairs pooled from many photos.
 pub(crate) fn fit_profile(pairs: &[([f64; 3], [f64; 3])]) -> Option<(Mat3, Option<HsvTable>)> {
-    let matrix = fit_matrix(pairs)?;
+    let matrix = fit_matrix(pairs, false)?;
     Some((matrix, fit_hue_sat(pairs, &matrix)))
 }
 
@@ -236,8 +236,50 @@ pub(crate) fn plausible_matrix(m: &Mat3) -> bool {
     (0..3).all(|r| (0..3).all(|c| c == r || m.0[r][c] <= 0.0 || m.0[r][r] >= MIN_OWN_TO_CROSS * m.0[r][c]))
 }
 
+/// How much a matrix tints grey: the largest over the smallest row sum, i.e. of the channels of the image of
+/// (1, 1, 1). 1 is neutral; infinite when a row sum is not positive or not finite.
+fn neutral_tint(m: &Mat3) -> f64 {
+    let sums = m.0.map(|row| row.iter().sum::<f64>());
+    let (min, max) = sums.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    if sums.iter().all(|v| v.is_finite()) && min > 0.0 { max / min } else { f64::INFINITY }
+}
+
+/// The largest [`neutral_tint`] a single photo's fit keeps without anchoring grey. Camera JPEGs render greys neutral
+/// at the as-shot white the fit trains on, so a good fit is near 1: a Nikon Z 7II photo's 1.013, pooled profiles 1.010
+/// to 1.070. A Sony ILCE-7RM3 frame of almost only olive and yellow bokeh passed the holdout gates with 1.45, which
+/// renders whites cream and blues grey.
+const MAX_NEUTRAL_TINT: f64 = 1.10;
+
+/// Weights of the grey anchor tried by [`fit_matrix`], in increasing order, as multiples of the training gram's mean
+/// diagonal.
+const ANCHOR_SHARES: [f64; 8] = [1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0, 1.0 / 2.0, 1.0, 2.0, 4.0, 8.0];
+
+/// Solve the ridge-regularised least squares `M·gram = cross` with the pair grey to grey added at weight `anchor`
+/// (0 is the plain fit).
+fn solve_matrix(gram: &[[f64; 3]; 3], cross: &[[f64; 3]; 3], regularization: f64, anchor: f64) -> Option<Mat3> {
+    let (mut gram, mut cross) = (*gram, *cross);
+    for row in 0..3 {
+        for col in 0..3 {
+            gram[row][col] += anchor;
+            cross[row][col] += anchor;
+        }
+        gram[row][row] += regularization;
+        cross[row][row] += regularization;
+    }
+    Some(Mat3(cross).mul(&Mat3(gram).inverse()?))
+}
+
+fn bounded_matrix(m: &Mat3) -> bool {
+    m.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0)
+}
+
 /// Ridge-regularised 3×3 chromaticity matrix (luminance-normalised RGB) on the training pairs.
-fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
+///
+/// A proxy dominated by one hue leaves grey extrapolated: the fit can pass every holdout gate and still tint it
+/// ([`MAX_NEUTRAL_TINT`]). With `keep_grey` such a fit is solved again with the pair grey to grey added at the smallest
+/// of [`ANCHOR_SHARES`] that brings grey back, so the colours the JPEG did measure keep as much weight as possible; when
+/// none does, the fit is refused. The pairs of a camera profile, pooled from many photos, measure grey themselves.
+fn fit_matrix(pairs: &[([f64; 3], [f64; 3])], keep_grey: bool) -> Option<Mat3> {
     let mut gram = [[0.0; 3]; 3];
     let mut cross = [[0.0; 3]; 3];
     for (i, (x, y)) in pairs.iter().enumerate() {
@@ -263,17 +305,26 @@ fn fit_matrix(pairs: &[([f64; 3], [f64; 3])]) -> Option<Mat3> {
         return None;
     }
     let regularization = trace * 1e-4;
-    for i in 0..3 {
-        gram[i][i] += regularization;
-        cross[i][i] += regularization;
+    let matrix = solve_matrix(&gram, &cross, regularization, 0.0)?;
+    if !bounded_matrix(&matrix) {
+        return None;
     }
-    let matrix = Mat3(cross).mul(&Mat3(gram).inverse()?);
-    let bounded = matrix.0.iter().flatten().all(|v| v.is_finite() && v.abs() < 8.0);
-    let plausible = plausible_matrix(&matrix);
-    if bounded && !plausible && lightcraft_pipeline::profiling() {
-        log::debug!("[profile] fitted matrix {:?} refused: a row's own weight is under {MIN_OWN_TO_CROSS}× another channel's", matrix.0);
+    let tint = neutral_tint(&matrix);
+    if !keep_grey || tint <= MAX_NEUTRAL_TINT {
+        let plausible = plausible_matrix(&matrix);
+        if !plausible && lightcraft_pipeline::profiling() {
+            log::debug!("[profile] fitted matrix {:?} refused: a row's own weight is under {MIN_OWN_TO_CROSS}× another channel's", matrix.0);
+        }
+        return plausible.then_some(matrix);
     }
-    (bounded && plausible).then_some(matrix)
+    let anchored = ANCHOR_SHARES.iter().find_map(|share| {
+        let candidate = solve_matrix(&gram, &cross, regularization, share * trace / 3.0)?;
+        (bounded_matrix(&candidate) && plausible_matrix(&candidate) && neutral_tint(&candidate) <= MAX_NEUTRAL_TINT).then_some(candidate)
+    });
+    if lightcraft_pipeline::profiling() {
+        log::debug!("[profile] fitted matrix {:?} tints grey by {tint:.3}×; with grey anchored: {:?}", matrix.0, anchored.map(|m| m.0));
+    }
+    anchored
 }
 
 /// The photo's look: its own matrix (with and without a hue/saturation table), or the given
@@ -284,7 +335,7 @@ fn fit_pairs_with(sensor: &RgbFrame, reference: &RgbFrame, colour: Option<(Mat3,
     let candidates = match colour {
         Some(given) => vec![given],
         None => {
-            let matrix = fit_matrix(&pairs)?;
+            let matrix = fit_matrix(&pairs, true)?;
             vec![(matrix, fit_hue_sat(&pairs, &matrix)), (matrix, None)]
         }
     };
@@ -981,6 +1032,50 @@ mod tests {
         let eos_6d_row = Mat3([z7_ii.0[0], z7_ii.0[1], [1.862, -4.651, 3.871]]);
         assert!(plausible_matrix(&eos_6d_row), "a cross weight of 1.86 under a blue of 3.87 is kept");
         assert!(plausible_matrix(&Mat3::IDENTITY));
+    }
+
+    /// Training pairs spanning only olive and yellow, made by a matrix fitted to such a photo that tints grey by 1.45,
+    /// are fitted with grey pulled back to neutral; the same kind of fit from a diverse scene is kept as the
+    /// least-squares solution.
+    #[test]
+    fn a_fit_from_one_hue_keeps_grey_neutral_and_a_diverse_fit_is_unchanged() {
+        let pairs_of = |m: &Mat3, inputs: &[[f64; 3]]| -> Vec<([f64; 3], [f64; 3])> { inputs.iter().map(|x| (*x, m.apply(*x))).collect() };
+        let a7r3 = Mat3([[2.1826, -1.3582, 0.2936], [-0.5026, 1.6480, -0.1712], [0.5071, -1.3923, 1.6567]]);
+        assert!(neutral_tint(&a7r3) > 1.4, "the reported fit tints grey");
+        // olive and yellow hues only, at three brightness levels
+        let mut olive = Vec::new();
+        for level in [0.15, 0.4, 0.8] {
+            for r in 0..5 {
+                for g in 0..5 {
+                    for b in 0..5 {
+                        let (r, g, b) = (0.8 + 0.1 * f64::from(r), 0.9 + 0.05 * f64::from(g), 0.2 + 0.075 * f64::from(b));
+                        olive.push([level * r, level * g, level * b]);
+                    }
+                }
+            }
+        }
+        let fitted = fit_matrix(&pairs_of(&a7r3, &olive), true).expect("an anchored fit is kept");
+        assert!(neutral_tint(&fitted) <= MAX_NEUTRAL_TINT, "grey is back near neutral: {:?}", fitted.0);
+        assert!(neutral_tint(&fitted) < neutral_tint(&a7r3));
+
+        let z7_ii = Mat3([[1.791, -0.633, -0.149], [-0.305, 1.390, -0.089], [-0.020, -1.653, 2.675]]);
+        assert!(neutral_tint(&z7_ii) <= MAX_NEUTRAL_TINT);
+        let levels = [0.1, 0.35, 0.7, 1.0];
+        let mut diverse = Vec::new();
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    diverse.push([r, g, b]);
+                    diverse.push([0.5 * r + 0.05, 0.5 * g + 0.05, 0.5 * b + 0.05]);
+                }
+            }
+        }
+        let kept = fit_matrix(&pairs_of(&z7_ii, &diverse), true).expect("a neutral fit is kept");
+        for (row, want) in kept.0.iter().zip(&z7_ii.0) {
+            for (got, want) in row.iter().zip(want) {
+                assert!((got - want).abs() < 0.03, "{:?} vs {:?}", kept.0, z7_ii.0);
+            }
+        }
     }
 
     #[test]
