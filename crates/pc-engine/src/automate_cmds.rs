@@ -581,9 +581,9 @@ fn contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
                 let oy = (y0 + (box_h - th) / 2.0).round() as i32;
                 let n = fmt.channels();
                 let convert = |from: &photocraft_cms::Profile| -> Result<Vec<f32>> {
-                    let t = photocraft_cms::cached(from, &to, opts).map_err(|e| EngineError::Other(format!("colour management: {e}")))?;
+                    let t = photocraft_cms::cached(from, &to, opts).map_err(crate::color_cmds::cms_err)?;
                     let mut data = vec![0.0f32; buf.px.len() * n];
-                    t.convert_f32(buf.px.as_flattened(), 4, &mut data, n, true);
+                    t.convert_f32(buf.px.as_flattened(), 4, &mut data, n, true).map_err(crate::color_cmds::cms_err)?;
                     Ok(data)
                 };
                 let data = convert(&crate::color_cmds::composite_profile(d)).or_else(|_| convert(&builtin))?;
