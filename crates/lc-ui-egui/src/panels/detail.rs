@@ -25,6 +25,8 @@ mod tests_canvas_pan;
 #[cfg(test)]
 mod tests_crop_clip;
 #[cfg(test)]
+mod tests_crop_rotate;
+#[cfg(test)]
 mod tests_film_label;
 #[cfg(test)]
 mod tests_guided_guides;
@@ -59,6 +61,8 @@ pub enum Gesture {
     CropRotate {
         start_angle: f64,
         a0: f32,
+        /// The crop box's centre on screen when the drag began: the pointer turns the box about it.
+        pivot: Pos2,
     },
     Pan {
         start: (f32, f32),
@@ -1145,8 +1149,8 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
             Some(h) => Gesture::CropHandle { handle: h as u8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None if inside(q) => Gesture::CropHandle { handle: 8, start: d.crop.geometry.rect, angle: d.crop.geometry.angle },
             None => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - c).angle() }
+                let pivot = at((0.5, 0.5));
+                Gesture::CropRotate { start_angle: d.crop.geometry.angle, a0: (q - pivot).angle(), pivot }
             }
         });
     }
@@ -1168,10 +1172,11 @@ fn crop_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::Respons
                     }
                 }
             }
-            Some(Gesture::CropRotate { start_angle, a0 }) => {
-                let c = map.screen(Point::new(0.5, 0.5));
-                let a = (q - c).angle();
-                let ang = (start_angle + (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
+            Some(Gesture::CropRotate { start_angle, a0, pivot }) => {
+                // left of the pivot the pointer's angle jumps between -180° and 180°
+                let turn = egui::emath::normalized_angle((q - pivot).angle() - a0);
+                // the box on screen turns against the straighten angle
+                let ang = (start_angle - turn.to_degrees() as f64).clamp(-45.0, 45.0);
                 let _ = app.straighten((ang * 100.0).round() / 100.0);
             }
             _ => {}
