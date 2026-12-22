@@ -170,9 +170,15 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     if !friendly.is_empty() {
         let f = Value::Object(friendly.clone());
         crate::type_cmds::check_char_values(cmd, &f)?;
-        let fc = touched(perturbed_char(), |st| {
+        let mut fc = touched(perturbed_char(), |st| {
             apply_char_props(st, &f);
         });
+        // Naming a family clears the exact face of a run. A style that names only the family keeps
+        // the face it inherits, and one that names its PostScript face keeps that.
+        let picks_face = ["font_style", "fontStyle", "weight", "italic"].iter().any(|k| obj.contains_key(*k));
+        if fc.get("postscript_name").is_some_and(Value::is_null) && (c.contains_key("postscript_name") || !picks_face) {
+            fc.remove("postscript_name");
+        }
         let fp = touched(perturbed_para(), |st| {
             apply_para_props(st, &f);
         });
@@ -185,6 +191,15 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     ts::validate::<CharStyle>(&c).map_err(|e| bad(cmd, e))?;
     ts::validate::<ParagraphStyle>(&pa).map_err(|e| bad(cmd, e))?;
     Ok((c, pa))
+}
+
+/// Adds `src` to a style's character attributes. A new family without its own PostScript name drops
+/// the stored name: layout prefers an exact PostScript face to the family.
+fn extend_char(dst: &mut StyleAttrs, src: StyleAttrs) {
+    if src.get("font_family").is_some_and(|f| dst.get("font_family") != Some(f)) && !src.contains_key("postscript_name") {
+        dst.remove("postscript_name");
+    }
+    dst.extend(src);
 }
 
 // Restyling
@@ -431,7 +446,7 @@ fn new_style(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         if paragraph {
             let base_c = st.resolve_char(None, None, FAMILY);
             let mut c = ts::diff_attrs(&CharStyle { style_sheet: None, ..run }, &base_c);
-            c.extend(ca);
+            extend_char(&mut c, ca);
             ca = c;
             let mut pp = ts::diff_attrs(&para, &st.resolve_para(None));
             pp.extend(pa);
@@ -439,7 +454,7 @@ fn new_style(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         } else {
             let base_c = st.resolve_char(para.style_sheet, None, FAMILY);
             let mut c = ts::diff_attrs(&run, &base_c);
-            c.extend(ca);
+            extend_char(&mut c, ca);
             ca = c;
         }
     }
@@ -574,7 +589,7 @@ fn set_options(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
         if replace {
             dst.clear();
         }
-        dst.extend(src);
+        extend_char(dst, src);
         for k in &clear {
             dst.remove(k);
         }

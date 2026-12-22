@@ -112,6 +112,16 @@ pub fn apply_attrs<T: Serialize + serde::de::DeserializeOwned>(base: &T, attrs: 
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
+/// [`apply_attrs`] for one character style over the ones it inherits. A new family without its own
+/// PostScript name drops the inherited name: layout prefers an exact PostScript face to the family.
+fn inherit_char(base: CharStyle, attrs: &StyleAttrs) -> CharStyle {
+    let Ok(mut s) = apply_attrs(&base, attrs) else { return base };
+    if s.font_family != base.font_family && !attrs.contains_key("postscript_name") {
+        s.postscript_name = None;
+    }
+    s
+}
+
 /// Attributes of `style` that differ from `base` (the style reference is ignored).
 pub fn diff_attrs<T: Serialize>(style: &T, base: &T) -> StyleAttrs {
     let (a, b) = (object(style), object(base));
@@ -195,11 +205,11 @@ impl TextStyles {
         let base = CharStyle { font_family: default_family.to_string(), ..Default::default() };
         let mut s = apply_attrs(&base, &self.basic.char_attrs).unwrap_or(base);
         if let Some(def) = para.and_then(|id| self.para_style(id)).filter(|d| d.id != 0) {
-            s = apply_attrs(&s, &def.char_attrs).unwrap_or(s);
+            s = inherit_char(s, &def.char_attrs);
         }
         let chr = chr.filter(|id| self.char_style(*id).is_some());
         if let Some(def) = chr.and_then(|id| self.char_style(id)) {
-            s = apply_attrs(&s, &def.attrs).unwrap_or(s);
+            s = inherit_char(s, &def.attrs);
         }
         s.style_sheet = chr;
         s
