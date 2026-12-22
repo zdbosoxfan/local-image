@@ -43,6 +43,19 @@ pub fn display_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| path.to_string())
 }
 
+/// The path an automation request uses for `path`: relative to the granted folder `root`, also
+/// when `path` is the file's own path below it (as `session.inspect` reports it).
+pub(crate) fn automation_request_path(root: Option<&str>, path: &str) -> String {
+    root.and_then(|root| std::path::Path::new(path).strip_prefix(root).ok()?.to_str())
+        .map_or_else(|| path.to_string(), |rest| rest.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+/// The file's own path for the automation request path `path` below `root`; `path` itself when
+/// the folder isn't known.
+pub(crate) fn automation_disk_path(root: Option<&str>, path: &str) -> String {
+    root.map_or_else(|| path.to_string(), |root| std::path::Path::new(root).join(path).to_string_lossy().into_owned())
+}
+
 impl PhotocraftApp {
     /// Open `bytes` read from the file at `path`: the document is named after the file, keeps
     /// `path` for File › Save, and `path` goes to the top of Open Recent. Returns the import

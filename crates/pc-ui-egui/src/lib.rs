@@ -461,6 +461,9 @@ pub struct Services {
     pub automation_read: Option<AutomationReadFn>,
     pub automation_browse: Option<AutomationBrowseFn>,
     pub automation_write: Option<AutomationWriteFn>,
+    /// The folders `automation_read` and `automation_write` paths are relative to, when known.
+    pub automation_read_root: Option<String>,
+    pub automation_write_root: Option<String>,
     pub automation_command: Option<AutomationCommandFn>,
     /// Same policy as [`Self::automation_command`], as a function pointer the engine calls for
     /// each step of `actions.play`. Installed on the session only while a control request or
@@ -1423,18 +1426,24 @@ impl PhotocraftApp {
         let target = path
             .or_else(|| state.path.clone().filter(|p| photocraft_engine::file_cmds::saves_in_place(p)))
             .ok_or("pass `path`: a save without one writes back only to the document's own PSD, PSB or .pcraft file")?;
+        let root = self.services.automation_write_root.as_deref();
+        let target = file_open::automation_request_path(root, &target);
+        let own = file_open::automation_disk_path(root, &target);
         let export = self.services.export.as_ref().ok_or("no exporter configured")?;
         let (bytes, warnings) = export(&state.doc, &target, &ExportSettings { read_linked_files: false, ..Default::default() })?;
         let write = self.services.automation_write.as_mut().ok_or("automation write authority is not configured")?;
         write(&target, &bytes)?;
+        let preserves_document = photocraft_engine::file_cmds::saves_in_place(&target) || tiff_options_ui::is_tiff_path(&target);
         if let Some(saver) = self.session.active().map(|state| state.doc.id) {
-            self.detach_others_from_file(&target, saver);
-        }
-        if (photocraft_engine::file_cmds::saves_in_place(&target) || tiff_options_ui::is_tiff_path(&target))
-            && let Some(state) = self.session.active_mut()
-        {
-            state.path = Some(target.clone());
-            state.saved_revision = state.revision;
+            // A tab opened from a separate read root is still known by its request path.
+            for path in [&own, &target] {
+                self.detach_others_from_file(path, saver);
+            }
+            if preserves_document && let Some(state) = self.session.active_mut() {
+                state.path = Some(own.clone());
+                state.saved_revision = state.revision;
+            }
+            disk_change_prompt::wrote(self, saver, &own, preserves_document);
         }
         self.ui.status = format!("Saved {target}");
         self.ui.status_error = false;

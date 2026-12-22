@@ -698,6 +698,9 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
     let automation_browse = automation
         .clone()
         .map(|workspace| Box::new(move |path: &str| crate::automation_library::stage(&workspace, path)) as photocraft_ui_egui::AutomationBrowseFn);
+    let root = |path: Option<&Path>| path.and_then(Path::to_str).map(str::to_string);
+    let automation_read_root = root(automation.as_ref().and_then(|workspace| workspace.read_root_path()));
+    let automation_write_root = root(automation.as_ref().and_then(|workspace| workspace.write_root_path()));
     let step: fn(&str, &serde_json::Value) -> photocraft_engine::Result<()> = photocraft_automation::workspace::authorize_desktop_engine_step;
     let automation_authorize = automation.is_some().then_some(step);
     let automation_command = automation.map(|_| {
@@ -751,6 +754,8 @@ pub fn native(automation: Option<photocraft_automation::AuthorizedWorkspace>) ->
         automation_read,
         automation_browse,
         automation_write,
+        automation_read_root,
+        automation_write_root,
         automation_command,
         automation_authorize,
         encode_png: Some(Box::new(|w, h, rgba| {
