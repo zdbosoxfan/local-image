@@ -11,7 +11,8 @@
 //! computed per layer state and uploaded once, and only where the layer changed:
 //!
 //! - damage is the union of the layer's tiles whose copy-on-write `Arc` changed, so a brush dab
-//!   recomputes one 256² tile of shape;
+//!   recomputes one 256² tile of shape; the steps below then take as damage only the part of it
+//!   where the shape's values changed (none for paint on already opaque pixels);
 //! - a distance field is exact up to the distance its effects can use (beyond it every consumer
 //!   saturates), so it is recomputed over the damage grown by that reach, from a window grown by
 //!   the reach again; large windows split into bands computed in parallel;
@@ -500,7 +501,7 @@ pub(crate) fn program_with(e: &Effect, light: &GlobalLight, vector_shape: bool, 
 // CPU inputs: shape and distance fields
 
 /// Row-major crop of the region-sized `shape` to `r` (inside `region`).
-fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
+pub(crate) fn crop(shape: &[f32], region: Rect, r: Rect) -> Vec<f32> {
     let sw = region.width() as usize;
     let mut out = Vec::with_capacity(r.width() as usize * r.height() as usize);
     for y in r.y0..r.y1 {
@@ -582,6 +583,25 @@ pub(crate) fn paste(shape: &mut [f32], region: Rect, r: Rect, v: &[f32]) {
         let o = (r.y0 - region.y0) as usize * sw + row * sw + (r.x0 - region.x0) as usize;
         shape[o..o + w].copy_from_slice(src);
     }
+}
+
+/// The smallest rectangle inside the non-empty `r` holding every pixel where `v` (row-major over
+/// `r`) differs from the region-sized `shape`. Bits are compared, so a NaN never passes for
+/// unchanged.
+pub(crate) fn changed(shape: &[f32], region: Rect, r: Rect, v: &[f32]) -> Rect {
+    let sw = region.width() as usize;
+    let w = r.width() as usize;
+    let differs = |(new, old): (&f32, &f32)| new.to_bits() != old.to_bits();
+    let mut d = Rect::EMPTY;
+    for (row, new) in v.chunks_exact(w).enumerate() {
+        let o = (r.y0 - region.y0) as usize * sw + row * sw + (r.x0 - region.x0) as usize;
+        let old = &shape[o..o + w];
+        let Some(first) = new.iter().zip(old).position(differs) else { continue };
+        let last = new.iter().zip(old).rposition(differs).unwrap_or(first);
+        let y = r.y0 + row as i32;
+        d = d.union(&Rect::new(r.x0 + first as i32, y, r.x0 + last as i32 + 1, y + 1));
+    }
+    d
 }
 
 // Shape identity and damage

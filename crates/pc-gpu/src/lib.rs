@@ -1931,9 +1931,16 @@ impl Compositor {
         if !damage.is_empty() {
             stats.fx_shapes += 1;
             let v = fx::shape(doc, layer, damage);
-            fx::paste(&mut e.shape_cpu, region, damage, &v);
-            e.shape.write_r32(queue, region, damage, &v);
-            staged += v.len() as u64 * 4;
+            // Changed tiles need not change the shape (paint on opaque pixels, a layer larger
+            // than its effect region moving under it): kept maps are redone only where it differs.
+            let changed = if rebuild { damage } else { fx::changed(&e.shape_cpu, region, damage, &v) };
+            if !changed.is_empty() {
+                let part = if changed == damage { v } else { fx::crop(&v, damage, changed) };
+                fx::paste(&mut e.shape_cpu, region, changed, &part);
+                e.shape.write_r32(queue, region, changed, &part);
+                staged += part.len() as u64 * 4;
+            }
+            damage = changed;
         }
 
         // Programs, and the distance fields they read (max reach per field).
