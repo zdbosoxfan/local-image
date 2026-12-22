@@ -1363,16 +1363,25 @@ impl Caches {
         match &self.filter_values {
             Some((r, v)) if *r == cat.revision => v.clone(),
             _ => {
-                let distinct = |mut v: Vec<String>| {
-                    v.retain(|s| !s.trim().is_empty());
-                    v.sort_by_key(|s| s.to_lowercase());
-                    v.dedup();
+                use std::collections::HashSet;
+                // the distinct spellings are few, so only they are copied and sorted
+                let (mut cameras, mut lenses) = (HashSet::new(), HashSet::new());
+                for p in cat.photos().filter(|p| p.in_library()) {
+                    for (names, name) in [(&mut cameras, &p.meta.camera), (&mut lenses, &p.meta.lens)] {
+                        if !name.trim().is_empty() {
+                            names.insert(name.as_str());
+                        }
+                    }
+                }
+                let sorted = |names: HashSet<&str>| {
+                    let mut v: Vec<String> = names.into_iter().map(str::to_string).collect();
+                    // by lowercase, then exact spelling: case variants stay together
+                    v.sort_by_cached_key(|s| (s.to_lowercase(), s.clone()));
                     v
                 };
-                let lib = || cat.photos().filter(|p| p.in_library());
                 let v = std::sync::Arc::new(FilterValues {
-                    cameras: distinct(lib().map(|p| p.meta.camera.clone()).collect()),
-                    lenses: distinct(lib().map(|p| p.meta.lens.clone()).collect()),
+                    cameras: sorted(cameras),
+                    lenses: sorted(lenses),
                     keywords: cat.keywords().into_iter().map(|(k, _)| k).collect(),
                 });
                 self.filter_values = Some((cat.revision, v.clone()));
