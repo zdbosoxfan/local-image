@@ -339,6 +339,8 @@ pub struct CopiedStyle {
     pub blend_if: photocraft_doc::BlendIf,
     pub excluded_channels: u32,
     pub mode: photocraft_color::ColorMode,
+    /// The patterns the effects use; pasting adds the ones the target document lacks.
+    pub patterns: Vec<photocraft_doc::Pattern>,
 }
 
 #[derive(Default)]
@@ -654,8 +656,8 @@ impl Session {
 fn restore_target(st: &mut DocState, layers: LayerTarget) {
     if layers.active.is_none() && layers.selected.is_empty() {
         st.active_layer = None;
-        st.selected_layers.clear();
         st.layer_anchor = None;
+        fix_selection(st);
         channel_cmds::fix_view(st);
         return;
     }
@@ -675,8 +677,10 @@ fn fix_active(st: &mut DocState) {
 }
 
 /// Keep the layer selection valid after the document or the active layer changed: drop deleted
-/// layers, and collapse to the active layer when a command made a non-member active.
+/// layers, and collapse to the active layer when a command made a non-member active. The Layers
+/// panel's isolation drops deleted layers too, so it ends when its last isolated layer went.
 pub(crate) fn fix_selection(st: &mut DocState) {
+    st.isolated_layers.retain(|id| st.doc.layer(*id).is_some());
     let Some(active) = st.active_layer else {
         st.selected_layers.clear();
         return;

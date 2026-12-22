@@ -83,6 +83,42 @@ fn features_area_perimeter_circularity() {
 }
 
 #[test]
+fn a_hole_adds_nothing_to_the_perimeter_and_an_island_in_it_counts_its_own() {
+    // A 6 × 6 ring around a 2 × 2 hole and a solid 8 × 4 rectangle both read 24 px and
+    // circularity 0.698132 in the reference application.
+    let (w, h) = (32usize, 24usize);
+    let rect = |x: usize, y: usize, x0: usize, y0: usize, rw: usize, rh: usize| (x0..x0 + rw).contains(&x) && (y0..y0 + rh).contains(&y);
+    let mask: Vec<bool> =
+        (0..w * h).map(|i| (i % w, i / w)).map(|(x, y)| (rect(x, y, 4, 4, 6, 6) && !rect(x, y, 6, 6, 2, 2)) || rect(x, y, 16, 4, 8, 4)).collect();
+    let f = measure_features(&mask, &vec![0.5; w * h], w, h, (0, 0), 255.0);
+    assert_eq!(f.len(), 2);
+    for f in &f {
+        assert_eq!(f.area, 32.0);
+        assert!((f.perimeter - 24.0).abs() < 1e-9, "{}", f.perimeter);
+        assert!((f.circularity() - 0.698132).abs() < 1e-6, "{}", f.circularity());
+    }
+    // A 2 × 2 island in the middle of a 10 × 10 ring's 6 × 6 hole is a feature of its own, and
+    // its outline faces the hole; the ring still counts only its outer edge.
+    let (w, h) = (12usize, 12usize);
+    let mask: Vec<bool> =
+        (0..w * h).map(|i| (i % w, i / w)).map(|(x, y)| (rect(x, y, 1, 1, 10, 10) && !rect(x, y, 3, 3, 6, 6)) || rect(x, y, 5, 5, 2, 2)).collect();
+    let f = measure_features(&mask, &vec![0.5; w * h], w, h, (0, 0), 255.0);
+    assert_eq!(f.len(), 2);
+    assert!((f[0].perimeter - 40.0).abs() < 1e-9, "{}", f[0].perimeter);
+    assert!((f[1].perimeter - 8.0).abs() < 1e-9, "{}", f[1].perimeter);
+    // A one-pixel hole whose diagonal neighbours are outside: filling it leaves the outer outline,
+    // and so the perimeter, as it was.
+    let rows = [".......", "...##..", "...#...", "...#.#.", "...##.#", ".....#."];
+    let (w, h) = (7usize, 6usize);
+    let mut mask: Vec<bool> = rows.iter().flat_map(|r| r.bytes().map(|b| b == b'#')).collect();
+    let holed = measure_features(&mask, &vec![0.5; w * h], w, h, (0, 0), 255.0);
+    mask[4 * w + 5] = true;
+    let filled = measure_features(&mask, &vec![0.5; w * h], w, h, (0, 0), 255.0);
+    assert_eq!((holed.len(), filled.len()), (1, 1));
+    assert!((holed[0].perimeter - filled[0].perimeter).abs() < 1e-9, "{} vs {}", holed[0].perimeter, filled[0].perimeter);
+}
+
+#[test]
 fn rectangle_perimeter_keeps_its_corners_and_a_staircase_its_diagonal() {
     // #16495: a 24 × 16 selection at (16, 16) on 160 × 120 reads 80 px and circularity 0.753982
     // in the reference application.
@@ -361,6 +397,140 @@ fn analysis_info_and_cmyk_document() {
     let r = s.execute("image.analysis.info", json!({})).unwrap();
     assert_eq!(r["count"]["total"], 1);
     assert_eq!(r["logRows"], 1);
+}
+
+/// A Grayscale/32 selection reports the median of its actual samples, which sit outside 0..1 and
+/// between the steps of a 16-bit grid.
+#[test]
+fn measurement_log_median_of_float_samples_stays_between_min_and_max() {
+    for (name, first, rest, want_median) in
+        [("half", 0.5, 0.5, 0.5), ("two", 2.0, 2.0, 2.0), ("mix", 0.5, 2.0, 2.0), ("small", 0.123_456_79, 0.123_456_79, 0.1235)]
+    {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 4, "height": 4, "mode": "grayscale", "depth": 32, "background": "white"})).unwrap();
+        s.edit("fill", |doc, _| {
+            let surface = doc.layers[0].surface_mut().unwrap();
+            let fmt = surface.format();
+            surface.fill_rect(Rect::new(0, 0, 4, 4), &photocraft_raster::from_rgba(&fmt, [rest, rest, rest, 1.0]));
+            surface.fill_rect(Rect::new(0, 0, 1, 1), &photocraft_raster::from_rgba(&fmt, [first, first, first, 1.0]));
+            Ok(())
+        })
+        .unwrap();
+        s.execute("select.all", json!({})).unwrap();
+        let r = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+        let v = &r["rows"][0]["values"];
+        let (min, max, median) = (v["grayMin"].as_f64().unwrap(), v["grayMax"].as_f64().unwrap(), v["grayMedian"].as_f64().unwrap());
+        assert!(min <= median && median <= max, "{name}: median {median} outside {min}..{max}");
+        assert!((median - want_median).abs() < 1e-3, "{name}: median {median}, want {want_median}");
+    }
+}
+
+#[test]
+fn measurement_uses_the_embedded_rgb_profile_for_gray_and_density() {
+    // The bundled Dot Gain 20% profile is a gamma approximation. Its conversion should
+    // be close to the reported measurements while still distinguishing the two source profiles.
+    for (profile, expected) in [("srgb", 105.476562), ("prophoto-compat", 124.863281)] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 160, "height": 120, "background": "#808080"})).unwrap();
+        s.execute("edit.assignProfile", json!({"profile": profile})).unwrap();
+        s.execute("edit.colorSettings", json!({"workingGray": "dot-gain-20-compat"})).unwrap();
+        s.execute("select.rect", json!({"x": 8, "y": 8, "width": 16, "height": 16})).unwrap();
+
+        let result = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+        let values = &result["rows"][0]["values"];
+        let mean = values["grayMean"].as_f64().unwrap();
+        let density = values["integratedDensity"].as_f64().unwrap();
+        assert_eq!(values["area"], 256.0);
+        assert!((mean - expected).abs() < 0.5, "{profile}: {values}");
+        assert!((density / 256.0 - mean).abs() < 0.0001, "{profile}: {values}");
+    }
+}
+
+#[test]
+fn measurement_preserves_native_gray_and_uses_linear_gray_for_float_rgb() {
+    let measure = |s: &mut Session| {
+        s.execute("select.rect", json!({"x": 8, "y": 8, "width": 24, "height": 16})).unwrap();
+        let result = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+        result["rows"][0]["values"].clone()
+    };
+
+    let mut gray = Session::new();
+    gray.execute("file.new", json!({"width": 48, "height": 32, "mode": "grayscale", "background": "white"})).unwrap();
+    gray.execute("edit.assignProfile", json!({"profile": "gray-gamma-2.2"})).unwrap();
+    gray.edit("Set native gray samples", |doc, active| {
+        let layer = doc.layer_mut(active.unwrap()).unwrap();
+        crate::pixels_mut(layer)?.fill_rect(Rect::new(8, 8, 32, 24), &[128.0 / 255.0, 1.0]);
+        Ok(())
+    })
+    .unwrap();
+    let values = measure(&mut gray);
+    assert_eq!(values["grayMean"], 128.0);
+    assert!((values["integratedDensity"].as_f64().unwrap() - 384.0 * 128.0).abs() < 0.01, "{values}");
+
+    let mut rgb = session(48, 32, 32);
+    rgb.execute("edit.assignProfile", json!({"profile": "linear-srgb"})).unwrap();
+    set_primary_stripes(&mut rgb, 0.5);
+    let values = measure(&mut rgb);
+    assert_eq!(values["area"], 384.0);
+    assert!((values["grayMin"].as_f64().unwrap() - 0.030305).abs() < 0.0001, "{values}");
+    assert!((values["grayMax"].as_f64().unwrap() - 0.358453).abs() < 0.0001, "{values}");
+    assert!((values["integratedDensity"].as_f64().unwrap() - 64.0).abs() < 0.01, "{values}");
+}
+
+fn set_primary_stripes(s: &mut Session, level: f32) {
+    s.edit("Set primary stripes", |doc, active| {
+        let layer = doc.layer_mut(active.unwrap()).unwrap();
+        let surface = crate::pixels_mut(layer)?;
+        for (channel, x) in [8, 16, 24].into_iter().enumerate() {
+            let mut pixel = [0.0, 0.0, 0.0, 1.0];
+            pixel[channel] = level;
+            surface.fill_rect(Rect::new(x, 8, x + 8, 24), &pixel);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn measurement_converts_cmyk_and_lab_from_their_native_channels() {
+    for mode in ["cmyk", "lab"] {
+        let mut s = session(48, 32, 8);
+        s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+        set_primary_stripes(&mut s, 1.0);
+        s.execute(&format!("image.mode.{mode}"), json!({})).unwrap();
+        s.execute("select.rect", json!({"x": 8, "y": 8, "width": 24, "height": 16})).unwrap();
+        let measured = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+        let values = &measured["rows"][0]["values"];
+        let mean = values["grayMean"].as_f64().unwrap();
+        assert_eq!(values["area"], 384.0);
+        assert!((values["integratedDensity"].as_f64().unwrap() / 384.0 - mean).abs() < 0.0001, "{mode}: {values}");
+
+        // Explicit conversion writes whole 8-bit samples. Measurement retains their fractional
+        // values, so the means can differ by up to half a level.
+        s.execute("image.mode.grayscale", json!({})).unwrap();
+        let gray = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+        let converted_mean = gray["rows"][0]["values"]["grayMean"].as_f64().unwrap();
+        assert!((mean - converted_mean).abs() < 0.51, "{mode}: {mean} vs {converted_mean}");
+    }
+}
+
+#[test]
+fn measurement_of_rgb16_matches_conversion_to_working_gray() {
+    let mut s = session(48, 32, 16);
+    s.execute("edit.assignProfile", json!({"profile": "srgb"})).unwrap();
+    set_primary_stripes(&mut s, 1.0);
+    s.execute("select.rect", json!({"x": 8, "y": 8, "width": 24, "height": 16})).unwrap();
+    let measured = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+    s.execute("image.mode.grayscale", json!({})).unwrap();
+    let converted = s.execute("image.analysis.recordMeasurements", json!({"source": "selection"})).unwrap();
+    let measured = &measured["rows"][0]["values"];
+    let converted = &converted["rows"][0]["values"];
+    for field in ["grayMin", "grayMax", "grayMean"] {
+        let actual = measured[field].as_f64().unwrap();
+        let expected = converted[field].as_f64().unwrap();
+        assert!((actual - expected).abs() < 1.0, "{field}: {actual} vs {expected}");
+    }
+    assert!((measured["integratedDensity"].as_f64().unwrap() / 384.0 - measured["grayMean"].as_f64().unwrap()).abs() < 0.0001);
 }
 
 #[test]

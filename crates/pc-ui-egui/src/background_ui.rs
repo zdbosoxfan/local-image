@@ -84,7 +84,13 @@ pub(crate) fn can_remove(app: &PhotocraftApp) -> bool {
     model_ready()
         && li_seg::estimate::estimate(spec.id, (spec.size * spec.size) as u64).allowed()
         && app.session.is_enabled("layer.removeBackground")
-        && app.session.active().and_then(|d| d.active_layer.map(|id| d.doc.effective_locks(id))).is_some_and(|locks| !locks.pixels && !locks.all)
+        && app.session.active().is_some_and(|d| {
+            d.active_layer.and_then(|id| d.doc.layer(id)).is_some_and(|l| {
+                let locks = d.doc.effective_locks(l.id);
+                // `apply_cutout` can rewrite the layer's own pixels; a smart object has none.
+                matches!(l.content, photocraft_doc::LayerContent::Raster(_)) && !locks.pixels && !locks.all
+            })
+        })
 }
 
 /// The verified model download flow, inline at first use and in Local AI.

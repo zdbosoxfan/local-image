@@ -3,8 +3,9 @@
 //! Colors / Gamut Warning) and the display transform the canvas applies.
 //!
 //! Document space: `Document::icc_profile` holds the document's ICC bytes (kept byte-exact
-//! from PSD resource 1039 / PNG iCCP / JPEG APP2 / TIFF). `None` means untagged: the working
-//! profile of the mode is assumed (sRGB, sGray, the built-in coated CMYK, Lab D50).
+//! from PSD resource 1039 / PNG iCCP / JPEG APP2 / TIFF). `None` means untagged: RGB and gray
+//! documents are then taken in the working space of Color Settings ([`ColorState::working`]), the
+//! other modes in the mode's built-in default (coated CMYK, Lab D50).
 //!
 //! Compositing stays in document space for RGB and gray documents. CMYK and Lab documents are
 //! composited in sRGB after a per-layer conversion (CMYK uses the document profile; Lab uses
@@ -102,7 +103,8 @@ impl Policy {
 
 /// Edit › Color Settings: working spaces, colour management policies and conversion options.
 /// Honoured when files are opened ([`Session::open_document`]), by Image › Mode conversions
-/// and by "working" profile specs (Convert to Profile, Proof Setup).
+/// and by "working" profile specs (Convert to Profile, Proof Setup). An untagged RGB or Grayscale
+/// document is taken in the working space as well, on screen and in conversions.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ColorSettings {
@@ -164,7 +166,7 @@ impl ColorSettings {
             _ => Policy::Preserve,
         }
     }
-    fn working_spec(&self, space: ColorSpace) -> Option<&str> {
+    pub(crate) fn working_spec(&self, space: ColorSpace) -> Option<&str> {
         Some(match space {
             ColorSpace::Rgb => &self.working_rgb,
             ColorSpace::Cmyk => &self.working_cmyk,
@@ -239,6 +241,26 @@ impl ColorState {
         }
     }
 
+    /// The profile an untagged document is taken in: Color Settings' working space for RGB and
+    /// Grayscale, the mode's built-in default ([`working_profile`]) for every other mode.
+    pub fn untagged_profile(&self, doc: &Document) -> Arc<Profile> {
+        match doc.mode {
+            ColorMode::Rgb | ColorMode::Grayscale => self.working(doc.mode),
+            _ => working_profile(doc.mode),
+        }
+    }
+
+    /// The document's profile as this session sees it: [`document_profile`], but an untagged
+    /// document falls back to [`Self::untagged_profile`].
+    pub fn document_profile(&self, doc: &Document) -> Arc<Profile> {
+        embedded_profile(doc).unwrap_or_else(|| self.untagged_profile(doc))
+    }
+
+    /// [`composite_profile`] as this session sees it: the space the canvas shows `doc` in.
+    pub fn composite_profile(&self, doc: &Document) -> Arc<Profile> {
+        composite_view(doc.mode, || self.document_profile(doc))
+    }
+
     /// Apply the colour policy immediately (the headless open behavior). `action`
     /// and `appliedAction` describe the result; `requestedAction` describes the policy.
     /// Failed conversions retain the original document and include an `error`.
@@ -262,8 +284,7 @@ impl ColorState {
         }
         let working = self.working(doc.mode);
         let policy = self.settings.policy(doc.mode);
-        let embedded = doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|p| p.color_space == space);
-        match embedded {
+        match embedded_profile(doc) {
             Some(emb) => {
                 // Compare colours, not byte identity: alternate sRGB encodings match.
                 let mismatch = !emb.same_colors(&working);
@@ -457,7 +478,7 @@ fn merge(mut a: Value, b: Value) -> Value {
     a
 }
 
-fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
+pub(crate) fn cms_err(e: photocraft_cms::CmsError) -> EngineError {
     EngineError::Other(format!("colour management: {e}"))
 }
 
@@ -505,25 +526,32 @@ pub fn profile_from_bytes(bytes: &Arc<Vec<u8>>) -> std::result::Result<Arc<Profi
     Ok(p)
 }
 
+/// The document's embedded profile when it parses and matches the mode.
+pub(crate) fn embedded_profile(doc: &Document) -> Option<Arc<Profile>> {
+    doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|p| p.color_space == mode_space(doc.mode))
+}
+
 /// The document's profile: its embedded profile when it parses and matches the mode,
 /// otherwise the mode's working profile.
 pub fn document_profile(doc: &Document) -> Arc<Profile> {
-    doc.icc_profile
-        .as_ref()
-        .and_then(|b| profile_from_bytes(b).ok())
-        .filter(|p| p.color_space == mode_space(doc.mode))
-        .unwrap_or_else(|| working_profile(doc.mode))
+    embedded_profile(doc).unwrap_or_else(|| working_profile(doc.mode))
 }
 
 /// Profile describing the compositor's RGB output for this document (see the module docs).
 pub fn composite_profile(doc: &Document) -> Arc<Profile> {
-    match mode_space(doc.mode) {
-        ColorSpace::Rgb => document_profile(doc),
-        ColorSpace::Gray => {
-            let p = document_profile(doc);
-            // sGray is a TRC profile, so its RGB view always exists; sRGB is the last resort.
-            p.gray_as_rgb().or_else(|| Builtin::SGray.profile().gray_as_rgb()).map(Arc::new).unwrap_or_else(|| Arc::new(Builtin::Srgb.profile().clone()))
-        }
+    composite_view(doc.mode, || document_profile(doc))
+}
+
+/// The compositor's RGB output profile for a `mode` document whose own profile is `profile`.
+fn composite_view(mode: ColorMode, profile: impl FnOnce() -> Arc<Profile>) -> Arc<Profile> {
+    match mode_space(mode) {
+        ColorSpace::Rgb => profile(),
+        // sGray is a TRC profile, so its RGB view always exists; sRGB is the last resort.
+        ColorSpace::Gray => profile()
+            .gray_as_rgb()
+            .or_else(|| Builtin::SGray.profile().gray_as_rgb())
+            .map(Arc::new)
+            .unwrap_or_else(|| Arc::new(Builtin::Srgb.profile().clone())),
         _ => Arc::new(Builtin::Srgb.profile().clone()),
     }
 }
@@ -714,8 +742,15 @@ fn paint_colors(p: &mut FxPaint, cc: &mut impl FnMut(&mut Color)) {
 /// channels and the selection are untouched; fill, text, shape and effect colours are
 /// converted. The document is tagged with `dst`.
 pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
+    let untagged = working_profile(doc.mode);
+    convert_document_from(doc, &untagged, dst, intent, bpc)
+}
+
+/// [`convert_document`] with the profile an untagged document is taken in given explicitly: a
+/// session passes [`ColorState::untagged_profile`]. A tagged document converts from its own.
+pub fn convert_document_from(doc: &mut Document, untagged: &Arc<Profile>, dst: &Profile, intent: Intent, bpc: bool) -> Result<()> {
     let to_mode = space_mode(dst.color_space).ok_or_else(|| EngineError::Other(format!("cannot convert to a {:?} profile", dst.color_space)))?;
-    let src = conversion_source(doc)?;
+    let src = conversion_source(doc, untagged)?;
     let from_mode = doc.pixel_format().mode;
     let t = Transform::new(&src, dst, intent, bpc).map_err(cms_err)?;
     let fmt = PixelFormat::new(to_mode, doc.depth, true);
@@ -744,10 +779,10 @@ pub fn convert_document(doc: &mut Document, dst: &Profile, intent: Intent, bpc: 
     Ok(())
 }
 
-/// The profile an explicit conversion starts from. Explicit conversion must not silently treat
-/// malformed or wrong-model ICC bytes as a default profile. Display-only fallback remains
-/// document_profile().
-fn conversion_source(doc: &Document) -> Result<Arc<Profile>> {
+/// The profile an explicit conversion starts from: the embedded one, or `untagged` when there is
+/// none. Explicit conversion must not silently treat malformed or wrong-model ICC bytes as a
+/// default profile. Display-only fallback remains document_profile().
+fn conversion_source(doc: &Document, untagged: &Arc<Profile>) -> Result<Arc<Profile>> {
     match &doc.icc_profile {
         Some(bytes) => {
             let profile = profile_from_bytes(bytes).map_err(cms_err)?;
@@ -760,7 +795,7 @@ fn conversion_source(doc: &Document) -> Result<Arc<Profile>> {
             }
             Ok(profile)
         }
-        None => Ok(working_profile(doc.mode)),
+        None => Ok(untagged.clone()),
     }
 }
 
@@ -789,7 +824,8 @@ pub fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value
     }
     let intent = intent_or(p, s.color.settings.intent())?;
     let bpc = bool_param(p, "bpc", s.color.settings.bpc);
-    s.edit("Mode Change", |doc, _| convert_document(doc, &dst, intent, bpc))?;
+    let untagged = s.color.untagged_profile(doc);
+    s.edit("Mode Change", |doc, _| convert_document_from(doc, &untagged, &dst, intent, bpc))?;
     Ok(json!({ "profile": dst.description, "intent": intent.id(), "bpc": bpc }))
 }
 
@@ -873,11 +909,13 @@ fn convert_to_profile(s: &mut Session, p: &Value) -> Result<Value> {
     // four modes only; an untagged document, another mode, and an embedded profile that cannot
     // be read or does not fit the mode still go through the conversion.
     let measured = matches!(doc.mode, ColorMode::Rgb | ColorMode::Cmyk | ColorMode::Grayscale | ColorMode::Lab);
-    let embedded = doc.icc_profile.as_ref().and_then(|b| profile_from_bytes(b).ok()).filter(|e| e.color_space == mode_space(doc.mode));
-    if measured && embedded.is_some_and(|e| e.same_colors(&dst)) {
+    if measured && embedded_profile(doc).is_some_and(|e| e.same_colors(&dst)) {
         return Ok(json!({ "profile": dst.description, "mode": format!("{:?}", doc.mode), "intent": intent.id(), "bpc": bpc, "converted": false }));
     }
-    s.edit("Convert to Profile", |doc, _| if dither { profile_dither::convert(doc, &dst, intent, bpc) } else { convert_document(doc, &dst, intent, bpc) })?;
+    let untagged = s.color.untagged_profile(doc);
+    s.edit("Convert to Profile", |doc, _| {
+        if dither { profile_dither::convert(doc, &untagged, &dst, intent, bpc) } else { convert_document_from(doc, &untagged, &dst, intent, bpc) }
+    })?;
     let d = &s.active().ok_or(EngineError::NoDocument)?.doc;
     Ok(json!({ "profile": dst.description, "mode": format!("{:?}", d.mode), "intent": intent.id(), "bpc": bpc, "converted": true }))
 }
@@ -892,7 +930,7 @@ fn profile_info(s: &mut Session, p: &Value) -> Result<Value> {
             Some(profile_json(&prof))
         }
         None => doc.as_deref().map(|d| {
-            let mut j = profile_json(&document_profile(d));
+            let mut j = profile_json(&s.color.document_profile(d));
             j["embedded"] = json!(d.icc_profile.is_some());
             j
         }),
@@ -1020,11 +1058,13 @@ fn color_settings(s: &mut Session, p: &Value) -> Result<Value> {
 /// Mismatch" dialog): keep the embedded profile, convert to the working space, or discard it.
 fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
     let action = p.get("action").and_then(Value::as_str).unwrap_or("preserve");
-    let mode = s.active().ok_or(EngineError::NoDocument)?.doc.mode;
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    let mode = doc.mode;
     match action {
         "preserve" | "useEmbedded" => Ok(json!({"action": "kept"})),
         "convert" | "convertToWorking" => {
             let dst = s.color.working(mode);
+            let untagged = s.color.untagged_profile(doc);
             let (intent, bpc) = (s.color.settings.intent(), s.color.settings.bpc);
             let label = match mode_space(mode) {
                 ColorSpace::Cmyk => "Convert to Working CMYK",
@@ -1032,7 +1072,7 @@ fn profile_mismatch(s: &mut Session, p: &Value) -> Result<Value> {
                 ColorSpace::Lab => "Convert to Working Lab",
                 _ => "Convert to Working RGB",
             };
-            s.edit(label, |doc, _| convert_document(doc, &dst, intent, bpc))?;
+            s.edit(label, |doc, _| convert_document_from(doc, &untagged, &dst, intent, bpc))?;
             Ok(json!({"action": "converted", "profile": dst.description}))
         }
         "discard" | "off" => {
@@ -1361,6 +1401,8 @@ mod tests {
 
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod untagged_display_tests;
 
 #[cfg(test)]
 mod deferred_admission_tests {
