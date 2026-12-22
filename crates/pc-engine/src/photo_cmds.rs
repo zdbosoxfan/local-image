@@ -14,7 +14,7 @@ use photocraft_algo::hdr::{self, ToneMethod};
 use photocraft_algo::panorama::{self, Alignment, Placement};
 use photocraft_algo::scancrop;
 use photocraft_algo::tone::HdrToning;
-use photocraft_algo::transform::{Homography, Interp, warp_surface};
+use photocraft_algo::transform::{Homography, Interp, warp_source_rect, warp_surface};
 use photocraft_algo::warp::warp_mesh_surface;
 use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerMask, Size};
@@ -250,7 +250,7 @@ pub(crate) fn warp_placed(surf: &Surface, rect: Rect, origin: (f64, f64), pl: &P
     if let Some(h) = plane_matrix(&pl, origin) {
         return warp_surface(surf, rect, &h, interp);
     }
-    warp_mesh_surface(surf, rect, &|x, y| pl.forward(x - origin.0, y - origin.1), interp)
+    warp_mesh_surface(surf, warp_source_rect(surf, rect), &|x, y| pl.forward(x - origin.0, y - origin.1), interp)
 }
 
 /// The projective matrix of a planar, distortion-free placement (surface px → panorama px).

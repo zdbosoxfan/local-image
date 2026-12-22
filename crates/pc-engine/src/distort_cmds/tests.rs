@@ -358,3 +358,45 @@ fn unreadable_stored_warps_fail_the_render_instead_of_dropping_the_filter() {
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "{command}: {r:?}");
     }
 }
+
+/// An opaque red square amid clear pixels, stored white in one surface and black in the other.
+fn white_and_black_clear_squares() -> [Surface; 2] {
+    [1.0, 0.0].map(|v| {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        s.fill_rect(Rect::new(0, 0, 32, 32), &[v, v, v, 0.0]);
+        s.fill_rect(Rect::new(12, 12, 20, 20), &[1.0, 0.0, 0.0, 1.0]);
+        s
+    })
+}
+
+fn assert_alike(a: &Surface, b: &Surface, what: &str) {
+    for y in -16..48 {
+        for x in -16..48 {
+            let [pa, pb] = [a, b].map(|s| {
+                let p = s.pixel(x, y);
+                [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]]
+            });
+            assert!(worst_px(&pa, &pb) <= 1e-4, "{what} ({x}, {y}): {pa:?} vs {pb:?}");
+        }
+    }
+}
+
+#[test]
+fn perspective_warps_white_and_black_clear_pixels_alike() {
+    let [white, black] = white_and_black_clear_squares();
+    assert_eq!(white.content_bounds(), Rect::new(0, 0, 32, 32));
+    let planes = [Plane { src: [[0.0, 0.0], [32.0, 0.0], [32.0, 32.0], [0.0, 32.0]], dst: [[4.0, 2.0], [28.0, 6.0], [34.0, 30.0], [-2.0, 26.0]] }];
+    for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+        assert_alike(&perspective_surface(&white, &planes, interp), &perspective_surface(&black, &planes, interp), &format!("{interp:?}"));
+    }
+}
+
+#[test]
+fn puppet_warps_white_and_black_clear_pixels_alike() {
+    let [white, black] = white_and_black_clear_squares();
+    let w = puppet_params(PUPPET, &json!({"pins": [{"src": [16, 16], "dst": [20, 12]}, {"src": [12, 12], "dst": [12, 12]}], "density": "more"})).unwrap();
+    for interp in [Interp::Nearest, Interp::Bilinear, Interp::Bicubic] {
+        let [a, b] = [&white, &black].map(|s| puppet_surface(s, &w, interp).expect("within the size limit"));
+        assert_alike(&a, &b, &format!("{interp:?}"));
+    }
+}

@@ -536,8 +536,10 @@ pub fn warp_surface_clipped(src: &Surface, src_rect: Rect, h: &Homography, inter
 
 /// The part of `src_rect` to warp. Over a clear default only the pixels that are not clear are
 /// content, whatever colour the clear ones store; any other default is content everywhere in the
-/// rect, stored or not, so the rect stays whole.
-fn warp_source_rect(src: &Surface, src_rect: Rect) -> Rect {
+/// rect, stored or not, so the rect stays whole. The homography warps do this themselves;
+/// [`crate::warp::warp_mesh_surface`] warps the rect it is given, so callers that take it from the
+/// content bounds narrow it first.
+pub fn warp_source_rect(src: &Surface, src_rect: Rect) -> Rect {
     if src.default_is_clear() { src_rect.intersect(&src.covered_bounds()) } else { src_rect }
 }
 
