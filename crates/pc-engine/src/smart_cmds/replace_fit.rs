@@ -20,6 +20,11 @@ pub(super) fn contents_frame(doc: &Document, sm: &SmartObject) -> Option<[f64; 4
     if let Ok(Some(b)) = source_box(doc, sm) {
         return Some(rect_f(b));
     }
+    placed_frame(sm)
+}
+
+/// The box a PSD placed layer's record gives its contents.
+fn placed_frame(sm: &SmartObject) -> Option<[f64; 4]> {
     let placed = photocraft_io::smart_map::parse_sold(sm.psd_raw.as_deref()?)?;
     let (w, h) = photocraft_io::smart_map::stored_size(&placed.descriptor)?;
     Some([0.0, 0.0, w, h])
@@ -45,6 +50,38 @@ fn fit_warp(w: &Warp, to_new: &Affine, stretched: bool) -> Warp {
     Warp { bounds, ..w.then_affine(to_new.m) }
 }
 
+/// Puts `sm`'s placement and warp in the units of another contents box, so the art keeps its outline
+/// in the document: `to_old` takes that box onto the one they are in now, and `to_new` takes it back.
+/// Returns whether the two boxes differ in shape.
+pub(super) fn compose_fit(sm: &mut SmartObject, to_old: &Affine, to_new: &Affine) -> bool {
+    let stretched = (to_new.m[0] / to_new.m[3] - 1.0).abs() > SHAPE_SLACK;
+    let fitted = placement(sm).mul(&affine_homography(to_old));
+    set_placement(sm, fitted);
+    sm.warp = sm.warp.as_ref().map(|w| fit_warp(w, to_new, stretched));
+    stretched
+}
+
+/// The [`compose_fit`] maps that restate `sm`'s placement in its contents' pixels. A PSD places a
+/// layer by the size its record stores, which need not be the contents' pixel size. The file's own
+/// pixels show the layer while the record is kept; once it is dropped the layer renders from its
+/// contents. `None` when the two sizes agree or the contents can't be measured.
+pub(super) fn psd_units_fit(doc: &Document, sm: &SmartObject) -> Option<(Affine, Affine)> {
+    let stored = placed_frame(sm)?;
+    let pixels = rect_f(source_box(doc, sm).ok()??);
+    if stored == pixels {
+        return None;
+    }
+    Some((box_map(pixels, stored)?, box_map(stored, pixels)?))
+}
+
+/// Applies [`psd_units_fit`] to smart object `id`, whose PSD record is about to be dropped.
+pub(super) fn restate_psd_placement(doc: &mut Document, id: LayerId) -> Result<()> {
+    if let Some((to_old, to_new)) = psd_units_fit(doc, smart(doc, id)?) {
+        compose_fit(smart_mut(doc, id)?, &to_old, &to_new);
+    }
+    Ok(())
+}
+
 /// Fits smart object `id`'s new contents, and its warp, into `frame`: the [`contents_frame`] of the
 /// contents they replaced. Returns what the caller has to be told about the result.
 pub(super) fn fit_contents(doc: &mut Document, id: LayerId, frame: Option<[f64; 4]>) -> Result<Vec<String>> {
@@ -58,12 +95,7 @@ pub(super) fn fit_contents(doc: &mut Document, id: LayerId, frame: Option<[f64; 
     if old == new {
         return Ok(Vec::new());
     }
-    let stretched = (to_new.m[0] / to_new.m[3] - 1.0).abs() > SHAPE_SLACK;
-    let sm = smart_mut(doc, id)?;
-    let fitted = placement(sm).mul(&affine_homography(&to_old));
-    set_placement(sm, fitted);
-    sm.warp = sm.warp.as_ref().map(|w| fit_warp(w, &to_new, stretched));
-    if !stretched {
+    if !compose_fit(smart_mut(doc, id)?, &to_old, &to_new) {
         return Ok(Vec::new());
     }
     let [(ow, oh), (nw, nh)] = [old, new].map(|[x0, y0, x1, y1]| (x1 - x0, y1 - y0));

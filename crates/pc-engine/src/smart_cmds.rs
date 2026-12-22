@@ -910,6 +910,9 @@ fn via_copy(s: &mut Session, p: &Value) -> Result<Value> {
         let mut copy = src.duplicate();
         copy.name = format!("{} copy", src.name);
         if let LayerContent::Smart(sm) = &mut copy.content {
+            if let Some((to_old, to_new)) = replace_fit::psd_units_fit(doc, sm) {
+                replace_fit::compose_fit(sm, &to_old, &to_new);
+            }
             // Independent contents: resolve to embedded bytes and drop the shared PSD uuid.
             if let Some((file_name, bytes)) = source_bytes(&doc.metadata, &sm.source) {
                 sm.source = SmartSource::Embedded { file_name, bytes };
@@ -941,6 +944,9 @@ fn set_source(
 ) -> Result<Value> {
     let id = layer_param(s, p)?;
     s.edit(label, |doc, _| {
+        if !keep_psd {
+            replace_fit::restate_psd_placement(doc, id)?;
+        }
         let frame = if fit { replace_fit::contents_frame(doc, smart(doc, id)?) } else { None };
         let new = make(&doc.metadata, &smart(doc, id)?.source)?;
         let previous_source = crate::develop_layer_cmds::source_of(smart(doc, id)?).map(str::to_owned);
@@ -1040,6 +1046,7 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
     let prev = s.active;
     s.active = Some(parent);
     let r = s.edit("Edit Contents", |doc, _| {
+        replace_fit::restate_psd_placement(doc, link.layer)?;
         let sm = smart_mut(doc, link.layer)?;
         let stem = match &sm.source {
             SmartSource::Embedded { file_name, .. } => file_name.rsplit_once('.').map_or(file_name.as_str(), |(a, _)| a).to_string(),
