@@ -24,9 +24,9 @@ const QUALITY: u8 = 90;
 /// Most bytes of one entry read into memory (a thumbnail is a few hundred KB).
 const MAX_ENTRY_BYTES: u64 = 64 << 20;
 
-/// Most pixels of a cached image (8192 x 8192): the most Build 1:1 Previews stores, reached by a
-/// square crop of a 2:1 photo at the decoders' 128 Mi pixel limit.
-const MAX_ENTRY_PIXELS: usize = 1 << 26;
+/// Most pixels of a cached image: the photo decoders' own limit (128 Mi). It holds for writes too,
+/// since [`DiskCache::get`] deletes an entry it can't decode.
+const MAX_ENTRY_PIXELS: usize = 1 << 27;
 
 /// How many files a prune or clear goes through between two looks at the gate
 /// ([`DiskCache::set_gate`]): a `stat` for every file would slow a pass over a big cache.
@@ -281,7 +281,12 @@ pub fn is_cache_file(shard: &str, name: &str) -> bool {
 
 /// Encode a thumbnail as the cache stores it (JPEG, RGB, 4:2:0).
 pub fn encode_jpeg(img: &Rgba8) -> Option<Vec<u8>> {
-    if img.width == 0 || img.height == 0 || img.width > u16::MAX as usize || img.height > u16::MAX as usize {
+    if img.width == 0
+        || img.height == 0
+        || img.width > u16::MAX as usize
+        || img.height > u16::MAX as usize
+        || img.width * img.height > MAX_ENTRY_PIXELS
+    {
         return None;
     }
     let mut rgb = Vec::with_capacity(img.width * img.height * 3);
