@@ -983,4 +983,14 @@ mod deep_document_tests {
             assert!(err(&before) > 50.0);
         }
     }
+
+    #[test]
+    fn ai_frame_reads_a_nan_pixel_of_a_float_document_as_black() {
+        let mut doc = deep_document(SampleType::F32, PixelFormat::RGBA32F);
+        let rect = doc.bounds();
+        let mut want = composite_frame(&doc, rect).unwrap();
+        want.set(5, 1, [0.0; 3]);
+        crate::pixels_mut(&mut doc.layers[0]).unwrap().write_region(Rect::from_xywh(5, 1, 1, 1), &[f32::NAN, f32::NAN, f32::NAN, 1.0]);
+        assert_eq!(composite_frame(&doc, rect).unwrap().data, want.data);
+    }
 }
