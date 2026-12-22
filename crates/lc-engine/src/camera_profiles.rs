@@ -8,8 +8,8 @@
 //!
 //! Profiles are JSON files (`<model>.json`) in [`dir`]: `LOCAL_IMAGE_CAMERA_PROFILES`, else
 //! `<config>/camera-profiles`; a local profile replaces the one built in ([`BUNDLED`], from
-//! `assets/camera-profiles/`). They are read once per process; a damaged or hostile file is
-//! ignored with a warning. They hold aggregate colour statistics only, never image content.
+//! `assets/camera-profiles/`). They are read once, until [`save`] or [`reload`]; a damaged or
+//! hostile file is ignored with a warning. They hold aggregate colour statistics only, never image content.
 use li_color::Mat3;
 use lightcraft_raw::profile::HsvTable;
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,7 @@ pub fn save(profile: &CameraProfile, dir: &Path) -> Result<PathBuf, String> {
     let path = dir.join(file_name(&profile.model));
     let json = serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?;
     li_fs::write_atomic(&path, &json).map_err(|e| format!("{}: {e}", path.display()))?;
+    reload();
     Ok(path)
 }
 
@@ -124,8 +125,26 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<CameraProfile>>>> {
     CACHE.get_or_init(Default::default)
 }
 
-/// The profile for camera `model`: from [`dir`], else built in; read once per process.
+/// [`cache_key`]'s part for the profiles folder, once it was scanned.
+static FOLDER_KEY: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Read the profiles folder again at the next use. Every lookup is dropped (misses, and other spellings
+/// of a model, which share its file) together with [`cache_key`], so a key made after this never goes
+/// with a profile looked up before it. Decoded sources keep the look already fitted to them: drop those
+/// too ([`crate::media::MediaCache::clear_sources`]).
+pub fn reload() {
+    let mut lookups = cache().lock().unwrap_or_else(PoisonError::into_inner);
+    let mut key = FOLDER_KEY.lock().unwrap_or_else(PoisonError::into_inner);
+    lookups.clear();
+    *key = None;
+}
+
+/// The profile for camera `model`: from [`dir`], else built in; read once until [`reload`].
 pub fn get(model: &str) -> Option<Arc<CameraProfile>> {
+    get_from(model, read_dirs())
+}
+
+fn get_from(model: &str, directories: Vec<PathBuf>) -> Option<Arc<CameraProfile>> {
     let model = model.trim();
     if model.is_empty() {
         return None;
@@ -134,7 +153,7 @@ pub fn get(model: &str) -> Option<Arc<CameraProfile>> {
     if let Some(hit) = cache.get(model) {
         return hit.clone();
     }
-    let path = profile_path(read_dirs(), model);
+    let path = profile_path(directories, model);
     let profile = match path {
         Some(path) if path.is_file() => match load(&path) {
             Ok(p) if p.model.trim() == model => Some(Arc::new(p)),
@@ -154,11 +173,10 @@ pub fn get(model: &str) -> Option<Arc<CameraProfile>> {
     profile
 }
 
-/// Changes when the profiles folder's contents change (per process): part of the render cache
-/// keys, so thumbnails rendered before a profile existed are not reused after.
+/// Changes when the profiles folder's contents change (seen at start and by [`reload`]): part of the
+/// render cache keys, so thumbnails rendered before a profile existed are not reused after.
 pub fn cache_key() -> u64 {
-    static KEY: OnceLock<u64> = OnceLock::new();
-    *KEY.get_or_init(|| {
+    let folder = *FOLDER_KEY.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| {
         let entries = read_dirs().into_iter().filter_map(|directory| std::fs::read_dir(directory).ok());
         let mut files: Vec<(String, u64, u64)> = entries
             .into_iter()
@@ -180,7 +198,8 @@ pub fn cache_key() -> u64 {
             h.str(model).str(json);
         }
         h.finish().0 as u64
-    }) ^ crate::dcp_profiles::cache_key()
+    });
+    folder ^ crate::dcp_profiles::cache_key()
 }
 
 /// Per camera model: the photos read and their pooled colour pairs.
@@ -330,6 +349,33 @@ mod tests {
             assert_eq!(bundled(model), Some(p));
         }
         assert!(bundled("No Such Camera").is_none());
+    }
+
+    #[test]
+    fn saved_profile_is_found_after_earlier_miss() {
+        let dir = std::env::temp_dir().join(format!("lc-camera-profile-miss-{}", std::process::id()));
+        let saved = CameraProfile { model: "Test Miss".into(), ..profile() };
+        assert_eq!(get_from("Test Miss", vec![dir.clone()]), None, "no profile saved yet");
+        save(&saved, &dir).unwrap();
+        assert_eq!(get_from("Test Miss", vec![dir.clone()]).as_deref(), Some(&saved));
+        // another spelling of the model has the same file, so its profile replaces this one
+        let other = CameraProfile { model: "Test_Miss".into(), ..saved };
+        save(&other, &dir).unwrap();
+        assert_eq!(get_from("Test Miss", vec![dir.clone()]), None, "the file is for the other spelling now");
+        assert_eq!(get_from("Test_Miss", vec![dir.clone()]).as_deref(), Some(&other));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_profile_added_by_another_program_is_found_after_reload() {
+        let dir = std::env::temp_dir().join(format!("lc-camera-profile-external-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let external = CameraProfile { model: "Test-External".into(), ..profile() };
+        assert_eq!(get_from("Test-External", vec![dir.clone()]), None);
+        std::fs::write(dir.join("Test-External.json"), serde_json::to_vec(&external).unwrap()).unwrap();
+        reload();
+        assert_eq!(get_from("Test-External", vec![dir.clone()]).as_deref(), Some(&external));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
