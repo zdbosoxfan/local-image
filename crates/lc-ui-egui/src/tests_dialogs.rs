@@ -51,3 +51,31 @@ fn modal_dialogs_block_background_shortcuts_and_keep_escape() {
     h.step();
     assert_eq!(h.app.session.catalog.photo(active).unwrap().rating, 5, "closing restores shortcuts");
 }
+
+/// Create Smart Collection's count follows the library, and scans it once per change, not on every
+/// frame the dialog is open.
+#[test]
+fn an_open_smart_collection_dialog_counts_once_per_library_change() {
+    let mut h = demo();
+    h.app.session.execute("library.filter", &json!({"rating": 5})).unwrap();
+    let five_stars = |h: &Headless| h.app.session.catalog.photos().filter(|p| p.in_library() && p.rating == 5).count();
+    let shown = |h: &Headless, n: usize| {
+        let line = format!("{n} photo{} now", if n == 1 { "" } else { "s" });
+        crate::tests_develop_c::texts(h).lines().any(|l| l.starts_with(&line))
+    };
+    let n = five_stars(&h);
+    let other = h.app.session.catalog.photos().find(|p| p.in_library() && p.rating < 5).unwrap().id;
+    h.app.ui.dialog = Some(crate::state::Dialog::NewSmartAlbum { name: "Best".into() });
+    for _ in 0..10 {
+        h.step();
+    }
+    assert!(shown(&h, n), "{n} photos have five stars");
+    assert_eq!(h.app.caches.dialog_count_scans, 1, "unchanged frames reuse the count");
+    h.app.session.execute("photo.rate", &json!({"ids": [other.0], "rating": 5})).unwrap();
+    for _ in 0..10 {
+        h.step();
+    }
+    assert_eq!(five_stars(&h), n + 1);
+    assert!(shown(&h, n + 1), "the count follows the library");
+    assert_eq!(h.app.caches.dialog_count_scans, 2, "one change, one scan");
+}

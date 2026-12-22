@@ -1218,6 +1218,13 @@ pub struct Caches {
     people: Option<(u64, lightcraft_catalog::Filter, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     imported_people: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::Person>>, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The Merge Keywords dialog's own [`Caches::suggestions`]: the Keywords panel behind it asks on
+    /// the same frames for other keywords, and in one entry each would throw out the other's.
+    merge_suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The count an open dialog shows ([`Caches::dialog_count`]).
+    dialog_count: Option<(u64, usize)>,
+    /// How often a dialog's count was recomputed (tests check that unchanged frames don't).
+    pub dialog_count_scans: usize,
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     filter_values: Option<(u64, std::sync::Arc<FilterValues>)>,
@@ -1249,6 +1256,25 @@ pub struct FilterValues {
 pub(crate) fn key_of(parts: impl std::hash::Hash) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     BuildHasherDefault::<DefaultHasher>::default().hash_one(parts)
+}
+
+/// The keyword suggestions kept in `slot`, looked up again when the catalog or the question changes.
+fn suggestions_in(
+    slot: &mut Option<(u64, std::sync::Arc<Vec<String>>)>,
+    cat: &lightcraft_catalog::Catalog,
+    current: &[String],
+    prefix: &str,
+    n: usize,
+) -> std::sync::Arc<Vec<String>> {
+    let k = key_of((cat.revision, current, prefix, n));
+    match slot {
+        Some((h, v)) if *h == k => v.clone(),
+        _ => {
+            let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
+            *slot = Some((k, v.clone()));
+            v
+        }
+    }
 }
 
 impl Caches {
@@ -1356,15 +1382,31 @@ impl Caches {
     }
     /// Keyword suggestions for a photo with `current` keywords and the typed `prefix`.
     pub fn suggestions(&mut self, cat: &lightcraft_catalog::Catalog, current: &[String], prefix: &str, n: usize) -> std::sync::Arc<Vec<String>> {
-        let k = key_of((cat.revision, current, prefix, n));
-        match &self.suggestions {
-            Some((h, v)) if *h == k => v.clone(),
-            _ => {
-                let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
-                self.suggestions = Some((k, v.clone()));
-                v
-            }
+        suggestions_in(&mut self.suggestions, cat, current, prefix, n)
+    }
+    /// What the Merge Keywords dialog offers to merge the keywords `from` into.
+    pub(crate) fn merge_suggestions(
+        &mut self,
+        cat: &lightcraft_catalog::Catalog,
+        from: &[String],
+        prefix: &str,
+        n: usize,
+    ) -> std::sync::Arc<Vec<String>> {
+        suggestions_in(&mut self.merge_suggestions, cat, from, prefix, n)
+    }
+    /// A count an open dialog shows (photos a filter matches, photos with a keyword): `count` runs
+    /// again only when the catalog or `what` (what is counted) changes, not every frame.
+    pub(crate) fn dialog_count(&mut self, cat: &lightcraft_catalog::Catalog, what: impl std::hash::Hash, count: impl FnOnce() -> usize) -> usize {
+        let k = key_of((cat.revision, what));
+        if let Some((h, n)) = self.dialog_count
+            && h == k
+        {
+            return n;
         }
+        let n = count();
+        self.dialog_count_scans += 1;
+        self.dialog_count = Some((k, n));
+        n
     }
     /// Every album's photo count for the sidebar (a smart album evaluates its rules, which
     /// scans the catalog). Recomputed when the catalog changes (photos, metadata, album rules
