@@ -214,6 +214,40 @@ fn has_pixels(s: &Session) -> std::result::Result<(), String> {
     if matches!(l.content, LayerContent::Raster(_)) { Ok(()) } else { Err(format!("active layer is a {} layer, not a pixel layer", l.content.kind_name())) }
 }
 
+pub(crate) const HUE_SATURATION_ID: &str = "image.adjustments.hueSaturation";
+const HUE_SATURATION_UNAVAILABLE: &str = "The command \"Hue/Saturation\" is not currently available.";
+const HUE_SATURATION_EMPTY: &str = "Could not complete the Hue/Saturation command because the active layer is empty.";
+
+/// Hue/Saturation's precondition for the target the Channels panel picks.
+pub(crate) fn hue_saturation_enabled(s: &Session) -> std::result::Result<(), String> {
+    hue_saturation_enabled_with(s, &crate::channel_cmds::inject_target(s, HUE_SATURATION_ID, Value::Null))
+}
+
+/// Hue/Saturation's precondition for a call with `p` (its target filled in): Photoshop greys it on
+/// a layer mask, on a hidden pixel layer and in Multichannel documents.
+pub(crate) fn hue_saturation_enabled_with(s: &Session, p: &Value) -> std::result::Result<(), String> {
+    use crate::channel_cmds::Target;
+    let refused = match crate::channel_cmds::target_of(p) {
+        Target::Mask => true,
+        Target::Pixels => {
+            s.active().is_some_and(|d| d.doc.mode == photocraft_color::ColorMode::Multichannel)
+                || crate::active_layer_of(s).is_ok_and(|l| !l.visible && matches!(l.content, LayerContent::Raster(_)))
+        }
+        Target::Alpha(_) | Target::QuickMask => false,
+    };
+    if refused { Err(HUE_SATURATION_UNAVAILABLE.into()) } else { has_pixels(s) }
+}
+
+/// Hue/Saturation on an empty pixel layer is an error, not a history step that changes nothing.
+pub(crate) fn refuse_empty_hue_saturation(s: &Session, p: &Value) -> Result<()> {
+    if crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels
+        && crate::active_layer_of(s).is_ok_and(|l| crate::layer_multi_cmds::layer_bounds(l).is_none())
+    {
+        return Err(EngineError::Other(HUE_SATURATION_EMPTY.into()));
+    }
+    Ok(())
+}
+
 fn has_doc(s: &Session) -> std::result::Result<(), String> {
     s.active().map(|_| ()).ok_or_else(|| "no document open".into())
 }
@@ -395,7 +429,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "image.adjustments.hdrToning",
             "HDR Toning…",
             ["Image", "Adjustments"],
-            r##"{"radius":1..500=30,"strength":0.1..4=0.5,"gamma":0.1..2=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20,"curve":[[in,out],…] 0..255} (flattens the image)"##,
+            r##"{"radius":1..500=30,"strength":0.1..4=0.5,"gamma":0.1..2=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20,"curve":[[in,out],…] 0..255} (flattens the image; `shadow` is accepted and has no effect yet)"##,
             has_doc,
             hdr_toning
         ),

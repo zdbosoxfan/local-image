@@ -559,6 +559,9 @@ impl Session {
         if spec.id == "channel.split" {
             return channel_cmds::split_enabled(self, params);
         }
+        if spec.id == adjust_cmds::HUE_SATURATION_ID {
+            return adjust_cmds::hue_saturation_enabled_with(self, params);
+        }
         channel_cmds::mask_target_enabled(self, spec.id, params).unwrap_or_else(|| (spec.enabled)(self))
     }
 

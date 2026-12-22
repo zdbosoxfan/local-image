@@ -151,6 +151,28 @@ fn vector_stroke_stays_above_interior_effects_and_below_the_stroke_effect() {
 }
 
 #[test]
+fn cached_pattern_fill_stays_beneath_clipped_layers_and_interior_effects() {
+    let vs = ShapeStroke { width: 4.0, opacity: 0.5, align: StrokeAlign::Inside, paint: Fill::Solid(Color::BLACK), ..ShapeStroke::default() };
+    // The pixels a pattern-filled shape stores: a red pattern under a translucent black stroke.
+    let mut plain = shape(10.0, 30.0, Fill::Solid(Color::rgb(1.0, 0.0, 0.0)), Some(vs));
+    let LayerContent::Shape(sh) = &mut plain.content else { unreachable!() };
+    sh.fill = Some(Fill::Pattern { name: "pattern".into(), id: "pattern".into(), scale: 1.0, angle: 0.0, link: true, phase: (0.0, 0.0) });
+    let mut overlaid = plain.clone();
+    overlaid.effects.items = vec![Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 0.5), color: Color::rgb(0.0, 0.0, 1.0) }];
+    let mut clip = Layer::raster("clip", PixelFormat::RGBA8);
+    clip.surface_mut().unwrap().fill_rect(Rect::new(0, 0, 40, 40), &[0.0, 0.0, 1.0, 1.0]);
+    clip.clipped = true;
+    clip.opacity = 0.5;
+    for (what, layers) in [("clipped layer", vec![plain, clip]), ("colour overlay", vec![overlaid])] {
+        let mut d = doc(40, 40);
+        d.layers.extend(layers);
+        let (interior, edge) = (px(&d, 20, 20), px(&d, 12, 20));
+        assert!(close4(interior, [0.5, 0.0, 0.5, 1.0]), "{what} over the pattern: {interior:?}");
+        assert!(close4(edge, [0.25, 0.0, 0.25, 1.0]), "{what} beneath the stroke: {edge:?}");
+    }
+}
+
+#[test]
 fn a_stroked_shapes_mask_applies_to_fill_and_stroke_together() {
     let mut d = Document::new("t", Size::new(40, 40), ColorMode::Rgb, SampleType::U8);
     d.layers.clear();

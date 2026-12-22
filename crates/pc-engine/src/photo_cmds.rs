@@ -118,25 +118,33 @@ impl Sources {
     }
 }
 
+/// Whether Photomerge or Merge to HDR Pro merges the open documents for `p`.
+pub fn uses_open_documents(p: &Value) -> bool {
+    p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// The files Photomerge and Merge to HDR Pro read for `p`.
+pub fn input_files(p: &Value) -> Result<Vec<String>> {
+    // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
+    // (a string), which is not scanned then. An explicit file list still adds to them.
+    match p.get("paths").or_else(|| p.get("input")).filter(|v| !(uses_open_documents(p) && v.is_string())) {
+        Some(Value::Array(a)) => Ok(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        Some(Value::String(dir)) => list_images(dir),
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// Flattens the open documents and files named by `p` into common-format sources. With a
 /// `budget` (bytes) each source is admitted before it is flattened, so an oversized set is refused
 /// while the earlier sources are all that is held.
 fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
     let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
-    // "Use open documents" merges the open documents; the dialog still sends its prefilled folder
-    // (a string), which is not scanned then. An explicit file list still adds to them.
-    let open = p.get("useOpenDocuments").and_then(Value::as_bool).unwrap_or(false);
-    if open {
+    if uses_open_documents(p) {
         for d in s.documents() {
             src.add(d.doc.name.clone(), &d.doc, 0, cmd)?;
         }
     }
-    let paths: Vec<String> = match p.get("paths").or_else(|| p.get("input")).filter(|v| !(open && v.is_string())) {
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        Some(Value::String(dir)) => list_images(dir)?,
-        _ => Vec::new(),
-    };
-    for path in &paths {
+    for path in &input_files(p)? {
         let bytes = read_file(path)?;
         let name = file_name(path);
         let doc = import(&name, &bytes)?;
@@ -982,7 +990,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Merge to HDR Pro…",
             menu: &["File", "Automate"],
             shortcut: None,
-            params: r##"{"paths":[str]|folder,"useOpenDocuments":bool=false,"exposures":[ev]? (default EXIF, else estimated),"align":bool=true,"removeGhosts":bool=false,"ghostBase":int?,"mode":"32|16|8","method":"localAdaptation|exposureGamma|highlightCompression|equalizeHistogram","radius":1..500=7,"strength":0.1..4=0.52,"gamma":0.1..2=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20} → new document (32-bit linear, or tone-mapped 16/8-bit)"##,
+            params: r##"{"paths":[str]|folder,"useOpenDocuments":bool=false,"exposures":[ev]? (default EXIF, else estimated),"align":bool=true,"removeGhosts":bool=false,"ghostBase":int?,"mode":"32|16|8","method":"localAdaptation|exposureGamma|highlightCompression|equalizeHistogram","radius":1..500=7,"strength":0.1..4=0.52,"gamma":0.1..2=1,"exposure":-5..5=0,"detail":-100..300=30,"shadow":-100..100=0,"highlight":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=20} → new document (32-bit linear, or tone-mapped 16/8-bit; Local Adaptation's `shadow` is accepted and has no effect yet)"##,
             enabled: always,
             run: merge_to_hdr,
             journal: true,

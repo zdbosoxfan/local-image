@@ -427,9 +427,10 @@ fn live_kind(l: &LiveShape) -> &'static str {
     }
 }
 
-/// Re-renders a shape layer's cache for `doc` (canvas-clipped, document pixel format).
+/// Re-renders a shape layer's cache for `doc` (canvas-clipped, document pixel format), with
+/// pattern fills and strokes painted from the document's patterns.
 pub fn refresh_shape(doc: &Document, sh: &mut ShapeLayer) {
-    sh.cache = Some(vector::render_shape(sh, doc.pixel_format(), doc.bounds()));
+    sh.cache = Some(photocraft_compose::shape_paint::render_shape(doc, sh));
 }
 
 /// Moves a layer's vector content by `(dx, dy)`: shape paths (re-rendered) and linked vector

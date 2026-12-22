@@ -26,6 +26,8 @@ use crate::{DocState, EngineError, Result, Session};
 #[cfg(test)]
 mod apply_image_lock_transparency_tests;
 #[cfg(test)]
+mod load_selection_no_selection_tests;
+#[cfg(test)]
 mod tests;
 
 // View state
@@ -777,8 +779,13 @@ fn load_selection(s: &mut Session, p: &Value) -> Result<Value> {
         Some(ChanRef::LayerMask) => "Load Layer Mask",
         _ => "Load Selection",
     };
+    // Channel arithmetic, as in Photoshop: intersecting a luminosity selection with the composite
+    // again narrows it to brighter tones each time, where min / max would leave it unchanged.
     let selected = s.edit(label, |doc, _| {
-        doc.selection = sel::combine(doc.selection.as_ref(), &plane, doc.bounds(), mode);
+        // With no selection there is nothing to subtract from or intersect: the channel becomes the
+        // selection. A stored selection, even one without tiles, keeps the arithmetic.
+        let mode = if doc.selection.is_none() { SelectionMode::Replace } else { mode };
+        doc.selection = sel::combine_scaled(doc.selection.as_ref(), &plane, doc.bounds(), mode);
         Ok(doc.selection.is_some())
     })?;
     Ok(json!({ "selected": selected }))
@@ -1555,7 +1562,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Selection…",
             ["Select"],
             None,
-            r##"{"channel":index|name|"composite"|"red|green|blue|…"|"transparency"|"mask"|"vectorMask"|"quickMask"|"selection","layer":id?,"document":index?,"invert":bool=false,"operation":"new|add|subtract|intersect"="new"}"##,
+            r##"{"channel":index|name|"composite"|"red|green|blue|…"|"transparency"|"mask"|"vectorMask"|"quickMask"|"selection","layer":id?,"document":index?,"invert":bool=false,"operation":"new|add|subtract|intersect"="new"} (partial coverage combines as channels do: add screens, subtract keeps a*(1-b), intersect multiplies)"##,
             has_doc,
             load_selection
         ),

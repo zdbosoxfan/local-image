@@ -32,6 +32,7 @@ mod pdf_group;
 pub mod proxy;
 pub mod psblend;
 pub mod scaled_view;
+pub mod shape_paint;
 pub mod shape_split;
 pub mod vector_cache;
 

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use photocraft_cms::lut3d::f32_to_f16;
-use photocraft_cms::{Builtin, ColorSpace, GamutCheck, Intent, Lut3d, Profile, SampleKind, Transform};
+use photocraft_cms::{Builtin, ColorSpace, Curve, GamutCheck, Intent, Lut3d, Profile, SampleKind, Transform};
 use photocraft_color::{Color, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{DocId, Document, Effect, Fill, FxPaint, Layer, LayerContent};
 use photocraft_raster::Surface;
@@ -290,8 +290,10 @@ impl ColorState {
                 let mismatch = !emb.same_colors(&working);
                 let base = json!({"embedded": emb.description, "working": working.description, "mismatch": mismatch, "policy": policy.id()});
                 // Preserve the established automatic linear-HDR exception, even when
-                // the configured policy requests conversion to a nonlinear working space.
-                let linear_hdr = doc.depth == SampleType::F32 && emb.same_colors(Builtin::LinearSrgb.profile());
+                // the configured policy requests conversion to a nonlinear working space:
+                // linear sRGB, and what Assign Profile makes of the working space.
+                let linear_hdr = doc.depth == SampleType::F32
+                    && (emb.same_colors(Builtin::LinearSrgb.profile()) || linear_variant(&working).is_ok_and(|v| emb.same_colors(&v)));
                 if !mismatch || linear_hdr {
                     return merge(base, json!({"action":"kept", "appliedAction":"kept", "requestedAction":"kept", "deferred":false}));
                 }
@@ -885,7 +887,10 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
         if prof.color_space != mode_space(doc.mode) {
             return Err(EngineError::Other(format!("profile `{}` is {:?}; the document is {:?}", prof.description, prof.color_space, doc.mode)));
         }
-        Some(prof.to_bytes())
+        // The tag tells whether 32-bit samples are linear: a new 32-bit document and
+        // `image.mode.bits32` hold encoded values, which take the profile as it is.
+        let linear = doc.depth == SampleType::F32 && crate::display_color::is_linear_rgb(&s.color.composite_profile(doc));
+        Some(if linear { linear_variant(&prof)?.to_bytes() } else { prof.to_bytes() })
     };
     let desc = match &bytes {
         Some(b) => profile_from_bytes(b).map(|p| p.description.clone()).unwrap_or_default(),
@@ -896,6 +901,32 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({ "profile": desc }))
+}
+
+/// `prof` for linear samples: the same primaries and white point with linear tone curves, named
+/// "<description> (Linear RGB Profile)" or "(Linear Grayscale Profile)". A profile that is already
+/// linear is returned as it is. One that can't convert by its curves alone (it has only lookup
+/// tables, or its matrix is singular) is refused.
+fn linear_variant(prof: &Profile) -> Result<Profile> {
+    // Tables are made for the encoded values, and a conversion reads them before the curves.
+    let mut linear = prof.clone();
+    linear.a2b = Default::default();
+    linear.b2a = Default::default();
+    if !linear.can_be_destination() {
+        return Err(EngineError::Other(format!(
+            "profile `{}` has no linear variant for a 32-bit document: it needs tone curves and, for RGB, an invertible colorant matrix",
+            prof.description
+        )));
+    }
+    let has_tables = prof.a2b.iter().chain(&prof.b2a).any(Option::is_some);
+    if !has_tables && prof.trc.iter().flatten().chain(&prof.gray_trc).all(Curve::is_identity) {
+        return Ok(prof.clone());
+    }
+    linear.trc = linear.trc.map(|_| [Curve::Identity, Curve::Identity, Curve::Identity]);
+    linear.gray_trc = linear.gray_trc.map(|_| Curve::Identity);
+    let kind = if prof.color_space == ColorSpace::Gray { "Grayscale" } else { "RGB" };
+    linear.description = format!("{} (Linear {kind} Profile)", prof.description);
+    Ok(linear.with_encoded_bytes())
 }
 
 fn convert_to_profile(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1409,6 +1440,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod assign_profile_32bit_linear_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]

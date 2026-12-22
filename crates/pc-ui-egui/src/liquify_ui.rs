@@ -3,14 +3,16 @@
 //!
 //! The preview is a CPU proxy: the layer box-downsampled once to at most 1600 px
 //! (`ProxyImage`), re-rendered through the displacement field only where a dab changed it
-//! (bilinear field and source), and uploaded with a partial texture update. A dab plus its
-//! update costs well under a millisecond on a 24 MP layer (see `bench_liquify`). Strokes are
-//! recorded exactly as the engine replays them (`stroke_begin` + `stroke_segment` per point), so
-//! OK runs `filter.liquify` with the same strokes and gets the same field.
+//! (bilinear field and source), converted to monitor values as the canvas is, and uploaded with a
+//! partial texture update. A dab plus its update costs well under a millisecond on a 24 MP layer
+//! before the monitor conversion, which `bench_liquify` does not measure. Strokes are recorded
+//! exactly as the engine replays them (`stroke_begin` + `stroke_segment` per point), so OK runs
+//! `filter.liquify` with the same strokes and gets the same field.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect as ERect, Sense, Stroke, TextureHandle, pos2, vec2};
 use photocraft_algo::liquify::{LiquifyField, LiquifyStroke, LiquifyTool, ProxyImage, auto_cell};
 use photocraft_doc::LayerId;
+use photocraft_engine::display_color::CanvasDisplay;
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
@@ -131,6 +133,10 @@ pub struct LiquifyDialog {
     /// The lasso polygon being drawn (document px) and whether it thaws (Alt held at pointer-down).
     lasso: Option<(bool, Vec<[f64; 2]>)>,
     proxy: ProxyImage,
+    /// How the canvas shows the document; `None` when its profile can't be converted, and the
+    /// values then show as they are.
+    display: Option<std::sync::Arc<CanvasDisplay>>,
+    /// The proxy as shown (premultiplied monitor values).
     out: Vec<[u8; 4]>,
     tex: Option<TextureHandle>,
     /// Proxy pixels to re-render and upload (x0, y0, x1, y1).
@@ -180,9 +186,20 @@ impl PreviewSelection {
     }
 }
 
-/// `new` (premultiplied RGBA8) over `old` (premultiplied RGBA, 0..1) by coverage `c`.
-fn mix(new: [u8; 4], old: [f32; 4], c: f32) -> [u8; 4] {
-    std::array::from_fn(|k| (f32::from(new[k]) * c + old[k].clamp(0.0, 1.0) * 255.0 * (1.0 - c) + 0.5).clamp(0.0, 255.0) as u8)
+/// `new` over `old` (both premultiplied) by coverage `c`.
+fn mix(new: [f32; 4], old: [f32; 4], c: f32) -> [f32; 4] {
+    std::array::from_fn(|k| old[k] + (new[k] - old[k]) * c)
+}
+
+/// Premultiplied document samples as premultiplied monitor bytes.
+fn encode_preview(display: Option<&CanvasDisplay>, samples: &[[f32; 4]], out: &mut [[u8; 4]]) {
+    if let Some(display) = display {
+        display.premultiplied_rgba8(samples, out);
+    } else {
+        for (rgba, pixel) in samples.iter().zip(out) {
+            *pixel = rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        }
+    }
 }
 
 fn union(a: Option<[usize; 4]>, b: [usize; 4]) -> Option<[usize; 4]> {
@@ -341,22 +358,20 @@ impl LiquifyDialog {
         }
     }
 
-    /// Renders proxy pixels `r` through the field, then through the selection.
+    /// Renders proxy pixels `r` through the field, then through the selection, as monitor values.
     fn render_proxy(&mut self, r: [usize; 4]) {
-        self.proxy.render(&self.field, r, &mut self.out);
-        let Some(sel) = &self.selection else { return };
-        let w = self.proxy.w;
-        let old = sel.base.as_ref().unwrap_or(&self.proxy);
-        for y in r[1]..r[3].min(self.proxy.h) {
-            for x in r[0]..r[2].min(w) {
-                let i = y * w + x;
-                if let (Some(c), Some(old), Some(new)) = (sel.proxy.get(i), old.px.get(i), self.out.get_mut(i))
-                    && *c < 1.0
-                {
-                    *new = mix(*new, *old, *c);
+        let display = self.display.as_deref();
+        let selection = self.selection.as_ref().map(|sel| (&sel.proxy, &sel.base.as_ref().unwrap_or(&self.proxy).px));
+        self.proxy.render_mapped(&self.field, r, &mut self.out, |start, samples, out| {
+            if let Some((coverage, old)) = selection {
+                for ((new, c), old) in samples.iter_mut().zip(coverage.iter().skip(start)).zip(old.iter().skip(start)) {
+                    if *c < 1.0 {
+                        *new = mix(*new, *old, *c);
+                    }
                 }
             }
-        }
+            encode_preview(display, samples, out);
+        });
     }
 
     fn upload(&mut self, ctx: &egui::Context) {
@@ -399,6 +414,7 @@ pub fn open(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String> 
     let (layer, mut surf, _) = crate::distort_ui::active_pixels(app)?;
     let st = app.session.active().ok_or("no document")?;
     let canvas = st.doc.bounds();
+    let display = app.session.color.canvas_display(&st.doc).ok();
     let name = st.doc.layer(layer).map(|l| l.name.clone()).unwrap_or_default();
     let cell = auto_cell(canvas);
     // A smart object's filter mask shows every filter through it, a new Liquify too, whatever is
@@ -431,6 +447,7 @@ pub fn open(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String> 
         cur: None,
         lasso: None,
         proxy,
+        display,
         out,
         tex: None,
         dirty: None,
@@ -666,10 +683,25 @@ fn load_backdrop(app: &PhotocraftApp, ctx: &egui::Context, layer: LayerId, canva
     let st = app.session.active()?;
     let doc = crate::distort_ui::without_layer(&st.doc, layer);
     let buf = photocraft_compose::render(&doc, canvas);
-    let mut s = photocraft_raster::Surface::new(photocraft_color::PixelFormat::RGBA8);
-    let flat: Vec<f32> = buf.px.iter().flat_map(|p| *p).collect();
-    s.write_region(canvas, &flat);
-    Some(ctx.load_texture("liquify-backdrop", crate::distort_ui::surface_image(&s, canvas, PROXY_SIDE), egui::TextureOptions::LINEAR))
+    let display = app.session.color.canvas_display(&st.doc).ok();
+    // Every `k`th pixel, so the longer side is at most `PROXY_SIDE`.
+    let k = (canvas.width().max(canvas.height()) as usize).div_ceil(PROXY_SIDE).max(1);
+    let (w, h) = ((canvas.width() as usize).div_ceil(k), (canvas.height() as usize).div_ceil(k));
+    let px = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| buf.get(canvas.x0 + (x * k) as i32, canvas.y0 + (y * k) as i32)).collect();
+    let reduced = photocraft_compose::Buffer { rect: Rect::new(0, 0, w as i32, h as i32), px };
+    Some(ctx.load_texture("liquify-backdrop", crate::canvas::display_image(display.as_deref(), &reduced, st.doc.depth), egui::TextureOptions::LINEAR))
+}
+
+/// Drops the textures made for another display transform, so they are made again: the window may
+/// move to another monitor, or its profile or the working space change, while the dialog is open.
+fn refresh_display(app: &mut PhotocraftApp) {
+    let (Some(d), Some(st)) = (app.distort.liquify.as_mut(), app.session.active()) else { return };
+    let display = app.session.color.canvas_display(&st.doc).ok();
+    if d.display.as_ref().map(|d| d.key) != display.as_ref().map(|d| d.key) {
+        d.display = display;
+        d.tex = None;
+        d.backdrop = None;
+    }
 }
 
 /// Draws the dialog (a full-window layer over the app).
@@ -680,6 +712,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         }
         return;
     }
+    refresh_display(app);
     let t = Tokens::get(ctx);
     let screen = ctx.content_rect();
     if app.distort.liquify.as_ref().is_some_and(|d| d.opts.show_backdrop && d.backdrop.is_none()) {
@@ -1001,6 +1034,9 @@ fn stroke_feedback(ui: &mut egui::Ui, d: &LiquifyDialog, diagnostics: bool) {
 }
 
 #[cfg(test)]
+mod display_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -1105,7 +1141,7 @@ mod tests {
         assert!(masked > 0 && shown_changed > 0, "masked {masked}, changed inside the mask {shown_changed}");
     }
 
-    fn app_with_layer() -> PhotocraftApp {
+    pub(super) fn app_with_layer() -> PhotocraftApp {
         let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
         app.session.execute("file.new", json!({"width": 120, "height": 80, "depth": 8})).unwrap();
         app.session.execute("layer.new.layer", json!({})).unwrap();
