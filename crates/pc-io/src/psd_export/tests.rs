@@ -4,6 +4,54 @@ fn document(width: u32, height: u32) -> Document {
     Document::new("size estimate", photocraft_geom::Size::new(width, height), ColorMode::Rgb, SampleType::U8)
 }
 
+fn color_overlay_document() -> Document {
+    let mut doc = document(8, 8);
+    let mut layer = Layer::raster("Paint", doc.pixel_format());
+    layer.surface_mut().unwrap().fill_rect(photocraft_geom::Rect::new(1, 1, 5, 5), &[0.0, 0.0, 0.0, 1.0]);
+    layer.effects.enabled = true;
+    layer.effects.items.push(photocraft_doc::Effect::ColorOverlay {
+        common: photocraft_doc::FxCommon::new(photocraft_color::BlendMode::Normal, 1.0),
+        color: photocraft_color::Color::rgb(1.0, 0.0, 0.0),
+    });
+    doc.layers.push(layer);
+    doc
+}
+
+fn written_psd(doc: &Document) -> PsdFile {
+    let out = crate::export(doc, "effects.psd", &crate::ExportOptions::default()).unwrap();
+    PsdFile::from_bytes(&out.bytes).unwrap()
+}
+
+#[test]
+fn effects_export_aligns_layer_blocks() {
+    let mut doc = color_overlay_document();
+    let format = doc.pixel_format();
+    doc.layers.push(Layer::group("Group", vec![Layer::raster("Child", format)]));
+    let file = written_psd(&doc);
+    assert!(file.layers().iter().any(|layer| layer.block(b"lfx2").is_some()));
+    for layer in file.layers() {
+        for block in &layer.blocks {
+            assert!(block.data.len().is_multiple_of(4), "{}: {:?} has {} bytes", layer.name(), block.key, block.data.len());
+            assert!(block.padding.is_none());
+        }
+    }
+}
+
+#[test]
+fn effects_export_flags_layers_and_groups_with_disabled_styles() {
+    let mut doc = color_overlay_document();
+    let mut group = Layer::group("Group", vec![Layer::raster("Child", doc.pixel_format())]);
+    group.effects = doc.layers[0].effects.clone();
+    group.effects.enabled = false;
+    doc.layers.push(group);
+    let file = written_psd(&doc);
+    let layers = file.layers();
+    assert!(layers.iter().any(|layer| layer.block(b"lfxs").is_some()));
+    for layer in layers {
+        assert_eq!(layer.flags.0 & 0x20 != 0, layer.block(b"lfx2").is_some() || layer.block(b"lfxs").is_some(), "{}", layer.name());
+    }
+}
+
 #[test]
 fn layer_flags_mark_adjustment_pixels_irrelevant() {
     let mut doc = document(2, 2);

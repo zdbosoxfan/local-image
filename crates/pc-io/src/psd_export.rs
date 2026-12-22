@@ -25,6 +25,8 @@ const PSD_SAVE_HEADROOM: u64 = 1024 * 1024;
 /// How many times larger than the tiles holding its pixels a layer's box must be to count as
 /// sparse ([`gather_refused`]).
 const SPARSE_GATHER_FACTOR: u64 = 8;
+/// Layer record flag Photoshop reads to show the saved effects as an editable style.
+const LAYER_HAS_EFFECTS: u8 = 1 << 5;
 
 /// Options for [`document_to_psd_with`].
 #[derive(Debug, Clone)]
@@ -479,8 +481,16 @@ impl Ex {
         let fx = &l.effects;
         let lfx2 = match effects_unchanged(l) {
             Some(true) | None if fx.psd_raw.is_some() => fx.psd_raw.as_ref().map(|r| r.to_vec()),
-            _ => (!fx.items.is_empty()).then(|| crate::effects_map::write_lfx2(fx.enabled, &fx.items)),
+            _ => (!fx.items.is_empty()).then(|| {
+                let mut data = crate::effects_map::write_lfx2(fx.enabled, &fx.items);
+                // Photoshop counts the padding to 4 bytes in a layer block's length.
+                data.resize(data.len().next_multiple_of(4), 0);
+                data
+            }),
         };
+        if lfx2.is_some() || extra.iter().any(|b| &b.key == b"lmfx") {
+            flags.0 |= LAYER_HAS_EFFECTS;
+        }
         if let Some(d) = lfx2 {
             let key = if l.is_group() { *b"lfxs" } else { *b"lfx2" };
             blocks.push(TaggedBlock::new(key, d));
