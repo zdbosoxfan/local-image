@@ -402,7 +402,8 @@ fn regions_drawn_on_the_photo_as_stored_land_on_the_upright_photo() {
 }
 
 /// A photo whose Exif states no orientation, but whose XMP says `tiff:Orientation=6`, is shown as stored (it turns by
-/// the Exif alone), so boxes drawn on its stored frame are right as written when it is imported.
+/// the Exif alone), so boxes drawn on its stored frame are right as written, when it is imported and when its metadata
+/// is read again.
 #[test]
 fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     let src = temp_dir("regions-xmp-orientation");
@@ -429,15 +430,22 @@ fn an_orientation_only_the_xmp_states_leaves_stored_frame_regions_as_written() {
     std::fs::write(&file, bytes).unwrap();
     let mut s = Session::new().with_fs();
     s.execute("library.import", &json!({"paths": [file.to_string_lossy()]})).unwrap();
-    let p = s.catalog.photo(only(&s)).unwrap();
-    assert_eq!((p.width, p.height), (32, 24), "shown as stored");
-    assert_eq!(p.meta.regions.len(), 1);
-    let r = p.meta.regions[0].rect;
-    let got = [r.x0, r.y0, r.x1, r.y1];
-    assert!(
-        got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
-        "the box was turned by an orientation the Exif doesn't state: {got:?}"
-    );
+    let id = only(&s);
+    let assert_as_written = |s: &Session, when: &str| {
+        let p = s.catalog.photo(id).unwrap();
+        assert_eq!((p.width, p.height), (32, 24), "{when}: shown as stored");
+        assert_eq!(p.meta.regions.len(), 1, "{when}");
+        let r = p.meta.regions[0].rect;
+        let got = [r.x0, r.y0, r.x1, r.y1];
+        assert!(
+            got.iter().zip([0.2, 0.325, 0.3, 0.475]).all(|(g, want)| (g - want).abs() < 1e-9),
+            "{when}: the box was turned by an orientation the Exif doesn't state: {got:?}"
+        );
+    };
+    assert_as_written(&s, "imported");
+    let read = s.execute("photo.readMetadataFromFile", &json!({"ids": [id.0]})).unwrap();
+    assert_eq!(read["failed"], json!([]), "{read}");
+    assert_as_written(&s, "read again");
     let _ = std::fs::remove_dir_all(&src);
 }
 
