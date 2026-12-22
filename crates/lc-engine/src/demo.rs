@@ -1,9 +1,11 @@
 //! The demo library: procedurally generated photos with realistic metadata, albums and a few edits.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use li_raster::RgbFrame;
 use lightcraft_catalog::{Album, Flag, Meta, Op, Photo, Source};
 use lightcraft_develop::DevelopSettings;
+use lightcraft_scenes::{Kind, Scene};
 
 use crate::Session;
 
@@ -83,4 +85,73 @@ pub fn load(s: &mut Session) {
     if let Some(first) = s.visible_cloned().first() {
         s.selection = crate::Selection::single(*first);
     }
+}
+
+/// What a generated scene's pixels depend on: its kind, seed, own width and height, and the long
+/// edge asked for.
+type SceneKey = (Kind, u32, u32, u32, usize);
+
+/// One scene at one size: empty while it is generated.
+type SceneSlot = Arc<OnceLock<Arc<RgbFrame>>>;
+
+/// The scenes generated in this process, most recently used first.
+static SCENES: Mutex<Vec<(SceneKey, SceneSlot)>> = Mutex::new(Vec::new());
+
+/// The pixels of `scene` within `max_edge`, generated once and shared: every pixel runs the scene's
+/// noise functions, so a 24 MP original costs minutes of CPU time on a small machine. Requests for
+/// a scene being generated wait for it. The most recently used ones are kept, up to half the memory
+/// budget.
+pub(crate) fn scene_pixels(scene: &Scene, max_edge: usize) -> Arc<RgbFrame> {
+    let key = (scene.kind, scene.seed, scene.width, scene.height, max_edge);
+    let slot = {
+        let mut scenes = SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = match scenes.iter().position(|(k, _)| *k == key) {
+            Some(i) => scenes.remove(i),
+            None => (key, SceneSlot::default()),
+        };
+        let slot = entry.1.clone();
+        scenes.insert(0, entry);
+        slot
+    };
+    // the list is not locked meanwhile: other scenes and sizes are served
+    let pixels = slot.get_or_init(|| Arc::new(generate(scene, max_edge))).clone();
+    trim(&mut SCENES.lock().unwrap_or_else(PoisonError::into_inner), crate::memory::budget() / 2);
+    pixels
+}
+
+/// Drop the least recently used scenes past `limit` bytes; those being generated stay.
+fn trim(scenes: &mut Vec<(SceneKey, SceneSlot)>, limit: usize) {
+    let mut held = 0;
+    scenes.retain(|(_, slot)| {
+        let Some(image) = slot.get() else { return true };
+        held += size_of_val(image.data.as_slice());
+        held <= limit
+    });
+}
+
+/// Render a scene without needing a thread that may itself be waiting for it. A rayon worker renders
+/// alone: in parallel, it would run queued jobs while it waits for rows other workers took, and one
+/// of those could ask for this very scene and wait for the generation further down its own stack.
+/// Other callers render in parallel on [`render_pool`].
+fn generate(scene: &Scene, max_edge: usize) -> RgbFrame {
+    if rayon::current_thread_index().is_none()
+        && let Some(pool) = render_pool()
+    {
+        return pool.install(|| scene.render_fit(max_edge));
+    }
+    scene.render_fit_serial(max_edge)
+}
+
+/// Threads that only render scenes, as many as the compute budget; `None` where they can't start.
+fn render_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(lightcraft_sysmem::profile().threads)
+            .thread_name(|i| format!("lc-demo-scene-{i}"))
+            .build()
+            .map_err(|e| log::warn!("couldn't start the demo scene pool ({e}); demo scenes render on one thread"))
+            .ok()
+    })
+    .as_ref()
 }

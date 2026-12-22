@@ -220,6 +220,32 @@ fn a_demo_scene_is_generated_once_per_size_and_shared() {
     assert_eq!(load(40).width, 40, "another size is its own generation");
 }
 
+/// Requests keep arriving on a rayon pool while the scene is generated, as when several photos are
+/// queued. A deadlock fails at the timeout instead of hanging the test.
+#[test]
+fn rayon_workers_asking_for_a_scene_being_generated_never_deadlock() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    const ASKED: usize = 24;
+    let source = SourceRef::Demo { scene: Box::new(lightcraft_scenes::demo_library().swap_remove(0)), max_edge: 601 };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    let issued = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for _ in 0..ASKED {
+        let (source, issued, tx) = (source.clone(), issued.clone(), tx.clone());
+        issued.fetch_add(1, Ordering::SeqCst);
+        pool.spawn(move || {
+            let image = source.load().unwrap();
+            let _ = tx.send((issued.load(Ordering::SeqCst), image));
+        });
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let replies: Vec<_> = (0..ASKED).map(|_| rx.recv_timeout(Duration::from_secs(120)).expect("deadlocked")).collect();
+    let issued_at_first_reply = replies.iter().map(|(issued, _)| *issued).min().unwrap();
+    assert!(issued_at_first_reply >= 4, "only {issued_at_first_reply} requests overlapped the generation");
+    assert!(replies.iter().all(|(_, image)| Arc::ptr_eq(image, &replies[0].1)), "one generation, shared");
+}
+
 #[test]
 fn variant_jobs_have_their_own_keys_and_hit_the_cache() {
     let mut s = crate::Session::with_demo();
