@@ -263,8 +263,8 @@ fn create_layer_stacks_the_generated_layers_in_paint_order() {
     s.execute("layer.new.layer", json!({})).unwrap();
     paint(&mut s, |x, y| if (10..30).contains(&x) && (8..22).contains(&y) { [0.2, 0.5, 0.9, 1.0] } else { [0.0; 4] });
     // Added in another order than the compositor's paint stages, which the stack must follow.
-    s.execute("layer.layerStyle.dropShadow", json!({"blend": "normal", "distance": 4, "size": 2, "opacity": 60})).unwrap();
     s.execute("layer.layerStyle.outerGlow", json!({"blend": "normal", "color": "#ffffff", "size": 4, "opacity": 80})).unwrap();
+    s.execute("layer.layerStyle.dropShadow", json!({"blend": "normal", "distance": 4, "size": 2, "opacity": 60})).unwrap();
     s.execute("layer.layerStyle.colorOverlay", json!({"color": "#ff8000", "opacity": 50, "add": true})).unwrap();
     s.execute("layer.layerStyle.innerShadow", json!({"blend": "normal", "distance": 2, "size": 2, "opacity": 60})).unwrap();
     let id = active(&s).id;
