@@ -67,6 +67,10 @@ fn open_with_format(app: &mut PhotocraftApp, format: Option<&str>) -> Result<u64
         app.session.prefs().dialogs.get("vector.svg.exportOptions").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     app.ui.pdf_export.options =
         app.session.prefs().dialogs.get("vector.pdf.exportOptions").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    // The size limits are stored with the options, but no control sets them: the current ones apply.
+    let (svg, pdf) = (photocraft_svg::export::ExportOptions::default(), photocraft_pdf::export::ExportOptions::default());
+    (app.ui.svg_export.options.max_pixels, app.ui.svg_export.options.max_bytes) = (svg.max_pixels, svg.max_bytes);
+    (app.ui.pdf_export.options.max_pixels, app.ui.pdf_export.options.max_bytes) = (pdf.max_pixels, pdf.max_bytes);
     app.ui.svg_export.open(&app.session).map_err(|e| e.to_string())?;
     app.ui.pdf_export.open(&app.session).map_err(|e| e.to_string())?;
     let svg_scope = app.session.prefs().dialogs.get("vector.svg.exportScope").and_then(Value::as_str).unwrap_or("document");
