@@ -560,6 +560,7 @@ fn build() -> Vec<CommandSpec> {
         cmd!("layer.flattenImage", "Flatten Image", ["Layer"], None, "{}", has_doc, |s, _| {
             s.edit("Flatten Image", |doc, active| {
                 let fmt = doc.pixel_format();
+                crate::allocation::check_layer(doc.bounds(), fmt.bytes_per_pixel() as u64, "Flatten Image")?;
                 let mut bg = Layer::raster("Background", fmt);
                 bg.locks.transparency = true;
                 *crate::pixels_mut(&mut bg)? =

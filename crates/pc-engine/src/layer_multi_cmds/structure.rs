@@ -158,16 +158,11 @@ pub(super) fn merge_layers(s: &mut Session) -> Result<Value> {
             let detail = format!("the merged layer would be {w} x {h} px, more than the {} px limit", photocraft_compose::MAX_RENDER_PIXELS);
             return Err(crate::allocation::error("merging layers", &detail));
         }
-        let buf = photocraft_compose::render(&solo, area);
         let fmt = doc.pixel_format();
         let fmt = PixelFormat::new(fmt.mode, fmt.sample, true);
-        let mut data = crate::allocation::capacity(buf.px.len().saturating_mul(fmt.channels()), "merging layers")?;
-        data.extend(buf.px.iter().flat_map(|p| photocraft_raster::from_rgba(&fmt, *p)));
         let mut merged = Layer::raster(top.name.clone(), fmt);
         merged.locks = top.locks;
-        let surf = crate::pixels_mut(&mut merged)?;
-        surf.write_region(area, &data);
-        surf.prune();
+        *crate::pixels_mut(&mut merged)? = photocraft_compose::composite_to_surface(&solo, area, fmt, None);
         let mid = merged.id;
         // Hidden selected layers are discarded, as in Photoshop.
         for id in &ids[..ids.len() - 1] {
