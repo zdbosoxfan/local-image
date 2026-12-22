@@ -1192,3 +1192,68 @@ fn tysh_rebuild_keeps_the_platform_antialias_number() {
     assert_eq!(number(&TextLayer { text: "Edited".into(), ..file.clone() }), Some(7));
     assert_eq!(number(&TextLayer { antialias: AntiAlias::Crisp, ..file }), Some(1));
 }
+
+/// The model can merge characters whose file runs differ only in keys it doesn't hold. A rebuild
+/// splits its run where the file's runs split, so each character keeps its own value, and a second
+/// rebuild from that output keeps them too.
+#[test]
+fn tysh_rebuild_splits_runs_where_the_file_runs_differ() {
+    use crate::engine_data::Value as E;
+    let file = with_engine_data(&point("AB", 20.0), |e| {
+        let sr = e.get_mut("EngineDict").and_then(|d| d.get_mut("StyleRun")).unwrap();
+        let Some(E::Array(runs)) = sr.get_mut("RunArray") else { panic!("style runs") };
+        let mut first = runs[0].clone();
+        let mut second = runs[0].clone();
+        for (r, no_break) in [(&mut first, true), (&mut second, false)] {
+            r.get_mut("StyleSheet").and_then(|s| s.get_mut("StyleSheetData")).unwrap().set("NoBreak", E::Bool(no_break));
+        }
+        *runs = vec![first, second];
+        sr.set("RunLengthArray", E::Array(vec![E::Int(1), E::Int(2)]));
+    });
+    let no_break_at = |e: &E, at: i64| {
+        let lens = e.path(&["EngineDict", "StyleRun", "RunLengthArray"]).and_then(E::as_array).unwrap();
+        let runs = e.path(&["EngineDict", "StyleRun", "RunArray"]).and_then(E::as_array).unwrap();
+        let mut start = 0;
+        for (r, n) in runs.iter().zip(lens) {
+            start += n.as_i64().unwrap();
+            if at < start {
+                return r.path(&["StyleSheet", "StyleSheetData", "NoBreak"]).and_then(E::as_bool);
+            }
+        }
+        None
+    };
+    let mut edited = file;
+    edited.paragraphs = vec![ParagraphRun { len: 2, style: ParagraphStyle { align: TextAlign::Center, ..Default::default() } }];
+    let e = rebuilt_engine_data(&edited);
+    assert_eq!((no_break_at(&e, 0), no_break_at(&e, 1)), (Some(true), Some(false)));
+    let refreshed = TextLayer { psd_raw: Some(crate::psd::build_tysh(&edited, 72.0, None).into()), ..edited.clone() };
+    let e = rebuilt_engine_data(&refreshed);
+    assert_eq!((no_break_at(&e, 0), no_break_at(&e, 1)), (Some(true), Some(false)), "a second rebuild keeps them");
+}
+
+/// The file's run starts are offsets in the old text. After `A` becomes an emoji, the start at 1
+/// lands inside the emoji's surrogate pair; cutting there would make a run the importer reads as a
+/// whole character, and `B` would take the emoji's size.
+#[test]
+fn tysh_rebuild_never_cuts_a_character_in_two() {
+    use crate::engine_data::Value as E;
+    let sized = |size_pt| CharStyle { font_family: "Inter".into(), size_pt, ..Default::default() };
+    let source = TextLayer { runs: vec![TextRun { len: 1, style: sized(20.0) }, TextRun { len: 1, style: sized(30.0) }], ..point("AB", 20.0) };
+    let file = with_engine_data(&source, |e| {
+        let sr = e.get_mut("EngineDict").and_then(|d| d.get_mut("StyleRun")).unwrap();
+        let Some(E::Array(runs)) = sr.get_mut("RunArray") else { panic!("style runs") };
+        for (r, no_break) in runs.iter_mut().zip([true, false]) {
+            r.get_mut("StyleSheet").and_then(|s| s.get_mut("StyleSheetData")).unwrap().set("NoBreak", E::Bool(no_break));
+        }
+    });
+    let edited = TextLayer { text: "\u{1F600}B".into(), runs: vec![TextRun { len: 4, style: sized(20.0) }, TextRun { len: 1, style: sized(30.0) }], ..file };
+    let back = crate::psd::text_layer_from_tysh(&crate::psd::build_tysh(&edited, 72.0, None), 72.0).unwrap();
+    let runs = back.char_runs();
+    let mut ends = runs.iter().scan(0, |at, r| {
+        *at += r.len;
+        Some((*at, r.style.size_pt))
+    });
+    let size_of_b = ends.find(|(end, _)| *end > 4).map(|(_, s)| s);
+    let emoji = runs.first().map(|r| r.style.size_pt);
+    assert!(size_of_b > emoji, "B keeps the larger size: emoji {emoji:?}, B {size_of_b:?}");
+}

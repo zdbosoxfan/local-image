@@ -707,6 +707,16 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
     };
     let old_style = template_runs(&e, "StyleRun");
     let old_para = template_runs(&e, "ParagraphRun");
+    // The template's starts are offsets in the old text: one inside a surrogate pair of the new
+    // text can't be a cut, or the importer would read that run as a whole character.
+    let mut pair_halves = Vec::new();
+    let mut at = 0i64;
+    for c in ed_text.chars() {
+        if c.len_utf16() == 2 {
+            pair_halves.push(at + 1);
+        }
+        at += c.len_utf16() as i64;
+    }
     let mut sruns = Vec::new();
     let mut slens = Vec::new();
     let mut at16 = 0i64;
@@ -717,12 +727,26 @@ pub fn build_engine_data(layer: &TextLayer, template: Option<E>, dpi: f32) -> E 
         data.set("AutoKerning", E::Bool(pair.0));
         data.set("Kerning", E::Int(pair.1));
         // Keys the model doesn't hold (language, stroke, no-break...) stay as the run at the same
-        // place had them; an OpenType key the model leaves out means off, so it goes.
-        let old = run_at(&old_style, at16).and_then(|r| r.path(&["StyleSheet", "StyleSheetData"]));
-        let data = over(old, data, &OPENTYPE_KEYS.map(|(key, _)| key));
-        sruns.push(E::Dict(vec![("StyleSheet".into(), E::Dict(vec![("StyleSheetData".into(), data)]))]));
-        slens.push(E::Int(n as i64));
-        at16 += n as i64;
+        // place had them, so a model run splits where the template's runs do; an OpenType key the
+        // model leaves out means off, so it goes.
+        let end = at16 + n as i64;
+        let first = old_style.partition_point(|(start, _)| *start <= at16);
+        let cuts = old_style[first..].iter().map(|(start, _)| *start).take_while(|s| *s < end).filter(|s| pair_halves.binary_search(s).is_err());
+        let mut from = at16;
+        for to in cuts.chain([end]) {
+            let old = run_at(&old_style, from).and_then(|r| r.path(&["StyleSheet", "StyleSheetData"]));
+            let data = over(old, data.clone(), &OPENTYPE_KEYS.map(|(key, _)| key));
+            let run = E::Dict(vec![("StyleSheet".into(), E::Dict(vec![("StyleSheetData".into(), data)]))]);
+            match (sruns.last(), slens.last_mut()) {
+                (Some(last), Some(E::Int(len))) if *last == run && from > at16 => *len += to - from,
+                _ => {
+                    sruns.push(run);
+                    slens.push(E::Int(to - from));
+                }
+            }
+            from = to;
+        }
+        at16 = end;
     }
     let mut pruns = Vec::new();
     let mut plens = Vec::new();
