@@ -335,10 +335,9 @@ pub fn shape_alpha_tone(
             // (without them it is not found yet: nothing selected)
             sample_seg(seg.as_ref(), detail, 1.0, frame, w, h, Some(log_l), &mut out);
         }
-        // not computed yet (no clicks, or a build without the model): nothing selected
-        MaskShape::Object { hint, .. } if hint.is_empty() => {}
-        MaskShape::Prompt { .. } => {}
-        MaskShape::Subject { .. } | MaskShape::Object { .. } => {
+        // not computed (no clicks yet, the model still to run, or not installed): nothing selected
+        MaskShape::Object { .. } | MaskShape::Prompt { .. } => {}
+        MaskShape::Subject { .. } => {
             // Without a stored segmentation, a saliency heuristic: centre-weighted local contrast.
             let m = frame.out_to_norm(w, h);
             let blur = crate::blur::gaussian(log_l, 0.03 * frame_px(frame, w));
@@ -1165,6 +1164,7 @@ mod tests {
         let (img, l) = (RgbFrame::new(30, 30), GrayFrame::new(30, 30));
         for shape in [
             MaskShape::Object { hint: vec![], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
+            MaskShape::Object { hint: vec![Point::new(0.1, 0.5)], exclude: vec![], boxes: vec![], seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: None, detail: vec![], edge: 0.0 },
             MaskShape::Prompt { text: "sky".into(), seg: Some(SegMask { side: 4, data: "damaged!".into(), rect: None }), detail: vec![], edge: 0.0 },
         ] {

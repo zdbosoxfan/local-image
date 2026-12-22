@@ -234,7 +234,10 @@ fn run_job(state: &mut State, shared: &Shared, job: &mut Job) -> Result<Option<S
         #[cfg(any(test, feature = "test-masker"))]
         Model::Test(masker) => {
             return Ok(match kind {
-                Kind::Prompts(prompts) => Some(masker.object(&prompts)),
+                Kind::Prompts(prompts) => {
+                    masker.object_looks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(job.key);
+                    Some(masker.object(&prompts))
+                }
                 _ => None,
             });
         }
@@ -317,6 +320,7 @@ mod tests {
             exclude: vec![],
             boxes: vec![],
             live: false,
+            geometry: String::new(),
         };
         for n in 1..=3 {
             jtx.send(job(clicks(n), &tx)).unwrap();

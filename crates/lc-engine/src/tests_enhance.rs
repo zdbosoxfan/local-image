@@ -275,6 +275,77 @@ fn content_aware_heal_needs_no_ai_engine() {
 }
 
 #[test]
+fn a_heal_takes_its_texture_from_the_ai_denoised_photo() {
+    use crate::enhance::denoise::{result_key, source_options};
+    use crate::enhance::store::{self, Kind};
+    use lightcraft_develop::{AiKey, DenoiseModel, DenoiseRef};
+    // a noisy photo whose AI Denoise result is an even grey
+    let (w, h) = (400, 300);
+    let (mut s, id) = synthetic(li_raster::RgbFrame::from_fn(w, h, |x, y| [texture(x, y); 3]));
+    let source = crate::enhance::source_hash(s.catalog.photo(id).unwrap());
+    let key = result_key(&source, "heal-test");
+    store::put_rgb(Kind::Denoise, &key, &li_raster::RgbFrame::from_fn(w, h, |_, _| [0.3; 3]), None).unwrap();
+    let mut d = (*s.develop_of(id).unwrap()).clone();
+    d.enhance.denoise = 100.0;
+    d.enhance.ai = Some(DenoiseRef {
+        key: AiKey::parse(&key).unwrap(),
+        source: AiKey::parse(&source).unwrap(),
+        model: DenoiseModel::Rgb,
+        preview: false,
+        raw: source_options(&d, false),
+        region: None,
+    });
+    s.set_develop(id, d, "AI Denoise").unwrap();
+    s.execute("spot.add", &json!({"mode": "heal", "points": [[0.5, 0.5]], "size": 0.03, "feather": 20, "wait": true})).unwrap();
+    let patch = lightcraft_pipeline::patches::lookup(&spots(&s)[0].patch.as_ref().expect("a patch").key).unwrap();
+    let noise = patch.data.iter().filter(|p| p[3] > 0.0).map(|p| (p[1] - 0.3).abs()).fold(0.0f32, f32::max);
+    assert!(noise < 0.005, "the patch is as even as the photo around it: {noise}");
+    store::delete(Kind::Denoise, &key);
+}
+
+/// Gives the area back as it got it.
+struct Echo;
+
+impl AiHost for Echo {
+    fn remove_engines(&self) -> Vec<RemoveEngine> {
+        vec![RemoveEngine { key: "echo".into(), label: "Echo".into(), problem: None, on_device: false }]
+    }
+    fn remove(&self, req: &RemoveRequest, _ctl: &JobCtl) -> Result<RemoveResult, String> {
+        Ok(RemoveResult { rgb: req.rgb.clone(), alpha: req.mask.clone() })
+    }
+}
+
+#[test]
+fn a_removal_lines_up_with_a_photo_corrected_from_the_lens_database() {
+    use lightcraft_pipeline::patches::{apply_spots, transformed};
+    let wave = |v: usize| 0.1 * (v as f32 / 5.0).sin();
+    let src = li_raster::RgbFrame::from_fn(400, 300, |x, y| [0.4 + wave(x) + wave(y); 3]);
+    let (mut s, id) = synthetic(src.clone());
+    s.enhance.host = Some(Arc::new(Echo));
+    let mut meta = s.catalog.photo(id).unwrap().meta.clone();
+    meta.focal_mm = Some(24.0);
+    s.catalog.apply(lightcraft_catalog::Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    let mut d = (*s.develop_of(id).unwrap()).clone();
+    d.optics.lens_profile = true;
+    d.lens_db.enabled = true;
+    d.lens_db.lens = Some(lightcraft_develop::LensName { maker: "Canon".into(), model: "Canon EF 24-70mm f/2.8L II USM".into() });
+    s.set_develop(id, d, "Lens").unwrap();
+    s.execute("spot.add", &json!({"mode": "ai", "points": [[0.9, 0.12]], "size": 0.05, "engine": "echo", "wait": true})).unwrap();
+    let d = s.develop_of(id).unwrap();
+    assert_eq!(patch_state(&s, id, &d.spots[0]), PatchState::Ok);
+    let apart = |a: &li_raster::RgbFrame, b: &li_raster::RgbFrame| {
+        a.data.iter().flatten().zip(b.data.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max)
+    };
+    let info = crate::media::job_info(s.catalog.photo(id).unwrap(), &d);
+    let (frame, shown) = transformed(&src, &info, &d);
+    assert!(apart(&shown, &src) > 0.05, "the lens correction moves the photo");
+    let mut patched = shown.clone();
+    apply_spots(&mut patched, &d.spots, &frame);
+    let off = apart(&patched, &shown);
+    assert!(off < 1e-3, "a patch of unchanged pixels changes nothing: {off}");
+}
+
+#[test]
 fn final_review_remove_rejects_replaced_photo_and_library_jobs_are_discarded() {
     use crate::enhance::{AiStroke, JobKind, Outcome, RemoveDone};
     use lightcraft_catalog::{Op, Source};
