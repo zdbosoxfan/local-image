@@ -43,6 +43,12 @@ thread_local! {
 thread_local! {
     static FAIL_ACCESS_GROUP: Cell<bool> = const { Cell::new(false) };
 }
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+thread_local! {
+    static NO_FULL_FLUSH: Cell<bool> = const { Cell::new(false) };
+    /// Plain `fsync` calls on regular files; folders are not counted.
+    static FILE_FSYNCS: Cell<u64> = const { Cell::new(0) };
+}
 
 #[cfg(target_os = "linux")]
 const ACCESS_ACL: &str = "system.posix_acl_access";
@@ -97,6 +103,10 @@ pub fn syncs_on_this_thread() -> u64 {
 }
 fn sync_file(file: &File) -> io::Result<()> {
     SYNCS.with(|n| n.set(n.get() + 1));
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    if NO_FULL_FLUSH.with(Cell::get) {
+        return Err(rustix::io::Errno::NOTSUP.into());
+    }
     file.sync_all()
 }
 /// Thread-local fault injection: file writes by this crate on this thread fail after `bytes` bytes.
