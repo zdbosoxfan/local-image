@@ -146,6 +146,20 @@ fn area_and_filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui) -> Rect {
     canvas
 }
 
+/// Ask for the thumbnail a tile shows until its render is there. Its inputs are remembered as the
+/// filmstrip's are, so a failure at this size is held as well.
+pub(crate) fn request_thumb(app: &mut LightcraftApp, photo: &std::sync::Arc<lightcraft_catalog::Photo>) {
+    let bucket = lightcraft_engine::media::thumb_bucket(256);
+    let slot = Slot::Thumb(photo.id);
+    if app.renderer.thumb_failed(slot, photo, bucket) {
+        return;
+    }
+    if let Some(job) = app.session.thumb_job(photo.id, bucket) {
+        app.renderer.remember_thumb(photo, bucket, job.key, false);
+        app.renderer.request(slot, job, 30);
+    }
+}
+
 /// Draw one photo fitted into `area` (rendered at its display size into `slot`), with its caption
 /// strip below. Returns the image rect and the click/drag response.
 fn photo_tile(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, slot: Slot, area: Rect, label: &str, zoom: Zoom) -> (Rect, egui::Response) {
@@ -171,9 +185,7 @@ fn photo_tile(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, slot: Slo
     if let Some(job) = app.session.render_job(id, rw.max(8), rh.max(8), false, true) {
         app.renderer.request(slot, job, 60);
     }
-    if let Some(job) = app.session.thumb_job(id, 256) {
-        app.renderer.request(Slot::Thumb(id), job, 30);
-    }
+    request_thumb(app, &photo);
     let p = ui.painter_at(img_area);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     if let Some(tex) = app.renderer.textures.get(&slot).filter(|x| x.photo == id) {

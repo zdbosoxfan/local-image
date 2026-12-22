@@ -198,6 +198,20 @@ pub const VARIANT_TEXTURES: usize = 96;
 /// Priority of variant thumbnail jobs: below on-screen grid thumbnails and the loupe.
 const VARIANT_PRIORITY: u32 = 6;
 
+/// What a photo's last thumbnail request was for. The weak identity does not retain photo
+/// histories or force deep clones.
+struct ThumbInputs {
+    photo: std::sync::Weak<lightcraft_catalog::Photo>,
+    /// Size bucket.
+    bucket: usize,
+    /// Job key.
+    key: u64,
+    /// The request went through an embedded stand-in.
+    quick: bool,
+    /// The requests for this photo that failed: slot, size bucket and catalog revision.
+    failed: Vec<(Slot, usize, u64)>,
+}
+
 pub struct Renderer {
     #[cfg(test)]
     pub(crate) thumb_jobs_built: usize,
@@ -212,9 +226,7 @@ pub struct Renderer {
     /// Requests made before this id belong to a library or preview cache that is gone.
     epoch: u64,
     preview_generation: Option<(std::sync::Weak<lightcraft_preview::PreviewCache>, u64)>,
-    /// Last thumbnail inputs; weak identities do not retain photo histories or force deep clones.
-    /// (photo, size bucket, job key, whether the request went through an embedded stand-in)
-    thumb_inputs: HashMap<PhotoId, (std::sync::Weak<lightcraft_catalog::Photo>, usize, u64, bool)>,
+    thumb_inputs: HashMap<PhotoId, ThumbInputs>,
     pool: JobPool<Slot, DisplayResult>,
     display: Option<Arc<CanvasDisplay>>,
     /// On a monitor wider than sRGB: the space views ([`view_slot`]) render in, and how their
@@ -440,12 +452,16 @@ impl Renderer {
 
     /// Would asking for this thumbnail again (at `priority`) change nothing?
     pub fn thumb_current(&self, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize, priority: u32) -> bool {
-        let Some(&(ref old, size, key, quick)) = self.thumb_inputs.get(&photo.id) else { return false };
-        if old.as_ptr() != Arc::as_ptr(photo) || size != bucket {
+        let Some(asked) = self.thumb_inputs.get(&photo.id) else { return false };
+        let slot = Slot::Thumb(photo.id);
+        if self.thumb_failed(slot, photo, bucket) {
+            return true;
+        }
+        if asked.photo.as_ptr() != Arc::as_ptr(photo) || asked.bucket != bucket {
             return false;
         }
-        let slot = Slot::Thumb(photo.id);
-        if quick && !self.textures.contains_key(&slot) {
+        let key = asked.key;
+        if asked.quick && !self.textures.contains_key(&slot) {
             // Stand-in path (`grid::request_thumb`): the embedded preview is still on its way, or
             // the real thumbnail is requested at the background priority whatever the caller's.
             return self.pending.get(&Slot::ThumbQuick(photo.id)).is_some_and(|p| p.0 == key)
@@ -454,17 +470,43 @@ impl Renderer {
         !self.request_needed(slot, key, priority)
     }
 
+    /// Whether `slot` (this photo's thumbnail or its stand-in) already failed at `bucket` for the
+    /// photo and the catalog as they are now. `failed` holds the last failure only, so a missing
+    /// file shown at two sizes (the grid or Compare and the filmstrip) would be asked for, fail and
+    /// be logged every frame. Another size is still asked once: it can be in the thumbnail cache.
+    pub fn thumb_failed(&self, slot: Slot, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize) -> bool {
+        self.thumb_inputs
+            .get(&photo.id)
+            .is_some_and(|asked| asked.photo.as_ptr() == Arc::as_ptr(photo) && asked.failed.contains(&(slot, bucket, self.catalog_rev)))
+    }
+
+    /// Remember that `slot`'s job `key` failed.
+    fn note_failure(&mut self, slot: Slot, key: u64, error: String) {
+        if let Slot::Thumb(id) | Slot::ThumbQuick(id) = slot
+            && let Some(asked) = self.thumb_inputs.get_mut(&id)
+            && asked.key == key
+        {
+            asked.failed.retain(|f| f.2 == self.catalog_rev);
+            asked.failed.push((slot, asked.bucket, self.catalog_rev));
+        }
+        self.failed.insert(slot, (key, error, self.catalog_rev));
+    }
+
     /// Remember the inputs of the thumbnail just requested (`quick`: through a stand-in).
     pub fn remember_thumb(&mut self, photo: &Arc<lightcraft_catalog::Photo>, bucket: usize, key: u64, quick: bool) {
         if self.thumb_inputs.len() >= 1024 && !self.thumb_inputs.contains_key(&photo.id) {
-            self.thumb_inputs.retain(|_, (p, _, _, _)| p.strong_count() > 0);
+            self.thumb_inputs.retain(|_, asked| asked.photo.strong_count() > 0);
             if self.thumb_inputs.len() >= 1024
                 && let Some(id) = self.thumb_inputs.keys().next().copied()
             {
                 self.thumb_inputs.remove(&id);
             }
         }
-        self.thumb_inputs.insert(photo.id, (Arc::downgrade(photo), bucket, key, quick));
+        let failed = match self.thumb_inputs.remove(&photo.id) {
+            Some(asked) if asked.photo.as_ptr() == Arc::as_ptr(photo) => asked.failed,
+            _ => Vec::new(),
+        };
+        self.thumb_inputs.insert(photo.id, ThumbInputs { photo: Arc::downgrade(photo), bucket, key, quick, failed });
     }
 
     fn request_needed(&self, slot: Slot, key: u64, priority: u32) -> bool {
@@ -819,7 +861,7 @@ impl Renderer {
         while let Some(failure) = self.pool.try_recv_failure() {
             if self.pending.get(&failure.slot).is_some_and(|(key, _)| *key == failure.key) {
                 self.pending.remove(&failure.slot);
-                self.failed.insert(failure.slot, (failure.key, failure.message, self.catalog_rev));
+                self.note_failure(failure.slot, failure.key, failure.message);
             }
         }
         let mut finished = Vec::new();
@@ -875,7 +917,7 @@ impl Renderer {
                 Err(e) => {
                     if !matches!(slot, Slot::Prefetch(_)) {
                         log::warn!("render {slot:?}: {e}");
-                        self.failed.insert(slot, (r.key, e, self.catalog_rev));
+                        self.note_failure(slot, r.key, e);
                     }
                     continue;
                 }
