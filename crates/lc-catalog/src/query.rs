@@ -414,6 +414,12 @@ impl Catalog {
         v.into_iter().map(|p| p.id).collect()
     }
 
+    /// How many photos match `filter`: the length of [`Self::query`] without its sorting.
+    pub fn count(&self, filter: &Filter) -> usize {
+        let prepared = filter.prepare();
+        self.photos().filter(|p| filter.matches_prepared(p, self, &prepared)).count()
+    }
+
     /// Year → month → day counts for the "By Date" section (newest first).
     pub fn date_groups(&self) -> Vec<DateGroup> {
         use std::collections::BTreeMap;

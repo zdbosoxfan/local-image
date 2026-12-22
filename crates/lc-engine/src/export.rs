@@ -28,6 +28,9 @@ pub use watermark::*;
 /// Gaussian). Only luma is sharpened, as Lightroom and Capture One do: sharpening each channel
 /// pushes the channels of a coloured edge apart and leaves coloured fringes on neutral surfaces.
 pub fn output_sharpen(img: &mut Rgba8, space: OutputSpace, target: SharpenFor, amount: SharpenAmount) {
+    if !sharpens(img.width, img.height, target) {
+        return;
+    }
     let src: Vec<[f32; 3]> = img.data.iter().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect();
     if let Some(dy) = unsharp_luma(img.width, img.height, &src, space.luma(), target, amount) {
         for ((p, s), d) in img.data.iter_mut().zip(&src).zip(dy) {
@@ -43,6 +46,9 @@ pub fn output_sharpen(img: &mut Rgba8, space: OutputSpace, target: SharpenFor, a
 /// sharpened by scaling each pixel, which keeps its chromaticity exactly.
 pub fn output_sharpen_deep(img: &mut DeepImage, target: SharpenFor, amount: SharpenAmount) {
     let (w, h, luma) = (img.width, img.height, img.space.luma());
+    if !sharpens(w, h, target) {
+        return;
+    }
     match &mut img.samples {
         DeepSamples::U16(v) => {
             let src: Vec<[f32; 3]> = v.as_chunks::<3>().0.iter().map(|c| c.map(f32::from)).collect();
@@ -66,6 +72,11 @@ pub fn output_sharpen_deep(img: &mut DeepImage, target: SharpenFor, amount: Shar
     }
 }
 
+/// Whether output sharpening for `target` changes a `w × h` image.
+fn sharpens(w: usize, h: usize, target: SharpenFor) -> bool {
+    target != SharpenFor::None && w >= 3 && h >= 3
+}
+
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -78,7 +89,7 @@ fn shift_within(rgb: [f32; 3], delta: f32, max: f32) -> f32 {
 }
 
 /// The unsharp mask's change to the luma (weights `luma`) of each pixel of `src` (`w × h`), or
-/// `None` when nothing is to be done.
+/// `None` without a target.
 fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: SharpenFor, amount: SharpenAmount) -> Option<Vec<f32>> {
     let (radius, base) = match target {
         SharpenFor::None => return None,
@@ -92,14 +103,12 @@ fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: Sh
             SharpenAmount::Standard => 1.0,
             SharpenAmount::High => 1.5,
         };
-    if w < 3 || h < 3 {
-        return None;
-    }
     let r = radius as isize;
     let box_pass = |inp: &[f32], horizontal: bool| -> Vec<f32> {
         let mut out = vec![0.0; inp.len()];
-        for y in 0..h {
-            for x in 0..w {
+        // each output pixel is computed on its own, so the bits don't depend on how rows are split
+        li_raster::par_rows(&mut out, w, |y, row| {
+            for (x, o) in row.iter_mut().enumerate() {
                 let mut acc = 0.0f32;
                 for d in -r..=r {
                     let (sx, sy) = if horizontal {
@@ -109,9 +118,9 @@ fn unsharp_luma(w: usize, h: usize, src: &[[f32; 3]], luma: [f32; 3], target: Sh
                     };
                     acc += inp[sy * w + sx];
                 }
-                out[y * w + x] = acc / (2 * r + 1) as f32;
+                *o = acc / (2 * r + 1) as f32;
             }
-        }
+        });
         out
     };
     let y: Vec<f32> = src.iter().map(|p| dot(luma, *p)).collect();
@@ -283,11 +292,13 @@ fn encode_in_source_space(
 
 /// Encode a high-bit-depth image (see [`encode_rendered`]).
 pub fn encode_deep(img: &DeepImage, o: &ExportOptions, meta: Option<&Metadata>) -> Result<Vec<u8>, String> {
-    let mut img = img.clone();
-    output_sharpen_deep(&mut img, o.sharpen, o.sharpen_amount);
+    let mut img = std::borrow::Cow::Borrowed(img);
+    if sharpens(img.width, img.height, o.sharpen) {
+        output_sharpen_deep(img.to_mut(), o.sharpen, o.sharpen_amount);
+    }
     if let Some(wm) = &o.watermark {
         let wm = Watermark { color: srgb8_in(img.space, wm.color), target: Some(img.space), ..wm.clone() };
-        draw_watermark_deep(&mut img, &wm);
+        draw_watermark_deep(img.to_mut(), &wm);
     }
     let profile = match img.samples {
         DeepSamples::F32(_) => icc::write_matrix_trc(&img.space.rgb_space(), &lightcraft_codecs::Trc::Linear),
@@ -711,9 +722,11 @@ fn sidecar_path(main: &str, ext: &str) -> String {
 /// `write`. `exists` tells whether a path is taken. The conflict policy applies to a file and its
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
 /// either is taken. A path that is a catalogued original (or its sidecar) is refused whatever the
-/// policy. `progress(done, next file)` is called before each photo; returning false cancels the
-/// rest. Returns one JSON object per photo: `{path, photo, width, height, bytes, sidecars,
-/// warnings?}` (warnings: [`PreparedExport::warnings`]),
+/// policy. `progress(done, next file)` is called before each file; returning false cancels the
+/// rest. A photo Smart Sort puts in several folders is rendered once and written to all of them
+/// together, so a cancelled sort leaves each folder partly filled rather than the first ones
+/// complete. Returns one JSON object per file, in the order of `items`: `{path, photo, width,
+/// height, bytes, sidecars, warnings?}` (warnings: [`PreparedExport::warnings`]),
 /// `{skipped: path}` or (unless `stop_on_error`) `{photo, file, error}`.
 pub fn run_batch(
     items: Vec<PreparedExport>,
@@ -732,7 +745,7 @@ pub fn run_batch(
 /// The batch runs as an ordered pipeline: a feeder admits photos in
 /// order, each with a heavy-job permit sized from its pixels ([`lightcraft_sysmem::heavy_jobs`]),
 /// render threads develop them (the GPU one at a time), encode threads encode them, and this
-/// thread names, checks and writes them strictly in input order (`progress`, conflict handling,
+/// thread names, checks and writes them strictly in that order (`progress`, conflict handling,
 /// the originals guard and `write` stay here). Stage threads are plain OS threads in the Utility
 /// class joined by bounded channels; rayon is only used inside a stage. How many photos are in
 /// flight comes from the compute profile and the free memory, never a constant.
@@ -785,7 +798,7 @@ pub(crate) fn run_batch_shaped(
     // stage reaches that photo, and nothing after a batch-ending error is rendered.
     let mut slots = Vec::with_capacity(items.len());
     let mut heads = Vec::with_capacity(items.len());
-    let mut work = Vec::new();
+    let mut prepared = std::collections::HashMap::new();
     for (i, item) in items.into_iter().enumerate() {
         let name = item.file_name.clone();
         let has_subfolder = item.subfolder.is_some();
@@ -805,7 +818,7 @@ pub(crate) fn run_batch_shaped(
         heads.push((item.photo, name, item.guard.clone(), item.warnings.clone()));
         let abort = matches!(slot, Slot::Abort(_));
         if matches!(slot, Slot::Run { .. }) {
-            work.push((i, item));
+            prepared.insert(i, item);
         }
         slots.push(slot);
         if abort {
@@ -813,12 +826,15 @@ pub(crate) fn run_batch_shaped(
         }
     }
 
+    let renders = shared_renders(&slots, &heads);
+    let work: Vec<_> = renders.iter().enumerate().filter_map(move |(r, files)| Some((r, prepared.remove(files.first()?)?))).collect();
+
     let flow = pipeline::Flow::default();
     if cfg!(target_arch = "wasm32") {
         // no threads in the browser: each photo is rendered and encoded when the writer reaches it
         let mut work: std::collections::HashMap<usize, PreparedExport> = work.into_iter().collect();
         let mut next = |i: usize| work.remove(&i).map(|item| item.run_with_ctl(ctl));
-        return write_stage(&mut next, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join);
+        return write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join);
     }
     let stop = AtomicBool::new(false);
     let stopped = || stop.load(Ordering::Relaxed) || ctl.is_cancelled();
@@ -850,7 +866,7 @@ pub(crate) fn run_batch_shaped(
                     Err(_) => return Some(Err("the export stopped unexpectedly: its worker threads could not run".to_string())),
                 }
             };
-            write_stage(&mut next, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join)
+            write_stage(&mut next, &renders, &slots, &heads, o, to, single, write, exists, stop_on_error, progress, ctl, &flow, &join)
             // `next` goes here with the receiver and the results held back: an encoder waiting
             // to hand over a photo sees the channel closed
         }
@@ -860,10 +876,59 @@ pub(crate) fn run_batch_shaped(
 /// A photo of a batch: its id, its file name, the originals guard and its export's warnings.
 type Head = (lightcraft_catalog::PhotoId, String, std::sync::Arc<crate::originals::OriginalGuard>, Vec<String>);
 
-/// The write stage of [`run_batch_shaped`], on the caller's thread: takes each photo's result in
-/// input order (`next(position)`) and names, checks and writes it.
+/// What a batch renders, in order: for each render, the positions of the files written from it.
+///
+/// Smart Sort exports a photo into every folder it matches, all with the batch's one set of
+/// options, so those files hold the same bytes and share a render. Photos are taken in an order
+/// that agrees with every folder's own, because a folder gives a contested file name to the first
+/// photo that asks for it. Without such an order, or without folders, each file has its own render.
+fn shared_renders(slots: &[Slot], heads: &[Head]) -> Vec<Vec<usize>> {
+    use std::collections::{HashMap, VecDeque};
+    let one_each = || (0..slots.len()).map(|i| vec![i]).collect::<Vec<_>>();
+    let mut index = HashMap::new();
+    let mut folders: Vec<VecDeque<usize>> = Vec::new();
+    let mut folder_of = Vec::with_capacity(slots.len());
+    // per photo: its files, and in how many of their folders another photo still comes first
+    let mut photos: HashMap<_, (usize, Vec<usize>)> = HashMap::new();
+    for (i, (slot, head)) in slots.iter().zip(heads).enumerate() {
+        let Slot::Run { dir, has_subfolder: true } = slot else { return one_each() };
+        let folder = *index.entry(dir).or_insert(folders.len());
+        if folder == folders.len() {
+            folders.push(VecDeque::new());
+        }
+        folders[folder].push_back(i);
+        folder_of.push(folder);
+        let (waiting, files) = photos.entry(head.0).or_default();
+        *waiting += 1;
+        files.push(i);
+    }
+    let mut renders = Vec::with_capacity(photos.len());
+    let mut placed = 0;
+    // folders whose first photo changed, the earliest on top
+    let mut changed: Vec<usize> = (0..folders.len()).rev().collect();
+    while let Some(folder) = changed.pop() {
+        let Some(&first) = folders[folder].front() else { continue };
+        let Some((waiting, files)) = photos.get_mut(&heads[first].0) else { continue };
+        *waiting -= 1;
+        if *waiting > 0 {
+            continue;
+        }
+        let files = std::mem::take(files);
+        for i in files.iter().rev() {
+            folders[folder_of[*i]].pop_front();
+            changed.push(folder_of[*i]);
+        }
+        placed += files.len();
+        renders.push(files);
+    }
+    if placed == slots.len() { renders } else { one_each() }
+}
+
+/// The write stage of [`run_batch_shaped`], on the caller's thread: takes the results of
+/// `renders` in order (`next(render)`) and names, checks and writes the files of each.
 fn write_stage(
     next: &mut dyn FnMut(usize) -> Option<Result<Exported, String>>,
+    renders: &[Vec<usize>],
     slots: &[Slot],
     heads: &[Head],
     o: &ExportOptions,
@@ -879,9 +944,15 @@ fn write_stage(
 ) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
     let mut taken = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for (i, (slot, (photo, name, guard, warnings))) in slots.iter().zip(heads).enumerate() {
-        if ctl.is_cancelled() || !progress(i, name) {
+    let mut out: Vec<Option<serde_json::Value>> = vec![None; slots.len()];
+    // the render being written, held until its last file is
+    let mut rendered: Option<(usize, Result<Exported, String>)> = None;
+    let files = renders.iter().enumerate().flat_map(|(r, files)| files.iter().map(move |i| (r, *i)));
+    for (started, (r, i)) in files.enumerate() {
+        rendered = rendered.filter(|(of, _)| *of == r);
+        flow.written(r);
+        let (slot, (photo, name, guard, warnings)) = (&slots[i], &heads[i]);
+        if ctl.is_cancelled() || !progress(started, name) {
             break;
         }
         let photo = *photo;
@@ -891,20 +962,21 @@ fn write_stage(
                 if stop_on_error {
                     return Err(err.clone());
                 }
-                out.push(json!({"photo": photo.0, "file": name, "error": err}));
-                flow.written(i + 1);
+                out[i] = Some(json!({"photo": photo.0, "file": name, "error": err}));
                 continue;
             }
             Slot::Abort(err) => return Err(err.clone()),
         };
+        if rendered.is_none() {
+            rendered = next(r).map(|result| (r, result));
+        }
         // the pipeline ended without it: cancelled
-        let Some(result) = next(i) else { break };
+        let Some((_, result)) = &rendered else { break };
         let e = match result {
             Ok(e) => e,
-            Err(err) if stop_on_error => return Err(err),
+            Err(err) if stop_on_error => return Err(err.clone()),
             Err(err) => {
-                out.push(json!({"photo": photo.0, "file": name, "error": err}));
-                flow.written(i + 1);
+                out[i] = Some(json!({"photo": photo.0, "file": name, "error": err}));
                 continue;
             }
         };
@@ -913,7 +985,7 @@ fn write_stage(
         let path = match to.exact.as_deref().filter(|_| single && !has_subfolder) {
             Some(p) => Ok(p.to_string()),
             None => {
-                let path = join(dir, &e.file_name);
+                let path = join(dir, name);
                 let busy = |main: &str| group(main).iter().any(|p| taken.contains(p) || exists(p));
                 if !busy(&path) {
                     Ok(path)
@@ -921,12 +993,11 @@ fn write_stage(
                     match o.conflict {
                         Conflict::Overwrite if !group(&path).iter().any(|p| taken.contains(p)) => Ok(path),
                         Conflict::Skip => {
-                            out.push(json!({"skipped": path}));
-                            flow.written(i + 1);
+                            out[i] = Some(json!({"skipped": path}));
                             continue;
                         }
                         Conflict::Unique | Conflict::Overwrite => {
-                            let (stem, ext) = e.file_name.rsplit_once('.').map_or((e.file_name.as_str(), None), |(a, b)| (a, Some(b)));
+                            let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), None), |(a, b)| (a, Some(b)));
                             let name = |n: usize| join(dir, &ext.map_or(format!("{stem}-{n}"), |x| format!("{stem}-{n}.{x}")));
                             (2..1_000_000).map(name).find(|p| !busy(p)).ok_or_else(|| format!("{path}: no free file name"))
                         }
@@ -960,14 +1031,13 @@ fn write_stage(
                 if !warnings.is_empty() {
                     done["warnings"] = json!(warnings);
                 }
-                out.push(done);
+                out[i] = Some(done);
             }
             Err(err) if stop_on_error => return Err(err),
-            Err(err) => out.push(json!({"photo": photo.0, "file": file, "error": err})),
+            Err(err) => out[i] = Some(json!({"photo": photo.0, "file": file, "error": err})),
         }
-        flow.written(i + 1);
     }
-    Ok(out)
+    Ok(out.into_iter().flatten().collect())
 }
 
 /// The bounded, ordered batch pipeline behind exports (and the GPU gate Build Previews shares).

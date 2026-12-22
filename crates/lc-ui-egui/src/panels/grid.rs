@@ -64,8 +64,9 @@ type RunsKey = (u64, Option<SortKey>, GroupBy);
 
 /// What the grid derives from the visible photos, kept across frames. Everything is keyed by the
 /// session's visible-list generation ([`lightcraft_engine::Session::visible_shared`]), which
-/// changes whenever the list is recomputed (any catalog change: crops, orientation, dates, stacks;
-/// or another source, filter or sort) — so an unchanged frame neither copies nor hashes the ids.
+/// changes whenever the list is recomputed (any catalog change: crops, orientation, dates, stacks,
+/// a live edit only once it ends; or another source, filter or sort) — so an unchanged frame
+/// neither copies nor hashes the ids.
 #[derive(Default)]
 pub struct GridCache {
     runs: Option<(RunsKey, Arc<Vec<DateRun>>)>,

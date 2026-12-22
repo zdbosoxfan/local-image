@@ -273,6 +273,9 @@ pub struct Catalog {
     /// Increments on every applied op.
     #[serde(skip)]
     pub revision: u64,
+    /// How many of the latest revisions are previews of a live edit ([`Self::apply_preview`]).
+    #[serde(skip)]
+    previews: u64,
     #[serde(skip)]
     album_index: AlbumIndex,
 }
@@ -471,7 +474,27 @@ impl Catalog {
     pub fn apply(&mut self, op: Op) -> Result<Op> {
         let inv = self.apply_inner(op)?;
         self.revision += 1;
+        self.previews = 0;
         Ok(inv)
+    }
+
+    /// Apply one step of a live edit, such as a slider drag. [`Self::settled_revision`] stays as it
+    /// was, so what is derived from the whole library is worked out once, when the edit ends.
+    pub fn apply_preview(&mut self, op: Op) -> Result<()> {
+        self.apply_inner(op)?;
+        self.revision += 1;
+        self.previews += 1;
+        Ok(())
+    }
+
+    /// Count the previews as a change: the live edit ended without an op of its own.
+    pub fn settle_previews(&mut self) {
+        self.previews = 0;
+    }
+
+    /// The revision without the previews of a live edit still going on.
+    pub fn settled_revision(&self) -> u64 {
+        self.revision - self.previews
     }
 
     fn apply_inner(&mut self, op: Op) -> Result<Op> {

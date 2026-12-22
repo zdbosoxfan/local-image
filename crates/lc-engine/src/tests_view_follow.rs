@@ -1,5 +1,5 @@
 use crate::Session;
-use lightcraft_catalog::{Album, Op, Photo, PhotoId, Source};
+use lightcraft_catalog::{Album, Filter, Op, Photo, PhotoId, Sort, SortKey, Source};
 use serde_json::json;
 
 fn relative_clock_session(captures: &[&str]) -> (Session, std::sync::Arc<std::sync::Mutex<String>>, Vec<PhotoId>) {
@@ -123,4 +123,24 @@ fn relative_clock_unrelated_smart_album_does_not_expire_album_filter_view() {
 
     assert_eq!(after_generation, generation, "an unrelated relative smart album must not expire this view");
     assert_eq!(after_visible, visible);
+}
+
+/// A drag (one that comes back to where it started, one that ends elsewhere) moves the photo's edit
+/// date on every step, but the list follows only on release.
+#[test]
+fn a_drag_keeps_the_photo_list_until_its_release() {
+    let (mut s, _, ids) = relative_clock_session(&["2026-10-23T12:00:30", "2026-10-22T12:00:30"]);
+    s.sort = Sort { key: SortKey::EditDate, ..s.sort };
+    for (id, drag) in [(ids[0], [0.5, 1.0, 0.0]), (ids[1], [0.5, 1.0, 1.5])] {
+        s.selection = crate::Selection::single(id);
+        s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+        let before = s.visible_shared();
+        for exposure in drag {
+            s.execute("develop.set", &json!({"control": "light.exposure", "value": exposure})).unwrap();
+            assert_eq!(s.develop_of(id).unwrap().light.exposure, exposure);
+            assert_eq!(s.visible_shared(), before, "exposure {exposure}");
+        }
+        s.execute("develop.endInteraction", &json!({})).unwrap();
+        assert_eq!(s.visible_cloned(), s.catalog.query(&Filter::default(), &s.sort), "{drag:?}");
+    }
 }

@@ -205,7 +205,7 @@ fn missing_count(app: &mut LightcraftApp, ui: &mut egui::Ui) -> usize {
     }
     let id = egui::Id::new("missing-count");
     let now = ui.input(|i| i.time);
-    let rev = app.session.catalog.revision;
+    let rev = app.session.catalog.settled_revision();
     let mut job: Job = ui.data(|d| d.get_temp(id)).unwrap_or(Job { rev: u64::MAX, at: f64::MIN, ..Default::default() });
     if job.running.load(Relaxed) {
         return job.n.load(Relaxed);

@@ -389,6 +389,11 @@ fn recently_added_covers_recent_imports_newest_first() {
     s.execute("library.source", &serde_json::json!({"kind": "recentlyAdded"})).unwrap();
     let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
     assert_eq!(names, ["new.png", "mid.png"], "the last 30 days, newest import first");
+    // another import at the very same time
+    let again = png("again.png", 4);
+    s.execute("library.import", &serde_json::json!({"paths": [again]})).unwrap();
+    let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
+    assert_eq!(names, ["new.png", "again.png", "mid.png"], "photos imported at the same time stay in the order they came in");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

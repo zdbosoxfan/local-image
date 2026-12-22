@@ -96,6 +96,20 @@ fn unreadable_settings_are_not_overwritten() {
     assert_eq!(files.files.get("prefs.json").unwrap(), prefs);
 }
 
+#[test]
+fn a_preset_made_during_an_interaction_is_saved_when_it_ends() {
+    let files = MemStore::new();
+    let mut s = Session::new();
+    let stores = LibraryStores { dir: "interaction".into(), catalog: Box::new(MemStore::new()), files: Box::new(files.clone()), on_disk: false };
+    s.open_library_in(stores, true).unwrap();
+    s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
+    s.execute("preset.create", &json!({"name": "Mine"})).unwrap();
+    assert_eq!(files.get("presets.json"), None, "not while the drag goes on");
+    s.execute("develop.endInteraction", &json!({})).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&files.get("presets.json").unwrap()).unwrap();
+    assert_eq!(saved["user"][0]["name"], "Mine");
+}
+
 #[cfg(unix)]
 #[test]
 fn unrelated_prefs_link_is_untouched_and_saving_is_refused() {
