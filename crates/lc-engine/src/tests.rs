@@ -98,6 +98,34 @@ fn copy_paste_sync_presets() {
     assert!(s.execute("preset.delete", &json!({"id": "lc.moody"})).is_err());
 }
 
+/// What is copied is what the photo shows: a section switched off is copied at its defaults, and one
+/// pasted whole is switched back on.
+#[test]
+fn copy_and_paste_follow_the_section_switches() {
+    let mut s = demo();
+    let vis = s.visible_cloned();
+    let select = |s: &mut Session, i: usize| s.execute("library.select", &json!({"ids": [vis[i].0]})).unwrap();
+    let switch = |s: &mut Session, on: bool| s.execute("develop.sectionEnabled", &json!({"section": "effects", "enabled": on})).unwrap();
+    select(&mut s, 0);
+    s.execute("develop.set", &json!({"control": "effects.clarity", "value": 60})).unwrap();
+    switch(&mut s, false);
+    s.execute("develop.copy", &json!({})).unwrap();
+    select(&mut s, 1);
+    s.execute("develop.paste", &json!({})).unwrap();
+    assert_eq!(s.develop_of(vis[1]).unwrap().effects.clarity, 0.0, "the copied photo shows no clarity");
+
+    select(&mut s, 0);
+    switch(&mut s, true);
+    s.execute("develop.copy", &json!({})).unwrap();
+    select(&mut s, 1);
+    switch(&mut s, false);
+    s.execute("develop.paste", &json!({"groups": ["effects"]})).unwrap();
+    assert!(!s.develop_of(vis[1]).unwrap().section_enabled("effects"), "its own vignette and grain stay switched off");
+    s.execute("develop.paste", &json!({})).unwrap();
+    let pasted = s.develop_of(vis[1]).unwrap();
+    assert!(pasted.section_enabled("effects") && pasted.effects.clarity == 60.0, "the pasted section shows");
+}
+
 #[test]
 fn bugfix_develop_redo_ends_slider_interaction() {
     let mut s = demo();
