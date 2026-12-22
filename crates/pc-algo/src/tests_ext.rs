@@ -592,6 +592,32 @@ fn gallery_blurs_follow_their_geometry() {
 }
 
 #[test]
+fn four_channel_blur_sampling_matches_the_general_sampler_at_clip_edges() {
+    use crate::fxutil::accumulate;
+    let rect = Rect::new(-17, 4, 35, 27);
+    let clip = Rect::new(-12, 4, 35, 20);
+    let mut src = Image::new(rect, 4);
+    for (i, v) in src.data.iter_mut().enumerate() {
+        *v = (i * 37 % 101) as f32 / 100.0;
+    }
+    for px in src.data.chunks_exact_mut(4).step_by(5) {
+        px[3] = 0.0;
+    }
+    for alpha in [true, false] {
+        let (mut fixed, mut general) = ([0.0f32; 4], [0.0f32; 4]);
+        // From two pixels outside the clip on one side to two outside on the other, on and off pixel centres.
+        for yi in 0..=80 {
+            for xi in 0..=204 {
+                let (x, y) = (clip.x0 as f32 - 2.0 + xi as f32 * 0.25, clip.y0 as f32 - 2.0 + yi as f32 * 0.25);
+                accumulate::<4>(&src, x, y, clip, alpha, &mut fixed);
+                accumulate::<0>(&src, x, y, clip, alpha, &mut general);
+                assert_eq!(fixed.map(f32::to_bits), general.map(f32::to_bits), "({x}, {y}) alpha {alpha}");
+            }
+        }
+    }
+}
+
+#[test]
 fn custom_kernel_shifts_and_offsets() {
     let s = pattern(SampleType::F32, R);
     let mut k = vec![0.0; 25];
