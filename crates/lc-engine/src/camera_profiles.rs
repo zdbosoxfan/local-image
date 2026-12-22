@@ -176,30 +176,33 @@ fn get_from(model: &str, directories: Vec<PathBuf>) -> Option<Arc<CameraProfile>
 /// Changes when the profiles folder's contents change (seen at start and by [`reload`]): part of the
 /// render cache keys, so thumbnails rendered before a profile existed are not reused after.
 pub fn cache_key() -> u64 {
-    let folder = *FOLDER_KEY.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| {
-        let entries = read_dirs().into_iter().filter_map(|directory| std::fs::read_dir(directory).ok());
-        let mut files: Vec<(String, u64, u64)> = entries
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| {
-                let meta = e.metadata().ok()?;
-                let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-                Some((e.file_name().to_string_lossy().into_owned(), meta.len(), modified))
-            })
-            .collect();
-        files.sort();
-        let mut h = lightcraft_preview::Hasher128::new();
-        for (name, len, modified) in &files {
-            h.str(name).u64(*len).u64(*modified);
-        }
-        for (model, json) in BUNDLED {
-            h.str(model).str(json);
-        }
-        h.finish().0 as u64
-    });
+    let folder = *FOLDER_KEY.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(|| folder_key(read_dirs()));
     folder ^ crate::dcp_profiles::cache_key()
+}
+
+/// Hash of the profile files in `directories` (name, size, modification time) and the built-in ones.
+fn folder_key(directories: Vec<PathBuf>) -> u64 {
+    let entries = directories.into_iter().filter_map(|directory| std::fs::read_dir(directory).ok());
+    let mut files: Vec<(String, u64, u64)> = entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+            Some((e.file_name().to_string_lossy().into_owned(), meta.len(), modified))
+        })
+        .collect();
+    files.sort();
+    let mut h = lightcraft_preview::Hasher128::new();
+    for (name, len, modified) in &files {
+        h.str(name).u64(*len).u64(*modified);
+    }
+    for (model, json) in BUNDLED {
+        h.str(model).str(json);
+    }
+    h.finish().0 as u64
 }
 
 /// Per camera model: the photos read and their pooled colour pairs.
@@ -372,7 +375,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let external = CameraProfile { model: "Test-External".into(), ..profile() };
         assert_eq!(get_from("Test-External", vec![dir.clone()]), None);
+        let key = folder_key(vec![dir.clone()]);
         std::fs::write(dir.join("Test-External.json"), serde_json::to_vec(&external).unwrap()).unwrap();
+        assert_ne!(folder_key(vec![dir.clone()]), key, "thumbnails rendered without the profile are not reused");
         reload();
         assert_eq!(get_from("Test-External", vec![dir.clone()]).as_deref(), Some(&external));
         std::fs::remove_dir_all(dir).unwrap();
