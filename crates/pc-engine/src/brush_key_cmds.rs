@@ -17,10 +17,12 @@ fn size_step(size: f32, up: bool) -> f32 {
     next.clamp(1.0, MAX_SIZE)
 }
 
-/// ⇧[ / ⇧]: to the previous or next quarter (0, 25, 50, 75, 100 %).
+/// ⇧[ / ⇧]: to the largest quarter (0, 25, 50, 75, 100 %) below the hardness, or the smallest one
+/// above it. A hardness within a hair of a quarter counts as that quarter.
 fn hardness_step(hardness: f32, up: bool) -> f32 {
-    let quarter = (hardness * 4.0).round();
-    let next = if up { quarter + 1.0 } else { quarter - 1.0 };
+    let quarters = hardness * 4.0;
+    let quarters = if (quarters - quarters.round()).abs() < 1e-3 { quarters.round() } else { quarters };
+    let next = if up { quarters.floor() + 1.0 } else { quarters.ceil() - 1.0 };
     next.clamp(0.0, 4.0) / 4.0
 }
 
@@ -61,9 +63,48 @@ mod tests {
         assert_eq!(size_step(125.0, false), 100.0);
         assert_eq!(size_step(MAX_SIZE, true), MAX_SIZE, "never past the largest brush");
         assert_eq!(hardness_step(0.5, true), 0.75);
-        assert_eq!(hardness_step(0.6, false), 0.25, "snaps to the quarter below the nearest");
+        assert_eq!(hardness_step(0.6, false), 0.5, "goes to the quarter below");
         assert_eq!(hardness_step(1.0, true), 1.0);
         assert_eq!(hardness_step(0.0, false), 0.0);
+    }
+
+    fn pressed(hardness: f32, command: &str) -> f32 {
+        let mut s = Session::new();
+        s.execute("tools.setBrush", json!({"brush": {"hardness": hardness}})).unwrap();
+        s.execute(command, json!({})).unwrap();
+        s.tools.brush.hardness
+    }
+
+    const DOWN: &str = "tools.decreaseBrushHardness";
+    const UP: &str = "tools.increaseBrushHardness";
+
+    #[test]
+    fn between_quarters_the_hardness_keys_go_to_the_next_quarter_in_their_direction() {
+        for (hardness, command, want) in [(0.87, DOWN, 0.75), (0.63, UP, 0.75), (0.6, DOWN, 0.5), (0.1, UP, 0.25), (0.13, DOWN, 0.0), (0.99, UP, 1.0)] {
+            assert_eq!(pressed(hardness, command), want, "{command} from {hardness}");
+        }
+    }
+
+    #[test]
+    fn from_a_quarter_the_hardness_keys_step_one_quarter_and_clamp() {
+        for (hardness, command, want) in
+            [(0.75, UP, 1.0), (1.0, DOWN, 0.75), (0.0, UP, 0.25), (0.0, DOWN, 0.0), (1.0, UP, 1.0), (0.5, DOWN, 0.25), (0.25, UP, 0.5)]
+        {
+            assert_eq!(pressed(hardness, command), want, "{command} from {hardness}");
+        }
+    }
+
+    /// A hardness typed as a whole percentage that lands a hair off a quarter still counts as that
+    /// quarter, so the key moves a whole quarter rather than to the quarter it already shows.
+    #[test]
+    fn a_quarter_typed_as_a_percentage_still_steps_a_whole_quarter() {
+        for percent in [25.0f32, 50.0, 75.0] {
+            let quarter = percent / 100.0;
+            for nearly in [quarter - 1e-6, quarter + 1e-6] {
+                assert_eq!(pressed(nearly, DOWN), quarter - 0.25, "{DOWN} from {nearly}");
+                assert_eq!(pressed(nearly, UP), quarter + 0.25, "{UP} from {nearly}");
+            }
+        }
     }
 
     #[test]
