@@ -1119,6 +1119,20 @@ impl<'a> Planner<'a> {
         } else {
             init(self, lay_src, None, INIT_INSIDE, layer.fill_opacity)
         };
+        let vector_stroke = |s: &mut Self, l: Slot| {
+            let Some(stroke) = vstroke else { return l };
+            let mut p = Pass::new(Kernel::FxInit, 0);
+            p.a = Some(l);
+            p.b = Some(s.retain(content));
+            p.c = Some(stroke);
+            p.adjust_kind = INIT_VSTROKE;
+            p.clip = Some(clip);
+            s.emit(p)
+        };
+        let stroke_first = photocraft_compose::effects::stroke_under_interior(layer);
+        if stroke_first {
+            l = vector_stroke(self, l);
+        }
         for &(_, e) in &rev {
             if let Effect::PatternOverlay { common, name, id, scale, angle, link, phase } = e
                 && let Some(pat) = photocraft_doc::pattern::find(self.cx.patterns, id, name).filter(|p| p.is_paintable())
@@ -1153,14 +1167,8 @@ impl<'a> Planner<'a> {
                 l = self.paint(l, content, Cov::Map(map(i, 0), 0.0), &Paint::Color(s.color.to_rgb()), s.common.blend, s.common.opacity, F_REL, clip, sb);
             }
         }
-        if let Some(s) = vstroke {
-            let mut p = Pass::new(Kernel::FxInit, 0);
-            p.a = Some(l);
-            p.b = Some(self.retain(content));
-            p.c = Some(s);
-            p.adjust_kind = INIT_VSTROKE;
-            p.clip = Some(clip);
-            l = self.emit(p);
+        if !stroke_first {
+            l = vector_stroke(self, l);
         }
         // Inside stroke parts are painted over the layer (bottom instance first).
         for &(i, e) in &rev {

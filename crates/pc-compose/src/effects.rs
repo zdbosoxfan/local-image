@@ -1443,6 +1443,12 @@ pub fn shadow_see_through(layer: &Layer) -> f32 {
     if matches!(layer.blend, BlendMode::Normal | BlendMode::Dissolve | BlendMode::PassThrough) { 1.0 - layer.fill_opacity.clamp(0.0, 1.0) } else { 1.0 }
 }
 
+/// A shape without a fill is its stroke: the interior effects (overlays, satin, inner glow and
+/// shadow) paint over its vector stroke, which otherwise stays above them.
+pub fn stroke_under_interior(layer: &Layer) -> bool {
+    matches!(&layer.content, photocraft_doc::LayerContent::Shape(s) if s.fill.is_none())
+}
+
 /// Composites `content` (the layer's own pixels over `big`, alpha already
 /// masked, clipped layers applied) plus its effects into `backdrop`.
 pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
@@ -1530,6 +1536,21 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     for (i, (p, a)) in lay.px.iter_mut().zip(&shape.v).enumerate() {
         p[3] = lay_alpha(i, p, *a);
     }
+    // A stroked shape's vector stroke: Photoshop draws it above the fill's clipped layers and
+    // interior effects (without a fill beneath them: [`stroke_under_interior`]), below the stroke
+    // effect (psd-tools stroke-composite). Fill leaves it alone.
+    let paint_vector_stroke = |lay: &mut Buffer| {
+        let Some(vs) = &vstroke else { return };
+        for (i, ((p, s), a)) in lay.px.iter_mut().zip(&vs.stroke.px).zip(&shape.v).enumerate() {
+            if s[3] > 0.0 && inside(*a) {
+                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], (kmask(i) * s[3] / a).min(1.0)], 1.0);
+            }
+        }
+    };
+    let stroke_first = stroke_under_interior(layer);
+    if stroke_first {
+        paint_vector_stroke(&mut lay);
+    }
     let rel = |m: Map| -> Map {
         let v = m.v.iter().zip(&shape.v).map(|(m, a)| if inside(*a) { (m / a).min(1.0) } else { 0.0 }).collect();
         Map { w: m.w, h: m.h, v }
@@ -1567,14 +1588,8 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
             paint_color(&mut lay, &m, rgb(&s.color), s.common.blend, s.common.opacity);
         }
     }
-    // A stroked shape's vector stroke: Photoshop draws it above the fill's clipped layers and
-    // interior effects, below the stroke effect (psd-tools stroke-composite). Fill leaves it alone.
-    if let Some(vs) = &vstroke {
-        for (i, ((p, s), a)) in lay.px.iter_mut().zip(&vs.stroke.px).zip(&shape.v).enumerate() {
-            if s[3] > 0.0 && inside(*a) {
-                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], (kmask(i) * s[3] / a).min(1.0)], 1.0);
-            }
-        }
+    if !stroke_first {
+        paint_vector_stroke(&mut lay);
     }
     // Strokes. Inside parts are painted over the layer (bottom instance first); outside parts
     // are slid beneath it, so the first listed (top) instance is processed first.
