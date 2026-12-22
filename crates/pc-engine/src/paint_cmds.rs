@@ -71,7 +71,10 @@ const GRADIENT_INDEXED_ERROR: &str =
     "Could not use the gradient tool because it does not work with Indexed Color images (convert image to RGB Color mode to edit).";
 
 fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
-    if s.active().is_some_and(|st| st.doc.mode == photocraft_color::ColorMode::Indexed) {
+    // Only pixels are refused: a mask, alpha channel or Quick Mask takes the gradient.
+    if crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels
+        && s.active().is_some_and(|st| st.doc.mode == photocraft_color::ColorMode::Indexed)
+    {
         return Err(EngineError::Other(GRADIENT_INDEXED_ERROR.into()));
     }
     let method = crate::gradient_fill_cmds::method_param("paint.gradient", p)?.unwrap_or_default();
@@ -321,6 +324,17 @@ mod tests {
         let st = s.active().unwrap();
         assert_eq!(st.doc.layers[0].surface(), before.layers[0].surface(), "no pixels written");
         assert_eq!(st.history.past_len(), steps, "no History state added");
+    }
+
+    #[test]
+    fn a_mask_target_in_an_indexed_document_takes_the_gradient() {
+        let mut s = indexed_session();
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("layer.layerMask.revealAll", json!({})).unwrap();
+        let steps = s.active().unwrap().history.past_len();
+        let params = json!({"from": [0, 16], "to": [64, 16], "colors": ["#000000", "#ffffff"], "dither": false, "target": "mask"});
+        s.execute("paint.gradient", params).unwrap();
+        assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "one History state");
     }
 
     #[test]
