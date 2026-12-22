@@ -320,6 +320,8 @@ pub enum ContentM {
     },
     Smart {
         source: SmartSourceM,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_size: Option<Size>,
         transform: Affine,
         smart_filters: Vec<SmartFilter>,
         cache: Option<SurfaceM>,

@@ -90,6 +90,7 @@ fn freeze_layer(layer: &mut Layer, source: &mut SourcePath, name: &str, original
         return false;
     }
     smart.source = SmartSource::Embedded { file_name: name.into(), bytes: original.clone() };
+    smart.source_size = None;
     smart.psd_raw = None;
     layer.psd_blocks.retain(|(key, _)| ![b"SoLd", b"SoLE", b"PlLd"].contains(&key));
     true

@@ -386,6 +386,8 @@ fn normalize_runs<S: Clone>(text: &str, runs: Vec<(usize, S)>, base: S) -> Vec<(
 pub struct SmartObject {
     /// Embedded source file bytes (PSD, PNG, …) or linked path.
     pub source: SmartSource,
+    /// Canvas size of a linked source when it was last placed or updated.
+    pub source_size: Option<Size>,
     pub transform: Affine,
     pub smart_filters: Vec<SmartFilter>,
     /// Rendered appearance.
@@ -441,6 +443,7 @@ impl SmartObject {
     pub fn new(source: SmartSource, transform: Affine, cache: Option<Surface>) -> Self {
         Self {
             source,
+            source_size: None,
             transform,
             smart_filters: Vec::new(),
             cache,

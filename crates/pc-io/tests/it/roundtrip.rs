@@ -116,6 +116,7 @@ fn text_shape_smart_raw_blocks_survive() {
         "Smart",
         LayerContent::Smart(SmartObject {
             source: SmartSource::Linked { path: String::new() },
+            source_size: None,
             transform: photocraft_geom::Affine::IDENTITY,
             smart_filters: vec![],
             cache: Some(cache.clone()),

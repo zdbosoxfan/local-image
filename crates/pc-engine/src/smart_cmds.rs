@@ -473,16 +473,25 @@ pub(crate) fn apply_smart_filters_in(placed: &Surface, sm: &SmartObject, canvas:
     })
 }
 
-/// Renders a smart object from its source. `Ok(None)` when the source is unavailable (a missing
-/// linked file, or a PSD placed layer without embedded data): callers keep the existing cache.
-pub fn render(doc: &Document, sm: &SmartObject) -> Result<Option<Surface>> {
-    // Stored filters can come from a file or another layer: check them all against the session's
-    // gate before decoding the source.
+/// Stored filters can come from a file or another layer: checks them all against the session's
+/// gate, before the source is decoded.
+fn authorize_filters(sm: &SmartObject) -> Result<()> {
     for f in sm.smart_filters.iter().filter(|f| sm.filters_enabled && f.visible) {
         crate::jobs::authorize_render_command(&f.command, &f.params)?;
     }
+    Ok(())
+}
+
+/// Renders a smart object from its source. `Ok(None)` when the source is unavailable (a missing
+/// linked file, or a PSD placed layer without embedded data): callers keep the existing cache.
+pub fn render(doc: &Document, sm: &SmartObject) -> Result<Option<Surface>> {
+    authorize_filters(sm)?;
     let Some((name, bytes)) = source_bytes(&doc.metadata, &sm.source) else { return Ok(None) };
-    let img = source_image(doc, sm, &name, &bytes)?;
+    render_image(doc, sm, &source_image(doc, sm, &name, &bytes)?).map(Some)
+}
+
+/// Places the decoded source `img` and runs the smart filters over it.
+fn render_image(doc: &Document, sm: &SmartObject, img: &SourceImage) -> Result<Surface> {
     // Through the warp (source space) and the transform in one pass; whole-pixel moves are exact.
     let placed = match &sm.perspective {
         Some(p) => photocraft_algo::warp::place_source_projective(&img.surface, img.bounds, &Homography(*p), sm.warp.as_ref()),
@@ -494,7 +503,7 @@ pub fn render(doc: &Document, sm: &SmartObject) -> Result<Option<Surface>> {
         .any(|f| f.command == crate::develop_filter_cmds::DEVELOP || f.command == crate::lens_cmds::RAW)
         .then(|| crate::color_cmds::composite_profile(doc));
     let cmyk = photocraft_compose::cmyk_space(doc);
-    photocraft_color::convert::with_cmyk_space(cmyk.as_ref(), || apply_smart_filters_in(&placed, sm, doc.bounds(), profile.as_deref())).map(Some)
+    photocraft_color::convert::with_cmyk_space(cmyk.as_ref(), || apply_smart_filters_in(&placed, sm, doc.bounds(), profile.as_deref()))
 }
 
 /// Decodes a smart object's source as it renders: developed, stacked or composited, in the
@@ -551,7 +560,46 @@ pub fn refresh(doc: &mut Document, id: LayerId) -> Result<bool> {
 }
 
 fn refresh_or_fail(doc: &mut Document, id: LayerId) -> Result<()> {
-    if refresh(doc, id)? { Ok(()) } else { Err(other("the smart object's contents are unavailable (missing linked file?), so it can't be re-rendered")) }
+    require_source(refresh(doc, id)?)
+}
+
+/// The size to record for a linked source whose contents' box is `bounds`. A developed source has
+/// none: its settings can crop it while the file stays the same.
+pub(crate) fn linked_size(sm: &SmartObject, bounds: Rect) -> Option<Size> {
+    (matches!(sm.source, SmartSource::Linked { .. }) && sm.develop.is_none() && !bounds.is_empty()).then(|| bounds.size())
+}
+
+/// Re-renders the smart object `id` after its source changed and records a linked source's size.
+/// With `recentre`, an unscaled object whose source has another size than the recorded one keeps
+/// its centre. The size and the pixels come from one read, so they describe the same file.
+/// Returns false if the source is unavailable.
+fn refresh_source(doc: &mut Document, id: LayerId, recentre: bool) -> Result<bool> {
+    let mut sm = smart(doc, id)?.clone();
+    authorize_filters(&sm)?;
+    let Some((name, bytes)) = source_bytes(&doc.metadata, &sm.source) else { return Ok(false) };
+    let img = source_image(doc, &sm, &name, &bytes)?;
+    let size = linked_size(&sm, img.bounds);
+    if recentre
+        && sm.warp.is_none()
+        && sm.perspective.is_none()
+        && sm.transform.m[..4] == [1.0, 0.0, 0.0, 1.0]
+        && let (Some(old), Some(new)) = (sm.source_size, size)
+    {
+        sm.transform.m[4] += (f64::from(old.width) - f64::from(new.width)) / 2.0;
+        sm.transform.m[5] += (f64::from(old.height) - f64::from(new.height)) / 2.0;
+    }
+    sm.cache = Some(render_image(doc, &sm, &img)?);
+    sm.source_size = size;
+    *smart_mut(doc, id)? = sm;
+    Ok(true)
+}
+
+fn refresh_source_or_fail(doc: &mut Document, id: LayerId, recentre: bool) -> Result<()> {
+    require_source(refresh_source(doc, id, recentre)?)
+}
+
+fn require_source(refreshed: bool) -> Result<()> {
+    if refreshed { Ok(()) } else { Err(other("the smart object's contents are unavailable (missing linked file?), so it can't be re-rendered")) }
 }
 
 fn smart(doc: &Document, id: LayerId) -> Result<&SmartObject> {
@@ -670,6 +718,7 @@ fn reset_transform(s: &mut Session, p: &Value) -> Result<Value> {
         // Distort placement behind as a nearly affine one: store the exact map before rendering.
         if let LayerContent::Smart(sm) = &mut l.content {
             set_placement(sm, new);
+            sm.source_size = linked_size(sm, b);
         }
         let snapshot = doc.clone();
         if let Some(l) = doc.layer_mut(id) {
@@ -864,6 +913,7 @@ fn via_copy(s: &mut Session, p: &Value) -> Result<Value> {
             // Independent contents: resolve to embedded bytes and drop the shared PSD uuid.
             if let Some((file_name, bytes)) = source_bytes(&doc.metadata, &sm.source) {
                 sm.source = SmartSource::Embedded { file_name, bytes };
+                sm.source_size = None;
             }
         } else {
             return Err(other("the layer is not a smart object"));
@@ -906,7 +956,7 @@ fn set_source(
             detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
         }
         let warnings = if fit { replace_fit::fit_contents(doc, id, frame)? } else { Vec::new() };
-        refresh_or_fail(doc, id)?;
+        refresh_source_or_fail(doc, id, false)?;
         Ok(json!({"layer": id.0, "warnings": warnings}))
     })
 }
@@ -931,7 +981,7 @@ pub(crate) fn replace_placed_contents(doc: &mut Document, id: LayerId, source: S
     sm.stack_mode = None;
     sm.develop = None;
     detach_psd(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
-    refresh_or_fail(doc, id)
+    refresh_source_or_fail(doc, id, false)
 }
 
 /// Writes the smart object's file as it is. To a path with another extension (a `.png` for
@@ -997,7 +1047,7 @@ pub fn commit_child(s: &mut Session, index: usize) -> Result<bool> {
         };
         sm.source = SmartSource::Embedded { file_name: format!("{stem}.pcraft"), bytes: bytes.clone() };
         detach_psd(doc.layer_mut(link.layer).ok_or(EngineError::NoLayer(link.layer))?);
-        refresh_or_fail(doc, link.layer)
+        refresh_source_or_fail(doc, link.layer, false)
     });
     s.active = prev;
     r?;
@@ -1050,7 +1100,7 @@ fn update_all(s: &mut Session) -> Result<Value> {
     let mut updated = Vec::new();
     s.edit("Update All Modified Content", |doc, _| {
         for id in &ids {
-            if refresh(doc, *id)? {
+            if refresh_source(doc, *id, true)? {
                 updated.push(id.0);
             }
         }
@@ -1291,7 +1341,7 @@ pub fn specs() -> Vec<CommandSpec> {
         }),
         spec!("layer.smartObjects.updateModifiedContent", "Update Modified Content", SO, r##"{"layer":id?}"##, has_linked, |s, p| {
             let id = layer_param(s, p)?;
-            s.edit("Update Modified Content", |doc, _| refresh_or_fail(doc, id))?;
+            s.edit("Update Modified Content", |doc, _| refresh_source_or_fail(doc, id, true))?;
             Ok(json!({"layer": id.0}))
         }),
         spec!(
@@ -1410,6 +1460,8 @@ mod unpack;
 mod psd_embedded_kind_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod update_modified_size_tests;
 
 #[cfg(test)]
 mod link_approval_tests {

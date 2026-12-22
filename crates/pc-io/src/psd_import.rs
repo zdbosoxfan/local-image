@@ -414,6 +414,7 @@ impl Ctx<'_> {
                 // The uuid of the file in the linked-layer blocks, embedded (`liFD`) or not: the
                 // bytes stay in the preserved block, and `linked::is_embedded` tells them apart.
                 source: SmartSource::Linked { path: id },
+                source_size: None,
                 transform,
                 smart_filters: stack.filters,
                 cache: Some(cache),
