@@ -43,6 +43,12 @@ pub fn display_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| path.to_string())
 }
 
+/// The name `st` is shown under: its file's once it has one, so Save As renames it, else the
+/// document's own.
+pub(crate) fn document_name(st: &photocraft_engine::DocState) -> String {
+    st.path.as_deref().map_or_else(|| st.doc.name.clone(), display_name)
+}
+
 impl PhotocraftApp {
     /// Open `bytes` read from the file at `path`: the document is named after the file, keeps
     /// `path` for File › Save, and `path` goes to the top of Open Recent. Returns the import

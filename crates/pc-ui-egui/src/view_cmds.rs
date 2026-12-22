@@ -829,7 +829,7 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
     if !no_params(params) {
         return None;
     }
-    let doc = app.session.active().map(|d| (d.doc.size.width, d.doc.size.height, d.doc.name.clone()));
+    let doc = app.session.active().map(|d| (d.doc.size.width, d.doc.size.height, crate::file_open::document_name(d)));
     let dir = default_dir(app);
     let label = photocraft_engine::commands::find(id).map_or(id, |c| c.label);
     let dialog = |app: &mut PhotocraftApp, fields: Value, choices: Value| Some(Ok(json!({"dialog": form(app, id, label, fields, choices)})));
@@ -1052,8 +1052,9 @@ fn front(app: &mut PhotocraftApp, id: &str, params: &Value) -> Option<Result<Val
 /// File › Save a Copy: pick a name, encode with the export service, write; the document's path
 /// and saved state are untouched.
 fn save_a_copy(app: &mut PhotocraftApp) -> Result<Value, String> {
-    let doc = app.session.active().ok_or("no document")?.doc.clone();
-    let stem = doc.name.rsplit_once('.').map_or(doc.name.as_str(), |(a, _)| a);
+    let st = app.session.active().ok_or("no document")?;
+    let (doc, name) = (st.doc.clone(), crate::file_open::document_name(st));
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a);
     let suggested = format!("{stem} copy.psd");
     // The copy is of the document as it was when asked.
     app.pick_save(&suggested, move |app, path| {

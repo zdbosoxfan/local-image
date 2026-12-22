@@ -556,6 +556,9 @@ impl Session {
         if matches!(spec.id, "layer.vectorize" | "layer.vectorize.preview") {
             return vectorize_cmds::enabled_with(self, params);
         }
+        if spec.id == "channel.split" {
+            return channel_cmds::split_enabled(self, params);
+        }
         channel_cmds::mask_target_enabled(self, spec.id, params).unwrap_or_else(|| (spec.enabled)(self))
     }
 

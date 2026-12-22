@@ -5,6 +5,7 @@ use photocraft_color::PixelFormat;
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, Locks};
 use photocraft_geom::{Affine, Rect};
 use photocraft_raster::Surface;
+use photocraft_vector::projective;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
@@ -349,9 +350,22 @@ pub(crate) fn transform_layer_map(doc_sel: Option<&Surface>, group: Locks, l: &m
     }
     if let Some(vm) = l.vector_mask.as_mut()
         && vm.linked
-        && let Some(a) = affine
+        && !vm.path.is_empty()
     {
-        vm.path = vm.path.transform(&a);
+        vm.path = match (affine, m.homography()) {
+            (Some(a), _) => vm.path.transform(&a),
+            (None, Some(h)) => {
+                projective::map_path(&vm.path, projective::Map::Projective(h.0), 0.1)
+                    .map_err(|e| EngineError::Other(format!("the linked vector mask of \"{}\" can't follow this transform: {e}", l.name)))?
+                    .path
+            }
+            (None, None) => {
+                return Err(EngineError::Other(format!(
+                    "Distort with folded corners can't bend the linked vector mask of \"{}\"; unlink or rasterize it first",
+                    l.name
+                )));
+            }
+        };
     }
     Ok(())
 }
@@ -1074,6 +1088,26 @@ mod tests {
         let b = active_bounds(&s);
         assert!(b.x0 <= 46 && b.x1 >= 74, "{b:?}");
         assert!(s.execute("edit.transform", json!({"quad": [[0, 0], [0, 0], [0, 0], [0, 0]]})).is_err());
+    }
+
+    #[test]
+    fn a_linked_vector_mask_follows_a_perspective_transform() {
+        let mut s = session();
+        s.edit("mask", |doc, active| {
+            let path = photocraft_vector::shapes::rect(10.0, 10.0, 20.0, 10.0);
+            doc.layer_mut(active.unwrap()).unwrap().vector_mask = Some(photocraft_doc::VectorMask::new(path));
+            Ok(())
+        })
+        .unwrap();
+        // The mask frames the pixels exactly, so its corners go where the quad's do.
+        let quad = [[12.0, 40.0], [52.0, 44.0], [46.0, 70.0], [10.0, 66.0]];
+        s.execute("edit.transform", json!({ "quad": quad })).unwrap();
+        let st = s.active().unwrap();
+        let mask = st.doc.layer(st.active_layer.unwrap()).unwrap().vector_mask.as_ref().unwrap();
+        let anchors: Vec<_> = mask.path.subpaths[0].knots.iter().map(|k| k.anchor).collect();
+        for [x, y] in quad {
+            assert!(anchors.iter().any(|a| (a.x - x).abs() < 1e-6 && (a.y - y).abs() < 1e-6), "no corner at ({x}, {y}): {anchors:?}");
+        }
     }
 
     #[test]

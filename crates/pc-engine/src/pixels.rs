@@ -231,27 +231,50 @@ pub fn remap_surface(s: &Surface, map: impl Fn(i32, i32) -> (i32, i32)) -> Surfa
     out
 }
 
-/// Merge `upper` onto `lower` producing a raster layer (Layer → Merge Down).
-///
-/// Refuses, leaving everything unchanged, when the combined bounds exceed the render pixel limit
+/// The pixels `solo`'s layers cover once merged into one: past the canvas too, and as far as their
+/// effects reach. Refuses, naming the command as `purpose`, an area over the render pixel limit
 /// (for example layers moved far apart), since the composite would otherwise come back empty.
-pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result<Layer> {
-    let doc_bounds = doc.bounds();
-    let format = doc.pixel_format();
-    let area = [lower, upper].iter().map(|l| l.surface().map(|s| s.content_bounds()).unwrap_or(doc_bounds)).fold(Rect::EMPTY, |a, b| a.union(&b));
+pub(crate) fn merged_area(solo: &Document, purpose: &str) -> crate::Result<Rect> {
+    let canvas = solo.bounds();
+    let reach = solo
+        .layers
+        .iter()
+        .map(|l| {
+            let bounds = photocraft_compose::layer_bounds(l, canvas);
+            let margin = if photocraft_compose::effects::has_effects(l) { photocraft_compose::effects::margin(l) } else { 0 };
+            if bounds.is_empty() { bounds } else { bounds.inflate(margin) }
+        })
+        .fold(canvas, |a, b| a.union(&b));
+    let area = solo
+        .layers
+        .iter()
+        .map(|l| {
+            let stored = l.surface().map_or(Rect::EMPTY, Surface::content_bounds);
+            photocraft_compose::composite_bounds(l, reach).unwrap_or(canvas).union(&stored)
+        })
+        .fold(Rect::EMPTY, |a, b| a.union(&b));
     let (w, h) = (u64::from(area.width()), u64::from(area.height()));
     if w.saturating_mul(h) > photocraft_compose::MAX_RENDER_PIXELS {
         let detail = format!("the merged layer would be {w} x {h} px, more than the {} px limit", photocraft_compose::MAX_RENDER_PIXELS);
-        return Err(crate::allocation::error("merging down", &detail));
+        return Err(crate::allocation::error(purpose, &detail));
     }
+    Ok(area)
+}
+
+/// Merge `upper` onto `lower` producing a raster layer (Layer → Merge Down) in `lower`'s place.
+/// Fails, leaving everything unchanged, when [`merged_area`] refuses the pair.
+pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result<Layer> {
+    let format = doc.pixel_format();
+    let mut solo = doc.clone();
+    // The layers' own mode: a Multichannel document would print its inks under them.
+    solo.mode = format.mode;
     // The lower layer's style stays live on the merged layer, where it re-applies to the merged
     // pixels, so the pair is baked without it.
     let mut bare_lower = lower.clone();
     let style = std::mem::take(&mut bare_lower.effects);
-    // A copy of the document, so the pair renders with its Global Light, patterns and profile.
-    let mut tmp = doc.clone();
-    tmp.layers = vec![bare_lower, upper.clone()];
-    let s = photocraft_compose::composite_to_surface(&tmp, area, format, None);
+    solo.layers = vec![bare_lower, upper.clone()];
+    let area = merged_area(&solo, "merging down")?;
+    let s = photocraft_compose::composite_to_surface(&solo, area, format, None);
     let mut merged = Layer::new(lower.name.clone(), LayerContent::Raster(s));
     merged.id = lower.id;
     merged.blend = lower.blend;
@@ -260,6 +283,11 @@ pub fn merge_down(doc: &Document, lower: &Layer, upper: &Layer) -> crate::Result
     // hidden, with only its style showing.
     merged.fill_opacity = lower.fill_opacity;
     merged.effects = style;
+    merged.locks = lower.locks;
+    // Adjacent clipped layers share a base, and what they merge into still clips to it.
+    merged.clipped = lower.clipped && upper.clipped;
+    merged.label = lower.label;
+    merged.link_group = lower.link_group;
     Ok(merged)
 }
 

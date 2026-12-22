@@ -10,7 +10,7 @@ use image::ImageEncoder as _;
 use photocraft_doc::vector_design::appearance::{AppearanceItem, StrokeGradientMode};
 use photocraft_doc::vector_design::exchange::{ExportScope, ExportedVector, VectorWarning};
 use photocraft_doc::{BlendMode, DesignUnits, Document, Fill, FillRule, Layer, LayerContent, LayerId, Path, ShapeLayer, ShapeStroke};
-use photocraft_export_common::validate::Preflight;
+use photocraft_export_common::validate::{MAX_BYTES, MAX_PIXELS, Preflight};
 use photocraft_export_common::{
     Clipping, clipping_base_independent, clipping_end, clipping_source_eligible, closed_isolated_group, effect_margin, in_clipping_chain,
     mask_allocation_bytes, normalized_fill, painted_shapes, partial_backdrop_dependency, pass_through_needs_backdrop, path_error, rect_path,
@@ -48,7 +48,7 @@ pub struct ExportOptions {
 }
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { text_as_curves: false, precision: 6, minify: false, max_pixels: 16_777_216, max_bytes: 64 << 20 }
+        Self { text_as_curves: false, precision: 6, minify: false, max_pixels: MAX_PIXELS, max_bytes: MAX_BYTES }
     }
 }
 

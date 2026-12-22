@@ -328,7 +328,7 @@ pub fn open(app: &mut PhotocraftApp, command: &str) -> Option<u64> {
     }
     if parse_spec(spec.params).iter().any(|p| p.kind == Kind::Document) {
         // The document picker lists every open document (params refer to them by index).
-        let names: Vec<String> = app.session.documents().iter().map(|d| d.doc.name.clone()).collect();
+        let names: Vec<String> = app.session.documents().iter().map(crate::file_open::document_name).collect();
         fields.insert("__docs".into(), json!(names));
     }
     if command == "image.adjustments.matchColor" {

@@ -451,6 +451,21 @@ fn split_and_merge_channels() {
 }
 
 #[test]
+fn split_counts_the_channels_of_the_named_document() {
+    let mut s = session();
+    let rgb = doc(&s).id;
+    s.execute("file.new", json!({"width": 40, "height": 20, "mode": "gray"})).unwrap();
+    s.set_active(0);
+    let r = s.execute("channel.split", json!({"document": 1}));
+    assert!(matches!(&r, Err(EngineError::Disabled(id, _)) if id == "channel.split"), "{r:?}");
+    assert_eq!(s.documents().len(), 2, "a refused split closes and opens nothing");
+    s.set_active(1);
+    s.execute("channel.split", json!({"document": 0})).unwrap();
+    assert_eq!(s.documents().len(), 4, "the gray document and one per colour channel");
+    assert!(s.documents().iter().all(|d| d.doc.id != rgb), "the named document closed");
+}
+
+#[test]
 fn merge_rejects_a_repeated_source_and_keeps_unrelated_documents() {
     // Upstream 278e2941 (#934): `documents: [0, 0, 1]` passed validation, then the close loop ran
     // `close(1)`, `close(0)`, `close(0)` and the last call removed the unrelated RGB document.

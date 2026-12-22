@@ -317,6 +317,11 @@ fn clipping_and_merge_and_flatten() {
     s.execute("layer.flattenImage", json!({})).unwrap();
     assert_eq!(s.active().unwrap().doc.layer_count(), 1);
     assert_eq!(px(&mut s, 5, 5), vec![0.0, 0.0, 1.0, 1.0]);
+    // The result is a Background: Clear fills with the background colour instead of cutting a hole.
+    s.execute("tools.setColors", json!({"background": "#00ff00"})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+    s.execute("edit.clear", json!({})).unwrap();
+    assert_eq!(px(&mut s, 5, 5), vec![0.0, 1.0, 0.0, 1.0]);
 }
 
 #[test]

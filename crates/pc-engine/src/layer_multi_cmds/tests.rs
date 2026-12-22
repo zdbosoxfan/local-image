@@ -536,6 +536,34 @@ fn merging_down_inside_the_shaped_layer_is_a_pixel_match() {
 }
 
 #[test]
+fn merging_layers_keeps_the_inks_of_a_cmyk_document_with_its_own_profile() {
+    use photocraft_cms::synth::{CmykParams, cmyk_profile};
+    use photocraft_color::{ColorMode, SampleType};
+    let params = CmykParams { description: "Uncoated fixture".into(), tvi: [0.26, 0.26, 0.26, 0.3], grid_a2b: 5, grid_b2a: 9, ..Default::default() };
+    let profile = cmyk_profile(&params).unwrap().to_bytes();
+    let inks: [[f32; 5]; 2] = [[0.2, 0.4, 0.1, 0.8, 1.0], [0.7, 0.2, 0.3, 0.6, 1.0]];
+    for (command, params) in [("layer.mergeLayers", json!({})), ("layer.mergeVisible", json!({})), ("image.duplicate", json!({"mergedOnly": true}))] {
+        let mut d = Document::new("inks", photocraft_geom::Size::new(2, 1), ColorMode::Cmyk, SampleType::U8);
+        d.icc_profile = Some(profile.clone());
+        for (x, ink) in (0..).zip(&inks) {
+            let mut l = Layer::raster(format!("Layer {x}"), d.pixel_format());
+            l.surface_mut().unwrap().fill_rect(Rect::new(x, 0, 2, 1), ink);
+            d.layers.push(l);
+        }
+        let ids: Vec<LayerId> = d.layers.iter().map(|l| l.id).collect();
+        let mut s = Session::new();
+        s.add_document(d, None);
+        select_all(&mut s, &ids);
+        s.execute(command, params).unwrap();
+        let [merged] = &doc(&s).layers[..] else { panic!("{command} leaves one layer") };
+        for (x, ink) in (0..).zip(&inks) {
+            let got = merged.surface().unwrap().pixel(x, 0);
+            assert!(got.iter().zip(ink).all(|(g, i)| (g - i).abs() <= 1.0 / 255.0), "{command} at {x}: {got:?}, painted {ink:?}");
+        }
+    }
+}
+
+#[test]
 fn a_locked_group_locks_its_contents() {
     let mut s = session(8);
     let a = rect_layer(&mut s, Rect::new(0, 0, 5, 5));

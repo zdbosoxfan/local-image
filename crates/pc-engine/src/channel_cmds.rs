@@ -682,7 +682,11 @@ fn has_spot(s: &Session) -> std::result::Result<(), String> {
     if s.active().is_some_and(|d| d.doc.channels.iter().any(|c| c.spot.is_some())) { Ok(()) } else { Err("the document has no spot channels".into()) }
 }
 fn can_split(s: &Session) -> std::result::Result<(), String> {
-    let d = s.active().ok_or("no document open")?;
+    split_enabled(s, &Value::Null)
+}
+/// The precondition of Split Channels, on the document `p` names.
+pub(crate) fn split_enabled(s: &Session, p: &Value) -> std::result::Result<(), String> {
+    let d = split_index(s, p).and_then(|i| s.documents().get(i)).ok_or("no document open")?;
     if color_count(&d.doc) + d.doc.channels.len() < 2 { Err("only one channel to split".into()) } else { Ok(()) }
 }
 fn can_merge(s: &Session) -> std::result::Result<(), String> {
@@ -1278,10 +1282,15 @@ fn merge_spot(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Null)
 }
 
+/// The document Split Channels works on: the `document` param, else the active one.
+fn split_index(s: &Session, p: &Value) -> Option<usize> {
+    p.get("document").and_then(Value::as_u64).map(|v| v as usize).or(s.active_index())
+}
+
 /// Split Channels: one grayscale document per colour and alpha channel; closes the original.
 fn split(s: &mut Session, p: &Value) -> Result<Value> {
-    let idx = s.active_index().ok_or(EngineError::NoDocument)?;
-    let doc = s.documents()[idx].doc.clone();
+    let idx = split_index(s, p).ok_or(EngineError::NoDocument)?;
+    let doc = s.documents().get(idx).ok_or(EngineError::NoDocument)?.doc.clone();
     let area = doc.bounds();
     let (px, n) = native_pixels(&doc, None)?;
     let mode = edit_mode(&doc);
@@ -1296,7 +1305,7 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
         docs.push(gray_document(&format!("{}_{}", doc.name, ch.name), &doc, &read_plane(&ch.surface, area)));
     }
     if p.get("closeOriginal").and_then(Value::as_bool).unwrap_or(true) {
-        s.close(idx)?;
+        crate::file_cmds::close_document(s, idx, p)?;
     }
     let made: Vec<usize> = docs.into_iter().map(|d| s.add_document(d, None)).collect();
     Ok(json!({ "documents": made }))
@@ -1619,7 +1628,7 @@ pub fn specs() -> Vec<CommandSpec> {
             options
         ),
         spec!("channel.mergeSpot", "Merge Spot Channel", [], None, r##"{"channel":index|name?=targeted or first spot}"##, has_spot, merge_spot),
-        spec!("channel.split", "Split Channels", [], None, r##"{"closeOriginal":bool=true}"##, can_split, split),
+        spec!("channel.split", "Split Channels", [], None, r##"{"document":index?,"closeOriginal":bool=true}"##, can_split, split),
         spec!(
             "channel.merge",
             "Merge Channels…",

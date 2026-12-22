@@ -529,20 +529,21 @@ fn crop_with(s: &mut Session, p: &Value, keep_background: bool) -> Result<Value>
     Ok(json!({ "x": r.x0, "y": r.y0, "width": r.width(), "height": r.height() }))
 }
 
-/// Flatten `doc`, refusing a canvas past the compositor's render limit (which flattens to nothing).
-fn flatten_within_render_limit(doc: &Document, op: &str) -> Result<photocraft_compose::Buffer> {
+/// Refuses a canvas past the compositor's render limit (which flattens to nothing).
+fn check_render_limit(doc: &Document, op: &str) -> Result<()> {
     let bounds = doc.bounds();
     if u64::from(bounds.width()) * u64::from(bounds.height()) > photocraft_compose::MAX_RENDER_PIXELS {
         return Err(EngineError::Other(format!("the document is too large to {op}")));
     }
-    Ok(photocraft_compose::flatten(doc))
+    Ok(())
 }
 
 /// Image → Trim.
 fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let canvas = d.doc.bounds();
-    let buf = flatten_within_render_limit(&d.doc, "trim")?;
+    check_render_limit(&d.doc, "trim")?;
+    let buf = photocraft_compose::flatten(&d.doc);
     let based = p.get("basedOn").and_then(Value::as_str).unwrap_or("transparent");
     let w = canvas.width() as usize;
     let reference = match based {
@@ -620,12 +621,8 @@ fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     doc.id = photocraft_doc::DocId::fresh();
     doc.name = p.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{} copy", d.doc.name));
     if p.get("mergedOnly").and_then(Value::as_bool).unwrap_or(false) {
-        let buf = flatten_within_render_limit(&doc, "duplicate merged")?;
-        let fmt = doc.pixel_format();
-        let mut surf = Surface::new(fmt);
-        let vals: Vec<f32> = buf.px.iter().flat_map(|q| photocraft_raster::from_rgba(&fmt, *q)).collect();
-        surf.write_region(doc.bounds(), &vals);
-        surf.prune();
+        check_render_limit(&doc, "duplicate merged")?;
+        let surf = photocraft_compose::flatten_to_surface(&doc, doc.pixel_format(), None);
         doc.layers = vec![Layer::new("Background", LayerContent::Raster(surf))];
         // Variables drove template layers that no longer exist: drop the whole binding set.
         doc.variables = photocraft_doc::Variables::default();
