@@ -723,12 +723,10 @@ fn load_bytes_now(bytes: std::borrow::Cow<'_, [u8]>, max_edge: usize, opts: &Raw
     }
     let d = lightcraft_codecs::decode(&bytes, still_image_decode_options(max_edge)).map_err(|e| e.to_string())?;
     drop(bytes);
-    let img = d.to_working();
+    let orientation = Orientation::from_exif(d.orientation);
+    let img = d.into_working();
     let img = if img.width.max(img.height) > max_edge { img.fit_antiring(max_edge, max_edge) } else { img };
-    Ok((
-        img.into_oriented(Orientation::from_exif(d.orientation)),
-        SourceInfo { source_orientation: Orientation::from_exif(d.orientation), ..Default::default() },
-    ))
+    Ok((img.into_oriented(orientation), SourceInfo { source_orientation: orientation, ..Default::default() }))
 }
 
 /// What every raw source decode does to a raw before anything reads its mosaic (previews, the
@@ -798,9 +796,10 @@ fn embedded_preview_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub fn load_embedded_preview(bytes: &[u8], max_edge: usize) -> Option<(RgbFrame, SourceInfo)> {
     let jpeg = lightcraft_raw::embedded_preview(bytes)?;
     let d = lightcraft_codecs::decode_raw_preview(bytes, &jpeg, still_image_decode_options(max_edge)).ok()?;
-    let img = d.to_working();
+    let orientation = preview_orientation(bytes, d.orientation);
+    let img = d.into_working();
     let img = if img.width.max(img.height) > max_edge { img.fit_antiring(max_edge, max_edge) } else { img };
-    Some((img.oriented(preview_orientation(bytes, d.orientation)), SourceInfo::default()))
+    Some((img.oriented(orientation), SourceInfo::default()))
 }
 
 /// The embedded preview of a raw file for display (sRGB, oriented, no larger than `max_edge`): the

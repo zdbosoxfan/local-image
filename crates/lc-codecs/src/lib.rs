@@ -111,6 +111,16 @@ impl Decoded {
         to_working(self)
     }
 
+    /// [`Self::to_working`] in the decoded pixels' own buffer.
+    pub fn into_working(self) -> RgbFrame {
+        let mut image = self.image;
+        if !self.space.is_working() {
+            let m = self.space.to_working().to_f32();
+            image.map_in_place(|p| mat_apply(&m, p));
+        }
+        image
+    }
+
     /// Display-encoded 8-bit sRGB (gamut clipped), with alpha.
     pub fn to_srgb8(&self) -> Rgba8 {
         let m = self.space.to_space(&li_color::SRGB);
