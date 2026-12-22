@@ -211,6 +211,16 @@ fn library_workflow_small_exports_keep_original_geometry_and_detail() {
 }
 
 #[test]
+fn a_demo_scene_is_generated_once_per_size_and_shared() {
+    let scene = lightcraft_scenes::demo_library().swap_remove(0);
+    let load = |max_edge| SourceRef::Demo { scene: Box::new(scene.clone()), max_edge }.load().unwrap();
+    let image = load(48);
+    assert!(Arc::ptr_eq(&image, &load(48)), "the second load reuses the first generation");
+    assert_eq!(*image, scene.render_fit(48), "the same pixels as generating it directly");
+    assert_eq!(load(40).width, 40, "another size is its own generation");
+}
+
+#[test]
 fn variant_jobs_have_their_own_keys_and_hit_the_cache() {
     let mut s = crate::Session::with_demo();
     let id = s.active().unwrap();
