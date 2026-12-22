@@ -919,6 +919,37 @@ fn a_dots_only_creator_does_not_make_a_hidden_file_name() {
     }
 }
 
+/// A name that starts with a dot (a title `...and then` or `.22 calibre` under `{title}`) never
+/// becomes a hidden file: the leading dots are dropped.
+#[test]
+fn a_name_starting_with_a_dot_does_not_make_a_hidden_file() {
+    for format in [ExportFormat::Jpeg, ExportFormat::Original] {
+        for title in ["...and then", ".22 calibre"] {
+            let o = ExportOptions { format, naming: "{title}".into(), ..Default::default() };
+            let mut p = named("IMG_1.cr2");
+            p.meta.title = title.into();
+            let name = o.file_name_for(&p, 1);
+            assert!(!name.starts_with('.'), "{title:?} gave the hidden file name {name:?}");
+            assert!(name.contains(title.trim_start_matches('.')), "{title:?} gave {name:?}");
+        }
+    }
+}
+
+/// A character Windows, exFAT or SMB refuses in a file name (a title `Why?` or `"Hi"` under
+/// `{title}`) or a control character (a line break in a title) is written as `_`.
+#[test]
+fn a_name_never_holds_a_character_a_file_name_cannot() {
+    for format in [ExportFormat::Jpeg, ExportFormat::Original] {
+        for title in ["Why?", "\"Hi\"", "a*b<c>d|e", "two\nlines\tand a tab"] {
+            let o = ExportOptions { format, naming: "{title}".into(), ..Default::default() };
+            let mut p = named("IMG_1.cr2");
+            p.meta.title = title.into();
+            let name = o.file_name_for(&p, 1);
+            assert!(!name.chars().any(|c| matches!(c, '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()), "{title:?} gave {name:?}");
+        }
+    }
+}
+
 #[test]
 fn params_round_trip() {
     let o = ExportOptions {

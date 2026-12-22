@@ -530,9 +530,13 @@ impl ExportOptions {
         let base = if self.naming.trim().is_empty() { "{name}" } else { self.naming.as_str() };
         let n = seq + self.start_number.max(1) as usize - 1;
         let name = crate::rename::expand_tokens(base, p, n, 3);
-        // the catalog's own file name is cleaned the same way: one from a supplied catalog may hold separators
-        let clean = |s: &str| -> String { s.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0') { '_' } else { c }).collect() };
-        let mut name = clean(&name);
+        // the catalog's own file name is cleaned the same way: one from a supplied catalog may hold separators.
+        // Windows, exFAT and SMB volumes refuse `* ? " < > |` and control characters in a name
+        let clean = |s: &str| -> String {
+            s.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect()
+        };
+        // a name that starts with a dot (a title `...and then`) is a hidden file
+        let mut name = clean(&name).trim_start_matches('.').to_string();
         let (stem, ext) = p.file_name.rsplit_once('.').unwrap_or((&p.file_name, ""));
         let ext = clean(ext);
         if name.trim().trim_matches('.').is_empty() {
