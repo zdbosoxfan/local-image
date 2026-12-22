@@ -170,6 +170,15 @@ fn units_convert_both_ways() {
 }
 
 #[test]
+fn whole_metric_lengths_land_on_whole_pixels() {
+    for (u, v, dpi, px) in [(Unit::Centimeters, 1.0, 635.0, 250.0), (Unit::Millimeters, 12.7, 96.0, 48.0), (Unit::Millimeters, 25.4, 300.0, 300.0)] {
+        assert_eq!(u.to_px(v, dpi, 0.0, 72.0), px, "{v} {u:?} at {dpi} ppi");
+    }
+    let fractional = Unit::Millimeters.to_px(1.0, 96.0, 0.0, 72.0);
+    assert_ne!(fractional, fractional.round());
+}
+
+#[test]
 fn shortcuts_normalise_and_detect_conflicts() {
     assert_eq!(normalize_shortcut("shift+cmd+n").as_deref(), Some("Cmd+Shift+N"));
     assert_eq!(normalize_shortcut("Alt+Cmd+f7").as_deref(), Some("Cmd+Alt+F7"));
