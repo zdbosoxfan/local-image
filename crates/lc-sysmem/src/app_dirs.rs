@@ -98,7 +98,8 @@ pub fn platform_dir(env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
     if cfg!(windows) {
         return env("APPDATA").filter(|a| !a.is_empty()).map(|a| PathBuf::from(a).join("Local Image"));
     }
-    env("XDG_CONFIG_HOME").filter(|x| !x.is_empty()).map(PathBuf::from).or_else(|| home.map(|h| h.join(".config"))).map(|c| c.join("local-image"))
+    // XDG requires an absolute path; a relative one would put the settings under the launch folder.
+    env("XDG_CONFIG_HOME").map(PathBuf::from).filter(|x| x.is_absolute()).or_else(|| home.map(|h| h.join(".config"))).map(|c| c.join("local-image"))
 }
 
 /// The first portable marker file in `exe_dir`, if any.
@@ -249,6 +250,56 @@ mod tests {
         assert_eq!((d.mode, d.dir), (Mode::Override, Some(custom)));
         assert!(!exe.join(PORTABLE_DATA_DIR).exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn override_accepts_a_relative_path() {
+        let custom = Path::new("custom/config");
+        let env = env_of(&[("LOCAL_IMAGE_CONFIG_DIR", custom), ("XDG_CONFIG_HOME", Path::new("/config")), ("HOME", Path::new("/home/test"))]);
+        let d = resolve(env, None);
+        assert_eq!((d.mode, d.dir), (Mode::Override, Some(custom.to_path_buf())));
+        assert!(d.warning.is_none());
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn relative_xdg_config_home_is_ignored() {
+        for xdg in ["relative/config", ".", "~/config"] {
+            for (home, expected) in [(Some("/home/test"), Some("/home/test/.config/local-image")), (None, None), (Some(""), None)] {
+                let env = |key: &str| {
+                    match key {
+                        "HOME" => home,
+                        "XDG_CONFIG_HOME" => Some(xdg),
+                        _ => None,
+                    }
+                    .map(OsString::from)
+                };
+                assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn absolute_and_default_xdg_config_home_still_work() {
+        for (xdg, home, expected) in [
+            (Some("/config"), Some("/home/test"), Some("/config/local-image")),
+            (Some("/config"), None, Some("/config/local-image")),
+            (None, Some("/home/test"), Some("/home/test/.config/local-image")),
+            (Some(""), Some("/home/test"), Some("/home/test/.config/local-image")),
+            (None, None, None),
+            (Some(""), None, None),
+        ] {
+            let env = |key: &str| {
+                match key {
+                    "HOME" => home,
+                    "XDG_CONFIG_HOME" => xdg,
+                    _ => None,
+                }
+                .map(OsString::from)
+            };
+            assert_eq!(platform_dir(&env), expected.map(PathBuf::from), "HOME={home:?}, XDG_CONFIG_HOME={xdg:?}");
+        }
     }
 
     #[test]
