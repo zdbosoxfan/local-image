@@ -303,6 +303,48 @@ fn a_heal_takes_its_texture_from_the_ai_denoised_photo() {
     store::delete(Kind::Denoise, &key);
 }
 
+/// Gives the area back as it got it.
+struct Echo;
+
+impl AiHost for Echo {
+    fn remove_engines(&self) -> Vec<RemoveEngine> {
+        vec![RemoveEngine { key: "echo".into(), label: "Echo".into(), problem: None, on_device: false }]
+    }
+    fn remove(&self, req: &RemoveRequest, _ctl: &JobCtl) -> Result<RemoveResult, String> {
+        Ok(RemoveResult { rgb: req.rgb.clone(), alpha: req.mask.clone() })
+    }
+}
+
+#[test]
+fn a_removal_lines_up_with_a_photo_corrected_from_the_lens_database() {
+    use lightcraft_pipeline::patches::{apply_spots, transformed};
+    let wave = |v: usize| 0.1 * (v as f32 / 5.0).sin();
+    let src = li_raster::RgbFrame::from_fn(400, 300, |x, y| [0.4 + wave(x) + wave(y); 3]);
+    let (mut s, id) = synthetic(src.clone());
+    s.enhance.host = Some(Arc::new(Echo));
+    let mut meta = s.catalog.photo(id).unwrap().meta.clone();
+    meta.focal_mm = Some(24.0);
+    s.catalog.apply(lightcraft_catalog::Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    let mut d = (*s.develop_of(id).unwrap()).clone();
+    d.optics.lens_profile = true;
+    d.lens_db.enabled = true;
+    d.lens_db.lens = Some(lightcraft_develop::LensName { maker: "Canon".into(), model: "Canon EF 24-70mm f/2.8L II USM".into() });
+    s.set_develop(id, d, "Lens").unwrap();
+    s.execute("spot.add", &json!({"mode": "ai", "points": [[0.9, 0.12]], "size": 0.05, "engine": "echo", "wait": true})).unwrap();
+    let d = s.develop_of(id).unwrap();
+    assert_eq!(patch_state(&s, id, &d.spots[0]), PatchState::Ok);
+    let apart = |a: &li_raster::RgbFrame, b: &li_raster::RgbFrame| {
+        a.data.iter().flatten().zip(b.data.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max)
+    };
+    let info = crate::media::job_info(s.catalog.photo(id).unwrap(), &d);
+    let (frame, shown) = transformed(&src, &info, &d);
+    assert!(apart(&shown, &src) > 0.05, "the lens correction moves the photo");
+    let mut patched = shown.clone();
+    apply_spots(&mut patched, &d.spots, &frame);
+    let off = apart(&patched, &shown);
+    assert!(off < 1e-3, "a patch of unchanged pixels changes nothing: {off}");
+}
+
 #[test]
 fn final_review_remove_rejects_replaced_photo_and_library_jobs_are_discarded() {
     use crate::enhance::{AiStroke, JobKind, Outcome, RemoveDone};

@@ -461,5 +461,18 @@ mod tests {
         assert_eq!(g, geometry_tag(&d), "a crop keeps patches in place");
         d.optics.distortion = 20.0;
         assert_ne!(g, geometry_tag(&d));
+        d.optics.lens_profile = true;
+        let g = geometry_tag(&d);
+        d.lens_db.distortion = 50.0;
+        assert_eq!(g, geometry_tag(&d), "the lens database is off");
+        d.lens_db.enabled = true;
+        let g = geometry_tag(&d);
+        d.lens_db.vignetting = 50.0;
+        assert_eq!(g, geometry_tag(&d), "vignetting moves nothing");
+        d.lens_db.distortion = 80.0;
+        assert_ne!(g, geometry_tag(&d));
+        let g = geometry_tag(&d);
+        d.lens_profile = "none".into();
+        assert_ne!(g, geometry_tag(&d));
     }
 }
