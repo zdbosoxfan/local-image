@@ -118,6 +118,25 @@ impl CanvasDisplay {
         img
     }
 
+    /// One premultiplied composite sample → premultiplied RGBA8 monitor values: the colours of
+    /// [`Self::to_rgba8`] without its dither, for previews that resample premultiplied pixels.
+    pub fn premultiplied_rgba8(&self, rgba: [f32; 4]) -> [u8; 4] {
+        // NaN counts as transparent.
+        let alpha = if rgba[3] > 0.0 { rgba[3].min(1.0) } else { 0.0 };
+        let quantize = |v: f32| (v.clamp(0.0, alpha) * 255.0 + 0.5) as u8;
+        if alpha == 0.0 || self.is_identity() {
+            return rgba.map(quantize);
+        }
+        let straight = [rgba[0], rgba[1], rgba[2]].map(|v| if self.encode_srgb { li_color::convert::linear_to_srgb(v / alpha) } else { v / alpha });
+        let mut output = [0.0; 3];
+        let [r, g, b] = match &self.transform {
+            // Refused only for a transform that is not RGB → RGB; the sample then stays unconverted.
+            Some(t) if t.eval(&straight, &mut output).is_ok() => output,
+            _ => straight,
+        };
+        [quantize(r * alpha), quantize(g * alpha), quantize(b * alpha), quantize(alpha)]
+    }
+
     /// Library's 8-bit preview, encoded in `source` (including its existing soft proof) → display.
     /// Float evaluation preserves fractional destination codes until the display-only dither.
     pub fn rgb8_to_display(&self, width: usize, bytes: &[u8]) -> Vec<u8> {

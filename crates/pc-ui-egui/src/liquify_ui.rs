@@ -3,14 +3,16 @@
 //!
 //! The preview is a CPU proxy: the layer box-downsampled once to at most 1600 px
 //! (`ProxyImage`), re-rendered through the displacement field only where a dab changed it
-//! (bilinear field and source), and uploaded with a partial texture update. A dab plus its
-//! update costs well under a millisecond on a 24 MP layer (see `bench_liquify`). Strokes are
-//! recorded exactly as the engine replays them (`stroke_begin` + `stroke_segment` per point), so
-//! OK runs `filter.liquify` with the same strokes and gets the same field.
+//! (bilinear field and source), converted to monitor values as the canvas is, and uploaded with a
+//! partial texture update. A dab plus its update costs well under a millisecond on a 24 MP layer
+//! before the monitor conversion, which `bench_liquify` does not measure. Strokes are recorded
+//! exactly as the engine replays them (`stroke_begin` + `stroke_segment` per point), so OK runs
+//! `filter.liquify` with the same strokes and gets the same field.
 
 use egui::{Align2, Color32, FontId, Pos2, Rect as ERect, Sense, Stroke, TextureHandle, pos2, vec2};
 use photocraft_algo::liquify::{LiquifyField, LiquifyStroke, LiquifyTool, ProxyImage, auto_cell};
 use photocraft_doc::LayerId;
+use photocraft_engine::display_color::CanvasDisplay;
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
@@ -131,6 +133,10 @@ pub struct LiquifyDialog {
     /// The lasso polygon being drawn (document px) and whether it thaws (Alt held at pointer-down).
     lasso: Option<(bool, Vec<[f64; 2]>)>,
     proxy: ProxyImage,
+    /// How the canvas shows the document; `None` when its profile can't be converted, and the
+    /// values then show as they are.
+    display: Option<std::sync::Arc<CanvasDisplay>>,
+    /// The proxy as shown (premultiplied monitor values).
     out: Vec<[u8; 4]>,
     tex: Option<TextureHandle>,
     /// Proxy pixels to re-render and upload (x0, y0, x1, y1).
@@ -180,9 +186,14 @@ impl PreviewSelection {
     }
 }
 
-/// `new` (premultiplied RGBA8) over `old` (premultiplied RGBA, 0..1) by coverage `c`.
-fn mix(new: [u8; 4], old: [f32; 4], c: f32) -> [u8; 4] {
-    std::array::from_fn(|k| (f32::from(new[k]) * c + old[k].clamp(0.0, 1.0) * 255.0 * (1.0 - c) + 0.5).clamp(0.0, 255.0) as u8)
+/// `new` over `old` (both premultiplied) by coverage `c`.
+fn mix(new: [f32; 4], old: [f32; 4], c: f32) -> [f32; 4] {
+    std::array::from_fn(|k| old[k] + (new[k] - old[k]) * c)
+}
+
+/// A premultiplied document sample as premultiplied monitor bytes.
+fn encode_preview(display: Option<&CanvasDisplay>, rgba: [f32; 4]) -> [u8; 4] {
+    display.map_or_else(|| rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8), |d| d.premultiplied_rgba8(rgba))
 }
 
 fn union(a: Option<[usize; 4]>, b: [usize; 4]) -> Option<[usize; 4]> {
@@ -341,22 +352,17 @@ impl LiquifyDialog {
         }
     }
 
-    /// Renders proxy pixels `r` through the field, then through the selection.
+    /// Renders proxy pixels `r` through the field, then through the selection, as monitor values.
     fn render_proxy(&mut self, r: [usize; 4]) {
-        self.proxy.render(&self.field, r, &mut self.out);
-        let Some(sel) = &self.selection else { return };
-        let w = self.proxy.w;
-        let old = sel.base.as_ref().unwrap_or(&self.proxy);
-        for y in r[1]..r[3].min(self.proxy.h) {
-            for x in r[0]..r[2].min(w) {
-                let i = y * w + x;
-                if let (Some(c), Some(old), Some(new)) = (sel.proxy.get(i), old.px.get(i), self.out.get_mut(i))
-                    && *c < 1.0
-                {
-                    *new = mix(*new, *old, *c);
-                }
-            }
-        }
+        let display = self.display.as_deref();
+        let selection = self.selection.as_ref().map(|sel| (&sel.proxy, &sel.base.as_ref().unwrap_or(&self.proxy).px));
+        self.proxy.render_mapped(&self.field, r, &mut self.out, |i, new| {
+            let shown = match selection.and_then(|(coverage, old)| coverage.get(i).zip(old.get(i))) {
+                Some((c, old)) if *c < 1.0 => mix(new, *old, *c),
+                _ => new,
+            };
+            encode_preview(display, shown)
+        });
     }
 
     fn upload(&mut self, ctx: &egui::Context) {
@@ -399,6 +405,7 @@ pub fn open(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String> 
     let (layer, mut surf, _) = crate::distort_ui::active_pixels(app)?;
     let st = app.session.active().ok_or("no document")?;
     let canvas = st.doc.bounds();
+    let display = app.session.color.canvas_display(&st.doc).ok();
     let name = st.doc.layer(layer).map(|l| l.name.clone()).unwrap_or_default();
     let cell = auto_cell(canvas);
     // A smart object's filter mask shows every filter through it, a new Liquify too, whatever is
@@ -431,6 +438,7 @@ pub fn open(app: &mut PhotocraftApp, ctx: &egui::Context) -> Result<(), String> 
         cur: None,
         lasso: None,
         proxy,
+        display,
         out,
         tex: None,
         dirty: None,
@@ -665,10 +673,13 @@ fn load_backdrop(app: &PhotocraftApp, ctx: &egui::Context, layer: LayerId, canva
     let st = app.session.active()?;
     let doc = crate::distort_ui::without_layer(&st.doc, layer);
     let buf = photocraft_compose::render(&doc, canvas);
-    let mut s = photocraft_raster::Surface::new(photocraft_color::PixelFormat::RGBA8);
-    let flat: Vec<f32> = buf.px.iter().flat_map(|p| *p).collect();
-    s.write_region(canvas, &flat);
-    Some(ctx.load_texture("liquify-backdrop", crate::distort_ui::surface_image(&s, canvas, PROXY_SIDE), egui::TextureOptions::LINEAR))
+    let display = app.session.color.canvas_display(&st.doc).ok();
+    // Every `k`th pixel, so the longer side is at most `PROXY_SIDE`.
+    let k = (canvas.width().max(canvas.height()) as usize).div_ceil(PROXY_SIDE).max(1);
+    let (w, h) = ((canvas.width() as usize).div_ceil(k), (canvas.height() as usize).div_ceil(k));
+    let px = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| buf.get(canvas.x0 + (x * k) as i32, canvas.y0 + (y * k) as i32)).collect();
+    let reduced = photocraft_compose::Buffer { rect: Rect::new(0, 0, w as i32, h as i32), px };
+    Some(ctx.load_texture("liquify-backdrop", crate::canvas::display_image(display.as_deref(), &reduced, st.doc.depth), egui::TextureOptions::LINEAR))
 }
 
 /// Draws the dialog (a full-window layer over the app).
@@ -1421,6 +1432,125 @@ mod tests {
         control(&mut app, &json!({"cancel": true})).unwrap();
         assert!(app.distort.liquify.is_none());
         assert_eq!(app.session.active().unwrap().history.past_len(), 2, "cancel records nothing");
+    }
+
+    /// The Liquify proxy or backdrop texture shows the colours of the managed canvas, also after a
+    /// partial update, and opening, cancelling and an empty OK leave the document alone.
+    fn managed_preview_texture(path: &str) {
+        use photocraft_cms::Builtin;
+        for profile in [Builtin::Srgb, Builtin::ProPhotoCompat, Builtin::LinearSrgb] {
+            for depth in [8, 16, 32] {
+                for alpha in [1.0, 0.37, 0.01, 0.0] {
+                    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+                    app.session.execute("file.new", json!({"width": 120, "height": 80, "depth": depth, "background": "transparent"})).unwrap();
+                    app.sync_views();
+                    app.session
+                        .edit("fixture", |doc, active| {
+                            let id = active.unwrap();
+                            doc.layers.retain(|layer| layer.id == id);
+                            doc.icc_profile = Some(profile.profile().to_bytes());
+                            let bounds = doc.bounds();
+                            doc.layer_mut(id).unwrap().surface_mut().unwrap().fill_rect(bounds, &[0.55, 0.35, 0.25, alpha]);
+                            Ok(())
+                        })
+                        .unwrap();
+                    if path == "backdrop" {
+                        // The backdrop leaves out the edited layer: edit an empty one above.
+                        app.session.execute("layer.new.layer", json!({})).unwrap();
+                    }
+                    app.session.color.settings.monitor_profile = "srgb".into();
+                    let st = app.session.active().unwrap();
+                    let before = st.doc.clone();
+                    let layer = st.active_layer.unwrap();
+                    let steps = st.history.past_len();
+                    let display = app.session.color.canvas_display(&st.doc).unwrap();
+                    let buf = photocraft_compose::flatten(&st.doc);
+                    let image = display.to_rgba8(&buf);
+                    let expected = Color32::from_rgba_unmultiplied(image.pixels[0], image.pixels[1], image.pixels[2], image.pixels[3]);
+                    if profile == Builtin::ProPhotoCompat && alpha == 1.0 {
+                        let raw = buf.to_rgba8();
+                        assert!((0..3).any(|k| raw.pixels[k].abs_diff(image.pixels[k]) >= 4), "fixture must expose missing CMS");
+                    }
+                    let ctx = egui::Context::default();
+                    open(&mut app, &ctx).unwrap();
+                    let backdrop = (path == "backdrop").then(|| load_backdrop(&app, &ctx, layer, before.bounds()).unwrap());
+                    let texture = backdrop.as_ref().or(app.distort.liquify.as_ref().unwrap().tex.as_ref()).unwrap().id();
+                    let check = |partial| {
+                        let mut delta = ctx.tex_manager().write().take_delta();
+                        let updates = delta.set.get(&texture).expect("preview texture upload");
+                        assert_eq!(updates[0].pos.is_some(), partial);
+                        let egui::ImageData::Color(image) = &updates[0].image;
+                        assert!(
+                            image.pixels.iter().all(|p| p.to_array().iter().zip(expected.to_array()).all(|(a, b)| a.abs_diff(b) <= 2)),
+                            "{path} {profile:?}@{depth} alpha={alpha}: {:?} != {expected:?}",
+                            image.pixels[0]
+                        );
+                        delta.clear();
+                    };
+                    check(false);
+                    if path == "proxy" {
+                        let d = app.distort.liquify.as_mut().unwrap();
+                        d.mark(Rect::new(50, 35, 55, 40), false);
+                        d.render_dirty();
+                        d.upload(&ctx);
+                        check(true);
+                    }
+                    cancel(&mut app);
+                    assert!(std::sync::Arc::ptr_eq(&before, &app.session.active().unwrap().doc));
+                    assert_eq!(app.session.active().unwrap().history.past_len(), steps);
+                    open(&mut app, &ctx).unwrap();
+                    commit(&mut app).unwrap();
+                    assert!(std::sync::Arc::ptr_eq(&before, &app.session.active().unwrap().doc));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn managed_preview_proxy_texture_matches_canvas() {
+        managed_preview_texture("proxy");
+    }
+
+    #[test]
+    fn managed_preview_backdrop_texture_matches_canvas() {
+        managed_preview_texture("backdrop");
+    }
+
+    #[test]
+    fn unavailable_display_transform_keeps_liquify_and_backdrop_visible() {
+        use photocraft_cms::{Builtin, ProfileClass};
+        let mut profile = Builtin::ProPhotoCompat.profile().clone();
+        profile.class = ProfileClass::Abstract;
+        let bytes = profile.with_encoded_bytes().to_bytes();
+        let mut app = app_with_layer();
+        app.session
+            .edit("Unsupported display source", |doc, _| {
+                doc.icc_profile = Some(bytes);
+                Ok(())
+            })
+            .unwrap();
+        app.session.color.settings.monitor_profile = "srgb".into();
+        let st = app.session.active().unwrap();
+        let (before, layer) = (st.doc.clone(), st.active_layer.unwrap());
+        assert!(app.session.color.canvas_display(&before).is_err(), "the parsed RGB profile must reach the unsupported transform branch");
+        let canvas = |doc: &photocraft_doc::Document| crate::canvas::display_image(None, &photocraft_compose::flatten(doc), doc.depth);
+        let mut edited = (*before).clone();
+        edited.layers.retain(|l| l.id == layer);
+        let ctx = egui::Context::default();
+        open(&mut app, &ctx).unwrap();
+        let backdrop = load_backdrop(&app, &ctx, layer, before.bounds()).expect("same fallback as the canvas");
+        let d = app.distort.liquify.as_ref().unwrap();
+        assert!(d.display.is_none());
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let others = crate::distort_ui::without_layer(&before, layer);
+        for (texture, expected) in [(d.tex.as_ref().unwrap().id(), canvas(&edited)), (backdrop.id(), canvas(&others))] {
+            let egui::ImageData::Color(image) = &delta.set.get(&texture).unwrap()[0].image;
+            assert_eq!(image.size, expected.size);
+            assert!(image.pixels.iter().zip(&expected.pixels).all(|(a, b)| a.to_array().iter().zip(b.to_array()).all(|(a, b)| a.abs_diff(b) <= 2)));
+        }
+        delta.clear();
+        cancel(&mut app);
+        assert!(std::sync::Arc::ptr_eq(&before, &app.session.active().unwrap().doc));
     }
 }
 

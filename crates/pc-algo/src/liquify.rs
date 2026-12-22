@@ -721,6 +721,12 @@ impl ProxyImage {
     /// Renders proxy pixels `r` (proxy coordinates) through the field into `out` (premultiplied
     /// RGBA8, `w × h`): bilinear field, bilinear source.
     pub fn render(&self, field: &LiquifyField, r: [usize; 4], out: &mut [[u8; 4]]) {
+        self.render_mapped(field, r, out, |_, rgba| rgba.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
+    }
+
+    /// Like [`Self::render`], with `encode` making the bytes at an index of `out` from the
+    /// interpolated sample there (premultiplied, neither clipped nor quantised).
+    pub fn render_mapped(&self, field: &LiquifyField, r: [usize; 4], out: &mut [[u8; 4]], encode: impl Fn(usize, [f32; 4]) -> [u8; 4] + Sync) {
         let [x0, y0, x1, y1] = [r[0].min(self.w), r[1].min(self.h), r[2].min(self.w), r[3].min(self.h)];
         if x0 >= x1 || y0 >= y1 {
             return;
@@ -737,10 +743,8 @@ impl ProxyImage {
                 let (fu, fv) = ((u - iu) as f32, (v - iv) as f32);
                 let at = |x: f64, y: f64| self.px[(y.clamp(0.0, (self.h - 1) as f64) as usize) * self.w + x.clamp(0.0, (self.w - 1) as f64) as usize];
                 let (a, b, c, e) = (at(iu, iv), at(iu + 1.0, iv), at(iu, iv + 1.0), at(iu + 1.0, iv + 1.0));
-                *slot = std::array::from_fn(|k| {
-                    let v = (a[k] * (1.0 - fu) + b[k] * fu) * (1.0 - fv) + (c[k] * (1.0 - fu) + e[k] * fu) * fv;
-                    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-                });
+                let rgba = std::array::from_fn(|k| (a[k] * (1.0 - fu) + b[k] * fu) * (1.0 - fv) + (c[k] * (1.0 - fu) + e[k] * fu) * fv);
+                *slot = encode(y * self.w + x, rgba);
             }
         };
         let rows = &mut out[y0 * self.w..y1 * self.w];
@@ -1053,5 +1057,22 @@ mod tests {
             }
         }
         assert!(bad < 96 * 64 / 50, "{bad}");
+    }
+
+    #[test]
+    fn mapped_previews_encode_float_samples_only_in_the_dirty_region() {
+        let mut source = Surface::new(PixelFormat::new(ColorMode::Rgb, SampleType::F32, true));
+        source.fill_rect(bounds(), &[4.0, 0.002, 0.25, 0.5]);
+        let proxy = ProxyImage::new(&source, bounds(), 96);
+        let mut out = vec![[0; 4]; 96 * 64];
+        proxy.render_mapped(&LiquifyField::new(bounds(), 8.0), [10, 10, 12, 12], &mut out, |i, p| {
+            assert!([970, 971, 1066, 1067].contains(&i), "index {i} is outside the region");
+            for (value, expected) in p.into_iter().zip([2.0, 0.001, 0.125, 0.5]) {
+                assert!((value - expected).abs() < 1e-6, "working floats must precede clipping/quantisation");
+            }
+            [17, 33, 65, 128]
+        });
+        assert_eq!(out.iter().filter(|p| **p != [0; 4]).count(), 4);
+        assert_eq!(out[10 * 96 + 10], [17, 33, 65, 128]);
     }
 }

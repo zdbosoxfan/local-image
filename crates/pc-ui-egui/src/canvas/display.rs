@@ -31,7 +31,7 @@ pub(super) fn buffer_to_image(buf: &photocraft_compose::Buffer) -> egui::ColorIm
 
 /// A composite as monitor pixels: document profile → monitor profile (nothing to do in the
 /// common sRGB-on-sRGB case).
-pub(super) fn display_image(
+pub(crate) fn display_image(
     display: Option<&photocraft_engine::display_color::CanvasDisplay>,
     buf: &photocraft_compose::Buffer,
     depth: photocraft_doc::SampleType,
