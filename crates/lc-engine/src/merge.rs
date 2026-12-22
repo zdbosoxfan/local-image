@@ -117,11 +117,7 @@ impl BatchMergeJob {
             }
             let bytes = (self.source.read)(path)?;
             let metadata = lightcraft_meta::extract(&bytes);
-            let raw_info = if lightcraft_raw::probe(&bytes).is_some() {
-                Some(lightcraft_raw::probe_info(&bytes).map_err(|e| format!("{path}: {e}"))?)
-            } else {
-                None
-            };
+            let raw_info = raw_header(path, &bytes)?;
             let exposure = lightcraft_merge::frame::exif_exposure(&metadata)
                 .or_else(|| raw_info.as_ref().and_then(|info| lightcraft_merge::frame::exif_exposure(&info.metadata)));
             let capture = metadata
@@ -277,6 +273,23 @@ pub type ProgressFn<'a> = dyn Fn(f32, &str) -> bool + Sync + 'a;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// The header of the raw file `bytes`; `None` when it isn't a raw.
+fn raw_header(path: &str, bytes: &[u8]) -> std::result::Result<Option<lightcraft_raw::RawInfo>, String> {
+    if lightcraft_raw::probe(bytes).is_none() {
+        return Ok(None);
+    }
+    lightcraft_raw::probe_info(bytes).map(Some).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The [`Frame::exposure`] that [`lightcraft_merge::load_frame`] would give `bytes`, from its headers.
+fn header_exposure(path: &str, bytes: &[u8]) -> std::result::Result<Option<f64>, String> {
+    use lightcraft_merge::frame::exif_exposure;
+    if let Some(ev) = exif_exposure(&lightcraft_meta::extract(bytes)) {
+        return Ok(Some(ev));
+    }
+    Ok(raw_header(path, bytes)?.and_then(|info| exif_exposure(&info.metadata)))
 }
 
 impl MergeJob {
@@ -527,10 +540,20 @@ impl MergeJob {
                 let b = if *bracket >= 2 {
                     *bracket
                 } else {
-                    let mut detection = self.clone();
-                    detection.preview = Some(128);
-                    let frames = detection.load(false, false, progress, (0.0, 0.2))?;
-                    detect_bracket(&frames).ok_or("could not detect the bracket size from EXIF; set it")?
+                    let mut exposures = Vec::with_capacity(self.sources.len());
+                    for (i, (_, path)) in self.sources.iter().enumerate() {
+                        if !progress(0.2 * i as f32 / self.sources.len() as f32, "Reading photos") {
+                            return Err("cancelled".into());
+                        }
+                        let bytes = (self.read)(path)?;
+                        let exposure = header_exposure(path, &bytes)?;
+                        if exposure.is_none() {
+                            // a photo that can't be read is reported as that, not as missing EXIF
+                            lightcraft_merge::load_frame(&bytes, Some(128), false).map_err(|e| format!("{path}: {e}"))?;
+                        }
+                        exposures.push(exposure);
+                    }
+                    detect_bracket(&exposures).ok_or("could not detect the bracket size from EXIF; set it")?
                 };
                 if !self.sources.len().is_multiple_of(b) || self.sources.len() / b < 2 {
                     return Err(format!("{} photos don't form brackets of {b} for at least two positions", self.sources.len()));
@@ -691,9 +714,9 @@ fn pano_info(r: &lightcraft_merge::PanoResult, sources: &[(PhotoId, String)]) ->
     })
 }
 
-/// Bracket size from EXIF: the smallest period of the exposure sequence (≥ 2).
-pub fn detect_bracket(frames: &[Frame]) -> Option<usize> {
-    let ev: Vec<f64> = frames.iter().map(|f| f.exposure).collect::<Option<_>>()?;
+/// Bracket size from the photos' [`Frame::exposure`]s: the smallest period of the sequence (≥ 2).
+pub fn detect_bracket(exposures: &[Option<f64>]) -> Option<usize> {
+    let ev: Vec<f64> = exposures.iter().copied().collect::<Option<_>>()?;
     let n = ev.len();
     (2..=n / 2).find(|&b| n.is_multiple_of(b) && (0..n).all(|k| (ev[k] - ev[k % b]).abs() < 0.2) && (1..b).any(|k| (ev[k] - ev[0]).abs() > 0.5))
 }
@@ -971,6 +994,17 @@ mod tests {
         let output = jobs[0].run(&|_, _| true).unwrap();
         let merged = lightcraft_raw::probe_info(&output.dng).unwrap();
         assert_eq!((merged.developed_size(), merged.orientation), ((48, 32), lightcraft_geom::Orientation::Normal));
+    }
+
+    #[test]
+    fn bracket_size_is_detected_from_the_photos_headers() {
+        let source = batch_fixture().source;
+        let exposures: Vec<_> = source.sources[..6].iter().map(|(_, path)| header_exposure(path, &(source.read)(path).unwrap()).unwrap()).collect();
+        // log2(t · ISO / N²) at 1/125 s, ISO 100, f/8, shifted by each frame's bracket step
+        for (exposure, step) in exposures.iter().zip([-2.0, 0.0, 2.0, -2.0, 0.0, 2.0]) {
+            assert!((exposure.unwrap() - step + 6.3219).abs() < 0.01, "{exposure:?} at {step}");
+        }
+        assert_eq!(detect_bracket(&exposures), Some(3));
     }
 
     #[test]
