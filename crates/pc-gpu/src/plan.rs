@@ -1106,7 +1106,7 @@ impl<'a> Planner<'a> {
         }
         for &(i, e) in &rev {
             if let Effect::OuterGlow(g) = e {
-                let paint = self.glow_paint(g, anchor);
+                let paint = self.glow_paint(g, anchor, false);
                 w = self.paint(w, content, Cov::Map(map(i, 0), 0.0), &paint, g.common.blend, g.common.opacity, 0, clip, sb);
             }
         }
@@ -1158,7 +1158,7 @@ impl<'a> Planner<'a> {
         }
         for &(i, e) in &rev {
             if let Effect::InnerGlow(g) = e {
-                let paint = self.glow_paint(g, anchor);
+                let paint = self.glow_paint(g, anchor, true);
                 l = self.paint(l, content, Cov::Map(map(i, 0), 0.0), &paint, g.common.blend, g.common.opacity, F_REL, clip, sb);
             }
         }
@@ -1349,9 +1349,9 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn glow_paint(&self, g: &'a Glow, anchor: (f64, f64)) -> Paint<'a> {
+    fn glow_paint(&self, g: &'a Glow, anchor: (f64, f64), inner: bool) -> Paint<'a> {
         match &g.paint {
-            FxPaint::Gradient(gradient) => Paint::GlowGradient(gradient, photocraft_compose::effects::glow_gradient_gain(g.range)),
+            FxPaint::Gradient(gradient) => Paint::GlowGradient(gradient, photocraft_compose::effects::glow_gradient_gain(g.range), inner),
             p => self.fx_paint(p, anchor),
         }
     }
@@ -1396,9 +1396,11 @@ impl<'a> Planner<'a> {
                 p.params[2][2] = 1.0;
                 p.lut = Some(std::sync::Arc::new(gradient_rows(g)));
             }
-            Paint::GlowGradient(g, gain) => {
-                // effects::paint_glow: the gradient at 1 - strength, opaque from 1 / gain.
+            Paint::GlowGradient(g, gain, whole_shape) => {
+                // effects::paint_glow: the gradient at 1 - strength, opaque from 1 / gain, or
+                // over the whole shape (p0.y = 1) for an inner glow.
                 p.params[0][0] = *gain;
+                p.params[0][1] = if *whole_shape { 1.0 } else { 0.0 };
                 p.params[2][2] = 4.0;
                 p.lut = Some(std::sync::Arc::new(gradient_rows(g)));
             }
@@ -1457,8 +1459,9 @@ enum Paint<'a> {
     None,
     Color([f32; 3]),
     Gradient(&'a Gradient),
-    /// A glow's gradient with its opacity gain (`effects::paint_glow`).
-    GlowGradient(&'a Gradient, f32),
+    /// A glow's gradient with its opacity gain, and whether it colours the whole shape, as an
+    /// inner glow's does (`effects::paint_glow`).
+    GlowGradient(&'a Gradient, f32, bool),
     Pattern(&'a Pattern, Placement),
 }
 

@@ -898,17 +898,29 @@ pub fn glow_gradient_gain(range: f32) -> f32 {
 
 /// A glow's paint over its map `m`. A gradient runs along the glow rather than across the
 /// canvas: Photoshop colours the glow where its (ranged, contoured) strength is `v` with the
-/// gradient at `1 - v`, so the first stop hugs the edge, and the glow is opaque from `v = range²`
+/// gradient at `1 - v`, so the first stop hugs the edge. An outer glow is opaque from `v = range²`
 /// on (photoshop corpus outer-glow-gradient.psd: 1.4/255 mean, against bands across the canvas;
-/// psd-tools layer_params.psd). Glows have no gradient angle, style or Reverse.
+/// psd-tools layer_params.psd). An inner glow passes `whole_shape`, the shape's coverage: its
+/// gradient colours the whole layer, with the gradient's own opacity. Glows have no gradient
+/// angle, style or Reverse.
 #[allow(clippy::too_many_arguments)]
-fn paint_glow(dst: &mut Buffer, m: &Map, g: &Glow, shape_bounds: Rect, anchor: (f64, f64), big: Rect, patterns: &PreparedPatterns<'_>) {
+fn paint_glow(
+    dst: &mut Buffer,
+    m: &Map,
+    g: &Glow,
+    whole_shape: Option<&Map>,
+    shape_bounds: Rect,
+    anchor: (f64, f64),
+    big: Rect,
+    patterns: &PreparedPatterns<'_>,
+) {
     let FxPaint::Gradient(gradient) = &g.paint else {
         return paint_fx(dst, m, &g.paint, shape_bounds, anchor, big, g.common.blend, g.common.opacity, patterns);
     };
     let prepared = PreparedGradient::new(gradient);
     let gain = glow_gradient_gain(g.range);
-    let strength = Map { w: m.w, h: m.h, v: m.v.iter().map(|v| (v * gain).min(1.0)).collect() };
+    let outer = || Map { w: m.w, h: m.h, v: m.v.iter().map(|v| (v * gain).min(1.0)).collect() };
+    let strength = whole_shape.cloned().unwrap_or_else(outer);
     paint(dst, &strength, |i| prepared.sample(1.0 - m.v.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0)), g.common.blend, g.common.opacity);
 }
 
@@ -1511,7 +1523,7 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     }
     for (i, e) in rev() {
         if let Effect::OuterGlow(g) = e {
-            paint_glow(&mut work, &fx(i, 0), g, sb, anchor, big, patterns);
+            paint_glow(&mut work, &fx(i, 0), g, None, sb, anchor, big, patterns);
         }
     }
 
@@ -1579,7 +1591,7 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
     }
     for (i, e) in rev() {
         if let Effect::InnerGlow(g) = e {
-            paint_glow(&mut lay, &rel(fx(i, 0)), g, sb, anchor, big, patterns);
+            paint_glow(&mut lay, &rel(fx(i, 0)), g, Some(&full), sb, anchor, big, patterns);
         }
     }
     for (i, e) in rev() {
@@ -1836,6 +1848,8 @@ pub fn distance_field(kind: FieldKind, alpha: Vec<f32>, w: usize, h: usize) -> V
     }
 }
 
+#[cfg(test)]
+mod inner_glow_gradient_render_tests;
 #[cfg(test)]
 mod inner_glow_size_one_tests;
 #[cfg(test)]
