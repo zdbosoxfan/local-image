@@ -396,3 +396,111 @@ fn replacing_missing_fonts_keeps_resolved_runs_with_the_same_family_label() {
     assert_eq!(runs[1].style.font_family, "JetBrains Mono");
     assert_eq!(runs[1].style.postscript_name, None);
 }
+
+/// `source` renamed in memory to `family` with the PostScript name `ps`; no font file is added.
+fn renamed_face(source: &[u8], family: &str, ps: &str) -> Vec<u8> {
+    let mut bytes = source.to_vec();
+    let count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+    let record = (0..count).map(|i| 12 + i * 16).find(|r| &bytes[*r..*r + 4] == b"name").unwrap();
+    let names = [(1u16, family), (2, "Regular"), (6, ps), (16, family), (17, "Regular")];
+    let mut table: Vec<u8> = [0u16, names.len() as u16, (6 + names.len() * 12) as u16].iter().flat_map(|v| v.to_be_bytes()).collect();
+    let mut strings = Vec::new();
+    for (id, value) in names {
+        let encoded: Vec<u8> = value.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for n in [3, 1, 0x409, id, encoded.len() as u16, strings.len() as u16] {
+            table.extend(n.to_be_bytes());
+        }
+        strings.extend(encoded);
+    }
+    table.extend(strings);
+    let offset = bytes.len() as u32;
+    bytes[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
+    bytes[record + 12..record + 16].copy_from_slice(&(table.len() as u32).to_be_bytes());
+    bytes.extend(table);
+    bytes
+}
+
+const FACE_GAP: &str = "Face Gap Probe";
+const FACE_GAP_REGULAR: &str = "FaceGapProbe-Regular";
+const FACE_GAP_BLACK: &str = "FaceGapProbe-Black";
+
+fn face_gap_style(ps: Option<&str>, weight: u16) -> photocraft_doc::text::CharStyle {
+    photocraft_doc::text::CharStyle { font_family: FACE_GAP.into(), postscript_name: ps.map(str::to_string), weight, size_pt: 26.0, ..Default::default() }
+}
+
+/// Registers the family with its Regular face only in the shared engine the commands use.
+fn install_face_gap_regular() {
+    let mut engine = photocraft_text::shared().lock().unwrap_or_else(|e| e.into_inner());
+    if !engine.fonts.has_family(FACE_GAP) {
+        engine.fonts.register_font_data(renamed_face(photocraft_text::fonts::INTER_REGULAR, FACE_GAP, FACE_GAP_REGULAR));
+    }
+    assert!(engine.fonts.has_family(FACE_GAP), "the test face is registered");
+}
+
+#[test]
+fn an_installed_family_without_the_stored_face_is_missing() {
+    let mut fonts = photocraft_text::FontDb::new();
+    fonts.register_font_data(renamed_face(photocraft_text::fonts::INTER_REGULAR, FACE_GAP, FACE_GAP_REGULAR));
+    assert!(fonts.has_family(FACE_GAP));
+
+    let black = face_gap_style(Some(FACE_GAP_BLACK), 900);
+    assert!(style_font_missing(&mut fonts, &black), "only Regular is installed: the Black face is missing");
+    assert_eq!(missing_font_name(&mut fonts, &black).as_deref(), Some("Face Gap Probe Black"), "reported by family and face");
+
+    // Each of these is drawn in a face the family has, so none is missing.
+    for (case, style) in [
+        ("the stored face itself", face_gap_style(Some(FACE_GAP_REGULAR), 400)),
+        ("another name at an installed weight and slant", face_gap_style(Some("FaceGapProbe-Book"), 400)),
+        ("a weight set without a PostScript name", face_gap_style(None, 900)),
+        ("a PostScript name of another family", face_gap_style(Some("SomeOtherFamily-Black"), 900)),
+    ] {
+        assert!(!style_font_missing(&mut fonts, &style), "{case} is not missing");
+    }
+}
+
+#[test]
+fn the_type_commands_report_and_replace_a_missing_face() {
+    install_face_gap_regular();
+    let mut s = session(8);
+    let created = s
+        .execute("type.create", json!({"x": 20, "y": 70, "text": "Ab", "size": 36, "font": FACE_GAP, "weight": 900, "postscriptName": FACE_GAP_BLACK}))
+        .unwrap();
+    let id = LayerId(created["layer"].as_u64().unwrap());
+    assert_eq!(s.execute("type.resolveMissingFonts", json!({})).unwrap()["missing"], json!(["Face Gap Probe Black"]));
+
+    let out = s.execute("type.resolveMissingFonts", json!({"map": {"Face Gap Probe Black": FACE_GAP}})).unwrap();
+    assert_eq!(out["replaced"], 1, "{out}");
+    let style = text(&s, id).char_runs()[0].style.clone();
+    assert_eq!((style.font_family.as_str(), style.postscript_name), (FACE_GAP, None), "the replacement is the family's installed face");
+    assert_eq!(s.execute("type.resolveMissingFonts", json!({})).unwrap()["missing"], json!([]));
+}
+
+/// Image Size re-renders type. Imported type in a face that isn't installed keeps the file's
+/// pixels (resampled), as type in a missing family does; in the installed face it is redrawn.
+#[test]
+fn image_size_keeps_the_file_pixels_of_type_in_a_missing_face() {
+    install_face_gap_regular();
+    for (ps, weight, kept) in [(FACE_GAP_BLACK, 900, true), (FACE_GAP_REGULAR, 400, false)] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 100, "height": 100})).unwrap();
+        let drawn = s
+            .edit("type", |doc, active| {
+                let content = "Hello!".to_string();
+                let runs = vec![photocraft_doc::text::TextRun { len: content.len(), style: face_gap_style(Some(ps), weight) }];
+                let mut t = TextLayer { text: content, font_family: FACE_GAP.into(), size_pt: 26.0, runs, ..Default::default() };
+                t.transform = Affine::translate(10.0, 60.0);
+                // One flat colour the text engine would never draw, so a re-render shows.
+                let fmt = doc.pixel_format();
+                let mut cache = photocraft_raster::Surface::new(fmt);
+                cache.fill_rect(photocraft_geom::Rect::new(10, 20, 90, 60), &photocraft_raster::from_rgba(&fmt, [0.4, 0.2, 0.6, 1.0]));
+                let drawn = cache.rgba(50, 40);
+                t.cache = Some(cache);
+                *active = Some(doc.insert_above(None, Layer::new("Hello!", LayerContent::Text(t))));
+                Ok(drawn)
+            })
+            .unwrap();
+        s.execute("image.imageSize", json!({"width": 50, "height": 50, "resample": "bilinear"})).unwrap();
+        let LayerContent::Text(t) = &s.active().unwrap().doc.layers.last().unwrap().content else { panic!("type layer") };
+        assert_eq!(t.cache.as_ref().unwrap().rgba(25, 20) == drawn, kept, "{ps}: the file's pixels are kept only for the missing face");
+    }
+}

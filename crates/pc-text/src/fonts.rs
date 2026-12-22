@@ -300,6 +300,18 @@ impl FontDb {
             .collect()
     }
 
+    /// Whether `family` has a face that draws `weight` and `italic` as asked: a face of that weight
+    /// and slant, or a variable face whose axes reach them. A family with only other faces draws
+    /// such text in a different face.
+    pub fn family_draws_face(&mut self, family: &str, weight: u16, italic: bool) -> bool {
+        let w = f32::from(weight);
+        self.faces(family).iter().any(|f| {
+            let slants = f.axes.iter().any(|(tag, ..)| tag == "ital" || tag == "slnt");
+            let weighs = f.axes.iter().any(|(tag, min, _, max)| tag == "wght" && (*min..=*max).contains(&w));
+            (f.italic == italic || (italic && slants)) && (f.weight.round() as u16 == weight || weighs)
+        })
+    }
+
     /// Finds a face by PostScript name (as stored in PSD files): exact match by reading the
     /// `name` table of candidate faces, else a heuristic split (`Arial-BoldMT` → Arial, 700).
     pub fn resolve_postscript(&mut self, ps: &str) -> ResolvedFont {
@@ -348,6 +360,26 @@ impl FontDb {
             }
         }
         None
+    }
+}
+
+/// Style name ("Regular", "Bold Italic", …) of a face of this weight and slant.
+pub fn fallback_style(weight: f32, italic: bool) -> String {
+    let name = match weight.round() as i32 {
+        ..=150 => "Thin",
+        151..=250 => "ExtraLight",
+        251..=350 => "Light",
+        351..=450 => "Regular",
+        451..=550 => "Medium",
+        551..=650 => "SemiBold",
+        651..=750 => "Bold",
+        751..=850 => "ExtraBold",
+        _ => "Black",
+    };
+    match (name, italic) {
+        ("Regular", true) => "Italic".into(),
+        (_, true) => format!("{name} Italic"),
+        (_, false) => name.into(),
     }
 }
 

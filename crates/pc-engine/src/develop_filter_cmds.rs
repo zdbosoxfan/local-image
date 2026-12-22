@@ -94,6 +94,7 @@ fn develop_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         s.edit("Camera Raw Filter", |doc, _| {
             let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
             let LayerContent::Smart(sm) = &mut l.content else { return Err(bad(DEVELOP, "`index` needs a smart object")) };
+            crate::smart_cmds::refuse_kept_filter(sm, None)?;
             let f = sm.smart_filters.get_mut(index).ok_or_else(|| bad(DEVELOP, format!("no smart filter {index}")))?;
             if f.command != DEVELOP {
                 return Err(bad(DEVELOP, format!("smart filter {index} is not a Camera Raw Filter")));

@@ -67,6 +67,182 @@ fn create_masks_the_layer_with_the_selection() {
     assert_eq!(flat.px[20 * 48 + 30], [1.0, 1.0, 1.0, 1.0]);
 }
 
+fn add_layer(s: &mut Session, name: &str) -> LayerId {
+    LayerId(s.execute("layer.new.layer", json!({"name": name})).unwrap()["layer"].as_u64().unwrap())
+}
+
+fn names(s: &Session) -> Vec<String> {
+    s.active().unwrap().doc.layers.iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn an_empty_pixel_layer_becomes_the_gradient_fill_layer_in_place() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    let steps = s.active().unwrap().history.past_len();
+    let r = s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(r["layer"].as_u64(), Some(top.0));
+    assert_eq!(names(&s), ["Background", "Top"], "the layer count and names do not change");
+    let d = s.active().unwrap();
+    assert_eq!(d.active_layer, Some(top));
+    let l = d.doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)), "{}", l.content.kind_name());
+    let m = l.mask.as_ref().expect("a white mask");
+    assert_eq!((m.value(0, 0), m.value(47, 31)), (1.0, 1.0));
+    assert_eq!(d.history.past_len(), steps + 1, "one history state");
+    assert_eq!(d.history.undo_label(), Some("New Gradient Fill Layer"));
+    // Undo restores the empty pixel layer.
+    s.execute("edit.undo", json!({})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Raster(_)) && l.mask.is_none());
+}
+
+#[test]
+fn a_layer_with_pixels_or_the_background_gets_a_new_layer_above() {
+    let mut s = session(8, "white");
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Gradient Fill 1"]);
+
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Top", "Gradient Fill 1"]);
+    assert!(matches!(s.active().unwrap().doc.layer(top).unwrap().content, LayerContent::Raster(_)));
+}
+
+#[test]
+fn a_hidden_or_locked_empty_layer_keeps_getting_a_new_layer() {
+    for props in [json!({"visible": false}), json!({"locks": {"all": true}})] {
+        let mut s = session(8, "white");
+        let top = add_layer(&mut s, "Top");
+        s.execute("layer.setProps", props.clone()).unwrap();
+        s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+        assert_eq!(names(&s), ["Background", "Top", "Gradient Fill 1"], "{props}");
+        assert!(matches!(s.active().unwrap().doc.layer(top).unwrap().content, LayerContent::Raster(_)), "{props}");
+    }
+}
+
+#[test]
+fn an_empty_layer_in_a_locked_or_hidden_group_keeps_getting_a_new_layer() {
+    for mut props in [json!({"visible": false}), json!({"locks": {"all": true}})] {
+        let mut s = session(8, "white");
+        let top = add_layer(&mut s, "Top");
+        props["layer"] = s.execute("layer.groupLayers", json!({})).unwrap()["layer"].clone();
+        s.execute("layer.setProps", props.clone()).unwrap();
+        assert!(convert_target(&s.active().unwrap().doc, Some(top)).is_none(), "{props}");
+    }
+}
+
+#[test]
+fn several_selected_layers_keep_getting_a_new_layer_above_the_active_one() {
+    let mut s = session(8, "white");
+    let lower = add_layer(&mut s, "Lower");
+    let upper = add_layer(&mut s, "Upper");
+    s.execute("layer.setProps", json!({"locks": {"all": true}})).unwrap();
+    add_layer(&mut s, "Top");
+    s.execute("layer.select", json!({"layer": upper.0})).unwrap();
+    s.execute("layer.select", json!({"layer": lower.0, "mode": "add"})).unwrap();
+    let d = s.active().unwrap();
+    assert_eq!((d.active_layer, d.selected_layers()), (Some(lower), vec![lower, upper]));
+    let r = s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Lower", "Gradient Fill 1", "Upper", "Top"]);
+    let fill = LayerId(r["layer"].as_u64().unwrap());
+    let d = s.active().unwrap();
+    assert_eq!((d.active_layer, d.selected_layers()), (Some(fill), vec![fill]), "the new layer is the only selected one");
+    assert!(matches!(d.doc.layer(lower).unwrap().content, LayerContent::Raster(_)));
+}
+
+#[test]
+fn the_converted_layer_keeps_its_link_effects_and_fill_opacity() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.edit("layer properties", |d, _| {
+        let l = d.layer_mut(top).unwrap();
+        l.link_group = Some(7);
+        l.effects.enabled = true;
+        l.effects.reference = Some((3.0, 4.0));
+        l.fill_opacity = 0.5;
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    assert_eq!(l.link_group, Some(7));
+    assert!(l.effects.enabled);
+    assert_eq!(l.effects.reference, Some((3.0, 4.0)));
+    assert_eq!(l.fill_opacity, 0.5);
+}
+
+#[test]
+fn the_converted_layer_keeps_its_psd_id() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.edit("layer properties", |d, _| {
+        d.layer_mut(top).unwrap().psd_id = Some(42);
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    assert_eq!(l.psd_id, Some(42), "the PSD layer id stays stable across round trips");
+}
+
+#[test]
+fn with_a_selection_the_converted_layers_mask_is_the_selection() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.execute("select.rect", json!({"x": 4, "y": 4, "width": 10, "height": 8})).unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Top"]);
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    let m = l.mask.as_ref().unwrap();
+    assert_eq!((m.value(5, 5), m.value(30, 20)), (1.0, 0.0));
+}
+
+#[test]
+fn the_converted_layer_keeps_the_psd_blocks_that_dont_describe_a_content_kind() {
+    let mut s = session(8, "white");
+    let top = add_layer(&mut s, "Top");
+    s.edit("layer properties", |d, _| {
+        let l = d.layer_mut(top).unwrap();
+        for key in [b"lyvr", b"lnkE", b"lmfx", b"SoCo", b"TySh", b"vmsk", b"liVF"] {
+            l.psd_blocks.push((*key, std::sync::Arc::new(vec![0, 0, 0, 16])));
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    let l = s.active().unwrap().doc.layer(top).unwrap();
+    assert!(matches!(l.content, LayerContent::Fill(_)));
+    let keys: Vec<&[u8; 4]> = l.psd_blocks.iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, [b"lyvr", b"lnkE", b"lmfx"], "the layer version, link and effects blocks stay; the content-kind blocks go");
+}
+
+#[test]
+fn a_video_layer_with_an_empty_current_frame_gets_a_new_layer_above() {
+    let mut s = session(8, "white");
+    let video = add_layer(&mut s, "Video");
+    s.edit("video layer", |d, _| {
+        let l = d.layer_mut(video).unwrap();
+        let fmt = l.surface().unwrap().format();
+        let mut painted = photocraft_raster::Surface::new(fmt);
+        painted.fill_rect(Rect::new(4, 4, 12, 12), &[1.0, 0.0, 0.0, 1.0]);
+        // The current frame (0) is empty; frame 1 holds pixels.
+        l.video = Some(photocraft_doc::VideoData::new(vec![photocraft_raster::Surface::new(fmt), painted], 24.0));
+        Ok(())
+    })
+    .unwrap();
+    s.execute(CREATE, json!({"from": [0, 0], "to": [48, 0]})).unwrap();
+    assert_eq!(names(&s), ["Background", "Video", "Gradient Fill 1"], "a new layer above, not a conversion");
+    let l = s.active().unwrap().doc.layer(video).unwrap();
+    assert!(matches!(l.content, LayerContent::Raster(_)), "the video layer is still a pixel layer");
+    assert_eq!(l.video.as_ref().unwrap().frames.len(), 2, "its frames are intact");
+}
+
 /// Pixel parity: a live gradient composites exactly like painting the same drag.
 fn parity(depth: u32, background: &str, extra: Value, select: bool, tol: f32) {
     for style in STYLES {

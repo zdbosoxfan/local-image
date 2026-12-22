@@ -572,6 +572,7 @@ pub(crate) fn add_smart_filter(doc: &mut Document, id: LayerId, sf: photocraft_d
     let profile = crate::color_cmds::composite_profile(doc);
     let sm = smart_mut(doc, id)?;
     if renderable {
+        refuse_kept_filter(sm, None)?;
         if let Some(sel) = selection
             && sm.filter_mask.is_none()
         {
@@ -1029,12 +1030,35 @@ fn update_all(s: &mut Session) -> Result<Value> {
 // Smart filter editing
 
 fn edit_filters(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&mut SmartObject) -> Result<()>) -> Result<Value> {
+    edit_filters_excluding(s, p, label, |sm| {
+        f(sm)?;
+        Ok(None)
+    })
+}
+
+/// [`edit_filters`] for an edit that may remove a filter: `f` returns the index it removed.
+fn edit_filters_excluding(s: &mut Session, p: &Value, label: &str, f: impl FnOnce(&mut SmartObject) -> Result<Option<usize>>) -> Result<Value> {
     let id = layer_param(s, p)?;
     s.edit(label, |doc, _| {
-        f(smart_mut(doc, id)?)?;
+        let sm = smart_mut(doc, id)?;
+        let current = sm.clone();
+        let removed = f(sm)?;
+        if !sm.smart_filters.is_empty() {
+            refuse_kept_filter(&current, removed)?;
+        }
         refresh_or_fail(doc, id)?;
         Ok(json!({"layer": id.0}))
     })
+}
+
+/// Refuses to re-render `sm` while it shows a filter this build can't apply, other than the one at
+/// `removed`: that filter's effect is only in the cached pixels the file came with, so a re-render
+/// would lose it for good.
+pub(crate) fn refuse_kept_filter(sm: &SmartObject, removed: Option<usize>) -> Result<()> {
+    let mut shown = sm.smart_filters.iter().enumerate().filter(|(i, f)| sm.filters_enabled && f.visible && Some(*i) != removed);
+    let Some((_, f)) = shown.find(|(_, f)| crate::commands::find(&f.command).is_none()) else { return Ok(()) };
+    let name = f.params.get("name").and_then(Value::as_str).unwrap_or(&f.command);
+    Err(other(format!("the {name} smart filter is not supported, so changing the smart filters would lose its effect; delete it first")))
 }
 
 fn filter_index(cmd: &str, p: &Value, sm: &SmartObject) -> Result<usize> {
@@ -1086,8 +1110,8 @@ fn set_filter_params(s: &mut Session, p: &Value) -> Result<Value> {
     edit_filters(s, p, "Edit Smart Filter", |sm| {
         let i = filter_index(CMD, p, sm)?;
         let f = &mut sm.smart_filters[i];
-        if f.command == photocraft_io::smart_map::UNSUPPORTED_FILTER {
-            return Err(bad(CMD, "this Photoshop filter isn't implemented in PhotoCraft: it is kept as is (it can be hidden, moved or deleted)"));
+        if crate::commands::find(&f.command).is_none() {
+            return Err(bad(CMD, "this smart filter isn't implemented in PhotoCraft: it is kept as is (it can only be deleted)"));
         }
         if replace {
             f.params = new;
@@ -1135,10 +1159,10 @@ fn blending_options(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn delete_filter(s: &mut Session, p: &Value) -> Result<Value> {
-    edit_filters(s, p, "Delete Smart Filter", |sm| {
+    edit_filters_excluding(s, p, "Delete Smart Filter", |sm| {
         let i = filter_index("layer.smartFilter.delete", p, sm)?;
         sm.smart_filters.remove(i);
-        Ok(())
+        Ok(Some(i))
     })
 }
 

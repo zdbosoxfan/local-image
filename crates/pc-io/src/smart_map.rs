@@ -17,7 +17,8 @@
 //! [`SmartObject::smart_filters`](photocraft_doc::SmartObject). Filters PhotoCraft implements map
 //! to their command id and dialog parameters; any other filter becomes a
 //! [`UNSUPPORTED_FILTER`] entry that keeps its descriptor verbatim (hex in `params.psd`), so it is
-//! listed, can be hidden, reordered or deleted, and is written back unchanged.
+//! listed and written back unchanged. While its imported effect shows, the stack can't be rendered
+//! again until the filter is deleted.
 
 use photocraft_color::{BlendMode, ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{LayerMask, SmartFilter};

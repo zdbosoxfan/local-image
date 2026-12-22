@@ -4,6 +4,7 @@
 //! smart object directly when those fold into it without changing the look. Smart filters are
 //! discarded (the result reports how many).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use photocraft_algo::transform::Interp;
@@ -163,7 +164,15 @@ pub(super) fn convert_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let mut layers = contents(doc, sm, intent, bpc)?;
     place(doc, sm, &mut layers)?;
     let discarded = sm.smart_filters.len();
-    let out = unpacked(so, layers);
+    let mut out = unpacked(so, layers);
+    // Contents keep their stored layer ids, and copies of one smart object hold the same contents:
+    // an unpacked layer whose id the document already uses gets a new one.
+    let mut used: HashSet<LayerId> = doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
+    crate::image_cmds::for_each_layer(std::slice::from_mut(&mut out), &mut |l| {
+        while !used.insert(l.id) {
+            l.id = LayerId::fresh();
+        }
+    });
     let (new_id, group) = (out.id, out.is_group());
     s.edit("Convert to Layers", |doc, active| {
         let path = doc.path_of(id).ok_or(EngineError::NoLayer(id))?;
