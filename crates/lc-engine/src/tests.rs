@@ -124,6 +124,13 @@ fn copy_and_paste_follow_the_section_switches() {
     s.execute("develop.paste", &json!({})).unwrap();
     let pasted = s.develop_of(vis[1]).unwrap();
     assert!(pasted.section_enabled("effects") && pasted.effects.clarity == 60.0, "the pasted section shows");
+
+    let pid = s.execute("preset.create", &json!({"name": "Punch", "groups": ["effects"]})).unwrap()["id"].as_str().unwrap().to_string();
+    let clarity = |s: &Session| s.presets.iter().find(|p| p.id == pid).unwrap().settings["effects"]["clarity"].clone();
+    assert_eq!(clarity(&s), 60.0);
+    switch(&mut s, false);
+    s.execute("preset.update", &json!({"id": pid})).unwrap();
+    assert_eq!(clarity(&s), 0.0, "the updated preset holds no hidden clarity");
 }
 
 #[test]
