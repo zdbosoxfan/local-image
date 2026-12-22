@@ -561,8 +561,6 @@ fn random_sort_applies_to_albums_too() {
     let mut s = Session::with_demo();
     s.execute("library.sort", &json!({"key": "random", "seed": 5})).unwrap();
     let all = s.visible_cloned();
-    // manual order shows newest-first (descending), i.e. the reverse of this insertion order, so it
-    // differs from the shuffle unless Random really overrides it
     let ids: Vec<u64> = all.iter().take(12).map(|i| i.0).collect();
     let album = s.execute("album.create", &json!({"name": "Shuffled"})).unwrap()["id"].as_u64().unwrap();
     s.execute("album.addPhotos", &json!({"id": album, "ids": ids})).unwrap();
@@ -570,7 +568,33 @@ fn random_sort_applies_to_albums_too() {
     let in_album = s.visible_cloned();
     assert_eq!(in_album.len(), 12);
     let expect: Vec<_> = all.iter().filter(|i| in_album.contains(i)).copied().collect();
-    assert_eq!(in_album, expect, "the album shows its photos in the shuffle's order, not manual order");
+    assert_eq!(in_album, expect, "the album shows its photos in the shuffle's order");
+}
+
+/// A regular album sorted by Capture Date lists its photos by capture date, as All Photos does,
+/// not in the order they were added to the album; descending is the reverse of ascending.
+#[test]
+fn an_album_sorted_by_capture_date_follows_capture_dates_not_the_order_added() {
+    let mut s = Session::with_demo();
+    let ids: Vec<_> = s.catalog.photos().take(4).map(|p| p.id).collect();
+    for (i, id) in ids.iter().enumerate() {
+        let captured = Some(format!("2020-0{}-01T10:00:00", i + 1));
+        s.catalog.apply(lightcraft_catalog::Op::SetCaptured { id: *id, captured }).unwrap();
+    }
+    // added neither oldest first nor newest first
+    let added = [ids[2], ids[0], ids[3], ids[1]];
+    let album = s.execute("album.create", &json!({"name": "Mixed"})).unwrap()["id"].as_u64().unwrap();
+    s.execute("album.addPhotos", &json!({"id": album, "ids": added.iter().map(|id| id.0).collect::<Vec<_>>()})).unwrap();
+
+    for ascending in [false, true] {
+        s.execute("library.sort", &json!({"key": "captureDate", "ascending": ascending})).unwrap();
+        s.execute("library.source", &json!({"kind": "all"})).unwrap();
+        let expected: Vec<_> = s.visible_cloned().into_iter().filter(|id| added.contains(id)).collect();
+        s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
+        let shown = s.visible_cloned();
+        assert_eq!(shown, expected, "ascending={ascending}: the album follows the capture dates, as All Photos does");
+        assert_ne!(shown, added, "ascending={ascending}: not the order they were added");
+    }
 }
 
 /// Choosing Random from another sort is a fresh shuffle (not the fixed seed-0 order); picking it
@@ -673,16 +697,53 @@ fn capture_time_partly_readable_anchor_is_refused() {
     assert_eq!(captured(&s, bad).as_deref(), Some("2026-01-01T11:00:00"), "each repairs it");
 }
 
+/// A library of one selected photo (id 1) whose stored capture time is `raw`.
+fn capture_time_session(raw: &str) -> Session {
+    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
+    let mut s = Session::new();
+    let id = PhotoId(1);
+    let mut p = Photo::new(id, Source::Demo { scene: 0 }, "one.jpg", "JPEG", 4, 3, "2026-04-01T00:00:00");
+    p.captured = Some(raw.to_string());
+    s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    s.selection = crate::Selection::single(id);
+    s
+}
+
+#[test]
+fn capture_time_repairs_a_single_impossible_date() {
+    let raw = "2026-02-30T12:00:00";
+    let replacement = "2026-02-28T12:00:00";
+    for mut params in [json!({}), json!({"ids": [1]})] {
+        let mut s = capture_time_session(raw);
+        if params.get("ids").is_some() {
+            s.selection.active = None;
+        }
+        params["time"] = json!(replacement);
+        let result = s.execute("photo.setCaptureTime", &params).unwrap();
+        assert_eq!(result["captured"], json!([replacement]));
+        assert_eq!(result["unreadable"], 0);
+        assert_eq!(captured(&s, 1).as_deref(), Some(replacement));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(captured(&s, 1).as_deref(), Some(raw));
+        s.execute("edit.redo", &json!({})).unwrap();
+        assert_eq!(captured(&s, 1).as_deref(), Some(replacement));
+    }
+}
+
+#[test]
+fn capture_time_keeps_the_fraction_and_zone_of_a_readable_single_photo() {
+    let mut s = capture_time_session("2026-02-28T12:00:00.25+02:00");
+    s.execute("photo.setCaptureTime", &json!({"time": "2026-03-01T10:15:00"})).unwrap();
+    assert_eq!(captured(&s, 1).as_deref(), Some("2026-03-01T10:15:00.25+02:00"));
+}
+
 /// Upstream LightCraft 4266b0a: an impossible calendar date on the anchor photo (2026-02-30) can't
 /// anchor a Set capture time for the others; nothing changes, undo/redo history is untouched.
 #[test]
 fn capture_time_invalid_calendar_anchor_changes_nothing() {
     use lightcraft_catalog::{Op, Photo, PhotoId, Source};
     for raw in ["2026-02-30T12:00:00", "2026x03x01T12:00:00"] {
-        let mut s = Session::new();
-        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "one.jpg", "JPEG", 4, 3, "2026-04-01T00:00:00");
-        p.captured = Some(raw.to_string());
-        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        let mut s = capture_time_session(raw);
         let peer = PhotoId(2);
         let mut p = Photo::new(peer, Source::Demo { scene: 0 }, "peer.jpg", "JPEG", 4, 3, "2026-10-09T00:00:00");
         p.captured = Some("2026-03-01T12:00:00.25+02:00".into());

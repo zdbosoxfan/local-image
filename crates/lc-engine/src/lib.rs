@@ -810,6 +810,13 @@ impl Session {
             if o.get("enhance").is_some_and(|e| e.as_object().is_some_and(|e| e.is_empty())) {
                 o.remove("enhance");
             }
+            // The crop rectangle is defined in the frame rotated by the straighten angle, so the two go
+            // over together; the aspect lock and the flips stay leaf-wise.
+            if let Some(crop) = o.get_mut("crop").and_then(Value::as_object_mut)
+                && crop.contains_key("geometry")
+            {
+                crop.insert("geometry".into(), serde_json::json!(new.crop.geometry));
+            }
             if o.is_empty() {
                 return Vec::new();
             }
@@ -894,22 +901,6 @@ impl Session {
                 f.subfolders = b.subfolders;
             }
             let mut visible = self.catalog.query(&f, &self.sort);
-            if matches!(self.source, LibrarySource::Album(_))
-                && self.sort.key == lightcraft_catalog::SortKey::CaptureDate
-                && let LibrarySource::Album(a) = self.source
-                && let Some(al) = self.catalog.album(a)
-                && !al.is_smart()
-                && self.filter == Filter::default()
-            {
-                let mut order = std::collections::HashMap::with_capacity(al.photos.len());
-                for (i, id) in al.photos.iter().enumerate() {
-                    order.entry(*id).or_insert(i);
-                }
-                visible.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-                if !self.sort.ascending {
-                    visible.reverse();
-                }
-            }
             if self.source == LibrarySource::RecentlyAdded {
                 // newest import first, whatever the sort (the grid groups by import day)
                 let cat = &self.catalog;

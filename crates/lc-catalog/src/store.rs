@@ -213,6 +213,9 @@ impl FsStore {
     }
 }
 
+/// Most bytes of one catalog file read into memory.
+const MAX_READ_BYTES: u64 = 8 << 30;
+
 impl Store for FsStore {
     fn link_target(&self, name: &str) -> io::Result<Option<PathBuf>> {
         let path = self.path(name);
@@ -228,7 +231,7 @@ impl Store for FsStore {
     }
 
     fn read(&mut self, name: &str) -> io::Result<Option<Vec<u8>>> {
-        let bytes = match std::fs::read(self.path(name)) {
+        let bytes = match li_fs::read::file_with_chunk(&self.path(name), MAX_READ_BYTES, 1 << 20) {
             Ok(b) => Some(b),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
