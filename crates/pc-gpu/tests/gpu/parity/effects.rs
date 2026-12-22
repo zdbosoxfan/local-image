@@ -231,6 +231,41 @@ fn layer_effects_move_with_a_layer_much_larger_than_the_canvas() {
 }
 
 #[test]
+fn unlinked_bevel_texture_stays_in_place_when_its_layer_or_group_moves() {
+    // An unlinked bevel texture is placed in document space: a move slides the bevel over it.
+    let mut g = gpu();
+    for grouped in [false, true] {
+        let mut d = fx_doc(160, 120, SampleType::U8);
+        d.patterns.push(checker_pattern());
+        let mut l = blob("a", d.pixel_format(), 60.0, 60.0, 26.0, [0.9, 0.4, 0.2]);
+        if grouped {
+            l = Layer::group("g", vec![l]);
+        }
+        l.effects.items = vec![Effect::BevelEmboss(Bevel {
+            texture: Some(photocraft_doc::BevelTexture {
+                name: "checker".into(),
+                id: String::new(),
+                scale: 1.4,
+                depth: -1.5,
+                invert: false,
+                link: false,
+                phase: (0.0, 0.0),
+            }),
+            ..bevel(BevelStyle::InnerBevel, true, 7.0, 1.0)
+        })];
+        d.layers.push(l);
+        fx_check(&mut g, &d, &format!("grouped {grouped}: initial"));
+        for (dx, dy) in [(3, 2), (5, -1)] {
+            let l = &mut d.layers[1];
+            let content = if grouped { &mut l.children_mut().unwrap()[0] } else { l };
+            let moved = content.surface().unwrap().translated(dx, dy);
+            *content.surface_mut().unwrap() = moved;
+            fx_check(&mut g, &d, &format!("grouped {grouped}: moved by ({dx}, {dy})"));
+        }
+    }
+}
+
+#[test]
 fn layer_effects_on_shape_layers() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, Subpath};
