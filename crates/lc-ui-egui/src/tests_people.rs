@@ -8,7 +8,7 @@ use li_raster::Rgba8;
 use lightcraft_catalog::{Op, Photo, PhotoId, Source};
 use lightcraft_engine::{
     Session,
-    smart_sort::{FaceTagger, mock::MockTagger, people::MockFaces},
+    smart_sort::{FaceTagger, faces_store::StoredFace, mock::MockTagger, people::MockFaces},
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -35,6 +35,20 @@ fn add(s: &mut Session, colors: &[[u8; 3]], store: bool) -> PhotoId {
         s.smart.people.store.insert("mock-faces", key, MockFaces.faces(&image(colors)).unwrap()).unwrap();
     }
     id
+}
+/// Three RAW files, analysed from the image `media.preview_loader` returns.
+fn add_raws(s: &mut Session) -> Vec<PhotoId> {
+    let mut ids = Vec::new();
+    for n in 0..3 {
+        let id = s.catalog.alloc_photo_id();
+        let mut p = Photo::new(id, Source::File { path: format!("/fixture/{n}.arw") }, "fixture.arw", "RAW", 16, 16, "2026-10-09");
+        p.kind = lightcraft_catalog::MediaKind::Raw;
+        p.develop = Arc::new(p.camera_defaults());
+        p.content_hash = Some(format!("worker-{n}"));
+        s.commit("fixture", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        ids.push(id);
+    }
+    ids
 }
 fn session() -> Session {
     let mut s = Session::new();
@@ -406,16 +420,7 @@ fn people_ui_headshots_seed_paste_and_clear_without_models() {
 #[test]
 fn people_ui_analysis_worker_cache_cancel_and_opt_out() {
     let mut s = session();
-    let mut ids = Vec::new();
-    for n in 0..3 {
-        let id = s.catalog.alloc_photo_id();
-        let mut p = Photo::new(id, Source::File { path: format!("/fixture/{n}.arw") }, "fixture.arw", "RAW", 16, 16, "2026-10-09");
-        p.kind = lightcraft_catalog::MediaKind::Raw;
-        p.develop = Arc::new(p.camera_defaults());
-        p.content_hash = Some(format!("worker-{n}"));
-        s.commit("fixture", Op::AddPhoto { photo: Box::new(p) }).unwrap();
-        ids.push(id);
-    }
+    let ids = add_raws(&mut s);
     s.media.preview_loader = Some(Arc::new(|_, _| Some(image(&[[255, 0, 0]]))));
     let mut h = harness(s);
     crate::people_task::start(&mut h.app, &ids, None).unwrap();
@@ -430,6 +435,43 @@ fn people_ui_analysis_worker_cache_cancel_and_opt_out() {
     h.app.session.execute("smartSort.facesEnable", &json!({"enabled":false})).unwrap();
     assert!(crate::people_task::start(&mut h.app, &ids, None).is_err());
     assert!(h.app.session.smart.people.tagger.is_none());
+}
+
+/// [`MockFaces`] that analyses one photo per message, so each row reaches the UI in its own poll.
+struct GatedFaces(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+impl FaceTagger for GatedFaces {
+    fn model_id(&self) -> &str {
+        "mock-faces"
+    }
+    fn faces(&self, image: &Rgba8) -> Result<Vec<StoredFace>, String> {
+        let _ = self.0.lock().unwrap().recv_timeout(T);
+        MockFaces.faces(image)
+    }
+}
+
+#[test]
+fn people_ui_analysis_of_a_named_persons_photos_is_one_undo_step() {
+    let mut s = session();
+    let known = add(&mut s, &[[255, 0, 0]], true);
+    let jane = named(&mut s, known, "Jane");
+    let ids = add_raws(&mut s);
+    s.media.preview_loader = Some(Arc::new(|_, _| Some(image(&[[255, 0, 0]]))));
+    let (next, gate) = std::sync::mpsc::channel();
+    s.smart.people.tagger = Some(Arc::new(GatedFaces(std::sync::Mutex::new(gate))));
+    let mut h = harness(s);
+    let before = h.app.session.undo.len();
+    crate::people_task::start(&mut h.app, &ids, None).unwrap();
+    for analysed in 2..=4 {
+        next.send(()).unwrap();
+        assert!(h.step_until(T, |h| h.app.session.smart.people.store.len("mock-faces") == analysed));
+    }
+    assert!(h.step_until(T, |h| h.app.people_task.is_none()));
+    h.step();
+    let steps: Vec<_> = h.app.session.undo[before..].iter().map(|e| e.label.as_str()).collect();
+    assert_eq!(steps, ["Smart Sort: analyse faces"]);
+    for id in ids {
+        assert_eq!(h.app.session.catalog.photo(id).unwrap().meta.person_ids, [jane]);
+    }
 }
 
 #[test]
