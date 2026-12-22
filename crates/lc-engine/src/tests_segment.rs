@@ -100,6 +100,30 @@ fn background_clicks_build_on_each_other_and_land() {
     assert_eq!(s.undo_entry().unwrap().label, "Object Mask");
 }
 
+/// A click still on its way when the photo is turned names another place on the turned photo: it is
+/// dropped, and the clicks that turned with the photo stay, for a further click to build on.
+#[test]
+fn a_click_on_its_way_while_the_photo_is_turned_is_dropped() {
+    for again in [false, true] {
+        let mut s = Session::with_test_masker();
+        s.execute("mask.add", &json!({"kind": "object", "points": [[0.25, 0.25]]})).unwrap();
+        s.segmenter.background = true;
+        s.execute("mask.objectPoint", &json!({"x": 0.25, "y": 0.75})).unwrap();
+        s.execute("photo.rotateRight", &json!({})).unwrap();
+        let mut kept = vec![Point::new(0.75, 0.25)];
+        if again {
+            s.execute("mask.objectPoint", &json!({"x": 0.5, "y": 0.5})).unwrap();
+            kept.push(Point::new(0.5, 0.5));
+        }
+        let messages = settle(&mut s, Duration::from_secs(30));
+        assert!(messages.is_empty(), "{messages:?}");
+        let MaskShape::Object { hint, .. } = object(&s) else { panic!("object") };
+        assert_eq!(hint, kept);
+        assert!(kept.iter().all(|p| covers(&object(&s), p.x, p.y)));
+        assert!(!covers(&object(&s), 0.25, 0.75), "where the dropped click was before the turn");
+    }
+}
+
 /// Without the model, every request fails at once with the error the app offers the download on;
 /// a stored selection needs no model.
 #[test]
