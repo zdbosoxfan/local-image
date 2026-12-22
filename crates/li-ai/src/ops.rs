@@ -757,7 +757,7 @@ impl Ai {
     fn upscale_refine(&self, src: &RgbaImage, scale: f32, engine: &Engine, info: &ObjectInfo, p: Params, ctl: &JobControl) -> Result<RgbaImage> {
         let f = engine.family();
         let scale = scale.clamp(1.0, 4.0);
-        let (tw, th) = (((src.width() as f32 * scale) as u32).min(8192), ((src.height() as f32 * scale) as u32).min(8192));
+        let (tw, th) = enlarged_size(src.width(), src.height(), scale);
         let big = li_raster::resize_rgba8(&imaging::over_white(src), tw, th, li_raster::Filter::Lanczos3);
         let tile = f.sizes.native.clamp(512, 1536);
         let overlap = tile / 8;
@@ -824,8 +824,8 @@ impl Ai {
     ) -> Result<RgbaImage> {
         let defaults = recipe.defaults();
         let src = if step.scale > 1.01 {
-            let (w, h) = ((draft.width() as f32 * step.scale) as u32, (draft.height() as f32 * step.scale) as u32);
-            li_raster::resize_rgba8(draft, w.min(8192), h.min(8192), li_raster::Filter::Lanczos3)
+            let (w, h) = enlarged_size(draft.width(), draft.height(), step.scale);
+            li_raster::resize_rgba8(draft, w, h, li_raster::Filter::Lanczos3)
         } else {
             draft.clone()
         };
@@ -954,6 +954,20 @@ impl Ai {
             image::Rgba([c(0), c(1), c(2), s[3]])
         }))
     }
+}
+
+/// Longest side of an enlargement (px).
+const MAX_ENLARGED_SIDE: u32 = 8192;
+
+/// `w × h` enlarged by `scale`, or by as much as keeps the longest side within
+/// [`MAX_ENLARGED_SIDE`]; one factor for both sides.
+fn enlarged_size(w: u32, h: u32, scale: f32) -> (u32, u32) {
+    let long = w.max(h);
+    if (long as f32 * scale) as u32 <= MAX_ENLARGED_SIDE {
+        return ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+    }
+    let fit = |side: u32| ((u64::from(side) * u64::from(MAX_ENLARGED_SIDE) / u64::from(long)) as u32).max(1);
+    (fit(w), fit(h))
 }
 
 fn resize_to(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
