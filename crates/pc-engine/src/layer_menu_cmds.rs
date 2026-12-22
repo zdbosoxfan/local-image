@@ -612,6 +612,10 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
             alone.mask = None;
             // Fill opacity 0 hides the layer's own pixels; effects still draw.
             alone.fill_opacity = 0.0;
+            // A shape's vector stroke would stay; its cached pixels keep the stroke's shape for the effect.
+            if let LayerContent::Shape(shape) = &mut alone.content {
+                shape.stroke = None;
+            }
             let mut e1 = e.clone();
             let (blend, opacity) = match effect_common_mut(&mut e1) {
                 Some(c) => {

@@ -241,13 +241,18 @@ impl Clipping<'_> {
         if !region.is_empty() {
             self.regions.insert(body.id, region);
         }
+        // Fill leaves a shape's vector stroke alone.
+        let split_fill = photocraft_compose::split_layer_fill(base);
+        if split_fill {
+            body.opacity *= base.fill_opacity;
+        }
         let mut children = vec![body];
         if let Some(stroke) = stroke {
             children.push(stroke);
         }
         let mut outer = isolated_group(&base.name, children);
         outer.blend = base.blend;
-        outer.opacity = base.opacity * base.fill_opacity;
+        outer.opacity = if split_fill { base.opacity } else { base.opacity * base.fill_opacity };
         outer.mask = base.mask.clone();
         outer.vector_mask = base.vector_mask.clone();
         outer.vector.clip = base.vector.clip.clone();

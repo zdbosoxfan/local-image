@@ -588,7 +588,9 @@ impl Writer<'_, '_, '_> {
                 attrs.push_str(&format!(" clip-path=\"url(#{clip})\""));
             }
             self.line(&format!("<g id=\"{id}\" data-name=\"{}\"{attrs}><title>{}</title>", escape(&layer.name), escape(&layer.name)))?;
-            if layer.fill_opacity != 1.0 {
+            // Fill leaves a shape's vector stroke alone: `shape` applies it to the interior.
+            let fades = layer.fill_opacity != 1.0 && !photocraft_compose::split_layer_fill(layer);
+            if fades {
                 self.line(&format!("<g opacity=\"{}\">", self.n(f64::from(layer.fill_opacity))))?;
             }
             match &layer.content {
@@ -621,7 +623,7 @@ impl Writer<'_, '_, '_> {
                 }
                 _ => return Err(invalid("unhandled layer content")),
             }
-            if layer.fill_opacity != 1.0 {
+            if fades {
                 self.line("</g>")?;
             }
             self.line("</g>")?;
@@ -803,7 +805,7 @@ impl Writer<'_, '_, '_> {
             }
         } else {
             if let Some(f) = &s.fill {
-                self.path_fill(layer, &s.path, f, 1.0)?;
+                self.path_fill(layer, &s.path, f, if s.stroke.is_some() { layer.fill_opacity } else { 1.0 })?;
             }
             if let Some(st) = &s.stroke {
                 self.path_stroke(layer, &s.path, st)?;

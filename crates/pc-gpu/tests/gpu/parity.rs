@@ -1054,6 +1054,31 @@ fn blend_mode_extremes() {
 }
 
 #[test]
+fn clipped_vector_stroke_and_effects_match_cpu_at_zero_fill() {
+    let mut g = gpu();
+    use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, StrokeAlign, Subpath};
+    use photocraft_doc::{Effect, FxCommon};
+    // A small shape on a wider canvas composites over its bounds only.
+    let mut d = Document::with_background("t", Size::new(320, 64), ColorMode::Rgb, SampleType::U8, Color::WHITE);
+    let path = Path::new(vec![Subpath::polygon(&[(10.0, 10.0), (30.0, 10.0), (30.0, 30.0), (10.0, 30.0)])]);
+    let stroke = ShapeStroke { width: 4.0, align: StrokeAlign::Inside, paint: Fill::Solid(Color::BLACK), ..ShapeStroke::default() };
+    let mut shape = ShapeLayer { path, fill: Some(Fill::Solid(Color::rgb(1.0, 0.0, 0.0))), stroke: Some(stroke), ..ShapeLayer::default() };
+    shape.cache = Some(photocraft_vector::render_shape(&shape, d.pixel_format(), d.bounds()));
+    let mut layer = Layer::new("shape", LayerContent::Shape(shape));
+    layer.fill_opacity = 0.0;
+    d.layers.push(layer);
+
+    check(&mut g, &d, "small vector stroke on a wider canvas");
+    d.layers[1].fill_opacity = 0.5;
+    check(&mut g, &d, "small vector stroke at partial Fill");
+    d.layers[1].fill_opacity = 0.0;
+    d.layers[1].clipped = true;
+    check(&mut g, &d, "clipped vector stroke");
+    d.layers[1].effects.items = vec![Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(0.0, 0.0, 1.0) }];
+    check(&mut g, &d, "clipped vector stroke with layer effect");
+}
+
+#[test]
 fn stroked_shapes_with_clipped_layers() {
     let mut g = gpu();
     use photocraft_doc::vector::{Path, ShapeLayer, ShapeStroke, Subpath};
@@ -1075,7 +1100,10 @@ fn stroked_shapes_with_clipped_layers() {
             c.clipped = true;
             c.blend = BlendMode::Screen;
             d.layers.extend([l, c]);
-            check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked}"));
+            for fill in [1.0, 0.5, 0.0] {
+                d.layers[1].fill_opacity = fill;
+                check(&mut g, &d, &format!("{depth:?} stroked shape + clipped {blend:?} masked {masked} Fill {fill}"));
+            }
         }
     }
 }

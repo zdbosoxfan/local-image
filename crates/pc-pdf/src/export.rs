@@ -638,7 +638,8 @@ impl Writer<'_, '_, '_> {
                     s.push_isolated();
                     pushes += 1;
                 }
-                s.push_opacity(norm(l.fill_opacity));
+                // Fill leaves a shape's vector stroke alone: `shape` applies it to the interior.
+                s.push_opacity(norm(if photocraft_compose::split_layer_fill(l) { 1.0 } else { l.fill_opacity }));
                 pushes += 1;
                 match &l.content {
                     LayerContent::Group(g) => {
@@ -680,7 +681,7 @@ impl Writer<'_, '_, '_> {
             }
         } else {
             if let Some(f) = &shape.fill {
-                self.path_fill(s, l, &shape.path, f, 1.0)?;
+                self.path_fill(s, l, &shape.path, f, if shape.stroke.is_some() { l.fill_opacity } else { 1.0 })?;
             }
             if let Some(st) = &shape.stroke {
                 self.path_stroke(s, l, &shape.path, st)?;

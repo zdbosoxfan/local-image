@@ -258,6 +258,17 @@ fn create_layer_splits_effects_and_keeps_the_look() {
 }
 
 #[test]
+fn create_layer_leaves_a_shapes_vector_stroke_out_of_the_effect_layers() {
+    let mut s = session(8, "rgb");
+    s.execute("shape.create", json!({"kind": "rect", "rect": [10, 8, 20, 14], "fill": "#3366cc", "stroke": {"width": 4, "align": "inside"}})).unwrap();
+    s.execute("layer.layerStyle.dropShadow", json!({"distance": 4, "size": 2})).unwrap();
+    s.execute("layer.layerStyle.createLayer", json!({})).unwrap();
+    let shadow = doc(&s).layers.iter().find(|l| l.name.ends_with("Drop Shadow")).unwrap();
+    // The shape knocks its shadow out, so nothing is left where the stroke is.
+    assert_eq!(shadow.surface().unwrap().pixel(12, 15)[3], 0.0);
+}
+
+#[test]
 fn create_layer_is_disabled_while_effects_are_hidden() {
     let mut s = session(8, "rgb");
     paint(&mut s, disc);

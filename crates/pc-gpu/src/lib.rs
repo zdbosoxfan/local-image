@@ -136,10 +136,10 @@ enum TexKind {
 impl TexKind {
     fn for_surface(role: Role, f: PixelFormat, precise: bool) -> Self {
         match role {
-            Role::Content | Role::Stroke if precise => TexKind::Rgba32F,
-            Role::Content | Role::Stroke if f == PixelFormat::RGBA8 => TexKind::Rgba8Direct,
-            Role::Content | Role::Stroke if f.sample == SampleType::U8 => TexKind::Rgba8,
-            Role::Content | Role::Stroke => TexKind::Rgba16F,
+            Role::Content | Role::ShapeFill | Role::Stroke if precise => TexKind::Rgba32F,
+            Role::Content | Role::ShapeFill | Role::Stroke if f == PixelFormat::RGBA8 => TexKind::Rgba8Direct,
+            Role::Content | Role::ShapeFill | Role::Stroke if f.sample == SampleType::U8 => TexKind::Rgba8,
+            Role::Content | Role::ShapeFill | Role::Stroke => TexKind::Rgba16F,
             Role::Mask if f == PixelFormat::GRAY8 => TexKind::R8Direct,
             Role::Mask => TexKind::R32F,
         }

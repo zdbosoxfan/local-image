@@ -1697,18 +1697,19 @@ fn composite_layer_plain<A: BufferAlloc>(
         }
         return Ok(());
     }
-    if let Some((mut content, stroke, mask)) = shape_parts(layer, clipped, rect, cx)? {
+    // Photoshop draws a shape's vector stroke above its clipped layers, so the fill alone is
+    // their base.
+    if (split_layer_fill(layer) || clipped.iter().any(|c| c.visible))
+        && let Some((mut content, stroke, mask)) = split_parts(layer, rect, cx)?
+    {
         for c in clipped.iter().filter(|c| c.visible) {
             composite_atop(c, &mut content, cx)?;
         }
-        for (i, (p, s)) in content.px.iter_mut().zip(&stroke.px).enumerate() {
-            *p = psblend::composite(BlendMode::Normal, *p, *s, 1.0);
-            p[3] *= mask_k(&mask, i);
-        }
+        merge_shape_stroke(&mut content, &stroke, &mask, layer.fill_opacity);
         if let Some(coverage) = coverage.as_deref_mut() {
-            pdf_group::add_paint(coverage, &content, opacity, layer.blend);
+            pdf_group::add_paint(coverage, &content, layer.opacity, layer.blend);
         }
-        blend_into(backdrop, &content, layer.blend, opacity);
+        blend_into(backdrop, &content, layer.blend, layer.opacity);
         return Ok(());
     }
     let source = if group_source.is_some() { group_source } else { render_content(layer, rect, cx)? };
@@ -1735,14 +1736,20 @@ pub fn text_gamma(layer: &Layer) -> f32 {
     if matches!(layer.content, LayerContent::Text(_)) || layer_cache_kind(layer) == Some(CacheKind::PathText) { psblend::text_gamma() } else { 1.0 }
 }
 
-/// A stroked shape layer with visible clipped layers: Photoshop draws the shape's vector stroke
-/// above the clipped layers, so the base content is the fill alone and the stroke is laid on top
-/// after clipping. See [`split_parts`].
-fn shape_parts<A: BufferAlloc>(layer: &Layer, clipped: &[Layer], rect: Rect, cx: &Ctx<A>) -> Result<Option<(Buffer, Buffer, Option<Vec<f32>>)>, A::Error> {
-    if !clipped.iter().any(|c| c.visible) {
-        return Ok(None);
+/// Whether the layer is a stroked shape whose Fill scales its interior only: the vector stroke
+/// keeps its strength. An appearance stack's strokes are merged in its pixels and fade with them.
+pub fn split_layer_fill(layer: &Layer) -> bool {
+    layer.fill_opacity < 1.0 && layer.vector.appearance.is_none() && matches!(&layer.content, LayerContent::Shape(s) if s.stroke.is_some())
+}
+
+/// Lay a shape's vector stroke over its interior (`content`, at `fill` opacity); the mask
+/// applies to both together.
+fn merge_shape_stroke(content: &mut Buffer, stroke: &Buffer, mask: &Option<Vec<f32>>, fill: f32) {
+    for (i, (p, s)) in content.px.iter_mut().zip(&stroke.px).enumerate() {
+        p[3] *= fill;
+        *p = psblend::composite(BlendMode::Normal, *p, *s, 1.0);
+        p[3] *= mask_k(mask, i);
     }
-    split_parts(layer, rect, cx)
 }
 
 /// A stroked shape layer's (fill, vector stroke, mask values) over `rect`; `None` for other
@@ -2068,8 +2075,15 @@ fn composite_atop_any<A: BufferAlloc>(layer: &Layer, base: &mut Buffer, cx: &Ctx
         }
         return Ok(());
     }
-    let Some(content) = render_content(layer, rect, cx)? else { return Ok(()) };
-    let opacity = layer.opacity * layer.fill_opacity;
+    let (content, opacity) = if split_layer_fill(layer)
+        && let Some((mut content, stroke, mask)) = split_parts(layer, rect, cx)?
+    {
+        merge_shape_stroke(&mut content, &stroke, &mask, layer.fill_opacity);
+        (content, layer.opacity)
+    } else {
+        let Some(content) = render_content(layer, rect, cx)? else { return Ok(()) };
+        (content, layer.opacity * layer.fill_opacity)
+    };
     let gamma = text_gamma(layer);
     for (i, p) in base.px.iter_mut().enumerate() {
         let alpha = p[3];

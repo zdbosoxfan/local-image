@@ -1568,11 +1568,11 @@ pub(crate) fn composite_with_effects_prepared<A: BufferAlloc>(
         }
     }
     // A stroked shape's vector stroke: Photoshop draws it above the fill's clipped layers and
-    // interior effects, below the stroke effect (psd-tools stroke-composite).
+    // interior effects, below the stroke effect (psd-tools stroke-composite). Fill leaves it alone.
     if let Some(vs) = &vstroke {
         for (i, ((p, s), a)) in lay.px.iter_mut().zip(&vs.stroke.px).zip(&shape.v).enumerate() {
             if s[3] > 0.0 && inside(*a) {
-                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], fill * (kmask(i) * s[3] / a).min(1.0)], 1.0);
+                *p = psblend::composite(BlendMode::Normal, *p, [s[0], s[1], s[2], (kmask(i) * s[3] / a).min(1.0)], 1.0);
             }
         }
     }
