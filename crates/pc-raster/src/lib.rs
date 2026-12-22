@@ -1111,6 +1111,21 @@ mod tests {
     }
 
     #[test]
+    fn convert_keeps_shared_tiles_shared() {
+        let mut s = Surface::new(PixelFormat::RGBA8);
+        s.fill_rect(Rect::new(0, 0, 3 * TILE_SIZE, TILE_SIZE), &[1.0, 0.2, 0.0, 1.0]);
+        s.write_pixel(5, 5, &[0.0, 0.0, 1.0, 1.0]);
+        let deep = s.convert(PixelFormat::RGBA16);
+        let t = |x| deep.tile(TileCoord::new(x, 0)).unwrap();
+        assert!(Arc::ptr_eq(t(1), t(2)));
+        assert!(!Arc::ptr_eq(t(0), t(1)), "the edited tile is its own");
+        assert_eq!(deep.pixel(5, 5), vec![0.0, 0.0, 1.0, 1.0]);
+        for x in [6, TILE_SIZE, 2 * TILE_SIZE] {
+            assert_eq!(deep.pixel(x, 5), vec![1.0, 0.2, 0.0, 1.0], "x={x}");
+        }
+    }
+
+    #[test]
     fn rgba_from_gray_repeats_the_gray_value() {
         let mut g = Surface::new(PixelFormat::GRAYA8);
         g.write_pixel(0, 0, &[0.5, 1.0]);
