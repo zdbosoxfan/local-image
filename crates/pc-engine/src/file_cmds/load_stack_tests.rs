@@ -1,5 +1,6 @@
 //! Load Files into Stack puts the first file of the list on top and the last at the bottom; the
-//! last file gives the stack its mode, depth, resolution and profile.
+//! last file gives the stack its mode, depth, resolution and profile, except that a 16-bit file
+//! raises an 8-bit stack to 16 bits/channel.
 use super::*;
 
 /// Layer names top to bottom.
@@ -53,4 +54,81 @@ fn the_smart_object_keeps_the_order_inside() {
     let SmartSource::Embedded { file_name, bytes } = &smart.source else { panic!("not embedded") };
     let contents = import(file_name, bytes).unwrap();
     assert_eq!(top_down(contents.layers[0].children().unwrap()), ["c_wide.png", "a_base.png", "b_shift.png"]);
+}
+
+/// A 12 x 8 RGB document at `depth`, filled with `rgb`, saved as `<dir>/<name>`.
+fn deep_file(dir: &str, name: &str, depth: u32, [r, g, b]: [f32; 3]) -> String {
+    let mut s = session(12, 8, depth);
+    s.edit("fill", |doc, active| {
+        let fmt = doc.pixel_format();
+        let surf = doc.layer_mut(active.unwrap()).and_then(Layer::surface_mut).unwrap();
+        surf.fill_rect(Rect::new(0, 0, 12, 8), &photocraft_raster::from_rgba(&fmt, [r, g, b, 1.0]));
+        Ok(())
+    })
+    .unwrap();
+    let path = join(dir, name);
+    save_doc(doc(&s), &path, None).unwrap();
+    path
+}
+
+/// A value 16 bits hold but 8 bits round away (8 bits give 77/255 = 0.30196).
+const FINE: f32 = 0.3001;
+
+fn load(params: Value) -> Session {
+    let mut s = Session::new();
+    s.execute("file.scripts.loadFilesIntoStack", params).unwrap();
+    s
+}
+
+/// The colour of the layer at `index` (bottom first) at (1, 1), rendered on its own.
+fn layer_px(doc: &Document, index: usize) -> [f32; 4] {
+    let mut one = doc.clone();
+    one.layers = vec![doc.layers[index].clone()];
+    photocraft_compose::render(&one, Rect::new(1, 1, 2, 2)).px[0]
+}
+
+#[test]
+fn a_16_bit_file_raises_an_8_bit_stack_and_keeps_its_values() {
+    let dir = tmp("stack-16");
+    let sixteen = deep_file(&dir, "e_16.tif", 16, [FINE, 0.4, 0.2]);
+    let base = deep_file(&dir, "a_base.tif", 8, [1.0, 0.0, 0.0]);
+    let s = load(json!({"paths": [sixteen, base]}));
+    assert_eq!((doc(&s).mode, doc(&s).depth), (ColorMode::Rgb, SampleType::U16));
+    let red = layer_px(doc(&s), 1)[0];
+    assert!((red - FINE).abs() < 3.0 / 65535.0, "{red} went through 8 bits");
+    // The 8-bit bottom layer looks as before.
+    let px = layer_px(doc(&s), 0);
+    assert!((px[0] - 1.0).abs() < 1e-3 && px[1] < 1e-3 && px[2] < 1e-3, "{px:?}");
+}
+
+#[test]
+fn a_32_bit_file_does_not_raise_an_8_bit_stack() {
+    let dir = tmp("stack-32");
+    let thirty_two = deep_file(&dir, "f_32.tif", 32, [0.5, 0.5, 0.5]);
+    let base = deep_file(&dir, "a_base.tif", 8, [1.0, 0.0, 0.0]);
+    let s = load(json!({"paths": [thirty_two, base]}));
+    assert_eq!(doc(&s).depth, SampleType::U8);
+}
+
+#[test]
+fn a_16_or_32_bit_bottom_file_keeps_its_depth() {
+    let dir = tmp("stack-deep-base");
+    let eight = deep_file(&dir, "a_8.tif", 8, [1.0, 0.0, 0.0]);
+    for (depth, expected) in [(16, SampleType::U16), (32, SampleType::F32)] {
+        let base = deep_file(&dir, &format!("base_{depth}.tif"), depth, [0.2, 0.2, 0.2]);
+        let s = load(json!({"paths": [eight, base]}));
+        assert_eq!(doc(&s).depth, expected, "{depth}-bit base");
+    }
+}
+
+#[test]
+fn the_smart_object_contents_are_16_bit() {
+    let dir = tmp("stack-16-smart");
+    let sixteen = deep_file(&dir, "e_16.tif", 16, [FINE, 0.4, 0.2]);
+    let base = deep_file(&dir, "a_base.tif", 8, [1.0, 0.0, 0.0]);
+    let s = load(json!({"paths": [sixteen, base], "createSmartObject": true}));
+    assert_eq!(doc(&s).depth, SampleType::U16);
+    let LayerContent::Smart(smart) = &doc(&s).layers[0].content else { panic!("not a smart object") };
+    let SmartSource::Embedded { file_name, bytes } = &smart.source else { panic!("not embedded") };
+    assert_eq!(import(file_name, bytes).unwrap().depth, SampleType::U16);
 }

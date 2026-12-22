@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use li_raster::resample::Resample;
 use photocraft_algo::resample::{resize_surface, translate_surface};
-use photocraft_color::{ColorMode, PixelFormat};
+use photocraft_color::{ColorMode, PixelFormat, SampleType};
 use photocraft_doc::{Affine, Document, Layer, LayerContent, LayerId, SmartObject, SmartSource};
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba_into};
@@ -935,7 +935,11 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
     let Some((_, base)) = docs.last() else { return Err(EngineError::BadParams { cmd: cmd.into(), msg: "no files to load".into() }) };
     let w = docs.iter().map(|(_, d)| d.size.width).max().unwrap_or(1);
     let h = docs.iter().map(|(_, d)| d.size.height).max().unwrap_or(1);
-    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), base.mode, base.depth);
+    // A 16-bit file raises an 8-bit stack to 16 bits/channel, so its layer keeps its values; a
+    // 32-bit file doesn't, and a 16- or 32-bit base keeps its depth.
+    let raise = base.depth == SampleType::U8 && docs.iter().any(|(_, d)| d.depth == SampleType::U16);
+    let depth = if raise { SampleType::U16 } else { base.depth };
+    let mut stack = Document::new(stem(&paths[0]), photocraft_doc::Size::new(w, h), base.mode, depth);
     stack.resolution_dpi = base.resolution_dpi;
     stack.icc_profile = base.icc_profile.clone();
     let fmt = stack.pixel_format();
