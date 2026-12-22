@@ -375,6 +375,10 @@ fn perspective_warp_is_unavailable_on_a_smart_object_with_a_selection() {
     }
     assert!(smart(&s).smart_filters.is_empty());
     assert_eq!(s.active().unwrap().history.past_len(), steps, "no history step");
+    let background = s.active().unwrap().doc.layers[0].id;
+    s.execute(PERSPECTIVE, json!({"planes": planes, "layer": background.0})).unwrap();
+    assert_eq!(s.active().unwrap().history.past_len(), steps + 1, "a named pixel layer warps");
+    assert_eq!(s.active().unwrap().active_layer, Some(layer), "the smart object stays active");
     s.execute("select.deselect", json!({})).unwrap();
     assert!(s.is_enabled(PERSPECTIVE) && s.is_enabled(PERSPECTIVE_SMART));
     s.execute(PERSPECTIVE_SMART, json!({"planes": planes})).unwrap();
