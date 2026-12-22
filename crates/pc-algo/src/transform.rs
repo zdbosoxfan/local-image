@@ -412,6 +412,10 @@ pub enum Interp {
     BilinearAveraged,
     #[default]
     Bicubic,
+    /// Image Size's Bicubic Smoother. Perspective Crop uses it; commands parsed by
+    /// [`Interp::parse`] can't name it.
+    #[serde(skip)]
+    BicubicSmoother,
 }
 
 impl Interp {
@@ -434,6 +438,11 @@ pub(crate) fn bicubic(t: f64) -> [f64; 4] {
     let near = |x: f64| (A + 2.0) * x * x * x - (A + 3.0) * x * x + 1.0;
     let far = |x: f64| A * (x * x * x - 5.0 * x * x + 8.0 * x - 4.0);
     [far(1.0 + t), near(t), near(1.0 - t), far(2.0 - t)]
+}
+
+/// [`bicubic`]'s four weights for [`Interp::BicubicSmoother`].
+fn bicubic_smoother(t: f64) -> [f64; 4] {
+    [1.0 + t, t, 1.0 - t, 2.0 - t].map(|x| Resample::BicubicSmoother.weight(x))
 }
 
 /// Source pixels averaged per axis at most: a wider footprint reads this many, spread evenly over it.
@@ -556,26 +565,35 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
         return out;
     }
     let mut h = *h;
+    let mut interp = interp;
     // A Bicubic reduction first resizes the source by the whole local scale with the same Keys
     // cubic widened by 1 / scale (`BicubicSharper` is a = −0.75), so the warp samples it at about
-    // 1:1; a plain 4×4 kernel aliases at 50 %. The others sample the source directly. With a clip,
-    // the scale that matters is the one at the source point landing in the clip's centre.
+    // 1:1; a plain 4×4 kernel aliases at 50 %. Bicubic Smoother does the same with its own kernel.
+    // The others sample the source directly. With a clip, the scale that matters is the one at the
+    // source point landing in the clip's centre.
     let (cx, cy) = match clip.and_then(|c| Some((c, h.inverse()?))) {
         Some((c, inv)) => inv.apply((f64::from(c.x0) + f64::from(c.x1)) / 2.0, (f64::from(c.y0) + f64::from(c.y1)) / 2.0),
         None => ((f64::from(src_rect.x0) + f64::from(src_rect.x1)) / 2.0, (f64::from(src_rect.y0) + f64::from(src_rect.y1)) / 2.0),
     };
     let scale = h.local_scale(cx, cy);
     let reduced;
-    if interp == Interp::Bicubic && scale < 0.999 && scale > 0.0 {
+    let reducer = match interp {
+        Interp::Bicubic => Some(Resample::BicubicSharper),
+        Interp::BicubicSmoother => Some(Resample::BicubicSmoother),
+        Interp::Nearest | Interp::Bilinear | Interp::BilinearAveraged => None,
+    };
+    if let Some(filter) = reducer.filter(|_| scale < 0.999 && scale > 0.0) {
         let f = scale.max(1.0 / 64.0);
         // A layer that reaches past the canvas has its own edge there, which fades as any other.
         reduced = match canvas.filter(|c| c.contains_rect(&src.content_bounds())) {
-            Some(c) => resize_surface_in_canvas(src, f, f, Resample::BicubicSharper, c),
-            None => resize_surface(src, f, f, Resample::BicubicSharper),
+            Some(c) => resize_surface_in_canvas(src, f, f, filter, c),
+            None => resize_surface(src, f, f, filter),
         };
         src = &reduced;
         h = h.mul(&Homography([1.0 / f, 0.0, 0.0, 0.0, 1.0 / f, 0.0, 0.0, 0.0, 1.0]));
         src_rect = crate::resample::scaled_rect(src_rect, f, f);
+        // The reduced pixels are smoothed already.
+        interp = Interp::Bicubic;
     }
     let Some(inv) = h.inverse() else { return out };
     // A clip wholly on one side of the inverse horizon only samples that side, so that side is drawn
@@ -681,9 +699,10 @@ fn warp(src: &Surface, src_rect: Rect, h: &Homography, interp: Interp, clip: Opt
                             }
                         }
                     }
-                    Interp::Bicubic => {
+                    Interp::Bicubic | Interp::BicubicSmoother => {
                         let (ix, iy) = (u.floor() as i32, v.floor() as i32);
-                        let (wx, wy) = (bicubic(u - ix as f64), bicubic(v - iy as f64));
+                        let weights = |t: f64| if interp == Interp::BicubicSmoother { bicubic_smoother(t) } else { bicubic(t) };
+                        let (wx, wy) = (weights(u - ix as f64), weights(v - iy as f64));
                         for (j, wyj) in wy.iter().enumerate() {
                             for (i, wxi) in wx.iter().enumerate() {
                                 let k = wxi * wyj;
