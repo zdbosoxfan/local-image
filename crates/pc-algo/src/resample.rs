@@ -68,6 +68,8 @@ fn resize_with_budget(s: &Surface, sx: f64, sy: f64, filter: Resample, edge: Opt
 /// after, so a hard edge gets no halo. When one axis shrinks, its samples average more pixels than
 /// that, so the image only gets a light mask.
 pub fn preserve_details_sharpen(mut out: Surface, src: &Surface, sx: f64, sy: f64, edge: Option<Rect>, dst: Rect) -> Surface {
+    // local-image: at every depth and scale; upstream does this only for 8-bit images enlarged
+    // exactly 2x and gives the rest the light mask.
     let enlarges = sx >= 1.0 && sy >= 1.0;
     if enlarges {
         dering(&mut out, src, sx, sy, edge, dst);
