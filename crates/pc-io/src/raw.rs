@@ -52,6 +52,7 @@ fn open_preview(name: &str, bytes: &[u8], why: &str) -> Option<Result<ImportResu
     let open = || {
         let img = Image::from_u8(preview.width as u32, preview.height as u32, ChannelLayout::Rgba, preview.data.iter().flatten().copied().collect())?;
         let mut result = image_to_document(name, &img)?;
+        keep_packets(&mut result.document, lightcraft_meta::embedded(bytes));
         result.warnings.insert(
             0,
             format!("{why}; opened the camera's embedded {}x{} JPEG preview instead (8-bit, not the raw sensor data)", preview.width, preview.height),
@@ -59,6 +60,15 @@ fn open_preview(name: &str, bytes: &[u8], why: &str) -> Option<Result<ImportResu
         Ok(result)
     };
     Some(open())
+}
+
+/// Keep the raw's descriptive packets: its XMP, and its IPTC-IIM stream as the PSD resource that holds one.
+fn keep_packets(doc: &mut photocraft_doc::Document, meta: lightcraft_meta::Embedded) {
+    const PSD_IPTC_RESOURCE: u16 = 1028;
+    doc.metadata.xmp = meta.xmp;
+    if let Some(iptc) = meta.iptc.filter(|iptc| !iptc.is_empty()) {
+        doc.metadata.psd_resources.push((PSD_IPTC_RESOURCE, String::new(), Arc::new(iptc)));
+    }
 }
 
 /// Default development shared with Library's raw open route.
@@ -107,7 +117,7 @@ fn decoded_source(bytes: &[u8], opts: &lightcraft_engine::files::RawOptions) -> 
 
 /// local-image: a Develop layer's source: `bytes` (a camera raw or any photo LightCraft decodes)
 /// developed with `settings` (LightCraft `DevelopSettings` as JSON; missing fields take their
-/// defaults) into 16-bit ProPhoto RGB, keeping the file's EXIF and XMP. Raw files stay raw: white
+/// defaults) into 16-bit ProPhoto RGB, keeping the file's EXIF, XMP and IPTC. Raw files stay raw: white
 /// balance, highlight recovery and lens corrections work from the sensor data.
 pub fn develop_with_settings(name: &str, bytes: &[u8], settings: &serde_json::Value) -> Result<ImportResult, IoError> {
     let settings: lightcraft_develop::DevelopSettings =
@@ -143,9 +153,9 @@ fn render_source(
     let img = Image::from_u16(width as u32, height as u32, ChannelLayout::Rgb, samples)?;
     let mut r = image_to_document(name, &img)?;
     r.document.icc_profile = Some(Arc::new(lightcraft_codecs::icc::write_named(lightcraft_codecs::NamedSpace::ProPhoto)));
-    let meta = lightcraft_meta::embedded(bytes);
-    r.document.metadata.exif = meta.exif.map(Arc::new);
-    r.document.metadata.xmp = meta.xmp;
+    let mut meta = lightcraft_meta::embedded(bytes);
+    r.document.metadata.exif = meta.exif.take().map(Arc::new);
+    keep_packets(&mut r.document, meta);
     Ok(r)
 }
 
