@@ -157,6 +157,11 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             if guide_focused && shortcut.modifiers == Modifiers::NONE && matches!(shortcut.logical_key, Key::Space | Key::Enter) {
                 return None;
             }
+            // Esc that just took a text field's focus away is the field's (it gives the edit up):
+            // it runs no command, and stays in the input for the field to see
+            if app.text_focus && shortcut.logical_key == Key::Escape {
+                return None;
+            }
             Some((binding, shortcut))
         })
         .collect();

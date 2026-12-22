@@ -230,6 +230,9 @@ pub struct LightcraftApp {
     /// Shortcuts the native menu bar currently handles (`Cmd+Z`, `G`…): the egui shortcut handler
     /// leaves them alone so nothing fires twice.
     pub native_shortcuts: std::collections::HashSet<String>,
+    /// A text field had the keyboard at the end of the last frame. egui drops the focus as Esc
+    /// arrives, before the shortcuts are read, so this is how Esc there stays the field's own.
+    pub text_focus: bool,
     /// The host is [`headless::Headless`] (it answers viewport screenshot commands itself).
     pub headless_host: bool,
     /// Warnings to show one at a time (damaged settings files…, issue #103).
@@ -362,6 +365,7 @@ impl LightcraftApp {
             host_modal: false,
             shortcut_overrides: Default::default(),
             native_shortcuts: Default::default(),
+            text_focus: false,
             headless_host: false,
             notices: vec![],
             quit_prompt: None,
@@ -1066,6 +1070,7 @@ impl LightcraftApp {
             }
             panels::toast(self, &ctx);
             self.widgets = widgets::take_registry(&ctx);
+            self.text_focus = ctx.text_edit_focused();
             self.finish_slider_if_released(&ctx);
             self.end_frame(t0);
             return;
@@ -1128,6 +1133,7 @@ impl LightcraftApp {
         }
         panels::toast(self, &ctx);
         self.widgets = widgets::take_registry(&ctx);
+        self.text_focus = ctx.text_edit_focused();
         self.finish_slider_if_released(&ctx);
         self.end_frame(t0);
     }
@@ -1453,7 +1459,7 @@ impl Caches {
     /// A count an open dialog shows (photos a filter matches, photos with a keyword): `count` runs
     /// again only when the catalog or `what` (what is counted) changes, not every frame.
     pub(crate) fn dialog_count(&mut self, cat: &lightcraft_catalog::Catalog, what: impl std::hash::Hash, count: impl FnOnce() -> usize) -> usize {
-        let k = key_of((cat.revision, what));
+        let k = key_of((cat.settled_revision(), what));
         if let Some((h, n)) = self.dialog_count
             && h == k
         {
