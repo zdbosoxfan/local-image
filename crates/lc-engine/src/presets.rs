@@ -448,6 +448,20 @@ pub fn profile(id: &str) -> Option<&'static ProfileInfo> {
 pub const RECENT_PROFILES: usize = 5;
 
 impl Session {
+    /// The name and group of profile `id`: a built-in one, else an imported LUT.
+    pub fn profile_info(&self, id: &str) -> Option<(&str, &str)> {
+        let imported = || self.lut_profiles.iter().find(|p| p.id == id).map(|p| (p.name.as_str(), p.group.as_str()));
+        profile(id).map(|p| (p.name, p.group)).or_else(imported)
+    }
+
+    /// The groups of the imported LUT profiles, in menu/browser order.
+    pub fn lut_profile_groups(&self) -> Vec<&str> {
+        let mut groups: Vec<&str> = self.lut_profiles.iter().map(|p| p.group.as_str()).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        groups
+    }
+
     /// Remember `id` as the most recently applied profile.
     pub fn note_profile_used(&mut self, id: &str) {
         self.profile_recent.retain(|p| p != id);
@@ -471,10 +485,7 @@ impl Session {
             .map(|g| json!({"name": g, "profiles": PROFILES.iter().filter(|p| p.group == g).map(item).collect::<Vec<_>>()}))
             .collect();
         // imported LUT profiles, by their groups
-        let mut lut_groups: Vec<&str> = self.lut_profiles.iter().map(|p| p.group.as_str()).collect();
-        lut_groups.sort_unstable();
-        lut_groups.dedup();
-        for g in lut_groups {
+        for g in self.lut_profile_groups() {
             let profiles: Vec<Value> = self
                 .lut_profiles
                 .iter()

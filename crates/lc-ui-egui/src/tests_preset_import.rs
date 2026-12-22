@@ -66,6 +66,31 @@ fn a_cube_only_import_reports_the_profiles() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An imported LUT is in the style browser, under its own group and in Favorites, and a click
+/// applies it.
+#[test]
+fn an_imported_lut_can_be_picked_in_the_style_browser() {
+    let dir = temp_dir("pick");
+    let cube = dir.join("Warm.cube");
+    std::fs::write(&cube, identity_cube()).unwrap();
+    let mut h = app();
+    let r = import(&mut h, &[&cube]);
+    let id = r["result"]["profiles"]["imported"][0]["id"].as_str().unwrap().to_string();
+    h.request("engine.execute", json!({"command": "profile.favorite", "params": {"id": id}}), T);
+    h.request("engine.execute", json!({"command": "panel.profiles"}), T);
+    h.settle(SETTLE);
+    for key in [format!("profileCell:{id}"), format!("profileCell:fav:{id}")] {
+        assert!(h.app.widgets.iter().any(|(widget, _)| *widget == key), "{key} is not in the browser");
+    }
+    // Favorites is the first group, so its cell is in view
+    let r = h.request("ui.clickWidget", json!({"id": format!("profileCell:fav:{id}")}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    let photo = h.app.session.active().unwrap();
+    assert_eq!(h.app.session.develop_of(photo).unwrap().profile.id, id);
+    h.settle(SETTLE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A `.cube` that can't be imported says which file and why.
 #[test]
 fn a_broken_cube_says_why() {

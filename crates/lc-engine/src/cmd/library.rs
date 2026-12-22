@@ -159,7 +159,7 @@ fn advance_if(s: &mut Session, p: &Value) {
 }
 
 fn step(s: &mut Session, d: isize) -> Result<Value> {
-    let vis = s.visible_cloned();
+    let vis = s.visible_shared().1;
     if vis.is_empty() {
         return ok();
     }

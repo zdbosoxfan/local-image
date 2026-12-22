@@ -252,7 +252,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         return;
     };
     let Some(photo) = app.session.catalog.photo(id).cloned() else { return };
-    let d = (*photo.develop).clone();
+    let d = photo.develop.clone();
     // the full-screen preview shows the photo only: no tool overlays
     let right = if fullscreen { RightPanel::None } else { app.ui.right };
     let crop_tool = right == RightPanel::Crop;
@@ -303,6 +303,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let draft = interacting && !app.renderer.drafts_on_gpu(Slot::Main);
     let want = crate::render::view_edge(target_rect.width().max(target_rect.height()) * ppp, max_edge, draft);
     let (rw, rh) = if aspect >= 1.0 { (want, (want as f32 / aspect) as usize) } else { ((want as f32 * aspect) as usize, want) };
+    app.renderer.retry_found_file(Slot::Main, &photo, &app.session.media.availability);
     if let Some(job) = app.session.loupe_job(id, rw.max(8), rh.max(8), !crop_tool) {
         let job = if interacting { job.draft() } else { job };
         let job = loupe_look(app, &d, job);
@@ -361,7 +362,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // once this photo is on screen: prepare its neighbours in filmstrip order (source decoded and
     // kept, view render cached) so stepping to them is instant
     if !interacting && !app.renderer.is_pending(Slot::Main) && app.renderer.textures.get(&Slot::Main).is_some_and(|t| t.photo == id) {
-        let ids = app.session.visible_cloned();
+        let ids = app.session.visible_shared().1;
         if let Some(i) = ids.iter().position(|p| *p == id) {
             let next = ids.get(i + 1).copied();
             let prev = i.checked_sub(1).and_then(|j| ids.get(j)).copied();
@@ -1743,7 +1744,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     let t = Tokens::get(ui.ctx());
     ui.painter().rect_filled(r, 0.0, t.canvas);
     ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 4.0)), 0.0, Color32::from_gray(0x20));
-    let ids = app.session.visible_cloned();
+    let ids = app.session.visible_shared().1;
     let active = app.session.selection.active;
     let cell_w = 120.0;
     let ppp = ui.ctx().pixels_per_point();
@@ -1757,19 +1758,24 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
     child.style_mut().always_scroll_the_only_direction = true;
     // only a new active photo (or the strip appearing) scrolls it; see `grid::follow_active`
     let follow = super::grid::follow_active(child.ctx(), egui::Id::new("film-follow-active"), active);
+    let mut keep = std::collections::HashSet::new();
     egui::ScrollArea::horizontal().id_salt("filmstrip").auto_shrink([false, false]).show_viewport(&mut child, |ui, vp| {
         let (area, _) = ui.allocate_exact_size(vec2(ids.len() as f32 * cell_w, r.height() - 16.0), Sense::hover());
         app.film_scroll = Some(vp.left());
-        for (i, id) in ids.iter().enumerate() {
-            let cr = Rect::from_min_size(pos2(area.left() + i as f32 * cell_w, area.top()), vec2(cell_w, area.height()));
-            let local = Rect::from_min_size(pos2(i as f32 * cell_w, 0.0), cr.size());
+        let cell = |i: usize| Rect::from_min_size(pos2(area.left() + i as f32 * cell_w, area.top()), vec2(cell_w, area.height()));
+        if follow && let Some(i) = ids.iter().position(|id| Some(*id) == active) {
+            let left = i as f32 * cell_w;
             // centred when it is (partly) off screen; a click on a visible thumbnail leaves the strip alone
-            if follow && Some(*id) == active && !(local.left() >= vp.left() && local.right() <= vp.right()) {
-                ui.scroll_to_rect(cr, Some(egui::Align::Center));
+            if left < vp.left() || left + cell_w > vp.right() {
+                ui.scroll_to_rect(cell(i), Some(egui::Align::Center));
             }
-            if !local.intersects(vp.expand2(vec2(cell_w * 4.0, 0.0))) {
-                continue;
-            }
+        }
+        // only the cells on screen and 4 more on either side
+        let first = (vp.left() / cell_w - 5.0).ceil() as usize;
+        let end = (vp.right() / cell_w + 5.0) as usize;
+        for (i, id) in ids.iter().enumerate().take(end).skip(first) {
+            let cr = cell(i);
+            keep.insert(*id);
             let resp = ui.interact(cr, egui::Id::new(("film", id.0)), Sense::click());
             register(ui.ctx(), format!("film:{}", id.0), cr);
             let sel = Some(*id) == active;
@@ -1825,6 +1831,20 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
             resp.context_menu(|ui| super::grid::context_menu(app, ui, *id));
         }
     });
+    trim_thumbs(app, keep);
+}
+
+/// Once too many thumbnail textures have piled up, drop all but those of the photos on screen:
+/// `keep` (the filmstrip's cells) and the ones the loupe and the culling views show.
+pub(super) fn trim_thumbs(app: &mut LightcraftApp, mut keep: std::collections::HashSet<PhotoId>) {
+    if app.renderer.thumb_textures() <= super::grid::MAX_THUMBS {
+        return;
+    }
+    // these stand in with their thumbnails until they have rendered
+    let compared = app.ui.compare.into_iter().flat_map(|(a, b)| [a, b]).chain(app.ui.reference).map(PhotoId);
+    keep.extend(app.session.selection.active.into_iter().chain(compared));
+    keep.extend(app.session.selection.ids.iter().copied().take(super::compare::SURVEY_MAX));
+    app.renderer.evict_thumbs(&keep, super::grid::MAX_THUMBS);
 }
 
 /// Rating, flag and edited badges along a filmstrip thumbnail's bottom edge (Settings → Interface).

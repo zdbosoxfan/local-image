@@ -1243,11 +1243,11 @@ impl crate::Session {
 
     /// Size-independent cache key of a photo's view render (loupe) for its current settings.
     /// `large`: the larger view Build 1:1 Previews keeps apart, so a loupe render never replaces it.
-    fn view_key(p: &Photo, apply_crop: bool, large: bool) -> Hash128 {
+    fn view_key(p: &Photo, settings_hash: u64, apply_crop: bool, large: bool) -> Hash128 {
         Hasher128::new()
             .str(&content_key(p))
             .str(if large { "view-1:1" } else { "view" })
-            .u64(p.develop.hash64())
+            .u64(settings_hash)
             .u64(apply_crop as u64)
             .u64(RENDER_CACHE_VERSION)
             .u64(crate::camera_profiles::cache_key())
@@ -1259,7 +1259,8 @@ impl crate::Session {
     pub fn loupe_job(&mut self, id: PhotoId, max_w: usize, max_h: usize, apply_crop: bool) -> Option<RenderJob> {
         let mut job = self.render_job(id, max_w, max_h, false, apply_crop)?;
         let p = self.catalog.photo(id)?;
-        job.view_cache = Some((self.media.rendered.clone(), Self::view_key(p, apply_crop, false)));
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
+        job.view_cache = Some((self.media.rendered.clone(), Self::view_key(p, settings_hash, apply_crop, false)));
         Some(job)
     }
 
@@ -1268,7 +1269,9 @@ impl crate::Session {
     /// [`PreviewCache::put_ahead_at`]).
     pub(crate) fn built_view_job(&mut self, id: PhotoId, edge: usize, large: bool) -> Option<(RenderJob, (Arc<PreviewCache>, Hash128))> {
         let job = self.render_job(id, edge, edge, false, true)?;
-        let key = Self::view_key(self.catalog.photo(id)?, true, large);
+        let p = self.catalog.photo(id)?;
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
+        let key = Self::view_key(p, settings_hash, true, large);
         Some((job, (self.media.rendered.clone(), key)))
     }
 
@@ -1285,13 +1288,14 @@ impl crate::Session {
     pub fn quick_view_job(&mut self, id: PhotoId, max_edge: usize, apply_crop: bool) -> Option<QuickJob> {
         let p = self.catalog.photo(id)?.clone();
         let small = self.thumb_job(id, THUMB_SIZES[THUMB_SIZES.len() - 1])?;
+        let settings_hash = self.media.settings_hashes.get(id, &p.develop);
         // (the thumbnail job itself starts with the cached thumbnail, after the sharper embedded
         // preview); a view built ahead by Build 1:1 Previews when the loupe has none yet
         let cached = vec![
-            (self.media.rendered.clone(), Self::view_key(&p, apply_crop, false)),
-            (self.media.rendered.clone(), Self::view_key(&p, apply_crop, true)),
+            (self.media.rendered.clone(), Self::view_key(&p, settings_hash, apply_crop, false)),
+            (self.media.rendered.clone(), Self::view_key(&p, settings_hash, apply_crop, true)),
         ];
-        let h = Hasher128::new().str(&content_key(&p)).str("quick").u64(p.develop.hash64()).u64(apply_crop as u64).finish();
+        let h = Hasher128::new().str(&content_key(&p)).str("quick").u64(settings_hash).u64(apply_crop as u64).finish();
         let key = h.0 as u64;
         let embedded = self.embedded_of(&p).map(|(path, l)| (path, l, max_edge.clamp(1, SourceLevel::Preview.max_edge())));
         Some(QuickJob { request_id: 0, photo: id, key, cached, embedded, small: apply_crop.then(|| Box::new(small)) })

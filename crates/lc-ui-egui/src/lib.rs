@@ -455,6 +455,17 @@ impl LightcraftApp {
         if r.is_ok() && id == "library.toggleFilters" {
             self.ui.search = self.session.filter.text.clone();
         }
+        // These answer Ok even when no sidecar could be written or read; `failed` lists the photos.
+        if let Ok(v) = &r
+            && matches!(id, "photo.saveMetadataToFile" | "photo.readMetadataFromFile")
+            && let Some(failed) = v["failed"].as_array()
+            && let Some(first) = failed.first()
+        {
+            let mut text = li_i18n::library::t(lightcraft_engine::find_command(id).map_or(id, |c| c.label)).to_string();
+            text += &li_i18n::tr_format!(" · {} failed: {}", failed.len(), first["error"].as_str().unwrap_or("error"));
+            let ctx = self.tasks.repaint.clone().unwrap_or_default();
+            self.toast_error(&ctx, text);
+        }
         if let Err(e) = &r {
             log::warn!("{id}: {e}");
             self.ui.status = e.clone();
@@ -1218,6 +1229,13 @@ pub struct Caches {
     people: Option<(u64, lightcraft_catalog::Filter, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     imported_people: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::Person>>, std::sync::Arc<Vec<lightcraft_catalog::Person>>)>,
     suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The Merge Keywords dialog's own [`Caches::suggestions`]: the Keywords panel behind it asks on
+    /// the same frames for other keywords, and in one entry each would throw out the other's.
+    merge_suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,
+    /// The count an open dialog shows ([`Caches::dialog_count`]).
+    dialog_count: Option<(u64, usize)>,
+    /// How often a dialog's count was recomputed (tests check that unchanged frames don't).
+    pub dialog_count_scans: usize,
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     filter_values: Option<(u64, std::sync::Arc<FilterValues>)>,
@@ -1249,6 +1267,25 @@ pub struct FilterValues {
 pub(crate) fn key_of(parts: impl std::hash::Hash) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     BuildHasherDefault::<DefaultHasher>::default().hash_one(parts)
+}
+
+/// The keyword suggestions kept in `slot`, looked up again when the catalog or the question changes.
+fn suggestions_in(
+    slot: &mut Option<(u64, std::sync::Arc<Vec<String>>)>,
+    cat: &lightcraft_catalog::Catalog,
+    current: &[String],
+    prefix: &str,
+    n: usize,
+) -> std::sync::Arc<Vec<String>> {
+    let k = key_of((cat.revision, current, prefix, n));
+    match slot {
+        Some((h, v)) if *h == k => v.clone(),
+        _ => {
+            let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
+            *slot = Some((k, v.clone()));
+            v
+        }
+    }
 }
 
 impl Caches {
@@ -1337,16 +1374,25 @@ impl Caches {
         match &self.filter_values {
             Some((r, v)) if *r == cat.revision => v.clone(),
             _ => {
-                let distinct = |mut v: Vec<String>| {
-                    v.retain(|s| !s.trim().is_empty());
-                    v.sort_by_key(|s| s.to_lowercase());
-                    v.dedup();
+                use std::collections::HashSet;
+                // the distinct spellings are few, so only they are copied and sorted
+                let (mut cameras, mut lenses) = (HashSet::new(), HashSet::new());
+                for p in cat.photos().filter(|p| p.in_library()) {
+                    for (names, name) in [(&mut cameras, &p.meta.camera), (&mut lenses, &p.meta.lens)] {
+                        if !name.trim().is_empty() {
+                            names.insert(name.as_str());
+                        }
+                    }
+                }
+                let sorted = |names: HashSet<&str>| {
+                    let mut v: Vec<String> = names.into_iter().map(str::to_string).collect();
+                    // by lowercase, then exact spelling: case variants stay together
+                    v.sort_by_cached_key(|s| (s.to_lowercase(), s.clone()));
                     v
                 };
-                let lib = || cat.photos().filter(|p| p.in_library());
                 let v = std::sync::Arc::new(FilterValues {
-                    cameras: distinct(lib().map(|p| p.meta.camera.clone()).collect()),
-                    lenses: distinct(lib().map(|p| p.meta.lens.clone()).collect()),
+                    cameras: sorted(cameras),
+                    lenses: sorted(lenses),
                     keywords: cat.keywords().into_iter().map(|(k, _)| k).collect(),
                 });
                 self.filter_values = Some((cat.revision, v.clone()));
@@ -1356,15 +1402,31 @@ impl Caches {
     }
     /// Keyword suggestions for a photo with `current` keywords and the typed `prefix`.
     pub fn suggestions(&mut self, cat: &lightcraft_catalog::Catalog, current: &[String], prefix: &str, n: usize) -> std::sync::Arc<Vec<String>> {
-        let k = key_of((cat.revision, current, prefix, n));
-        match &self.suggestions {
-            Some((h, v)) if *h == k => v.clone(),
-            _ => {
-                let v = std::sync::Arc::new(cat.keyword_suggestions(current, prefix, n));
-                self.suggestions = Some((k, v.clone()));
-                v
-            }
+        suggestions_in(&mut self.suggestions, cat, current, prefix, n)
+    }
+    /// What the Merge Keywords dialog offers to merge the keywords `from` into.
+    pub(crate) fn merge_suggestions(
+        &mut self,
+        cat: &lightcraft_catalog::Catalog,
+        from: &[String],
+        prefix: &str,
+        n: usize,
+    ) -> std::sync::Arc<Vec<String>> {
+        suggestions_in(&mut self.merge_suggestions, cat, from, prefix, n)
+    }
+    /// A count an open dialog shows (photos a filter matches, photos with a keyword): `count` runs
+    /// again only when the catalog or `what` (what is counted) changes, not every frame.
+    pub(crate) fn dialog_count(&mut self, cat: &lightcraft_catalog::Catalog, what: impl std::hash::Hash, count: impl FnOnce() -> usize) -> usize {
+        let k = key_of((cat.revision, what));
+        if let Some((h, n)) = self.dialog_count
+            && h == k
+        {
+            return n;
         }
+        let n = count();
+        self.dialog_count_scans += 1;
+        self.dialog_count = Some((k, n));
+        n
     }
     /// Every album's photo count for the sidebar (a smart album evaluates its rules, which
     /// scans the catalog). Recomputed when the catalog changes (photos, metadata, album rules
@@ -1412,6 +1474,21 @@ mod cache_tests {
         let rules: RuleSet = serde_json::from_value(rules).unwrap();
         a.smart = Some(Box::new(Filter { rule_set: Some(rules), ..Default::default() }));
         Op::AddAlbum { album: a }
+    }
+
+    /// The filter bar's pickers offer each spelling once, case variants together in a fixed order.
+    #[test]
+    fn filter_values_list_each_spelling_once() {
+        let mut cat = Catalog::default();
+        for (i, name) in ["a", "A", " ", "b", "a"].into_iter().enumerate() {
+            let mut p = Photo::new(PhotoId(i as u64 + 1), Source::Demo { scene: 0 }, "p.jpg", "JPEG", 60, 40, "2026-01-01T00:00:00");
+            p.meta.camera = name.into();
+            p.meta.lens = name.into();
+            cat.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        }
+        let v = super::Caches::default().filter_values(&cat);
+        assert_eq!(v.cameras, ["A", "a", "b"]);
+        assert_eq!(v.lenses, ["A", "a", "b"]);
     }
 
     /// Smart-album counts: unchanged frames reuse them; metadata and rule changes and (for

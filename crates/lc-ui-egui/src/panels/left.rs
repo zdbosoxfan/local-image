@@ -185,32 +185,53 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 
 /// How many library photos have no file (Local browse records are not checked; see
 /// `cmd::missing::checked_path`). Checking stats every file, which on a network share takes
-/// seconds, so it runs on a worker thread: the count shown is the last finished one, refreshed
-/// at most every 5 s, and at once (after the running check) when the catalog changed.
+/// seconds, so it runs on a worker thread and the count shown is the last finished one. The next
+/// check starts no sooner than 5 s after the last one ended, or at once (after the running check)
+/// when the list of files changed.
 fn missing_count(app: &mut LightcraftApp, ui: &mut egui::Ui) -> usize {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
     #[derive(Clone, Default)]
     struct Job {
         n: std::sync::Arc<AtomicUsize>,
         running: std::sync::Arc<AtomicBool>,
+        /// A check was started and no frame has seen its end yet.
+        started: bool,
+        /// When the last check ended.
         at: f64,
+        /// The catalog revision `files` was taken at.
         rev: u64,
+        /// A hash of the files to check.
+        files: u64,
     }
     let id = egui::Id::new("missing-count");
     let now = ui.input(|i| i.time);
     let rev = app.session.catalog.revision;
     let mut job: Job = ui.data(|d| d.get_temp(id)).unwrap_or(Job { rev: u64::MAX, at: f64::MIN, ..Default::default() });
-    let fresh = now - job.at < 5.0 && job.rev == rev;
-    if !fresh && !job.running.load(Relaxed) {
+    if job.running.load(Relaxed) {
+        return job.n.load(Relaxed);
+    }
+    if job.started {
+        // from its end, so a check longer than the interval is not due again on the frame it asks for
+        job.at = now;
+    }
+    let mut due = now - job.at >= 5.0;
+    // ratings and edits change the catalog but no file; the steps of a drag wait for its end
+    if job.rev != rev && app.session.interaction.is_none() {
+        let paths: Vec<&str> = app.session.catalog.photos().filter_map(|p| lightcraft_engine::cmd::missing::checked_path(p)).collect();
+        let files = crate::key_of(paths);
+        due |= files != job.files;
+        (job.rev, job.files) = (rev, files);
+    }
+    job.started = due;
+    ui.data_mut(|d| d.insert_temp(id, job.clone()));
+    if due {
         // the same scope as the Missing Photos view: library photos only, never Local browse records
         let paths = lightcraft_engine::cmd::missing::candidates(&app.session.catalog);
+        let exists = app.session.media.availability.probe();
         job.running.store(true, Relaxed);
-        job.at = now;
-        job.rev = rev;
         let (n, running, ctx) = (job.n.clone(), job.running.clone(), ui.ctx().clone());
         let work = move || {
-            let missing = if cfg!(target_arch = "wasm32") { 0 } else { paths.iter().filter(|p| !std::path::Path::new(p).exists()).count() };
-            n.store(missing, Relaxed);
+            n.store(paths.iter().filter(|p| !exists(p)).count(), Relaxed);
             running.store(false, Relaxed);
             ctx.request_repaint();
         };
@@ -218,7 +239,6 @@ fn missing_count(app: &mut LightcraftApp, ui: &mut egui::Ui) -> usize {
         std::thread::spawn(work);
         #[cfg(target_arch = "wasm32")]
         work();
-        ui.data_mut(|d| d.insert_temp(id, job.clone()));
     }
     job.n.load(Relaxed)
 }

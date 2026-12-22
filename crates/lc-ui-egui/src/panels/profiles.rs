@@ -5,7 +5,8 @@
 use egui::{Align2, Color32, Rect, Sense, Stroke, pos2, vec2};
 use lightcraft_catalog::PhotoId;
 use lightcraft_develop::DevelopSettings;
-use lightcraft_engine::presets::{PROFILES, ProfileInfo, profile, profile_groups};
+use lightcraft_engine::Session;
+use lightcraft_engine::presets::{PROFILES, profile, profile_groups};
 use serde_json::json;
 
 use super::presets::cover_uv;
@@ -20,6 +21,53 @@ const THUMB_EDGE: usize = 256;
 /// Thumbnail columns.
 const COLUMNS: usize = 2;
 
+/// A style to pick, with its name and group as shown: a stock one's in the UI language, an
+/// imported LUT's as its owner wrote them.
+pub(super) struct StyleItem {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+}
+
+impl StyleItem {
+    fn new(id: &str, name: &str, group: &str, builtin: bool) -> StyleItem {
+        let shown = |s| li_i18n::library::builtin_label(s, builtin).to_string();
+        StyleItem { id: id.to_string(), name: shown(name), group: shown(group) }
+    }
+
+    pub(super) fn find(session: &Session, id: &str) -> Option<StyleItem> {
+        let (name, group) = session.profile_info(id)?;
+        Some(StyleItem::new(id, name, group, profile(id).is_some()))
+    }
+}
+
+pub(super) struct StyleGroup {
+    /// Names the group's widgets; an imported group may be called like a stock one.
+    pub key: String,
+    pub title: String,
+    pub styles: Vec<StyleItem>,
+}
+
+/// The groups of the style menu and the browser: the stock ones, then the imported LUTs'.
+pub(super) fn style_groups(session: &Session) -> Vec<StyleGroup> {
+    let stock = profile_groups().into_iter().map(|g| StyleGroup {
+        key: g.to_string(),
+        title: li_i18n::library::t(g).to_string(),
+        styles: PROFILES.iter().filter(|p| p.group == g).map(|p| StyleItem::new(p.id, p.name, p.group, true)).collect(),
+    });
+    let imported = session.lut_profile_groups().into_iter().map(|g| StyleGroup {
+        key: format!("lut:{g}"),
+        title: g.to_string(),
+        styles: session.lut_profiles.iter().filter(|p| p.group == g).map(|p| StyleItem::new(&p.id, &p.name, &p.group, false)).collect(),
+    });
+    stock.chain(imported).collect()
+}
+
+/// The name shown for the style `d` uses.
+pub(super) fn applied_style_name(session: &Session, d: &DevelopSettings) -> String {
+    StyleItem::find(session, &d.profile.id).map_or_else(|| li_i18n::library::t("Color").to_string(), |p| p.name)
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     let t = Tokens::get(ui.ctx());
     let d = (*app.session.develop_of(id).unwrap_or_default()).clone();
@@ -33,36 +81,35 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
     divider(ui);
     // the applied style and its amount
     let (cr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    let name = profile(&d.profile.id).map(|p| p.name).unwrap_or("Color");
+    let name = applied_style_name(&app.session, &d);
     ui.painter().text(pos2(cr.left() + 24.0, cr.center().y), Align2::LEFT_CENTER, li_i18n::library::t("Style"), t.font(13.0), t.text_dim);
-    ui.painter().text(pos2(cr.left() + 84.0, cr.center().y), Align2::LEFT_CENTER, li_i18n::library::t(name), t.font(14.0), t.text_label);
+    ui.painter().text(pos2(cr.left() + 84.0, cr.center().y), Align2::LEFT_CENTER, name, t.font(14.0), t.text_label);
     if d.profile.id != "lc.color" {
         super::edit::control(app, ui, &d, "profile.amount", true);
         ui.add_space(6.0);
     }
     divider(ui);
     camera_profile_row(app, ui, id, &d);
-    let mut sections: Vec<(&str, &str, Vec<&'static ProfileInfo>)> = Vec::new();
-    let favs: Vec<&'static ProfileInfo> = app.session.profile_favorites.iter().filter_map(|f| profile(f)).collect();
+    // (tag of the cells' widget ids, group)
+    let mut sections: Vec<(&str, StyleGroup)> = Vec::new();
+    let favs: Vec<StyleItem> = app.session.profile_favorites.iter().filter_map(|f| StyleItem::find(&app.session, f)).collect();
     if !favs.is_empty() {
-        sections.push(("Favorites", "fav", favs));
+        sections.push(("fav", StyleGroup { key: "Favorites".into(), title: li_i18n::library::t("Favorites").into(), styles: favs }));
     }
-    for g in profile_groups() {
-        sections.push((g, "", PROFILES.iter().filter(|p| p.group == g).collect()));
-    }
-    for (title, tag, list) in sections {
-        let open_id = egui::Id::new(("profile-group", title));
+    sections.extend(style_groups(&app.session).into_iter().map(|g| ("", g)));
+    for (tag, StyleGroup { key, title, styles }) in sections {
+        let open_id = egui::Id::new(("profile-group", key.as_str()));
         let open: bool = ui.data(|m| m.get_temp(open_id)).unwrap_or(true);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-        register(ui.ctx(), format!("profileGroup:{title}"), r);
+        register(ui.ctx(), format!("profileGroup:{key}"), r);
         paint(
             ui.painter(),
             Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(12.0, 12.0)),
             if open { Icon::ChevronDown } else { Icon::ChevronRight },
             t.text_label,
         );
-        ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, li_i18n::library::t(title), t.semibold(13.0), t.text_label);
-        ui.painter().text(pos2(r.right() - 22.0, r.center().y), Align2::RIGHT_CENTER, list.len().to_string(), t.font(12.0), t.text_dim);
+        ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, title, t.semibold(13.0), t.text_label);
+        ui.painter().text(pos2(r.right() - 22.0, r.center().y), Align2::RIGHT_CENTER, styles.len().to_string(), t.font(12.0), t.text_dim);
         if resp.clicked() {
             ui.data_mut(|m| m.insert_temp(open_id, !open));
         }
@@ -72,7 +119,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         let gap = 8.0;
         let cw = ((ui.available_width() - 44.0 - gap * (COLUMNS as f32 - 1.0)) / COLUMNS as f32).max(40.0);
         let th = (cw * 0.75).round();
-        for row in list.chunks(COLUMNS) {
+        for row in styles.chunks(COLUMNS) {
             let (rr, _) = ui.allocate_exact_size(vec2(ui.available_width(), th + 30.0), Sense::hover());
             for (i, p) in row.iter().enumerate() {
                 let cell = Rect::from_min_size(pos2(rr.left() + 22.0 + i as f32 * (cw + gap), rr.top()), vec2(cw, th + 24.0));
@@ -88,37 +135,38 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
         if app.hover_preview.is_none()
             && let Some((saved_id, saved_profile_id)) = ui.data(|m| m.get_temp::<(PhotoId, String)>(last_hover_id))
             && saved_id == id
-            && let Some(p) = profile(&saved_profile_id)
+            && let Some(p) = StyleItem::find(&app.session, &saved_profile_id)
         {
-            let s = with_profile(&d, p);
-            app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", li_i18n::library::t(p.name)), settings: s });
+            app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", p.name), settings: with_profile(&d, &p.id) });
         }
     } else {
         ui.data_mut(|m| m.remove::<(PhotoId, String)>(last_hover_id));
     }
 }
 
-/// `d` with profile `p` (at 100 % unless it is the applied one).
-fn with_profile(d: &DevelopSettings, p: &ProfileInfo) -> DevelopSettings {
+/// `d` with profile `id` (at 100 % unless it is the applied one).
+fn with_profile(d: &DevelopSettings, id: &str) -> DevelopSettings {
     let mut s = d.clone();
-    if s.profile.id != p.id {
-        s.profile.id = p.id.to_string();
+    if s.profile.id != id {
+        s.profile.id = id.to_string();
         s.profile.amount = 100.0;
     }
     s
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: PhotoId, tag: &str, p: &'static ProfileInfo, cell: Rect, th: f32) {
+fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: PhotoId, tag: &str, p: &StyleItem, cell: Rect, th: f32) {
     let t = Tokens::get(ui.ctx());
     let key = if tag.is_empty() { format!("profileCell:{}", p.id) } else { format!("profileCell:{tag}:{}", p.id) };
     let resp = ui.interact(cell, egui::Id::new(&key), Sense::click());
     register(ui.ctx(), key, cell);
     let thumb = Rect::from_min_size(cell.min, vec2(cell.width(), th));
-    let s = with_profile(d, p);
     let painter = ui.painter();
     painter.rect_filled(thumb, 3.0, t.canvas);
-    if let Some(job) = app.session.variant_job(id, &s, THUMB_EDGE)
+    // Only for cells in or next to the view: a LUT pack can hold more styles than the renderer keeps
+    // thumbnails for, and those would evict each other and render again every frame.
+    if ui.is_rect_visible(thumb.expand(th))
+        && let Some(job) = app.session.variant_job(id, &with_profile(d, &p.id), THUMB_EDGE)
         && let Some(tex) = app.renderer.variant(job)
     {
         painter.image(tex.id(), thumb, cover_uv(thumb, tex.size), Color32::WHITE);
@@ -130,9 +178,9 @@ fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: 
         painter.rect_stroke(thumb, 3.0, Stroke::new(1.0, t.text_dim), egui::StrokeKind::Outside);
     }
     let name_color = if applied { t.text } else { t.text_label };
-    painter.text(pos2(cell.left() + 2.0, thumb.bottom() + 12.0), Align2::LEFT_CENTER, li_i18n::library::t(p.name), t.font(12.0), name_color);
+    painter.text(pos2(cell.left() + 2.0, thumb.bottom() + 12.0), Align2::LEFT_CENTER, &p.name, t.font(12.0), name_color);
     // favourite star (always shown when set, on hover otherwise)
-    let fav = app.session.profile_favorites.iter().any(|f| f == p.id);
+    let fav = app.session.profile_favorites.contains(&p.id);
     let star = Rect::from_center_size(pos2(thumb.right() - 13.0, thumb.top() + 13.0), vec2(20.0, 20.0));
     register(ui.ctx(), format!("profileStar:{}{}", if tag.is_empty() { "" } else { "fav:" }, p.id), star);
     let over_star = resp.hover_pos().is_some_and(|q| star.contains(q));
@@ -141,10 +189,10 @@ fn cell_ui(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: 
         paint(painter, star.shrink(4.0), if fav { Icon::StarFilled } else { Icon::Star }, t.overlay_fg);
     }
     if resp.hovered() && !applied && !over_star {
-        app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", li_i18n::library::t(p.name)), settings: s.clone() });
-        ui.data_mut(|m| m.insert_temp(egui::Id::new("last-profile-hover"), (id, p.id.to_string())));
+        app.hover_preview = Some(HoverPreview { label: li_i18n::tr_format!("Style: {}", p.name), settings: with_profile(d, &p.id) });
+        ui.data_mut(|m| m.insert_temp(egui::Id::new("last-profile-hover"), (id, p.id.clone())));
     }
-    let resp = resp.on_hover_text(format!("{} ({})", li_i18n::library::t(p.name), li_i18n::library::t(p.group)));
+    let resp = resp.on_hover_text(format!("{} ({})", p.name, p.group));
     if resp.clicked() {
         if resp.interact_pointer_pos().is_some_and(|q| star.contains(q)) {
             let _ = app.run("profile.favorite", json!({"id": p.id}));

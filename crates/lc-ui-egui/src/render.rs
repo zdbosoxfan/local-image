@@ -248,6 +248,8 @@ pub struct Renderer {
     /// The catalog revision seen at the last poll: a failure is retried once the catalog changes
     /// (a relinked or re-imported file).
     catalog_rev: u64,
+    /// Failed slots whose photo's file was known missing, see [`Self::retry_found_file`].
+    missing_failed: std::collections::HashSet<Slot>,
     /// Prefetch slot → key of the last job submitted (each runs once).
     prefetched: HashMap<Slot, u64>,
     /// Variant key → frame it was last asked for (LRU of [`Slot::Variant`] textures).
@@ -311,6 +313,7 @@ impl Renderer {
             quick_tried: HashMap::new(),
             failed: HashMap::new(),
             catalog_rev: 0,
+            missing_failed: std::collections::HashSet::new(),
             prefetched: HashMap::new(),
             variant_used: HashMap::new(),
             frame: 0,
@@ -678,6 +681,7 @@ impl Renderer {
         self.stages.clear();
         self.quick_tried.clear();
         self.failed.clear();
+        self.missing_failed.clear();
         self.prefetched.clear();
         self.pending.clear();
         self.queue.clear();
@@ -733,6 +737,33 @@ impl Renderer {
     /// Why the last render for `slot` failed (until a render with another key succeeds).
     pub fn failure(&self, slot: Slot) -> Option<&str> {
         self.failed.get(&slot).map(|f| f.1.as_str())
+    }
+
+    /// Forget `slot`'s failure once the file of its `photo`, known missing since, is there again
+    /// (its drive is back), so the next request renders it. Any other failure stands until the
+    /// catalog changes: a damaged file must not go back to the decoder every frame.
+    pub fn retry_found_file(&mut self, slot: Slot, photo: &lightcraft_catalog::Photo, files: &lightcraft_engine::availability::Availability) {
+        if !self.failed.contains_key(&slot) {
+            return;
+        }
+        let lightcraft_catalog::Source::File { path } = &photo.source else { return };
+        match files.exists(path) {
+            Some(false) => {
+                self.missing_failed.insert(slot);
+            }
+            Some(true) if self.missing_failed.remove(&slot) => {
+                self.failed.remove(&slot);
+                if let Slot::Thumb(id) = slot {
+                    // its stand-in, tried once per job, failed with it
+                    let quick = Slot::ThumbQuick(id);
+                    self.failed.remove(&quick);
+                    if !self.pending.contains_key(&quick) {
+                        self.quick_tried.remove(&quick);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The slots with a render pending (diagnostics: `ui.inspect`).

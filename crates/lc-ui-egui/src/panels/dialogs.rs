@@ -55,6 +55,18 @@ pub(crate) fn rename_preview(
     (read(&rows), total)
 }
 
+/// How many photos `filter` matches, for a dialog that shows it on every frame. Counted again when
+/// the library, the filter or the minute changes: "in the last…" rules follow the clock, and a rule
+/// can reach one through another smart collection.
+fn matching_count(app: &mut LightcraftApp, filter: &lightcraft_catalog::Filter) -> usize {
+    let now = (app.session.clock)();
+    let minute = now.get(..16).unwrap_or(&now);
+    app.caches.dialog_count(&app.session.catalog, ("filter", format!("{filter:?}"), minute), || {
+        lightcraft_catalog::rules::set_now(Some(now.clone()));
+        app.session.catalog.query(filter, &Default::default()).len()
+    })
+}
+
 /// About dialog tabs: (widget id suffix, label). The credits come from `crate::credits`.
 pub const ABOUT_TABS: &[(&str, &str)] =
     &[("about", "About"), ("contributors", "Contributors"), ("models", "Models"), ("attributions", "Attributions")];
@@ -270,7 +282,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     });
                     let problems = rules.problems();
                     let f = lightcraft_catalog::Filter { rule_set: Some(rules.clone()), ..Default::default() };
-                    let n = if problems.is_empty() { app.session.catalog.query(&f, &Default::default()).len() } else { 0 };
+                    let n = if problems.is_empty() { matching_count(app, &f) } else { 0 };
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(match problems.first() {
@@ -287,7 +299,7 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                         confirm = true;
                     }
                     let rules = app.session.view_rules();
-                    let n = app.session.catalog.query(&rules, &Default::default()).len();
+                    let n = matching_count(app, &rules);
                     ui.label(egui::RichText::new(li_i18n::tr_format!("Matches: {}", rules.describe())).color(t.text_label));
                     ui.label(
                         egui::RichText::new(li_i18n::tr_format!("{n} photo{} now · updates automatically as photos change", if n == 1 { "" } else { "s" }, n = n))
@@ -430,7 +442,9 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                     }
                 }
                 Dialog::RenameKeyword { from, to } => {
-                    let n = app.session.catalog.photos().filter(|p| p.meta.keywords.iter().any(|k| lightcraft_catalog::keywords::is_under(k, from))).count();
+                    let n = app.caches.dialog_count(&app.session.catalog, ("renameKeyword", from.as_str()), || {
+                        app.session.catalog.photos().filter(|p| p.meta.keywords.iter().any(|k| lightcraft_catalog::keywords::is_under(k, from))).count()
+                    });
                     let r = ui.add(egui::TextEdit::singleline(to).hint_text(li_i18n::library::t("New name")).desired_width(f32::INFINITY));
                     crate::widgets::register(ui.ctx(), "field:keywordName", r.rect);
                     r.request_focus();
@@ -454,11 +468,11 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
                         confirm = true;
                     }
                     let options: Vec<String> = app
-                        .session
-                        .catalog
-                        .keyword_suggestions(from, into, 12)
-                        .into_iter()
+                        .caches
+                        .merge_suggestions(&app.session.catalog, from, into, 12)
+                        .iter()
                         .filter(|k| !from.iter().any(|f| lightcraft_catalog::keywords::is_under(k, f)))
+                        .cloned()
                         .collect();
                     ui.horizontal_wrapped(|ui| {
                         for k in options {
