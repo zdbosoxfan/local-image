@@ -118,6 +118,44 @@ fn applying_the_image_of_another_document_brings_its_colour() {
     }
 }
 
+/// Runs `commands` on a white picture that also has an alpha channel of 128, at 8 bits and in linear
+/// light, and asserts that both then show `want`.
+fn both_show(want: [u8; 3], what: &str, commands: &[(&str, Value)]) {
+    for mut s in [encoded("white"), session("rgb", "white")] {
+        s.execute("channel.new", json!({"fill": "white"})).unwrap();
+        s.execute("edit.fill", json!({"color": "#808080", "target": {"channel": 0}})).unwrap();
+        s.execute("channel.target", json!({"channel": "composite"})).unwrap();
+        for (command, params) in commands {
+            s.execute(command, params.clone()).unwrap();
+        }
+        let linear = holds_linear_light(&s.active().unwrap().doc);
+        assert_shows(&s, 8, 8, want, &format!("{what}, linear light {linear}"));
+    }
+}
+
+#[test]
+fn coverage_applied_to_colours_shows_its_own_grey() {
+    let run = |command: &'static str| (command, json!({}));
+    let apply = |source: Value| ("image.applyImage", json!({"source": source, "blending": "normal", "target": "pixels"}));
+    let load = || ("select.loadSelection", json!({"channel": 0}));
+    both_show([128; 3], "an alpha channel", &[apply(json!({"channel": 0}))]);
+    both_show([127; 3], "an inverted alpha channel", &[apply(json!({"channel": 0, "invert": true}))]);
+    both_show([128; 3], "the Quick Mask", &[load(), ("select.editInQuickMaskMode", json!({"on": true})), apply(json!({"channel": "quickMask"}))]);
+    let mask = [run("layer.new.layer"), load(), run("layer.layerMask.revealSelection"), run("select.deselect"), apply(json!({"channel": "mask"}))];
+    both_show([128; 3], "a layer mask", &[mask.as_slice(), &[run("layer.layerMask.delete")]].concat());
+    let fill = ("edit.fill", json!({"color": "#000000"}));
+    both_show([128; 3], "transparency", &[run("layer.new.layer"), load(), fill, run("select.deselect"), apply(json!({"channel": "transparency"}))]);
+}
+
+#[test]
+fn a_colour_channel_duplicated_and_applied_shows_its_own_level() {
+    for mut s in [encoded(PICKED), session("rgb", PICKED)] {
+        s.execute("channel.duplicate", json!({"channel": "red"})).unwrap();
+        s.execute("image.applyImage", json!({"source": {"channel": 0}, "blending": "normal"})).unwrap();
+        assert_shows(&s, 8, 8, [BYTES[0]; 3], "the round trip");
+    }
+}
+
 /// Red of [`PICKED`], as coverage and as an encoded number.
 const RED: f32 = 133.0 / 255.0;
 

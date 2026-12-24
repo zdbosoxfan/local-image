@@ -251,6 +251,13 @@ pub(crate) fn store_like(doc: &Document, like: Option<&Document>, samples: &mut 
     }
 }
 
+/// Coverage (an alpha channel, a mask) that becomes the colours of `doc`: it shows as the grey it is
+/// as a channel. One plane for every colour channel when they differ from the coverage.
+pub(crate) fn stored_coverage(doc: &Document, coverage: Vec<f32>) -> Vec<Vec<f32>> {
+    let Some(tones) = Tones::between(None, linear_tag(doc).as_deref()) else { return vec![coverage] };
+    tones.with(|f| (0..doc.mode.color_channels()).map(|channel| coverage.par_iter().map(|v| f(channel, *v)).collect()).collect())
+}
+
 /// The profile of a grayscale document that takes the samples of colour channel `channel` of `doc`
 /// as they are, when they are linear light: encoded, they get the channel's own numbers back.
 pub(crate) fn channel_profile(doc: &Document, channel: ChanRef) -> Option<Arc<Vec<u8>>> {

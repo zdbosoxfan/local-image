@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
-use crate::linear_light::{channel_profile, holds_linear_light, store_like};
+use crate::linear_light::{channel_profile, holds_linear_light, store_like, stored_coverage};
 use crate::{DocState, EngineError, Result, Session};
 
 #[cfg(test)]
@@ -1422,7 +1422,12 @@ fn apply_image(s: &mut Session, p: &Value) -> Result<Value> {
     let src_spec = source_spec(p, "source", "source").unwrap_or_else(|| json!({}));
     // A mask or an alpha channel takes the colours as coverage.
     let like = s.active().filter(|_| !is_channel_target(p)).map(|d| &*d.doc);
-    let src = source(s, &src_spec, cmd, false, like)?;
+    let mut src = source(s, &src_spec, cmd, false, like)?;
+    let from = &s.documents()[doc_index(s, &src_spec, "document")?].doc;
+    let coverage = src_spec.get("channel").and_then(|v| parse_ref(v, from)).is_some_and(|r| !matches!(r, ChanRef::Composite | ChanRef::Color(_)));
+    if let Some(like) = like.filter(|_| coverage) {
+        src = stored_coverage(like, src.remove(0));
+    }
     let mask = mask_plane(s, p, cmd)?;
     let layer = s.active().and_then(|d| d.active_layer);
     s.edit("Apply Image", |doc, _| {
