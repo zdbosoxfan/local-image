@@ -15,9 +15,11 @@
 
 mod enhance_settings;
 mod lan_discovery;
+mod licence;
 mod owned_engine;
 mod removal;
 mod status_ui;
+pub(crate) use licence::licence_note;
 pub use removal::*;
 pub(crate) use status_ui::short_gpu;
 #[cfg(test)]
@@ -1287,18 +1289,6 @@ fn enhance_dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
 fn dls_running() -> bool {
     downloads().values().any(|d| !d.finished)
-}
-
-/// The name, licence and caveat of a model whose own licence covers non-commercial use only, shown
-/// wherever a download of it starts.
-pub(crate) fn licence_note(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&info.label).color(t.text_dim).size(11.5));
-        ui.hyperlink_to(RichText::new(&info.license).size(11.5), &info.license_url);
-    });
-    if let Some(summary) = &info.resolved.license_summary {
-        ui.add(egui::Label::new(RichText::new(summary).color(t.warning).size(11.5)).wrap());
-    }
 }
 
 fn model_row(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo, p: &catalog::Preset, st: &EngineStatus, dl: Option<&Download>, settings: &AiSettings) {
