@@ -43,6 +43,11 @@ impl Graph {
     }
 }
 
+/// Whether a file needs the GGUF loaders.
+pub(crate) fn is_gguf(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".gguf")
+}
+
 fn f(files: &Files, role: Role) -> String {
     files.get(&role).cloned().unwrap_or_default()
 }
@@ -76,8 +81,17 @@ pub struct QwenParams<'a> {
 /// third output is an empty latent sized to reference 1, not an encoded starting image.
 pub fn qwen(files: &Files, p: &QwenParams) -> Built {
     let mut g = Graph::default();
-    g.node(1, "UNETLoader", json!({ "unet_name": f(files, Role::Unet), "weight_dtype": "default" }));
-    g.node(2, "CLIPLoader", json!({ "clip_name": f(files, Role::Clip), "type": "qwen_image", "device": "default" }));
+    let (unet, clip) = (f(files, Role::Unet), f(files, Role::Clip));
+    if is_gguf(&unet) {
+        g.node(1, "UnetLoaderGGUF", json!({ "unet_name": unet }));
+    } else {
+        g.node(1, "UNETLoader", json!({ "unet_name": unet, "weight_dtype": "default" }));
+    }
+    if is_gguf(&clip) {
+        g.node(2, "CLIPLoaderGGUF", json!({ "clip_name": clip, "type": "qwen_image" }));
+    } else {
+        g.node(2, "CLIPLoader", json!({ "clip_name": clip, "type": "qwen_image", "device": "default" }));
+    }
     g.node(3, "VAELoader", json!({ "vae_name": f(files, Role::Vae) }));
     let refs = p.references > 0;
     g.node(
@@ -227,6 +241,42 @@ mod tests {
         assert_eq!(edit.graph["4"]["inputs"]["resolution"], json!(0));
         assert_eq!(edit.graph["6"]["inputs"]["latent_image"], json!(["4", 2]));
         assert!(edit.graph.get("5").is_none());
+    }
+
+    /// ComfyUI's own loaders do not list GGUF files; those have loaders of their own.
+    #[test]
+    fn qwen_loads_each_file_with_the_loader_that_lists_it() {
+        let (plain, gguf) = ("a.safetensors", "a-Q4_K_M.GGUF");
+        let p = |references| QwenParams {
+            sampler_name: "euler",
+            scheduler: "simple",
+            prompt: "p",
+            negative: "",
+            width: 64,
+            height: 64,
+            seed: 1,
+            steps: 1,
+            cfg: 1.0,
+            references,
+            use_cache: false,
+            loras: &[],
+        };
+        for (unet, clip) in [(plain, plain), (gguf, plain), (plain, gguf), (gguf, gguf)] {
+            let files = [(Role::Unet, unet.to_owned()), (Role::Clip, clip.to_owned()), (Role::Vae, "v".to_owned())].into();
+            let g = qwen(&files, &p(1)).graph;
+            links_resolve(&g);
+            let unet_node = if unet == gguf {
+                json!({ "class_type": "UnetLoaderGGUF", "inputs": { "unet_name": gguf } })
+            } else {
+                json!({ "class_type": "UNETLoader", "inputs": { "unet_name": plain, "weight_dtype": "default" } })
+            };
+            let clip_node = if clip == gguf {
+                json!({ "class_type": "CLIPLoaderGGUF", "inputs": { "clip_name": gguf, "type": "qwen_image" } })
+            } else {
+                json!({ "class_type": "CLIPLoader", "inputs": { "clip_name": plain, "type": "qwen_image", "device": "default" } })
+            };
+            assert_eq!((&g["1"], &g["2"]), (&unet_node, &clip_node));
+        }
     }
 
     #[test]

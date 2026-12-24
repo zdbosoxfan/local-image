@@ -12,7 +12,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::family::{Encode, Family, Loader, RefMethod, Role, SamplerStyle};
-use crate::workflows::{Built, Files, LoraUse};
+use crate::workflows::{Built, Files, LoraUse, is_gguf};
 
 /// What a graph does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,10 +91,6 @@ fn link(id: &str, out: u32) -> Value {
 
 fn file(files: &Files, role: Role) -> String {
     files.get(&role).cloned().unwrap_or_default()
-}
-
-fn is_gguf(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".gguf")
 }
 
 /// The graph for `p` on family `f` (with the model's overrides applied) and the resolved files.
