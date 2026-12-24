@@ -207,6 +207,9 @@ fn a_qwen_21_download_shows_its_licence_before_the_go_ahead() {
         // Turbo is not offered, but its template asks for its files.
         ("qwen_image_2.1_turbo_bf16.safetensors", "diffusion_models", own, true),
         ("qwen_image_2.1_turbo_int8_convrot.safetensors", "diffusion_models", other, true),
+        // The prompt enhancers sit beside the text encoder, but are the model's own files.
+        ("qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors", "text_encoders", own, true),
+        ("qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors", "text_encoders", other, true),
         // Apache-2.0 files.
         ("qwen3vl_8b_bf16.safetensors", "text_encoders", own, false),
         ("flux2-vae.safetensors", "vae", other, false),

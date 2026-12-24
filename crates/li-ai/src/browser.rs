@@ -949,15 +949,16 @@ pub struct Plan {
 impl Plan {
     /// The model whose own licence covers non-commercial use only, when this plan downloads a file
     /// under it: a network for `family`, or a file that by its name or address is one of the
-    /// model's own. The text encoder it uses, and a VAE or LoRA from elsewhere, are not.
+    /// model's own. The text encoder it uses, and a VAE or LoRA from elsewhere, are not. No licence
+    /// is on record for its prompt enhancers, so they count as its own.
     pub fn non_commercial(&self, family: Option<&str>) -> Option<&'static ModelInfo> {
         let repo = |url: &str| url.split_once("/resolve/").map(|(repo, _)| repo.to_owned());
         let under = |m: &'static ModelInfo, file: &PlannedFile| {
             let folder = file.folder.as_str();
             let named = || crate::detect::generation(&file.name) == Gen::Known(&m.family);
             match folder {
-                "text_encoders" | "clip" => return false,
-                "vae" | "loras" => {}
+                "text_encoders" | "clip" if !hf::is_prompt_enhancer(&file.name) => return false,
+                "text_encoders" | "clip" | "vae" | "loras" => {}
                 _ if family == Some(m.family.as_str()) => return true,
                 _ => {}
             }
