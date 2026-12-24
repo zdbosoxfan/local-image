@@ -1,7 +1,7 @@
 # Release and test lanes
 
 Local Image V2's supported release targets are Linux x86_64 (Vulkan) and Apple Silicon
-macOS 13+ (Metal). Windows source and packaging code remain experimental and Windows
+macOS 13.4+ (Metal). Windows source and packaging code remain experimental and Windows
 releases are not validated. Intel macOS is not a packaged target. No CUDA dependency is
 needed to edit photos; CPU fallbacks adapt to the machine. ComfyUI has separate requirements.
 
@@ -21,20 +21,21 @@ out of this portable lane; the offscreen GPU screenshot test is run separately. 
 and uses `--offline --locked`. Its target is under five minutes with an
 incremental cache; a cold build of the app's UI/dependency graph is outside that target. The
 printed duration includes incremental compilation. It does not replace affected-crate tests,
-full nightly validation, lint or hardware acceptance. `.github/workflows/ci.yml` runs it on
-Ubuntu 22.04 and the arm64 `macos-15` runner. Pushes to main run every part; a pull request
+the full suite, lint or hardware acceptance. `.github/workflows/ci.yml` runs it on
+Ubuntu 22.04; on a Mac it runs locally before the pull request. Pushes to main run every part; a pull request
 always runs `core`, and runs `updates` (as a parallel job) and `upstream` only when their inputs
 change. CI fetches locked inputs first,
 then builds/tests offline. Font inputs are pinned to an audited commit.
 
-## Full and GPU nights
+## Full and GPU runs
 
 `.github/workflows/nightly.yml` runs an unfiltered `cargo test --workspace --no-fail-fast`
-and an asset audit on GitHub-hosted Ubuntu 24.04 and `macos-15` every night, runs strict lint in
-a parallel job on the same hosts, and fuzzes every target of every fuzz crate on hosted Ubuntu.
+and an asset audit on GitHub-hosted Ubuntu 24.04 when started by hand with **full_suite** checked
+(the host has no GPU, so the GPU tests fail there). Every manual run does strict lint on the same
+host and fuzzes every target of every fuzz crate.
 Its `hardware` job adds native
 compositor parity and Develop numerical conformance on self-hosted GPU machines; it runs only
-while the repository variable `LOCAL_IMAGE_HARDWARE_RUNNERS` is `true`, so a night without
+while the repository variable `LOCAL_IMAGE_HARDWARE_RUNNERS` is `true`, so a run without
 those machines skips it instead of queueing it for a day. No failing test may be allow-listed.
 
 Hardware machines must explicitly opt in through the `local-image-nightly` label in addition
@@ -46,7 +47,7 @@ Keep one Cargo build per machine and avoid concurrent interactive ComfyUI work.
 
 `LOCAL_IMAGE_REQUIRE_GPU=1` and `LC_REQUIRE_GPU=1` make missing adapters fail. Hardware runs
 must report the actual native adapter; software Vulkan/llvmpipe and adapter skips do not count.
-The two explicit nightly GPU commands are a minimum conformance gate. The existing ignored
+The two explicit GPU commands are a minimum conformance gate. The existing ignored
 model, real-photo, UI snapshot and performance acceptance tests remain milestone gates; use
 the documented fixtures and per-test filters rather than blindly invoking every ignored test
 (some require paid/accepted models or external oracles). No GPU or interactive-speed claim is

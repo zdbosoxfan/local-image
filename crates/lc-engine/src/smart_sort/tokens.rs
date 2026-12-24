@@ -48,16 +48,15 @@ pub fn dedupe_paths(paths: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
     paths
         .into_iter()
         .map(|(key, path)| {
-            let lower = path.to_string_lossy().to_lowercase();
-            if used.insert(lower.clone()) {
+            let folded = crate::export::fold_key(&path.to_string_lossy());
+            if used.insert(folded.clone()) {
                 return (key, path);
             }
-            let n = suffixes.entry(lower).or_insert(2);
+            let n = suffixes.entry(folded).or_insert(2);
             loop {
                 let candidate = add_suffix(&path, *n);
                 *n += 1;
-                let candidate_lower = candidate.to_string_lossy().to_lowercase();
-                if used.insert(candidate_lower) {
+                if used.insert(crate::export::fold_key(&candidate.to_string_lossy())) {
                     return (key, candidate);
                 }
             }
@@ -361,5 +360,11 @@ mod ds_tests {
         assert_eq!(paths.last().unwrap().1, PathBuf::from("same (10000)"));
         let paths = dedupe_paths(vec![("1".into(), "same (2)".into()), ("2".into(), "same".into()), ("3".into(), "SAME".into())]);
         assert_eq!(paths[2].1, PathBuf::from("SAME (3)"));
+    }
+
+    #[test]
+    fn folders_that_differ_only_in_unicode_form_stay_two() {
+        let paths = dedupe_paths(vec![("1".into(), "Caf\u{e9}".into()), ("2".into(), "Cafe\u{301}".into())]);
+        assert_eq!(paths[1].1, PathBuf::from("Cafe\u{301} (2)"));
     }
 }

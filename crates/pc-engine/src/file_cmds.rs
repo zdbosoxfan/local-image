@@ -835,7 +835,7 @@ pub(crate) fn process_files(
     Ok(crate::batch::outcome(files, errors, stopped.map(|at| (at, skipped())), options.error_log.as_deref()))
 }
 
-/// The inputs by resolved folder and lower-case file name. A run saving into a source folder
+/// The inputs by resolved folder and the [`output_key`] of the file name. A run saving into a source folder
 /// must not replace another input before reading it: `a.ARW` saved as JPEG would write over
 /// the source `a.jpg` (upstream VectorCraft 9a05e8ad). With subfolders, any output folder can
 /// be a source folder.
@@ -847,7 +847,7 @@ fn sources_by_folder(inputs: &[crate::batch::Input]) -> Sources<'_> {
         .filter_map(|input| {
             let path = input.path.as_str();
             let parent = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-            Some(((std::fs::canonicalize(parent).ok()?, file_name(path).to_lowercase()), path))
+            Some(((std::fs::canonicalize(parent).ok()?, output_key(&file_name(path))), path))
         })
         .collect()
 }
@@ -855,7 +855,7 @@ fn sources_by_folder(inputs: &[crate::batch::Input]) -> Sources<'_> {
 /// The input that `out`, written into `dir`, would replace.
 fn source_at<'a>(sources: &Sources<'a>, dir: &str, out: &str) -> Option<&'a str> {
     let folder = std::fs::canonicalize(if dir.is_empty() { "." } else { dir }).ok()?;
-    sources.get(&(folder, file_name(out).to_lowercase())).copied()
+    sources.get(&(folder, output_key(&file_name(out)))).copied()
 }
 
 /// The output paths a batch run has written, so a later input whose output name matches an
@@ -868,15 +868,23 @@ pub struct OutputClaims(std::collections::HashMap<String, String>);
 impl OutputClaims {
     /// `Err` (naming the earlier input) when `out` was already written in this run.
     pub fn check(&self, out: &str) -> std::result::Result<(), String> {
-        match self.0.get(&out.to_lowercase()) {
+        match self.0.get(&output_key(out)) {
             Some(first) => Err(format!("not written: {out} already holds the result of {first} from this run (same output name)")),
             None => Ok(()),
         }
     }
     /// Remember that `input`'s result was written to `out`.
     pub fn record(&mut self, out: &str, input: &str) {
-        self.0.insert(out.to_lowercase(), input.to_string());
+        self.0.insert(output_key(out), input.to_string());
     }
+}
+
+/// An output path in one case and one Unicode form: macOS and Windows take two cases for one file,
+/// and APFS a composed and a decomposed accent. Lower then upper case, because APFS also takes `ß`
+/// and `ss` for the same letters.
+fn output_key(out: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    out.nfd().collect::<String>().to_lowercase().to_uppercase().nfd().collect()
 }
 
 mod batch_actions;

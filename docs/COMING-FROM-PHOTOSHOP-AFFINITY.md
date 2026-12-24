@@ -69,6 +69,6 @@ Do not assume every AI tool is available before configuring its engine.
 Try a small test document: add an adjustment, paint on a separate layer, make a mask, undo/redo,
 save `.pcraft`, reopen, and export a colour-managed copy. Check your usual PSD exchange against
 an exported reference before relying on it for a client job. Linux x86_64 and Apple Silicon
-macOS 13+ are the supported release targets; Windows is experimental. See [RELEASE.md](RELEASE.md)
+macOS 13.4+ are the supported release targets; Windows is experimental. See [RELEASE.md](RELEASE.md)
 for artifacts and update privacy. **Help → Check for Updates…** offers a release-page link;
 automatic startup checks are optional and off by default.

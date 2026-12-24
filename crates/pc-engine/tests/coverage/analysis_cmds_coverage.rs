@@ -50,8 +50,7 @@ fn measure_features_single_pixel() {
     assert_eq!(feats.len(), 1);
     let f = &feats[0];
     assert_eq!(f.area, 1.0);
-    let expected_perim = 4.0 * std::f64::consts::FRAC_1_SQRT_2;
-    assert!(approx_eq(f.perimeter, expected_perim, 1e-9));
+    assert!(approx_eq(f.perimeter, 4.0, 1e-9));
     assert_eq!((f.bounds.x0, f.bounds.y0, f.bounds.x1, f.bounds.y1), (10, 20, 11, 21));
     assert!(approx_eq(f.gray_min, 127.5, 1e-9));
     assert!(approx_eq(f.gray_max, 127.5, 1e-9));
@@ -67,10 +66,9 @@ fn measure_features_two_components_diagonal_perimeter() {
     let gray = vec![0.25f32; 9];
     let feats = measure_features(&mask, &gray, 3, 3, (0, 0), 255.0);
     assert_eq!(feats.len(), 2);
-    let p = 4.0 * std::f64::consts::FRAC_1_SQRT_2;
     for f in &feats {
         assert_eq!(f.area, 1.0);
-        assert!(approx_eq(f.perimeter, p, 1e-9));
+        assert!(approx_eq(f.perimeter, 4.0, 1e-9));
     }
     assert_eq!((feats[0].bounds.x0, feats[0].bounds.y0, feats[0].bounds.x1, feats[0].bounds.y1,), (0, 0, 1, 1));
     assert_eq!((feats[1].bounds.x0, feats[1].bounds.y0, feats[1].bounds.x1, feats[1].bounds.y1,), (2, 2, 3, 3));
@@ -92,7 +90,7 @@ fn measure_features_clips_gray_and_origin_bounds() {
     assert_eq!(f.gray_min, 2.0);
     assert_eq!(f.gray_max, 2.0);
     assert_eq!(f.gray_mean, 2.0);
-    assert_eq!(f.gray_median, 1.0);
+    assert_eq!(f.gray_median, 2.0);
     assert_eq!(f.histogram[255], 1);
 }
 

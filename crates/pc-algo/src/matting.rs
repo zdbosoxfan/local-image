@@ -5,7 +5,7 @@
 //!   fits a local linear model `α ≈ aᵀI + b` in every window, so the mask takes on the image's
 //!   soft transitions (hair, blur) inside a band of `radius` pixels around the selection edge.
 //!   "Smart radius" adapts the band per pixel to the transition width observed in the image.
-//! * Then, in Photoshop's order: Smooth, Feather (Gaussian, σ = feather / 2), Contrast and
+//! * Then, in Photoshop's order: Smooth, Feather (Gaussian, σ fitted to measured edges), Contrast and
 //!   Shift Edge (a curve on each pixel's coverage).
 //! * **Decontaminate colours** replaces fringe colours by the normalised-convolution average of
 //!   nearby fully selected pixels, blended by `amount` and the fringe's transparency.
@@ -318,7 +318,7 @@ mod tests {
         // Box means and arithmetic only, so these are exact on every platform.
         assert_eq!(hash(&guided_filter_gray(&guide, &m, w, h, 3, EPS)), 415457246788219432, "gray guided filter");
         assert_eq!(hash(&guided_filter_color(&img, &m, 3, EPS)), 2673089081770112874, "colour guided filter");
-        assert_moments(&refine_buffer(Some(&img), &m, w, h, &params), [429.5645983, 209.6853911, 420.5749228], "refine");
+        assert_moments(&refine_buffer(Some(&img), &m, w, h, &params), [425.9177154, 207.8766978, 412.0460635], "refine");
         assert_moments(&alpha, [436.9364320, 213.3266302, 413.6717945], "closed-form alpha");
         assert_moments(fg.px.as_flattened(), [1116.050990, 618.9288654, 583.5649093], "foreground");
     }
@@ -416,6 +416,25 @@ mod tests {
         assert!(half(&pulled) < half(&soft), "−100% did not pull the soft edge in");
         let sm = refine_buffer(None, &m, w, h, &RefineParams { smooth: 50.0, ..Default::default() });
         assert!(sm[5 * w + 10] == 1.0 && sm[5 * w + 50] == 0.0);
+    }
+
+    #[test]
+    fn feather_edge_matches_the_measured_reference_coverage() {
+        // A straight hard edge between x31 (outside) and x32 (inside), 8-bit coverage.
+        let (w, h) = (96usize, 6usize);
+        let m: Vec<f32> = (0..w * h).map(|i| if (i % w) >= 32 { 1.0 } else { 0.0 }).collect();
+        let at = |feather: f32, x: usize| {
+            let r = refine_buffer(None, &m, w, h, &RefineParams { feather, ..Default::default() });
+            (r[3 * w + x] * 255.0).round()
+        };
+        for (feather, x31, x32) in [(0.5, 55.0, 200.0), (1.0, 80.0, 175.0), (2.0, 99.0, 156.0), (4.0, 115.0, 140.0)] {
+            assert!((at(feather, 31) - x31).abs() <= 3.0, "feather {feather}: x31 = {}", at(feather, 31));
+            assert!((at(feather, 32) - x32).abs() <= 3.0, "feather {feather}: x32 = {}", at(feather, 32));
+        }
+        for (x, expected) in (29..=34).zip([70.0, 92.0, 115.0, 140.0, 163.0, 185.0]) {
+            assert!((at(4.0, x) - expected).abs() <= 3.0, "feather 4, x{x} = {}", at(4.0, x));
+        }
+        assert!((0..w).all(|x| at(0.0, x) == if x >= 32 { 255.0 } else { 0.0 }), "feather 0 changed the hard edge");
     }
 
     #[test]

@@ -451,7 +451,8 @@ pub fn control_angle(c: Control, fade_steps: u32, s: &StepInput) -> f32 {
             if p.tilt_x == 0.0 && p.tilt_y == 0.0 {
                 0.0
             } else {
-                (-p.tilt_y).atan2(p.tilt_x).to_degrees()
+                // The tip's long axis lies across the lean, with tilt Y positive down-screen.
+                (-p.tilt_y).atan2(p.tilt_x).to_degrees() + 90.0
             }
         }
         Control::StylusWheel => 360.0 * p.wheel.clamp(0.0, 1.0),

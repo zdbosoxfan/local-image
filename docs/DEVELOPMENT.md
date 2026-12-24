@@ -11,7 +11,7 @@ The earlier 0.7 Python/WebView implementation remains available in Git history.
   sudo apt-get install libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev \
     libgl1-mesa-dev libgtk-3-dev mesa-vulkan-drivers
   ```
-* macOS: Apple Silicon, macOS 13+, Apple command line tools (Metal kernels compile through the system runtime).
+* macOS: Apple Silicon, macOS 13.4+, Apple command line tools (Metal kernels compile through the system runtime).
   See [MACOS.md](MACOS.md) for native packaging, Metal validation and remote generation.
 * Windows: the MSVC toolchain (Visual Studio Build Tools) and the Windows SDK.
 * [craft-fonts](https://github.com/storytold/craft-fonts) supplies Japanese, Simplified Chinese,
@@ -25,7 +25,7 @@ The earlier 0.7 Python/WebView implementation remains available in Git history.
   Experimental Windows test hosts can use Chocolatey [Inkscape 1.4.4](https://community.chocolatey.org/packages/inkscape)
   and [Poppler 26.7.0](https://community.chocolatey.org/packages/poppler/26.7.0).
   Set `LOCAL_IMAGE_INKSCAPE` to the executable when it is not on `PATH`; on Windows use
-  `C:\Program Files\Inkscape\bin\inkscape.com`. Full nightly hosts must verify both tools before starting the workspace suite.
+  `C:\Program Files\Inkscape\bin\inkscape.com`. Hosts of the full suite must verify both tools before starting the workspace suite.
 
 ## Native dependencies
 
@@ -133,19 +133,16 @@ tools/updater          the upstream updater window (`cargo updater`)
 
 ```sh
 cargo +1.98.1 xtask test-fast    # portable PR lane (core, updates, upstream; name parts to run fewer), warm cache target: < 5 minutes
-cargo +1.98.1 test --offline --workspace --no-fail-fast # nightly full lane
 cargo test -p li-ai             # AI: graphs, detection, profiles, browser, every operation vs the mock
 cargo test -p photocraft-engine -p photocraft-ui-egui --lib
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 During development, run focused regressions first (for example,
-`cargo test -p photocraft-engine --lib prefs::tests`), then affected suites at a stable integration
-boundary. Run the workspace suite and strict lint for the final candidate. Keep one Cargo build
-lane per target directory, retain its cache, and avoid routine `cargo clean` or overlapping full
-suites.
-See [RELEASE.md](RELEASE.md) for the full nightly and mandatory hardware GPU lanes.
+`cargo test -p photocraft-engine --lib prefs::tests`), then the touched packages once. The workspace
+gates run once, on the merged result: [AGENTS.md](../AGENTS.md) section 2. Keep one Cargo build lane
+per target directory, retain its cache, and avoid routine `cargo clean`.
+See [RELEASE.md](RELEASE.md) for the full suite and the mandatory hardware GPU lanes.
 
 ### The mock ComfyUI
 
@@ -181,7 +178,7 @@ uses the real window and shared widgets without a server or model renders; `ui.s
 
 ## De-slop gate
 
-Every pull request runs `.github/workflows/deslop.yml`, two checks that must both pass:
+Every pull request needs two checks, `.github/workflows/deslop.yml` and `deslop-review.yml`:
 
 * **slop-check** runs `cargo xtask slop-check <base> <head>` on the lines the pull request adds
   since its merge base. It reads git objects only (no build, no network, no writes), so a reviewer
@@ -200,9 +197,9 @@ Every pull request runs `.github/workflows/deslop.yml`, two checks that must bot
   test-only `mod` declares. A line identical to one the branch deletes counts as moved, not new.
 * **deslop-review** passes only when the `deslop-reviewed` label was added after the head commit
   arrived (the latest of its committer date, its first workflow run and the last force push) and
-  after a comment or review was posted. It is re-evaluated on every push and label change, so a
-  push turns it red until a fresh de-slop review is posted and the label is removed and added
-  again.
+  after a comment or review was posted. It runs when the label changes, so after a push
+  the check is missing, and the merge blocked, until a fresh de-slop review is posted and the label
+  is removed and added again.
 
 Run the ratchet locally before asking for review:
 

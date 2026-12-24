@@ -20,6 +20,17 @@ fn host() -> Harness<'static, PhotocraftApp> {
         app(),
     )
 }
+/// The Live Paint Bucket pours the foreground colour, not the shape tools' own Fill.
+#[test]
+fn live_paint_fills_with_the_foreground() {
+    let mut h = host();
+    h.state_mut().ui.tool = Tool::LivePaintBucket;
+    h.state_mut().ui.tool_options.shape_fill_color = [1.0, 0.0, 0.0, 1.0];
+    h.state_mut().run("tools.setColors", json!({"foreground": "#0000ff"})).unwrap();
+    h.run();
+    let blue = photocraft_doc::Fill::Solid(photocraft_doc::Color::rgba(0.0, 0.0, 1.0, 1.0));
+    assert_eq!(crate::live_paint::state(&h.ctx).paint, Some(blue));
+}
 #[test]
 fn menu_transform_dialogs_survive_app_frames() {
     use crate::vector_transform_tools::Kind;

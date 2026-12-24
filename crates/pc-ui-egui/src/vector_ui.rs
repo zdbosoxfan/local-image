@@ -14,6 +14,8 @@ use crate::canvas::ViewXform;
 use crate::state::{Tool, ToolOptions};
 use crate::theme::Tokens;
 
+pub(crate) mod tool_paint;
+
 /// Pen tool path under construction: knots as [anchor, in, out] (document px).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PenPath {
@@ -57,7 +59,7 @@ fn hex(c: [f32; 4]) -> String {
 
 fn stroke_param(app: &PhotocraftApp) -> Value {
     let o = &app.ui.tool_options;
-    if o.stroke_width > 0.0 { json!({"width": o.stroke_width, "color": hex(app.session.tools.background)}) } else { Value::Null }
+    if o.stroke_width > 0.0 { json!({"width": o.stroke_width, "color": hex(o.shape_stroke_color)}) } else { Value::Null }
 }
 
 /// Live design geometry of a Shape-tool drag (None when too small): ⇧ constrains proportions, ⌥ draws from the centre. Custom shapes give their box as a `rect`.
@@ -99,7 +101,7 @@ pub fn finish_shape(app: &mut PhotocraftApp, tool: Tool, start: [f64; 2], end: [
             app,
             design.rect,
             mods.shift,
-            if fill.is_some() { json!(hex(app.session.tools.foreground)) } else { Value::Null },
+            if fill.is_some() { json!(hex(app.ui.tool_options.shape_fill_color)) } else { Value::Null },
             stroke_param(app),
         );
         return;
@@ -120,8 +122,8 @@ pub fn draw_shape_preview(app: &PhotocraftApp, painter: &egui::Painter, xf: &Vie
     };
     let custom = tool == Tool::CustomShape;
     // ponytail: preview colours skip the canvas's colour management; the commit renders them exactly.
-    let fill = if o.shape_fill && !custom { rgb32(app.session.tools.foreground) } else { Color32::TRANSPARENT };
-    let stroke = if o.stroke_width > 0.0 && !custom { Stroke::new(o.stroke_width * xf.zoom, rgb32(app.session.tools.background)) } else { Stroke::NONE };
+    let fill = if o.shape_fill && !custom { rgb32(o.shape_fill_color) } else { Color32::TRANSPARENT };
+    let stroke = if o.stroke_width > 0.0 && !custom { Stroke::new(o.stroke_width * xf.zoom, rgb32(o.shape_stroke_color)) } else { Stroke::NONE };
     let accent = Tokens::get(painter.ctx()).accent;
     for (pts, _) in path_lines(&path, &|q| xf.to_screen(q[0] as f32, q[1] as f32)) {
         // Every tool's own shape is convex (custom shapes aren't, and draw no fill).
@@ -486,8 +488,13 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
         if crate::vector_packages::pen::context_options(ui, &mut app.ui.tool_options.pen_options) {
             app.ui.pen = None;
         }
-        if app.ui.tool_options.vector_mode == "shape" && app.ui.pen.is_none() && shape_layer_bar(app, ui) {
-            return true;
+        if app.ui.tool_options.vector_mode == "shape" {
+            if app.ui.pen.is_none() && shape_layer_bar(app, ui) {
+                return true;
+            }
+            let line = app.ui.tool_options.pen_options.mode == photocraft_engine::vector_packages::pen::Mode::Line;
+            tool_paint::options(app, ui, line);
+            crate::widgets::vline(ui, 22.0);
         }
         lbl(
             ui,
@@ -501,31 +508,8 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
     if shape_layer_bar(app, ui) {
         return true;
     }
-    // No shape layer selected: the tool's defaults (fill = foreground, stroke = background colour).
-    let (fg, bg) = (app.session.tools.foreground, app.session.tools.background);
-    let solid = |c: [f32; 4]| photocraft_doc::Fill::Solid(photocraft_doc::Color::rgba(c[0], c[1], c[2], 1.0));
-    lbl(ui, tl!("Fill:"));
-    let fill = app.ui.tool_options.shape_fill.then(|| solid(fg));
-    if let Some(c) = swatch(ui, fill.as_ref(), tl!("Set shape fill type")) {
-        app.ui.tool_options.shape_fill = c != "none";
-        if c != "none" {
-            let _ = app.run("tools.setColors", json!({ "foreground": c }));
-        }
-    }
-    lbl(ui, tl!("Stroke:"));
-    let stroke = (app.ui.tool_options.stroke_width > 0.0).then(|| solid(bg));
-    if let Some(c) = swatch(ui, stroke.as_ref(), tl!("Set shape stroke type")) {
-        if c == "none" {
-            app.ui.tool_options.stroke_width = 0.0;
-        } else {
-            let _ = app.run("tools.setColors", json!({ "background": c }));
-            if app.ui.tool_options.stroke_width <= 0.0 {
-                app.ui.tool_options.stroke_width = 1.0;
-            }
-        }
-    }
+    tool_paint::options(app, ui, false);
     let o = &mut app.ui.tool_options;
-    crate::widgets::value_field(ui, &mut o.stroke_width, 0.0..=288.0, "px", 58.0).on_hover_text(tl!("Set shape stroke width"));
     match tool {
         Tool::Rectangle => {
             crate::widgets::vline(ui, 22.0);
@@ -775,12 +759,10 @@ pub fn shape_layer_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
     let doc = st.doc.clone();
     let Some(layer) = doc.layer(id) else { return false };
     let LayerContent::Shape(sh) = &layer.content else { return false };
-    let mut edit = None;
-    dim(ui, tl!("Fill:"));
-    edit = fill_control(ui, sh, id).or(edit);
-    dim(ui, tl!("Stroke:"));
-    edit = stroke_color_control(ui, sh, id).or(edit);
-    edit = stroke_width_control(ui, sh, id, 58.0).or(edit);
+    let mut edit = tool_paint::controls(ui, sh, id);
+    if is_shape_tool(app.ui.tool) || app.ui.tool == Tool::Pen {
+        tool_paint::adopt(app, sh, edit.as_mut());
+    }
     edit = stroke_type_control(ui, sh, id).or(edit);
     crate::widgets::vline(ui, 22.0);
     edit = box_controls(ui, sh, id, 62.0).or(edit);

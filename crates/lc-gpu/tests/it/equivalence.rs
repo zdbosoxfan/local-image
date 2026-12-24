@@ -437,6 +437,54 @@ fn cases() -> Vec<(&'static str, Edit)> {
                 ..Default::default()
             }];
         }),
+        ("masks (brush: strokes painted by stroke beside stored ones)", |s| {
+            let st = |y: f64, flow, feather, by_stroke, erase| BrushStroke {
+                points: [(0.1, y), (0.5, y + 0.1), (0.55, y + 0.1), (0.8, y + 0.05)].map(|p| Point::new(p.0, p.1)).to_vec(),
+                size: 0.06,
+                feather,
+                flow,
+                by_stroke,
+                erase,
+                ..Default::default()
+            };
+            let click = BrushStroke { points: vec![Point::new(0.9, 0.8)], flow: 50.0, ..st(0.0, 0.0, 100.0, true, false) };
+            let strokes = vec![
+                st(0.1, 100.0, 100.0, true, false),
+                st(0.3, 25.0, 100.0, true, false),
+                BrushStroke { density: 60.0, ..st(0.45, 60.0, 50.0, true, false) },
+                st(0.65, 25.0, 100.0, false, false),
+                st(0.2, 50.0, 80.0, true, true),
+                click,
+            ];
+            s.masks = vec![Mask {
+                components: vec![MaskComponent { enabled: true, name: None, op: MaskOp::Add, invert: false, shape: MaskShape::Brush { strokes } }],
+                adjust: lightcraft_develop::LocalAdjustments { exposure: -1.0, ..Default::default() },
+                ..Default::default()
+            }];
+        }),
+        ("masks (auto mask brush painted by stroke)", |s| {
+            let stroke = BrushStroke {
+                points: vec![Point::new(0.1, 0.3), Point::new(0.5, 0.45), Point::new(0.85, 0.4)],
+                size: 0.06,
+                feather: 100.0,
+                flow: 40.0,
+                auto_mask: true,
+                by_stroke: true,
+                ..Default::default()
+            };
+            let soft = BrushStroke { points: vec![Point::new(0.2, 0.8), Point::new(0.7, 0.75)], auto_mask: false, ..stroke.clone() };
+            s.masks = vec![Mask {
+                components: vec![MaskComponent {
+                    enabled: true,
+                    name: None,
+                    op: MaskOp::Add,
+                    invert: false,
+                    shape: MaskShape::Brush { strokes: vec![stroke, soft] },
+                }],
+                adjust: lightcraft_develop::LocalAdjustments { exposure: -1.0, ..Default::default() },
+                ..Default::default()
+            }];
+        }),
         ("masks (layer opacity)", |s| {
             // an opacity on a mask with only the quick local sliders stays on the GPU
             s.masks = vec![Mask {

@@ -424,21 +424,20 @@ fn point(ev: ToolEvent) -> Point {
         ToolEvent::Down { x, y, .. } | ToolEvent::Move { x, y, .. } | ToolEvent::Up { x, y } => Point::new(x, y),
     }
 }
+fn solid([r, g, b, a]: [f32; 4]) -> Fill {
+    Fill::Solid(Color::rgba(r, g, b, a))
+}
+/// The next shape's fill and stroke: the shape tools' own, not the foreground and background.
 pub fn paints(app: &PhotocraftApp) -> (Option<Fill>, Option<ShapeStroke>) {
-    let fg = app.session.tools.foreground;
-    let bg = app.session.tools.background;
+    let o = &app.ui.tool_options;
     (
-        app.ui.tool_options.shape_fill.then(|| Fill::Solid(Color::rgba(fg[0], fg[1], fg[2], fg[3]))),
-        (app.ui.tool_options.stroke_width > 0.).then(|| ShapeStroke {
-            width: app.ui.tool_options.stroke_width,
-            paint: Fill::Solid(Color::rgba(bg[0], bg[1], bg[2], bg[3])),
-            ..Default::default()
-        }),
+        o.shape_fill.then(|| solid(o.shape_fill_color)),
+        (o.stroke_width > 0.).then(|| ShapeStroke { width: o.stroke_width, paint: solid(o.shape_stroke_color), ..Default::default() }),
     )
 }
-fn foreground_stroke(app: &PhotocraftApp, width: f32) -> ShapeStroke {
-    let fg = app.session.tools.foreground;
-    ShapeStroke { width: width.max(1.), paint: Fill::Solid(Color::rgba(fg[0], fg[1], fg[2], fg[3])), ..Default::default() }
+/// A line's stroke, in the Fill colour.
+fn line_stroke(app: &PhotocraftApp, width: f32) -> ShapeStroke {
+    ShapeStroke { width: width.max(1.), paint: solid(app.ui.tool_options.shape_fill_color), ..Default::default() }
 }
 pub fn shape_paints(app: &PhotocraftApp, parameters: &photocraft_doc::vector_design::drawing::ShapeParameters) -> (Option<Fill>, Option<ShapeStroke>) {
     if photocraft_engine::vector_packages::drawing::geometry::stroke_only(parameters) {
@@ -447,17 +446,13 @@ pub fn shape_paints(app: &PhotocraftApp, parameters: &photocraft_doc::vector_des
         } else {
             app.ui.tool_options.stroke_width
         };
-        (None, Some(foreground_stroke(app, width)))
+        (None, Some(line_stroke(app, width)))
     } else {
         paints(app)
     }
 }
 pub fn pen_paints(app: &PhotocraftApp, mode: photocraft_engine::vector_packages::pen::Mode) -> (Option<Fill>, Option<ShapeStroke>) {
-    if mode == photocraft_engine::vector_packages::pen::Mode::Line {
-        (None, Some(foreground_stroke(app, app.ui.tool_options.stroke_width)))
-    } else {
-        paints(app)
-    }
+    if mode == photocraft_engine::vector_packages::pen::Mode::Line { (None, Some(line_stroke(app, app.ui.tool_options.stroke_width))) } else { paints(app) }
 }
 pub fn pen_pointer(
     state: &mut pen::State,

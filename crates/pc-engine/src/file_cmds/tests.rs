@@ -733,6 +733,22 @@ fn batch_into_the_source_folder_does_not_replace_an_unread_source() {
     assert!(px[2] > 0.9 && px[0] < 0.1, "a.jpg still holds its own image: {px:?}");
 }
 
+/// The same when the two names differ only in how the accent is encoded: APFS takes them for one file.
+#[test]
+fn batch_into_the_source_folder_does_not_replace_a_source_in_another_unicode_form() {
+    let dir = tmp("in-place-unicode");
+    let red = png(&dir, "caf\u{e9}.png", 8, 8, "#ff0000");
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 8, "height": 8, "background": "#0000ff"})).unwrap();
+    let blue = join(&dir, "cafe\u{301}.jpg");
+    save_doc(doc(&s), &blue, None).unwrap();
+    let r = s.execute("file.automate.batch", json!({"steps": [], "input": [red, blue], "output": dir, "format": "jpg"})).unwrap();
+    assert_eq!(r["errors"].as_array().unwrap().iter().map(|e| &e["file"]).collect::<Vec<_>>(), [&json!(red)], "{r}");
+    let kept = photocraft_io::import("a.jpg", &std::fs::read(&blue).unwrap()).unwrap().document;
+    let px = photocraft_compose::render(&kept, Rect::new(1, 1, 2, 2)).px[0];
+    assert!(px[2] > 0.9 && px[0] < 0.1, "the source still holds its own image: {px:?}");
+}
+
 /// The editor's open, canvas-drop/Place and linked-source refresh routes all use pc-io's
 /// shared Library developer. No Library host or catalog is required.
 #[test]

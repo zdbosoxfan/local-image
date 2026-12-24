@@ -84,6 +84,30 @@ fn tool_color(app: &PhotocraftApp, secondary: bool) -> Color {
     let c = if secondary { app.session.tools.background } else { app.session.tools.foreground };
     Color::rgba(c[0], c[1], c[2], c[3])
 }
+/// Whether the panel shows the shape tools' own Fill and Stroke: in the Vector persona, while a
+/// tool that draws with them is active. The other Vector tools paint with the foreground.
+fn is_shape_paint(app: &PhotocraftApp) -> bool {
+    is_vector(app) && crate::vector_ui::tool_paint::in_use(app)
+}
+/// What the active tool paints with next, shown while nothing is selected.
+fn idle_color(app: &PhotocraftApp, secondary: bool) -> Color {
+    if !is_shape_paint(app) {
+        return tool_color(app, secondary);
+    }
+    let o = &app.ui.tool_options;
+    let [r, g, b, a] = if secondary { o.shape_stroke_color } else { o.shape_fill_color };
+    Color::rgba(r, g, b, a)
+}
+fn set_idle_color(app: &mut PhotocraftApp, secondary: bool, color: Color) {
+    if !is_shape_paint(app) {
+        let tools = &mut app.session.tools;
+        *(if secondary { &mut tools.background } else { &mut tools.foreground }) = rgba(color);
+        return;
+    }
+    let o = &mut app.ui.tool_options;
+    let [r, g, b] = color.to_rgb();
+    *(if secondary { &mut o.shape_stroke_color } else { &mut o.shape_fill_color }) = [r, g, b, 1.0];
+}
 fn current(app: &PhotocraftApp, secondary: bool) -> Color {
     if is_vector(app)
         && let Some(target) = targets(app, secondary).first()
@@ -93,7 +117,7 @@ fn current(app: &PhotocraftApp, secondary: bool) -> Color {
     {
         return color;
     }
-    tool_color(app, secondary)
+    idle_color(app, secondary)
 }
 fn remember(s: &mut State, c: Color) {
     s.recent.retain(|v| *v != c);
@@ -219,13 +243,9 @@ fn select(app: &mut PhotocraftApp, s: &mut State, w: &Swatch, secondary: bool) -
 
     if let Fill::Solid(c) = w.paint {
         let c = display_color(&app.session, c, s.scope)?;
-        if secondary {
-            app.session.tools.background = rgba(c);
-        } else {
-            app.session.tools.foreground = rgba(c);
-            if !is_vector(app) {
-                crate::type_tool::foreground_changed(app);
-            }
+        set_idle_color(app, secondary, c);
+        if !secondary && !is_vector(app) {
+            crate::type_tool::foreground_changed(app);
         }
         remember(s, c);
     }
@@ -334,6 +354,7 @@ fn targets_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State) {
     let vector = is_vector(app);
     let saved_tools = vector.then_some((app.session.tools.foreground, app.session.tools.background));
     if vector {
+        (app.session.tools.foreground, app.session.tools.background) = (rgba(idle_color(app, false)), rgba(idle_color(app, true)));
         for secondary in [false, true] {
             if let Some(target) = targets(app, secondary).first()
                 && let Some(st) = app.session.active()
@@ -376,11 +397,7 @@ fn targets_picker(app: &mut PhotocraftApp, ui: &mut egui::Ui, s: &mut State) {
         app.session.tools.background = background;
     }
     if after != before {
-        if s.secondary {
-            app.session.tools.background = rgba(after);
-        } else {
-            app.session.tools.foreground = rgba(after);
-        }
+        set_idle_color(app, s.secondary, after);
         remember(s, after);
         if vector {
             match native_color(&app.session, after, Scope::Document).and_then(|color| set_current_paint(app, s.secondary, color)) {

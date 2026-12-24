@@ -595,6 +595,15 @@ fn folder_export_overlap_unsorted_custom_rules_and_guards() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// APFS takes a composed and a decomposed accent for one folder, so the second gets a number.
+#[test]
+fn folders_whose_names_differ_only_in_unicode_form_stay_two() {
+    let s = demo();
+    let folders = ["Caf\u{e9}", "Cafe\u{301}"].map(|name| FolderDef { name: name.into(), ..Default::default() });
+    let names: Vec<_> = plan::plan(&s.catalog, &[], &folders).unwrap().into_iter().map(|f| f.name).collect();
+    assert_eq!(names, ["Caf\u{e9}", "Cafe\u{301} 2"]);
+}
+
 #[test]
 fn a_photo_in_several_folders_is_rendered_once() {
     let mut s = Session::new();

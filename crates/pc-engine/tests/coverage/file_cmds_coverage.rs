@@ -50,6 +50,15 @@ fn output_claims_detects_case_insensitive_collision() {
     assert!(claims.check("OTHER.png").is_err());
 }
 
+#[test]
+fn output_claims_detects_a_name_in_another_unicode_form() {
+    let mut claims = OutputClaims::default();
+    claims.record("Caf\u{e9}.png", "input1.png");
+    assert!(claims.check("Cafe\u{301}.png").unwrap_err().contains("input1.png"));
+    claims.record("Stra\u{df}e.png", "input2.png");
+    assert!(claims.check("Strasse.png").unwrap_err().contains("input2.png"));
+}
+
 // XMP read / write
 
 #[test]

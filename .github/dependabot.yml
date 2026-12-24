@@ -1,12 +1,12 @@
 version: 2
 updates:
-  # Rust dependencies: one grouped weekly PR for minor/patch bumps. Major bumps arrive as
+  # Rust dependencies: one grouped monthly PR for minor/patch bumps. Major bumps arrive as
   # separate PRs so each can be reviewed alone. `=`-pinned crates in Cargo.toml are only moved
   # deliberately: Dependabot will open a PR for them, which is the cue to review the pin.
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     groups:
       cargo-minor-patch:
@@ -28,7 +28,7 @@ updates:
       - /crates/pc-format/fuzz
       - /crates/pc-svg/fuzz
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       fuzz-minor-patch:
         update-types: [minor, patch]
@@ -37,7 +37,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions-minor-patch:
         update-types: [minor, patch]

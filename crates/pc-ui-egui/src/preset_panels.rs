@@ -728,7 +728,7 @@ pub fn shapes_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 }
 
 fn shape_fill(app: &PhotocraftApp) -> Value {
-    let f = app.session.tools.foreground;
+    let f = app.ui.tool_options.shape_fill_color;
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     if app.ui.tool_options.shape_fill { json!(format!("#{:02x}{:02x}{:02x}", q(f[0]), q(f[1]), q(f[2]))) } else { Value::Null }
 }
@@ -1117,6 +1117,16 @@ mod tests {
         let l = d.doc.layer(d.active_layer.unwrap()).unwrap();
         assert_eq!(l.name, "Star");
         assert!(matches!(l.content, photocraft_doc::LayerContent::Shape(_)));
+    }
+
+    #[test]
+    fn the_shapes_panel_places_with_the_shape_tools_fill() {
+        let (mut app, _) = app();
+        app.run("tools.setColors", json!({"foreground": "#00ff00"})).unwrap();
+        app.ui.tool_options.shape_fill_color = [0.8, 0.2, 0.4, 1.0];
+        assert_eq!(shape_fill(&app), json!("#cc3366"));
+        app.ui.tool_options.shape_fill = false;
+        assert_eq!(shape_fill(&app), Value::Null);
     }
 
     #[test]

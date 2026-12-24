@@ -220,8 +220,8 @@ fn older_mask_components_write_back_unchanged() {
     }
 }
 
-/// A switched-off component, a people selection with its person and detail, sky picks and object
-/// boxes round-trip; the switch is written only when off.
+/// A switched-off component, a people selection with its person and detail, sky picks, object
+/// boxes and a stroke that covers by stroke round-trip; the switch is written only when off.
 #[test]
 fn new_mask_fields_round_trip() {
     use crate::{MaskComponent, MaskShape, PersonPick, PersonSignature, SegMask};
@@ -247,6 +247,12 @@ fn new_mask_fields_round_trip() {
             seg: Some(seg),
             detail: vec![],
             edge: 0.0,
+        },
+        MaskShape::Brush {
+            strokes: vec![
+                crate::BrushStroke { points: vec![Point::new(0.2, 0.3)], by_stroke: true, ..Default::default() },
+                crate::BrushStroke::default(),
+            ],
         },
     ];
     for shape in shapes {

@@ -45,6 +45,8 @@ rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# Export names that differ only in Unicode form are one file on APFS.
+unicode-normalization = { workspace = true }
 log = { workspace = true }
 ab_glyph = { workspace = true }
 # Content-aware healing in Develop: Compositing's Spot Healing (PatchMatch completion + Poisson

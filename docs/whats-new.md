@@ -38,7 +38,7 @@
 
 ### Release and getting started
 - Help → Check for Updates… checks GitHub releases and offers a release-page link. No automatic downloads; startup checks are an opt-in General preference, off by default.
-- Linux x86_64 AppImage/tarball and Apple Silicon macOS 13+ app/DMG/installer artifact workflows; Developer ID signing and notarization activate when repository secrets are configured. Windows remains experimental.
+- Linux x86_64 AppImage/tarball and Apple Silicon macOS 13.4+ app/DMG/installer artifact workflows; Developer ID signing and notarization activate when repository secrets are configured. Windows remains experimental.
 - [Coming from Lightroom Classic](COMING-FROM-LIGHTROOM-CLASSIC.md) and [Coming from Photoshop / Affinity](COMING-FROM-PHOTOSHOP-AFFINITY.md) guides.
 - SAM 3 remains off in the default release packages; AI models are separate downloads.
 

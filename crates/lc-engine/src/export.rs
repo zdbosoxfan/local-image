@@ -741,13 +741,15 @@ fn sidecar_path(main: &str, ext: &str) -> String {
     std::path::Path::new(main).with_extension(ext).to_string_lossy().to_string()
 }
 
-/// `path` in one case, so names that differ only in letter case share it (`Sunset.jpg`,
-/// `sunset.jpg`). Upper case: lower case tells the Greek final sigma apart (`Φως`, `ΦΩΣ` → `φως`,
-/// `φωσ`). Lower case first: some letters are upper case already and still fold to another one, as
-/// a disk folds them (the Kelvin sign and `k`, `ϴ` and `θ`, `ẞ` and `ß`). Wider than a disk's own
-/// folding, which only costs a same-file question.
-fn case_key(path: &str) -> String {
-    path.to_lowercase().to_uppercase()
+/// `path` in one case and one Unicode form, so names that differ only in letter case (`Sunset.jpg`,
+/// `sunset.jpg`) or in how an accent is encoded (a composed `é`, or `e` and a combining accent) share
+/// it. Upper case: lower case tells the Greek final sigma apart (`Φως`, `ΦΩΣ` → `φως`, `φωσ`). Lower
+/// case first: some letters are upper case already and still fold to another one, as a disk folds
+/// them (`ϴ` and `θ`, `ẞ` and `ß`). Decomposed before the case change, so canonically equivalent
+/// names give one key. Wider than a disk's own folding, which only costs a same-file question.
+pub(crate) fn fold_key(path: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    path.nfd().collect::<String>().to_lowercase().to_uppercase().nfd().collect()
 }
 
 /// Run prepared exports in order: pick each one's path, and hand the bytes (and sidecars) to
@@ -755,9 +757,10 @@ fn case_key(path: &str) -> String {
 /// sidecars as one: with Unique both get the same free name, with Skip the photo is skipped when
 /// either is taken. Two files of the batch with the same name both get written, the later one
 /// numbered, whatever the policy: Overwrite and Skip are for files that were already there. The
-/// same goes for two names that differ only in letter case where the disk says they are one file
-/// (`Sunset.jpg` and `sunset.jpg` on a disk that doesn't tell case apart). A path that is a
-/// catalogued original (or its sidecar) is refused whatever the policy.
+/// same goes for two names that differ only in letter case or Unicode form where the disk says they
+/// are one file (`Sunset.jpg` and `sunset.jpg` on a disk that doesn't tell case apart, a composed
+/// and a decomposed `Café.jpg` on APFS). A path that is a catalogued original (or its sidecar) is
+/// refused whatever the policy.
 /// `progress(done, next file)` is called before each file; returning false cancels the rest. A
 /// photo Smart Sort puts in several folders is rendered once and written to all of them together,
 /// so a cancelled sort leaves each folder partly filled rather than the first ones complete.
@@ -997,7 +1000,7 @@ fn write_stage(
     join: &dyn Fn(&str, &str) -> String,
 ) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
-    // the files this batch wrote, by `case_key`: those a name in another case may be
+    // the files this batch wrote, by `fold_key`: those a name in another case or Unicode form may be
     let mut taken: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
     let mut out: Vec<Option<serde_json::Value>> = vec![None; slots.len()];
     // the render being written, held until its last file is
@@ -1041,10 +1044,10 @@ fn write_stage(
             Some(p) => Ok(p.to_string()),
             None => {
                 let path = join(dir, name);
-                // a name in another case is the batch's own file where the disk says it is that file
-                // (a disk that doesn't tell letter case apart); elsewhere it is another file
+                // a name in another case or Unicode form is the batch's own file where the disk says
+                // it is that file (a disk that doesn't tell them apart); elsewhere it is another file
                 let in_batch = |main: &str| {
-                    group(main).iter().any(|p| taken.get(&case_key(p)).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
+                    group(main).iter().any(|p| taken.get(&fold_key(p)).is_some_and(|ours| ours.contains(p) || ours.iter().any(|f| same_file(f, p))))
                 };
                 let on_disk = |main: &str| group(main).iter().any(|p| exists(p));
                 // a name an earlier photo of this batch took gets a number whatever the policy
@@ -1089,7 +1092,7 @@ fn write_stage(
         match written {
             Ok((path, files, sidecars)) => {
                 for f in files {
-                    taken.entry(case_key(&f)).or_default().push(f);
+                    taken.entry(fold_key(&f)).or_default().push(f);
                 }
                 let mut done =
                     json!({"path": path, "photo": photo.0, "width": e.width, "height": e.height, "bytes": e.bytes.len(), "sidecars": sidecars});

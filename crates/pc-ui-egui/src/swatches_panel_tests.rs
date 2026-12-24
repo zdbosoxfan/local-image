@@ -334,6 +334,82 @@ fn shared_swatches_pixel_foreground_explicit_apply_and_vector_selected_fill() {
     assert_eq!(photocraft_engine::vector_packages::colours::color(&h.state().session.active().unwrap().doc, &target).unwrap(), Color::rgb(0., 0., 1.));
 }
 
+/// With a shape tool, the Vector persona's Fill and Stroke are the next shape's paint while
+/// nothing is selected.
+#[test]
+fn vector_fill_and_stroke_with_nothing_selected_are_the_shape_tools_paint() {
+    let mut app = app();
+    app.session.edit_prefs(|p| p.toolbar.persona = Persona::Vector);
+    app.ui.tool = crate::state::Tool::Rectangle;
+    app.ui.tool_options.shape_fill_color = [1., 0., 0., 1.];
+    app.ui.tool_options.shape_stroke_color = [0., 1., 0., 1.];
+    let drawing = (app.session.tools.foreground, app.session.tools.background);
+    let mut h = harness(app);
+    h.run();
+    assert!(h.query_by_label("#FF0000").is_some(), "the panel shows the next shape's Fill");
+    click(&mut h, "Stroke");
+    assert!(h.query_by_label("#00FF00").is_some(), "and its Stroke");
+
+    click(&mut h, "Starter 4");
+    let fill = h.state().ui.tool_options.shape_fill_color;
+    assert_ne!(fill, [1., 0., 0., 1.]);
+    assert_eq!(h.state().ui.tool_options.shape_stroke_color, [0., 1., 0., 1.]);
+    h.get_by_label("Starter 3").click_secondary();
+    h.run();
+    click(&mut h, "Use as Stroke");
+    let stroke = h.state().ui.tool_options.shape_stroke_color;
+    assert_ne!(stroke, [0., 1., 0., 1.]);
+    let tools = &h.state().session.tools;
+    assert_eq!((tools.foreground, tools.background), drawing, "a shape paint leaves the foreground and background alone");
+
+    h.state_mut().run("tools.setColors", serde_json::json!({"foreground": "#0000ff", "background": "#0000ff"})).unwrap();
+    h.run();
+    let o = &h.state().ui.tool_options;
+    assert_eq!((o.shape_fill_color, o.shape_stroke_color), (fill, stroke), "the foreground and background are separate");
+}
+
+/// The Vector tools that paint with the foreground have no chip but this panel's.
+#[test]
+fn vector_fill_with_nothing_selected_is_the_foreground_for_tools_that_paint_with_it() {
+    use crate::state::Tool;
+    for tool in [Tool::Eyedropper, Tool::BlobBrush, Tool::LivePaintBucket, Tool::Type, Tool::Pen] {
+        let mut app = app();
+        app.session.edit_prefs(|p| p.toolbar.persona = Persona::Vector);
+        app.ui.tool = tool;
+        app.ui.tool_options.vector_mode = "path".into();
+        app.ui.tool_options.shape_fill_color = [0., 1., 0., 1.];
+        app.run("tools.setColors", serde_json::json!({"foreground": "#ff0000"})).unwrap();
+        let mut h = harness(app);
+        h.run();
+        assert!(h.query_by_label("#FF0000").is_some(), "{tool:?}: Fill shows the foreground");
+        click(&mut h, "Starter 4");
+        assert_ne!(h.state().session.tools.foreground, [1., 0., 0., 1.], "{tool:?}: a pick sets it");
+        assert_eq!(h.state().ui.tool_options.shape_fill_color, [0., 1., 0., 1.], "{tool:?}: and not the shape tools' Fill");
+    }
+}
+
+/// The shape tools' swatches have no opacity to show.
+#[test]
+fn a_see_through_swatch_gives_the_shape_tools_an_opaque_colour() {
+    let mut app = app();
+    app.session.edit_prefs(|p| p.toolbar.persona = Persona::Vector);
+    app.ui.tool = crate::state::Tool::Rectangle;
+    let swatch = Swatch {
+        id: SwatchId(900),
+        name: "Glass".into(),
+        paint: Fill::Solid(Color::rgba(1., 0., 0., 0.5)),
+        global: false,
+        spot: false,
+        group: None,
+        stops: vec![],
+    };
+    for secondary in [false, true] {
+        select(&mut app, &mut State::default(), &swatch, secondary).unwrap();
+    }
+    let o = &app.ui.tool_options;
+    assert_eq!((o.shape_fill_color, o.shape_stroke_color), ([1., 0., 0., 1.], [1., 0., 0., 1.]));
+}
+
 fn disabled(h: &Harness<'_, PhotocraftApp>, label: &str) -> bool {
     use egui_kittest::kittest::NodeT;
     h.get_by_label(label).accesskit_node().is_disabled()

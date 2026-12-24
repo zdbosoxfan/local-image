@@ -1067,11 +1067,18 @@ pub struct BrushStroke {
     pub density: f64,
     pub erase: bool,
     pub auto_mask: bool,
+    /// Covers as Lightroom's strokes do: Flow is what the stroke adds per brush radius it travels,
+    /// and its edge falls off as one dab's does (Auto Mask strokes take only the Flow). Off, and
+    /// left out of the JSON, in strokes painted before it existed: each dab adds Flow times its own
+    /// falloff, so those strokes render, hash and write back as they always have. A build older
+    /// than this ignores it and renders the stroke that way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_stroke: bool,
 }
 
 impl Default for BrushStroke {
     fn default() -> Self {
-        Self { points: Vec::new(), size: 0.03, feather: 50.0, flow: 100.0, density: 100.0, erase: false, auto_mask: false }
+        Self { points: Vec::new(), size: 0.03, feather: 50.0, flow: 100.0, density: 100.0, erase: false, auto_mask: false, by_stroke: false }
     }
 }
 

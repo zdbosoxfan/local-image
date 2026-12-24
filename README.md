@@ -2,7 +2,7 @@
 
 **A native workspace for photo cataloguing, RAW development, layered editing, vector design and AI.**
 
-**Current version:** 0.8.0-alpha · **Supported platforms:** Linux x86_64 and Apple Silicon macOS 13+
+**Current version:** 0.8.0-alpha · **Supported platforms:** Linux x86_64 and Apple Silicon macOS 13.4+
 
 > [!IMPORTANT]
 > 0.8.0-alpha is the first published alpha of the rebuilt Local Image (developed as 2.0.0-alpha.1, which was never released). It starts with a new Library: catalogs from Local Image 0.x and LightCraft are not opened or migrated, and an older catalog is refused and left unchanged. Keep your originals backed up and see the [changelog](CHANGELOG.md).
@@ -384,7 +384,7 @@ Builds are published on [GitHub Releases](https://github.com/zdbosoxfan/local-im
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Apple Silicon macOS 13+ | `local-image-0.8.0-alpha-macos-arm64.dmg` | Drag **Local Image** to Applications. Metal accelerates rendering and supported processing. |
+| Apple Silicon macOS 13.4+ | `local-image-0.8.0-alpha-macos-arm64.dmg` | Drag **Local Image** to Applications. Metal accelerates rendering and supported processing. |
 | | `local-image-0.8.0-alpha-macos-arm64.pkg` | Installer for `/Applications/Local Image.app`, with the `local-image-cli` link inside the bundle. |
 | Linux x86_64 | `local-image-0.8.0-alpha-linux-x86_64.AppImage` | `chmod +x` and run. Vulkan graphics with CPU fallbacks; Ubuntu 24.04 (glibc 2.39) sets the glibc baseline. |
 | | `local-image-0.8.0-alpha-linux-x86_64.tar.gz` | From the unpacked folder, run `./local-image --install`: it copies the app to `~/.local/bin`, links `local-image-cli` to it and adds the menu entry. Use `sudo ./local-image --install --system` for `/usr/local`, `local-image --uninstall` to remove a user install, or `sudo /usr/local/bin/local-image --uninstall --system` to remove a system install. |

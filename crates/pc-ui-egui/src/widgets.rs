@@ -617,6 +617,19 @@ pub fn color_tile(ui: &Ui, rect: Rect, color: Color32) {
 /// Named colour swatch opening the ordinary Color Picker in a shared popup.
 /// Used by Symbols master editing; preserves HDR/channel values until the user changes paint.
 pub fn color_control(ui: &mut Ui, color: &mut photocraft_doc::Color, label: &str) -> bool {
+    let mut alpha = color.alpha;
+    let changed = color_popup(ui, color, label, |ui| slider_row_translated(ui, tl!("Opacity"), &mut alpha, 0.0..=1.0, "", None).changed());
+    color.alpha = alpha;
+    changed
+}
+
+/// [`color_control`] without the Opacity slider, for a paint whose opacity isn't set here.
+pub fn opaque_color_control(ui: &mut Ui, color: &mut photocraft_doc::Color, label: &str) -> bool {
+    color_popup(ui, color, label, |_| false)
+}
+
+/// The swatch, its button and its picker. `more` adds rows under the picker and says if they changed.
+fn color_popup(ui: &mut Ui, color: &mut photocraft_doc::Color, label: &str, more: impl FnOnce(&mut Ui) -> bool) -> bool {
     use serde_json::{Map, Value, json};
     let rgb = color.to_rgb();
     let response = ui
@@ -657,11 +670,7 @@ pub fn color_control(ui: &mut Ui, color: &mut photocraft_doc::Color, label: &str
             color.alpha = alpha;
             changed = true;
         }
-        let mut alpha = color.alpha;
-        if slider_row_translated(ui, tl!("Opacity"), &mut alpha, 0.0..=1.0, "", None).changed() {
-            color.alpha = alpha;
-            changed = true;
-        }
+        changed |= more(ui);
         ui.data_mut(|d| d.insert_temp(key, fields));
     });
     changed

@@ -78,7 +78,7 @@ fn shape(@builtin(global_invocation_id) g: vec3<u32>) {
         }
         v = 1.0 - sstep(tol * 0.5, tol, best);
     } else if (kind == 4u) {
-        // stroke record: dab offset, dab count, r, hard, flow, density, erase, bbox x0 y0 x1 y1, auto
+        // stroke record: dab offset, dab count, r, hard, one edge, density, erase, bbox x0 y0 x1 y1, auto
         let px = f32(g.x) + 0.5;
         let py = f32(g.y) + 0.5;
         let lp = log_l[i];
@@ -93,11 +93,14 @@ fn shape(@builtin(global_invocation_id) g: vec3<u32>) {
             let cnt = u32(aux[o + 1u]);
             let r = aux[o + 2u];
             let hard = aux[o + 3u];
-            let flow = aux[o + 4u];
+            let one_edge = aux[o + 4u] != 0.0;
             var keep = 1.0;
+            var edge = 0.0;
             for (var j = 0u; j < cnt; j++) {
-                let dx = px - aux[off + 2u * j];
-                let dy = py - aux[off + 2u * j + 1u];
+                // dab record: centre x y, flow
+                let dx = px - aux[off + 3u * j];
+                let dy = py - aux[off + 3u * j + 1u];
+                let flow = aux[off + 3u * j + 2u];
                 let dd = sqrt(dx * dx + dy * dy);
                 if (dd > r) {
                     continue;
@@ -107,14 +110,26 @@ fn shape(@builtin(global_invocation_id) g: vec3<u32>) {
                     a = 1.0 - sstep(hard, r, dd);
                 }
                 if (auto_mask) {
-                    let rx = min(u32(max(floor(aux[off + 2u * j]), 0.0)), w - 1u);
-                    let ry = min(u32(max(floor(aux[off + 2u * j + 1u]), 0.0)), h - 1u);
+                    let rx = min(u32(max(floor(aux[off + 3u * j]), 0.0)), w - 1u);
+                    let ry = min(u32(max(floor(aux[off + 3u * j + 1u]), 0.0)), h - 1u);
                     let ri = ry * w + rx;
                     a *= auto_similarity(lp, chp, log_l[ri], chroma_at(ri));
                 }
-                keep *= 1.0 - a * flow;
+                if (one_edge) {
+                    // masks::feather_dab
+                    if (flow > 0.0) {
+                        keep *= 1.0 - flow;
+                        edge = max(edge, a);
+                    }
+                } else {
+                    keep *= 1.0 - a * flow;
+                }
             }
-            let sa = min(1.0 - keep, aux[o + 5u]);
+            var sa = 1.0 - keep;
+            if (one_edge) {
+                sa *= edge;
+            }
+            sa = min(sa, aux[o + 5u]);
             if (aux[o + 6u] != 0.0) {
                 v = v * (1.0 - sa);
             } else {

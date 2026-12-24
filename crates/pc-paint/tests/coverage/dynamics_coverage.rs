@@ -68,7 +68,7 @@ fn control_angle_all_variants() {
     assert_eq!(control_angle(Control::Off, fade, &s), 0.0);
     assert!((control_angle(Control::Fade, fade, &s) - 180.0).abs() < 1e-5);
     assert!((control_angle(Control::PenPressure, fade, &s) - 252.0).abs() < 1e-5);
-    let expected_tilt = (-(-30.0_f32)).atan2(45.0).to_degrees();
+    let expected_tilt = (-(-30.0_f32)).atan2(45.0).to_degrees() + 90.0;
     assert!((control_angle(Control::PenTilt, fade, &s) - expected_tilt).abs() < 1e-5);
     assert!((control_angle(Control::StylusWheel, fade, &s) - 144.0).abs() < 1e-5);
     assert_eq!(control_angle(Control::Rotation, fade, &s), 120.0);

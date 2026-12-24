@@ -45,6 +45,8 @@ photocraft-compose = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+# Batch output names that differ only in Unicode form are one file on APFS.
+unicode-normalization = { workspace = true }
 rayon = { workspace = true }
 photocraft-paint = { workspace = true }
 photocraft-algo = { workspace = true }
