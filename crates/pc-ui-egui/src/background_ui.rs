@@ -94,7 +94,7 @@ pub(crate) fn menu_qwen(app: &PhotocraftApp) -> Option<Result<(), String>> {
 /// The menu command with Qwen Image 2.1: a refined layer mask, as the engine's command makes.
 pub(crate) fn run_menu(app: &mut PhotocraftApp) -> Result<Value, String> {
     let options = AiOptions { cutout_model: QWEN.into(), cutout_output: "mask".into(), cutout_refine: true, cutout_decontaminate: false, ..app.ui.ai.clone() };
-    start(app, None, options)
+    start(app, None, options, true)
 }
 
 /// The subject model Remove Background runs, or offers to download, on this computer.
@@ -139,16 +139,16 @@ const LABEL: &str = "Remove Background";
 
 pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, String> {
     let options = pinned(&app.ui.ai);
-    start(app, layer, options)
+    start(app, layer, options, false)
 }
 
-/// Starts a removal with [`pinned`] options.
-fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions) -> Result<Value, String> {
+/// Starts a removal with [`pinned`] options; `command` for one that stands in for the menu command.
+fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions, command: bool) -> Result<Value, String> {
     #[cfg(test)]
     {
         let (cmd, p) = request(&options, layer);
         if let Some(work) = tests::injected_work(app, cmd, &p) {
-            return submit(app, work);
+            return submit(app, command, work);
         }
     }
     if options.cutout_model == QWEN {
@@ -159,16 +159,26 @@ fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions) -> Res
     }
     let state = app.session.active().ok_or("No document open")?;
     let id = layer.map(LayerId).or(state.active_layer).ok_or("No layer selected")?;
-    submit(app, move |doc, ctx| apply_cutout(doc, id, &options, ctx))
+    submit(app, command, move |doc, ctx| apply_cutout(doc, id, &options, ctx))
 }
 
 /// Runs `work` as one undo step that selects the layer it returns: on a worker while background
-/// jobs are on (the result is then `{"job", "pending": true}`), else before returning.
-fn submit(app: &mut PhotocraftApp, work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static) -> Result<Value, String> {
+/// jobs are on (the result is then `{"job", "pending": true}`), else before returning. With
+/// `command` the step is recorded in actions as the engine's command.
+fn submit(
+    app: &mut PhotocraftApp,
+    command: bool,
+    work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static,
+) -> Result<Value, String> {
+    let record = move |session: &mut photocraft_engine::Session| {
+        if command {
+            session.journal.push(("layer.removeBackground".into(), json!({})));
+        }
+    };
     // The engine does this before its own commands: pixels being moved are not in the document yet.
     photocraft_engine::float_cmds::drop_floating(&mut app.session).map_err(|e| e.to_string())?;
     if !app.background_jobs {
-        return photocraft_engine::jobs::edit_job(
+        let result = photocraft_engine::jobs::edit_job(
             &mut app.session,
             LABEL,
             move |doc, active, ctx| {
@@ -178,7 +188,9 @@ fn submit(app: &mut PhotocraftApp, work: impl FnOnce(&mut Document, &JobCtl) -> 
             },
             |id| json!({"layer": id.0}),
         )
-        .map_err(|e| e.to_string());
+        .map_err(|e| e.to_string())?;
+        record(&mut app.session);
+        return Ok(result);
     }
     let base = app.session.active().ok_or("No document open")?.doc.clone();
     // The `ai.` prefix gives the job the status bar's Stop.
@@ -194,12 +206,13 @@ fn submit(app: &mut PhotocraftApp, work: impl FnOnce(&mut Document, &JobCtl) -> 
                 let result = work(&mut doc, ctx)?;
                 Ok((doc, result))
             },
-            |session, (doc, result)| {
+            move |session, (doc, result)| {
                 session.edit(LABEL, move |d, active| {
                     *d = doc;
                     *active = Some(result);
                     Ok(())
                 })?;
+                record(session);
                 Ok(json!({"layer": result.0}))
             },
         )
