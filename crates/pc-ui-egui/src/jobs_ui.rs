@@ -361,6 +361,7 @@ fn on_event(app: &mut PhotocraftApp, mut e: JobEvent, previous: Option<photocraf
             app.ui.status = v.get("message").and_then(Value::as_str).filter(|_| non_modal_text(&e.command).is_some()).map_or(e.label, str::to_string);
             app.ui.status_error = false;
             photomerge_landed(app, &e.command, &v);
+            crate::background_ui::landed(app, &e.command, &v);
         }
         JobOutcome::Failed(err) => {
             app.sync_views();

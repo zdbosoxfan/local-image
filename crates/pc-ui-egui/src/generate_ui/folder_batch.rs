@@ -259,13 +259,14 @@ pub(super) fn batch_name(template: &str, input: &std::path::Path, counter: usize
     Ok(format!("{name}.{format}"))
 }
 
+/// Cuts out one photo; true when the cutout may be incomplete.
 pub(super) fn batch_export(
     input: &std::path::Path,
     dest: &std::path::Path,
     format: &str,
     options: &crate::ai_ui::AiOptions,
     ctl: &lightcraft_sysmem::JobCtl,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     ctl.check()?;
     let bytes = photocraft_engine::batch_io::read_input(input)?;
     let mut doc = photocraft_io::import(&input.to_string_lossy(), &bytes)?.document;
@@ -274,7 +275,7 @@ pub(super) fn batch_export(
     let layer = photocraft_engine::ai_cmds::layer_from_rgba(&doc, "Cutout", &img, 0, 0)?;
     doc.layers.clear();
     let id = doc.insert_above(None, layer);
-    crate::background_ui::apply_cutout(&mut doc, id, options, ctl)?;
+    let removed = crate::background_ui::apply_cutout(&mut doc, id, options, ctl)?;
     ctl.check()?;
     let encoded = photocraft_io::export(&doc, format, &Default::default())?.bytes;
     ctl.check()?;
@@ -283,19 +284,28 @@ pub(super) fn batch_export(
     let staged = li_fs::stage_write(dest, &encoded, &lightcraft_sysmem::jobs::Interrupt::cancel_only(&cancelled))?;
     ctl.check()?;
     staged.commit()?;
-    Ok(())
+    Ok(removed.incomplete)
 }
 
 /// Every photo is cut out with the model that `options` mean now.
 pub(super) fn start_batch(b: &BatchState, options: &crate::ai_ui::AiOptions) -> Arc<std::sync::Mutex<BatchRun>> {
-    start_batch_with(b, &crate::background_ui::pinned(options), &batch_export)
+    run_batch(b, &crate::background_ui::pinned(options), batch_export)
 }
 
 // Inject the work operation in deterministic cancellation tests; the worker loop is real.
+#[cfg(test)]
 pub(super) fn start_batch_with(
     b: &BatchState,
     options: &crate::ai_ui::AiOptions,
     process: &'static (dyn Fn(&std::path::Path, &std::path::Path, &str, &crate::ai_ui::AiOptions, &lightcraft_sysmem::JobCtl) -> anyhow::Result<()> + Sync),
+) -> Arc<std::sync::Mutex<BatchRun>> {
+    run_batch(b, options, |input, dest, format, options, ctl| process(input, dest, format, options, ctl).map(|()| false))
+}
+
+fn run_batch(
+    b: &BatchState,
+    options: &crate::ai_ui::AiOptions,
+    process: impl Fn(&std::path::Path, &std::path::Path, &str, &crate::ai_ui::AiOptions, &lightcraft_sysmem::JobCtl) -> anyhow::Result<bool> + Send + 'static,
 ) -> Arc<std::sync::Mutex<BatchRun>> {
     let run = Arc::new(std::sync::Mutex::new(BatchRun {
         status: b.files.iter().map(|p| (p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), tl!("Waiting").into())).collect(),
@@ -319,18 +329,21 @@ pub(super) fn start_batch_with(
                 }
             };
             set(tl!("Working…").into());
-            let res = (|| -> anyhow::Result<Option<PathBuf>> {
+            let res = (|| -> anyhow::Result<Option<(PathBuf, bool)>> {
                 let dir = output.clone().unwrap_or_else(|| path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("cutouts"));
                 let name = batch_name(&template, path, i + 1, &format).map_err(anyhow::Error::msg)?;
                 let Some(dest) = photocraft_engine::batch_io::prepare_output(&dir, &name, &conflict, &files)? else {
                     return Ok(None);
                 };
-                process(path, &dest, &format, &options, &ctl)?;
-                Ok(Some(dest))
+                let incomplete = process(path, &dest, &format, &options, &ctl)?;
+                Ok(Some((dest, incomplete)))
             })();
             let cancelled = ctl.is_cancelled();
             match res {
-                Ok(Some(dest)) => set(li_i18n::fmt(tl!("Saved {name}"), &[("name", &dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())])),
+                Ok(Some((dest, incomplete))) => set(li_i18n::fmt(
+                    if incomplete { tl!("Saved {name}. This cutout may be incomplete.") } else { tl!("Saved {name}") },
+                    &[("name", &dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())],
+                )),
                 Ok(None) => set(tl!("Skip").into()),
                 Err(_) if cancelled => set(tl!("Cancelled").into()),
                 Err(e) => set(format!("{e:#}")),

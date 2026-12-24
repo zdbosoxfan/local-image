@@ -137,6 +137,32 @@ pub(crate) fn request(ai: &AiOptions, layer: Option<u64>) -> (&'static str, Valu
 /// Job label, and the name of its undo step.
 const LABEL: &str = "Remove Background";
 
+const JOB: &str = "ai.removeBackground";
+
+/// What a removal left behind.
+pub(crate) struct Removed {
+    layer: LayerId,
+    /// No run of the model gave a clean cutout, and this is the best of them.
+    pub incomplete: bool,
+}
+impl Removed {
+    fn json(self) -> Value {
+        let mut result = json!({"layer": self.layer.0});
+        if self.incomplete {
+            result["mayBeIncomplete"] = json!(true);
+        }
+        result
+    }
+}
+
+/// Says so when the result of a removal, inline or from a background job, may be incomplete.
+pub(crate) fn landed(app: &mut PhotocraftApp, command: &str, result: &Value) {
+    if command == JOB && result["mayBeIncomplete"] == true {
+        let detail = tl!("Check the edges and see-through parts. Run Remove Background again, or choose On this computer.");
+        crate::notices::post(app, tl!("This cutout may be incomplete."), vec![detail.into()], false, None);
+    }
+}
+
 pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, String> {
     let options = pinned(&app.ui.ai);
     start(app, layer, options, false)
@@ -148,7 +174,7 @@ fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions, comman
     {
         let (cmd, p) = request(&options, layer);
         if let Some(work) = tests::injected_work(app, cmd, &p) {
-            return submit(app, command, work);
+            return submit(app, command, move |doc, ctx| work(doc, ctx).map(|layer| Removed { layer, incomplete: false }));
         }
     }
     if options.cutout_model == QWEN {
@@ -168,7 +194,7 @@ fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions, comman
 fn submit(
     app: &mut PhotocraftApp,
     command: bool,
-    work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static,
+    work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<Removed> + Send + 'static,
 ) -> Result<Value, String> {
     let record = move |session: &mut photocraft_engine::Session| {
         if command {
@@ -183,13 +209,14 @@ fn submit(
             LABEL,
             move |doc, active, ctx| {
                 let result = work(doc, ctx)?;
-                *active = Some(result);
+                *active = Some(result.layer);
                 Ok(result)
             },
-            |id| json!({"layer": id.0}),
+            Removed::json,
         )
         .map_err(|e| e.to_string())?;
         record(&mut app.session);
+        landed(app, JOB, &result);
         return Ok(result);
     }
     let base = app.session.active().ok_or("No document open")?.doc.clone();
@@ -197,7 +224,7 @@ fn submit(
     let started = app
         .session
         .start_job(
-            "ai.removeBackground",
+            JOB,
             json!({}),
             LABEL,
             true,
@@ -209,11 +236,11 @@ fn submit(
             move |session, (doc, result)| {
                 session.edit(LABEL, move |d, active| {
                     *d = doc;
-                    *active = Some(result);
+                    *active = Some(result.layer);
                     Ok(())
                 })?;
                 record(session);
-                Ok(json!({"layer": result.0}))
+                Ok(result.json())
             },
         )
         .map_err(|e| e.to_string())?;
@@ -424,7 +451,7 @@ pub(crate) fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: u64)
 /// Shared single/batch processing. Uses the editor's profile-aware sampler, closed-form
 /// matting and output implementation, keeping document changes in one undoable job. `options` are
 /// [`pinned`]; a model that fails is never replaced by the other one.
-pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &AiOptions, ctx: &JobCtl) -> photocraft_engine::Result<LayerId> {
+pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &AiOptions, ctx: &JobCtl) -> photocraft_engine::Result<Removed> {
     use photocraft_engine::{EngineError, ai_cmds, cutout_cmds};
     let bounds = doc.bounds();
     let mut layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?.clone();
@@ -441,9 +468,9 @@ pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &AiOptions,
         return Err(EngineError::Other("no subject found: the layer is empty".into()));
     }
     let dir = li_ai::AiSettings::cached_model_dir();
-    let mut alpha = ai_cmds::bridged(ctx, |ctl| match options.cutout_model.as_str() {
-        QWEN => li_ai::service().cutout(&img, li_ai::ops::new_seed(), ctl).map(|(matte, _)| matte),
-        _ => li_ai::ops::cutout(&img, &dir, ctl),
+    let (mut alpha, incomplete) = ai_cmds::bridged(ctx, |ctl| match options.cutout_model.as_str() {
+        QWEN => li_ai::service().cutout(&img, li_ai::ops::new_seed(), ctl).map(|(matte, run)| (matte, run.incomplete)),
+        _ => li_ai::ops::cutout(&img, &dir, ctl).map(|matte| (matte, false)),
     })?;
     ctx.check()?;
     if options.cutout_refine {
@@ -473,7 +500,7 @@ pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &AiOptions,
     if let Some(source) = original_surface {
         *doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.surface_mut().ok_or_else(pixel_error)? = source;
     }
-    Ok(result)
+    Ok(Removed { layer: result, incomplete })
 }
 
 fn refine_matte(img: &image::RgbaImage, alpha: &image::GrayImage) -> image::GrayImage {

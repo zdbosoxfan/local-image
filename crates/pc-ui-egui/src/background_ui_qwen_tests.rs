@@ -314,3 +314,26 @@ fn an_empty_layer_is_refused_before_comfyui_is_asked() {
     assert_eq!(doc(&app), before);
     assert_eq!(comfy.runs(), 0);
 }
+
+/// A cutout that is still not clean after every run is kept, with a notice; a clean one has none.
+#[test]
+fn a_doubtful_removal_lands_with_a_notice() {
+    let comfy = Comfy::new(true);
+    for background in [false, true] {
+        let mut app = subject(SampleType::U8);
+        app.background_jobs = background;
+        run(&mut app, None).unwrap();
+        land(&mut app);
+        assert!(app.ui.notices.is_empty());
+        app.session.undo();
+        let mut png = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_fn(96, 64, |x, _| Rgba([9, 9, 9, [128, 255, 0][x as usize / 32]])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        comfy.server.queue_outputs(vec![png.into_inner(); 3]);
+        run(&mut app, None).unwrap();
+        land(&mut app);
+        assert!(doc(&app).layers[0].mask.is_some(), "background {background}");
+        let titles: Vec<_> = app.ui.notices.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["This cutout may be incomplete."]);
+    }
+    assert_eq!(comfy.runs(), 2 * (1 + 3));
+}

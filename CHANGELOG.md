@@ -441,14 +441,18 @@ All notable changes to Local Image are recorded here. The format follows
   Mask › Remove Background (AI) and Batch Remove Backgrounds. With Qwen Image 2.1 available, Model
   chooses between Automatic, On this computer and Qwen 2.1 on ComfyUI, and the choice is saved. The
   layer is sent to the ComfyUI server set in Local AI; only the outline comes back from it, so the
-  photo's own pixels are kept. If a model you chose cannot run, the reason is shown and no other
-  model runs instead. The menu command keeps running smart objects on this computer under Automatic.
+  photo's own pixels are kept. A cutout that comes back empty, largely see-through or with its
+  background runs again, up to three times; if none is clean, the best one is kept with a notice. If
+  a model you chose cannot run, the reason is shown and no other model runs instead. The menu command
+  keeps running smart objects on this computer under Automatic, and an action that recorded it always
+  runs on this computer.
 
 - Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
   files work in any mix. Its own licence covers non-commercial use only; the publisher has said
   publicly that outputs are not covered by it. The licence is shown before a download: check it for
   your own use. A photo to edit is sent at no more than 1536 x 1536 pixels in area, and the result is
-  enlarged to the photo's size.
+  enlarged to the photo's size; references are sent at no more than 1024 x 1024 each, and smaller when
+  there are more than five.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.

@@ -1411,7 +1411,8 @@ fn recreate_restores_a_cloud_result_model() {
     assert_eq!(app.ui.ai.generate.model, "cloud:openai:gpt-image-1");
 }
 
-/// The batch cuts out with the model that was chosen when it started.
+/// The batch cuts out with the model that was chosen when it started, and names the photos whose
+/// cutout may be incomplete.
 #[test]
 fn a_batch_uses_the_chosen_removal_model() {
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1419,14 +1420,20 @@ fn a_batch_uses_the_chosen_removal_model() {
     li_ai::set_service_override(Some(server.host().into()));
     let dir = std::env::temp_dir().join(format!("li-batch-qwen-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let input = dir.join("in.png");
+    let files = vec![dir.join("a.png"), dir.join("b.png")];
     let inside = |x: u32, y: u32| (30..66).contains(&x) && (16..48).contains(&y);
     let photo = image::RgbaImage::from_fn(96, 64, |x, y| image::Rgba(if inside(x, y) { [230, 80, 60, 255] } else { [30, 50, 80, 255] }));
-    photo.save(&input).unwrap();
+    for file in &files {
+        photo.save(file).unwrap();
+    }
+    let mut see_through = std::io::Cursor::new(Vec::new());
+    let cut = image::RgbaImage::from_fn(96, 64, |x, _| image::Rgba([9, 9, 9, [128, 255, 0][x as usize / 32]]));
+    cut.write_to(&mut see_through, image::ImageFormat::Png).unwrap();
+    server.queue_outputs(vec![see_through.into_inner(); 3]);
     let b = BatchState {
-        files: vec![input],
+        files,
         output: Some(dir.clone()),
-        template: "out".into(),
+        template: "{name}-out".into(),
         format: "png".into(),
         conflict: "overwrite".into(),
         ..Default::default()
@@ -1444,9 +1451,10 @@ fn a_batch_uses_the_chosen_removal_model() {
         std::thread::sleep(Duration::from_millis(5));
     }
     li_ai::set_service_override(None);
-    assert_eq!(run.lock().unwrap().status, [("in.png".to_owned(), "Saved out.png".to_owned())]);
-    assert_eq!(server.prompts().len(), 1);
-    let cut = image::open(dir.join("out.png")).unwrap().to_rgba8();
+    let row = |name: &str, status: &str| (name.to_owned(), status.to_owned());
+    assert_eq!(run.lock().unwrap().status, [row("a.png", "Saved a-out.png. This cutout may be incomplete."), row("b.png", "Saved b-out.png")]);
+    assert_eq!(server.prompts().len(), 3 + 1);
+    let cut = image::open(dir.join("b-out.png")).unwrap().to_rgba8();
     assert_eq!(cut.get_pixel(48, 32), photo.get_pixel(48, 32));
     assert_eq!(cut.get_pixel(3, 3)[3], 0);
     std::fs::remove_dir_all(&dir).unwrap();
