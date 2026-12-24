@@ -149,7 +149,7 @@ fn plan_with_sessions(
         let base = sanitize(name)?;
         let mut name = base.clone();
         let mut n = 2;
-        while !used.insert(name.to_lowercase()) {
+        while !used.insert(crate::export::fold_key(&name)) {
             name = if numbered { format!("{base} ({n})") } else { format!("{base} {n}") };
             n += 1;
         }
