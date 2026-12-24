@@ -734,7 +734,7 @@ mod tests {
         let edit = header(&[("transformer_blocks.0.img_mod.1.weight", &[1, 1]), ("txt_norm.weight", &[3584]), ("__index_timestep_zero__", &[1])], Value::Null);
         assert_eq!(fam(&edit, "some_qwen.safetensors").1.as_deref(), Some("qwen-edit"));
         let q21 = header(&[("txt_in.text_norm.weight", &[1]), ("modulation.1.weight", &[1, 1])], Value::Null);
-        assert_eq!(fam(&q21, "x.safetensors").1, None);
+        assert_eq!(fam(&q21, "x.safetensors").1.as_deref(), Some("qwen-image-21"));
         let ernie = header(&[("layers.0.mlp.linear_fc2.weight", &[1, 1])], Value::Null);
         assert_eq!(fam(&ernie, "x.safetensors").1.as_deref(), Some("ernie"));
         assert_eq!(fam(&z, "z_image_turbo_bf16.safetensors").1, None);

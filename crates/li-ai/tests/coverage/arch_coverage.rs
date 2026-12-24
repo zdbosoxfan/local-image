@@ -215,7 +215,7 @@ fn name_looks_like_lora_detects_words_and_camel_case() {
 #[test]
 fn guess_from_name_recognizes_families_and_priorities() {
     assert_eq!(guess_from_name("qwen_image_edit_2511_bf16.safetensors", FileKind::DiffusionModel).as_deref(), Some("qwen-edit"));
-    assert_eq!(guess_from_name("a_qwen_image_2.1_x.safetensors", FileKind::DiffusionModel), None);
+    assert_eq!(guess_from_name("a_qwen_image_2.1_x.safetensors", FileKind::DiffusionModel).as_deref(), Some("qwen-image-21"));
     assert_eq!(guess_from_name("flux2-klein.safetensors", FileKind::DiffusionModel).as_deref(), Some("flux2-klein"));
     assert_eq!(guess_from_name("some_flux_model.safetensors", FileKind::DiffusionModel), None);
     assert_eq!(guess_from_name("random.safetensors", FileKind::DiffusionModel), None);

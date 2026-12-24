@@ -344,8 +344,8 @@ mod tests {
         assert_eq!(generation("hidream_i1_full_fp8"), Gen::Known("hidream"));
         assert_eq!(generation("hidream_e1_1"), Gen::Known("hidream"));
         assert_eq!(generation("hidream_o1_image_bf16"), Gen::Unknown("HiDream O1".into()));
-        assert_eq!(generation("qwen_image_2.1_bf16"), Gen::Unknown("Qwen Image 2.1".into()));
-        assert_eq!(generation("qwen-image-2_1-turbo"), Gen::Unknown("Qwen Image 2.1".into()));
+        assert_eq!(generation("qwen_image_2.1_bf16"), Gen::Known("qwen-image-21"));
+        assert_eq!(generation("qwen-image-2_1-turbo"), Gen::Known("qwen-image-21"));
         assert_eq!(generation("qwen_image_edit_2511_bf16"), Gen::Known("qwen-image"));
         assert_eq!(generation("qwen_image_2512"), Gen::Known("qwen-image"));
         assert_eq!(generation("qwen_image_2"), Gen::Unknown("Qwen Image 2".into()));
