@@ -50,11 +50,13 @@ All notable changes to Local Image are recorded here. The format follows
 
 - Image > Mode > 32 Bits/Channel makes the document hold linear light, as in Photoshop: blending,
   blur and adjustments then work on light, and the document gets the linear version of its profile.
-  It looks the same on the canvas, and going back to 8 or 16 bits restores the profile and the
-  colours. Picked colours, hex values and the Eyedropper keep meaning the colour you see. 32-bit
-  documents saved before, and new documents made at 32 bits, keep their values and their look. A PNG,
-  TIFF or OpenEXR copy of a converted document holds the linear values with the linear profile; JPEG
-  and WebP copies and every web export hold ordinary encoded colours.
+  Each layer keeps its colours, and going back to 8 or 16 bits restores them and the profile, but
+  layers mix differently in light: half-transparent layers, soft edges, blend modes and adjustment
+  layers change the picture. Flatten the image first to keep its look exactly. Picked colours, hex
+  values and the Eyedropper keep meaning the colour you see. 32-bit documents saved before, and new
+  documents made at 32 bits, keep their values and their look. A PNG, TIFF or OpenEXR copy of a
+  converted document holds the linear values with the linear profile; JPEG and WebP copies and every
+  web export hold ordinary encoded colours.
 - Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
   while the model works: it runs in the background with progress in the status bar, Stop or Esc
   cancels it, and it is still one undo step.
