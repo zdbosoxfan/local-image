@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
-use crate::linear_light::{channel_profile, holds_linear_light, store_like, stored_coverage};
+use crate::linear_light::{channel_profile, holds_linear_light, store_like, stored_color, stored_coverage};
 use crate::{DocState, EngineError, Result, Session};
 
 #[cfg(test)]
@@ -1260,7 +1260,8 @@ fn merge_spot(s: &mut Session, p: &Value) -> Result<Value> {
         let fmt = doc.pixel_format();
         let comp = photocraft_compose::render(doc, area);
         let k = read_plane(&doc.channels[i].surface, area);
-        let ink = ink.to_rgb();
+        let [r, g, b] = ink.to_rgb();
+        let ink = stored_color(doc, [r, g, b, 1.0]);
         // Ink over the image: opaque at 100% solidity, multiplied (transparent ink) at 0%.
         let data: Vec<f32> = comp
             .px

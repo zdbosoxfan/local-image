@@ -156,6 +156,16 @@ fn a_colour_channel_duplicated_and_applied_shows_its_own_level() {
     }
 }
 
+#[test]
+fn a_merged_spot_channel_shows_its_ink() {
+    for mut s in [encoded("white"), session("rgb", "white")] {
+        s.execute("select.all", json!({})).unwrap();
+        s.execute("channel.newSpot", json!({"color": PICKED, "solidity": 100})).unwrap();
+        s.execute("channel.mergeSpot", json!({})).unwrap();
+        assert_shows(&s, 8, 8, BYTES, "solid ink");
+    }
+}
+
 /// Red of [`PICKED`], as coverage and as an encoded number.
 const RED: f32 = 133.0 / 255.0;
 
