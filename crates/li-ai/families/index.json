@@ -9,6 +9,7 @@
     "flux2-klein": 2,
     "qwen-image": 1,
     "qwen-edit": 1,
+    "qwen-image-21": 3,
     "ernie": 1,
     "hidream": 2,
     "seedvr2": 1,
@@ -22,7 +23,8 @@
   "min_schema": {
     "flux3-klein": 2,
     "krea2": 2,
-    "moss-image": 2
+    "moss-image": 2,
+    "qwen-image-21": 2
   },
   "data": {
     "runtime": 3

@@ -35,6 +35,7 @@ pub const EMBEDDED: &[(&str, &str)] = &[
     ("flux2-klein", include_str!("../families/flux2-klein.json")),
     ("qwen-image", include_str!("../families/qwen-image.json")),
     ("qwen-edit", include_str!("../families/qwen-edit.json")),
+    ("qwen-image-21", include_str!("../families/qwen-image-21.json")),
     ("ernie", include_str!("../families/ernie.json")),
     ("hidream", include_str!("../families/hidream.json")),
     ("flux3-klein", include_str!("../families/flux3-klein.json")),
@@ -134,6 +135,9 @@ pub enum Encode {
     QwenEditPlus,
     /// The original single-image Qwen Image Edit encoder.
     QwenEdit,
+    /// Qwen Image 2.1's `TextEncodeQwenImage21` (positive, negative and the empty latent).
+    #[serde(rename = "qwen_image21")]
+    QwenImage21,
 }
 
 /// Which sampler graph.
@@ -159,7 +163,7 @@ pub enum RefMethod {
     None,
     /// `ReferenceLatent` per image on both conditionings (FLUX.2).
     ReferenceLatent,
-    /// The text encoder takes the images (Qwen Edit).
+    /// The text encoder takes the images (Qwen Edit, Qwen Image 2.1).
     TextEncoder,
     /// IP-Adapter (ComfyUI_IPAdapter_plus: `IPAdapterUnifiedLoader`, `IPAdapterAdvanced`).
     IpAdapter,
@@ -834,7 +838,7 @@ fn claims_builtin(d: &Detect) -> Option<&str> {
 }
 
 /// Families Local Image no longer offers; cached or user copies of them are not loaded.
-const RETIRED: &[&str] = &["qwen-image-21", "flux1", "flux1-kontext", "flux1-fill", "illustrious", "z-image"];
+const RETIRED: &[&str] = &["flux1", "flux1-kontext", "flux1-fill", "illustrious", "z-image"];
 
 /// Where downloaded profile updates are cached.
 pub fn cache_dir() -> PathBuf {

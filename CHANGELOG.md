@@ -48,6 +48,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
+  while the model works: it runs in the background with progress in the status bar, Stop or Esc
+  cancels it, and it is still one undo step.
 - Masking brush: Flow and Feather now work as in Lightroom for strokes you paint from now on. Flow is
   how much a stroke adds for each brush radius it travels, so a low Flow stays light however slowly
   you drag, and a soft brush leaves the same soft edge along a stroke as it does with one click. Auto
@@ -393,21 +396,17 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Removed
 
-- Qwen Image 2.1 and its Turbo version are no longer offered or downloaded: their licence does not
-  allow client use of the pictures they make. Saved settings that named it fall back to FLUX.2
-  Klein 4B, and an installed Qwen Image 2.1 file is no longer recognised as a known model. A file
-  you install yourself may still run through a matching ComfyUI workflow template.
+- Qwen Image 2.1 Turbo is no longer among the downloads in Preferences. It installs and runs through
+  its ComfyUI workflow template.
 
 - The Qwen engines for AI Remove are gone. AI Remove offers Automatic, on-device LaMa and FLUX.2
   Klein; a saved Qwen choice now runs as Automatic.
 
-- Remove Background (AI) and Select › Subject (AI) no longer use Qwen Image 2.1. Remove Background
-  uses the on-device Fast and Better Quality models (see Changed) everywhere (Layer › Layer Mask › Remove
-  Background (AI) now runs them too), and Select › Subject (AI) is gone: use Select › Subject. The
-  "Keep…" hint field went with the Qwen engine.
+- Select › Subject (AI) is gone: use Select › Subject, which runs on this computer. Remove Background
+  no longer has a "Keep…" hint field.
 
 - Transparent generation is gone: the Generate panel no longer offers "Transparent background"
-  and the "Alpha" tag no longer appears, because no remaining model makes real transparency.
+  and the "Alpha" tag no longer appears.
   Regenerating an older transparent result now makes an opaque picture.
 
 - FLUX.1 is no longer supported: dev, schnell, Kontext, Fill, Redux and the Canny/Depth control
@@ -436,6 +435,25 @@ All notable changes to Local Image are recorded here. The format follows
   licensed. BRIA RMBG-1.4, whose licence is non-commercial, is removed and its file is no longer
   used, so a new download is needed. Select › Subject and Remove Background use whichever of the
   two is installed.
+
+- Remove Background uses Qwen Image 2.1 while your ComfyUI is connected and has the model, and the
+  on-device model otherwise. This covers Properties, the options bar, the task bar, Layer › Layer
+  Mask › Remove Background (AI) and Batch Remove Backgrounds. With Qwen Image 2.1 available, Model
+  chooses between Automatic, On this computer and Qwen 2.1 on ComfyUI, and the choice is saved. The
+  layer is sent to the ComfyUI server set in Local AI; only the outline comes back from it, so the
+  photo's own pixels are kept. A cutout that comes back empty, largely see-through or with its
+  background runs again, up to three times; if none is clean, the best one is kept with a notice that
+  names the document. The next Remove Background there takes that notice away. If a model you chose
+  cannot run, the reason is shown and no other model runs instead. The menu command keeps running
+  smart objects on this computer under Automatic, and an action that recorded it always runs on this
+  computer.
+
+- Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
+  files work in any mix. Its own licence covers non-commercial use only; the publisher has said
+  publicly that outputs are not covered by it. The licence is shown before a download: check it for
+  your own use. A photo to edit is sent at no more than 1536 x 1536 pixels in area, and the result is
+  enlarged to the photo's size; references are sent at no more than 1024 x 1024 each, and smaller when
+  there are more than five.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.

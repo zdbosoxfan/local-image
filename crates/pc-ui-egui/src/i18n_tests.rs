@@ -43,6 +43,11 @@ const PENDING_OVERWRITE_TRANSLATIONS: &[&str] = &[
 const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &["Library & Develop", "Pet Eye", "Add Catchlight", "Click a pet's glowing pupil"];
 
 const PENDING_AI_TRANSLATIONS: &[&str] = &[
+    "Remove Background sends the layer to this ComfyUI server.",
+    "The cutout in {name} may be incomplete.",
+    "Check the edges and see-through parts. Run Remove Background again, or choose On this computer.",
+    "Saved {name}. This cutout may be incomplete.",
+    "Qwen Image 2.1 needs a pixel layer. Rasterize this layer, or choose another model for Remove Background.",
     "Download all masking models",
     "{size} in all",
     "Old model files",

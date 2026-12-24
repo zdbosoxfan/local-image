@@ -1,5 +1,5 @@
-//! The curated builder graphs (FLUX.2 Klein, AI Remove, SDXL, SeedVR2) must not change when
-//! support for other models changes. Each case is compared with the graph captured in
+//! The curated builder graphs (Qwen Image 2.1, FLUX.2 Klein, AI Remove, SDXL, SeedVR2) must not
+//! change when support for other models changes. Each case is compared with the graph captured in
 //! `tests/fixtures/curated-graphs/`; `LI_AI_BLESS=1` rewrites the fixtures.
 
 use std::collections::BTreeMap;
@@ -48,7 +48,7 @@ fn graphs() -> Vec<(String, Value)> {
             out.push((format!("{name}.{task}"), builders::build(f, files, &p).graph));
         }
     };
-    for (key, variant) in [("flux2-klein-4b", "bf16"), ("flux2-klein-9b", "fp8")] {
+    for (key, variant) in [("qwen", "bf16"), ("qwen", "int8"), ("flux2-klein-4b", "bf16"), ("flux2-klein-9b", "fp8")] {
         let (f, files) = curated(&reg, key, variant);
         tasks(&format!("{key}-{variant}"), &f, &files);
     }

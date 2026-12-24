@@ -224,6 +224,12 @@ pub fn missing_files<'a>(model_dir: &Path, preset: &'a Preset) -> Vec<&'a FileSp
     preset.files.iter().filter(|f| !target_path(model_dir, f).exists()).collect()
 }
 
+/// The files in `model_dir` that `preset` runs with, a text encoder or VAE at another precision
+/// included ([`crate::catalog::usable`]); `None` while something is missing.
+pub fn installed_files(model_dir: &Path, preset: &Preset) -> Option<Vec<FileSpec>> {
+    preset.files.iter().map(|f| crate::catalog::usable(preset.model, f, |f| target_path(model_dir, f).exists())).collect()
+}
+
 /// What removing a preset would do: the files it would remove (with their size on disk) and the
 /// ones it keeps because another installed preset uses them too (text encoders, VAEs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -251,23 +257,18 @@ pub struct Removal {
     pub mismatched: Vec<String>,
 }
 
-/// Whether every file of `p` is on disk (by name, like [`missing_files`]).
-fn present(model_dir: &Path, p: &Preset) -> bool {
-    !p.files.is_empty() && missing_files(model_dir, p).is_empty()
-}
-
 /// Plans removing `preset`'s files from `model_dir` (cheap: no hashing). A file is kept when
-/// another preset in `all` that is installed (all its files present) lists the same file.
+/// another preset in `all` that is installed runs with it ([`installed_files`]).
 pub fn removal_plan(model_dir: &Path, preset: &Preset, all: &[Preset]) -> RemovalPlan {
     let mut plan = RemovalPlan::default();
-    let others: Vec<&Preset> = all.iter().filter(|p| p.id() != preset.id() && present(model_dir, p)).collect();
+    let used: Vec<FileSpec> = all.iter().filter(|p| p.id() != preset.id()).filter_map(|p| installed_files(model_dir, p)).flatten().collect();
     for f in &preset.files {
         let path = target_path(model_dir, f);
         let Ok(meta) = std::fs::metadata(&path) else { continue };
         if !meta.is_file() || plan.remove.iter().any(|(p, _)| *p == path) {
             continue;
         }
-        if others.iter().any(|o| o.files.iter().any(|x| target_path(model_dir, x) == path)) {
+        if used.iter().any(|x| target_path(model_dir, x) == path) {
             plan.shared.push(f.name.clone());
         } else {
             plan.remove.push((path, meta.len()));

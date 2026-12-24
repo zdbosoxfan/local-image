@@ -236,3 +236,25 @@ fn character_and_paragraph_dock_panels_share_the_headers_without_type_options() 
     assert!(headers(&h).is_empty());
     assert!(h.query_by_value("Select a type layer to edit its character and paragraph settings.").is_some());
 }
+
+/// Remove Background's model row and the line that names Qwen Image 2.1 fit the narrowest dock.
+#[test]
+fn the_qwen_removal_controls_fit_a_narrow_dock() {
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let widths = |qwen: bool| {
+        let mut status = crate::ai_ui::EngineStatus { checked: true, connected: true, host: "192.168.100.200:8188".into(), ..Default::default() };
+        if qwen {
+            status.presets.insert("qwen:bf16".into(), Ok(()));
+        }
+        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
+        let (s, layers) = kinds();
+        let mut h = harness(s, 1.0, 240.0);
+        h.state_mut().ui.ai.cutout_model = if qwen { "qwen" } else { "auto" }.into();
+        select(&mut h, layers.iter().find(|(k, _)| *k == "pixel").unwrap().1);
+        assert_eq!(h.query_by_value("Qwen 2.1 on ComfyUI").is_some(), qwen);
+        headers(&h).into_iter().map(|(name, r)| (name, r.x_range())).collect::<Vec<_>>()
+    };
+    let (without, with) = (widths(false), widths(true));
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    assert_eq!(without, with);
+}

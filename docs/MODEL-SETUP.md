@@ -2,7 +2,7 @@
 
 Local Image runs a model you installed in ComfyUI in one of two ways:
 
-- **Builders.** The curated models (FLUX.2 Klein, ERNIE-Image, SDXL and
+- **Builders.** The curated models (Qwen Image 2.1, FLUX.2 Klein, ERNIE-Image, SDXL and
   the other families in `crates/li-ai/families/`) run through Local Image's own workflow builders,
   tuned and tested for each family.
 - **Official templates.** Any other model that the connected ComfyUI ships an official workflow
@@ -200,6 +200,9 @@ It never downloads, and never starts or stops ComfyUI. Build first with the serv
 the test server, check `/queue`, run the tests one at a time
 (`-- --ignored --test-threads=1`), set `LOCAL_IMAGE_DATA_DIR` to a scratch folder so your own setup
 state is untouched, then free and stop the server.
+
+`live_qwen_21_cuts_out_a_photo` cuts out the photo at `LOCAL_IMAGE_LIVE_PHOTO` and writes the result
+to the existing folder `LOCAL_IMAGE_LIVE_OUT` (both absolute paths).
 
 ## Maintaining the data
 

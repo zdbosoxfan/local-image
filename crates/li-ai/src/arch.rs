@@ -267,6 +267,7 @@ pub fn family_from_modelspec(arch: &str) -> Option<&'static str> {
         _ if generation == crate::detect::Gen::Known("flux2") && a.contains("klein") => "flux2-klein",
         _ if generation == crate::detect::Gen::Known("flux2") => "flux2",
         _ if a.starts_with("qwen-image-edit") => "qwen-edit",
+        _ if generation == crate::detect::Gen::Known("qwen-image-21") => "qwen-image-21",
         _ if a.starts_with("qwen-image") || a.starts_with("qwen_image") => "qwen-image",
         _ if a.starts_with("hidream") => "hidream",
         _ if a.starts_with("ernie") => "ernie",
@@ -289,6 +290,7 @@ fn family_from_kohya(v: &str) -> Option<&'static str> {
         _ if v.starts_with("sd3") => "sd35",
         _ if generation == crate::detect::Gen::Known("flux2") && v.contains("klein") => "flux2-klein",
         _ if generation == crate::detect::Gen::Known("flux2") => "flux2",
+        _ if generation == crate::detect::Gen::Known("qwen-image-21") => "qwen-image-21",
         _ if v.contains("qwen") => "qwen-image",
         _ if v.contains("hidream") => "hidream",
         _ => return None,
@@ -313,6 +315,7 @@ fn refine_by_name(family: &str, file_name: &str) -> Option<String> {
     }
     Some(match family {
         "qwen-image" if n.contains("edit") => "qwen-edit".into(),
+        "qwen-image" if generation == crate::detect::Gen::Known("qwen-image-21") => "qwen-image-21".into(),
         "flux2" if n.contains("klein") => "flux2-klein".into(),
         f => f.to_owned(),
     })
@@ -460,10 +463,9 @@ fn classify_weights(h: &Header, file_name: &str) -> Detected {
         };
         return Detected::new(kind, Some(&refined(fam, file_name)), format!("FLUX.2 modulation {width}")).with_variant(variant);
     }
-    // Qwen Image 2.1 (its own text norm and modulation) is not supported; claim it so no other
-    // family's rules mislabel it.
+    // Qwen Image 2.1 (its own text norm and modulation).
     if h.any_contains("txt_in.text_norm.weight") && h.any_contains("modulation.1.weight") {
-        return Detected::new(kind, None, "txt_in.text_norm + modulation (Qwen Image 2.1, not supported)");
+        return Detected::new(kind, Some("qwen-image-21"), "txt_in.text_norm + modulation (Qwen Image 2.1)");
     }
     // ERNIE-Image.
     if h.any_contains("layers.0.mlp.linear_fc2.weight") {
@@ -539,10 +541,10 @@ fn classify_lora(h: &Header, file_name: &str) -> Detected {
     if names("double_stream_blocks") {
         return lora("hidream", "double_stream_blocks (HiDream)");
     }
-    // Qwen Image is 3072 wide; Qwen Image 2.1 (not supported) is 4096 wide.
+    // Qwen Image is 3072 wide; Qwen Image 2.1 is 4096 wide.
     if names("img_mod") && names("txt_mlp") || names("transformer_blocks.0.img_mlp") {
         if lora_width(h, "transformer_blocks.0.attn.to_q") == Some(4096) || lora_width(h, "transformer_blocks.0.img_mlp") == Some(4096) {
-            return lora("other:qwen-image-21", "img_mlp 4096 wide (Qwen Image 2.1, not supported)");
+            return lora("qwen-image-21", "img_mlp 4096 wide (Qwen Image 2.1)");
         }
         return lora(&refined("qwen-image", file_name), "img_mod/img_mlp (Qwen Image)");
     }
@@ -573,12 +575,12 @@ fn classify_lora(h: &Header, file_name: &str) -> Detected {
         };
     }
     // Diffusers attention-only LoRAs (`transformer_blocks.N.attn.to_q`): width and depth tell
-    // the networks apart (Qwen 2.1 32 x 4096, not supported; Klein 9B 8 x 4096, Klein 4B 5 x 3072,
+    // the networks apart (Qwen 2.1 32 x 4096; Klein 9B 8 x 4096, Klein 4B 5 x 3072,
     // Qwen 60 x 3072).
     if let Some(width) = lora_width(h, "transformer_blocks.0.attn.to_q") {
         let blocks = h.block_count("transformer_blocks.");
         let fam = match (width, blocks) {
-            (4096, b) if b > 8 => Some("other:qwen-image-21"),
+            (4096, b) if b > 8 => Some("qwen-image-21"),
             (4096, _) => Some("flux2-klein"),
             (3072, b) if b > 19 => Some("qwen-image"),
             (3072, b) if b <= 5 => Some("flux2-klein"),
@@ -620,8 +622,10 @@ pub fn guess_from_name(file_name: &str, folder_kind: FileKind) -> Option<String>
     }
     let n = file_name.to_ascii_lowercase();
     let generation = crate::detect::generation(&n);
-    if let Gen::Unknown(_) = generation {
-        return None;
+    match generation {
+        Gen::Unknown(_) => return None,
+        Gen::Known("qwen-image-21") => return Some("qwen-image-21".into()),
+        _ => {}
     }
     let flux2_or_none = matches!(generation, Gen::Known("flux2") | Gen::None);
     let pick = [
@@ -730,7 +734,7 @@ mod tests {
         let edit = header(&[("transformer_blocks.0.img_mod.1.weight", &[1, 1]), ("txt_norm.weight", &[3584]), ("__index_timestep_zero__", &[1])], Value::Null);
         assert_eq!(fam(&edit, "some_qwen.safetensors").1.as_deref(), Some("qwen-edit"));
         let q21 = header(&[("txt_in.text_norm.weight", &[1]), ("modulation.1.weight", &[1, 1])], Value::Null);
-        assert_eq!(fam(&q21, "x.safetensors").1, None);
+        assert_eq!(fam(&q21, "x.safetensors").1.as_deref(), Some("qwen-image-21"));
         let ernie = header(&[("layers.0.mlp.linear_fc2.weight", &[1, 1])], Value::Null);
         assert_eq!(fam(&ernie, "x.safetensors").1.as_deref(), Some("ernie"));
         assert_eq!(fam(&z, "z_image_turbo_bf16.safetensors").1, None);

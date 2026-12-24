@@ -1,5 +1,10 @@
 [
   {
+    "source": "https://github.com/QwenLM/Qwen-Image-2.1/blob/main/LICENSE",
+    "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/resolve/main/LICENSE",
+    "sha256": "8dc973f024ff95966bea25866efa443fd16776dcb1001e681e3d467ea572b28d"
+  },
+  {
     "source": "https://github.com/cszn/BSRGAN",
     "url": "https://raw.githubusercontent.com/cszn/BSRGAN/HEAD/LICENSE",
     "sha256": "db7c4e3148d7ff287423d0d62716c6519c71cbcabeb0369cf24c4e14a33865cb"

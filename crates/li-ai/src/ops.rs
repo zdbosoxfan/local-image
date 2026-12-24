@@ -4,11 +4,12 @@
 use anyhow::{Context, Result, bail};
 use image::{GrayImage, Luma, RgbImage, RgbaImage, imageops};
 use li_raster::RgbFrame;
+use lightcraft_sysmem::Cancelled;
 
 use crate::builders::{self, Params, Slot, Task};
 use crate::catalog::{self, Availability, ModelId};
 use crate::comfy::{ComfyClient, JobControl, ObjectInfo, Stage};
-use crate::family::{Family, InpaintMethod, RefMethod, Role};
+use crate::family::{Encode, Family, InpaintMethod, RefMethod, Role};
 use crate::imaging::{self, Rect};
 use crate::workflows::{self, LoraUse};
 
@@ -45,6 +46,27 @@ pub(crate) fn explain_with_recipe(e: anyhow::Error, recipe: Option<&crate::templ
         }
         _ => e,
     }
+}
+
+/// How often [`Ai::cutout`] asks the model before it settles for what it has.
+const CUTOUT_RUNS: u32 = 3;
+
+// Measured on 45 cutouts. The 36 good ones had at most 18.4% of the subject half-transparent and
+// colours within 1.8 to 6.4 of the photo's. The see-through ones started at 35%, and those that
+// kept the background were 34 and 42 off.
+/// The half-transparent share of a cutout's subject above which it runs again.
+const CUTOUT_SOFT_SHARE: f32 = 0.25;
+/// The colour difference from the photo above which a cutout kept the background and runs again.
+const CUTOUT_COLOUR_DIFFERENCE: f32 = 15.0;
+
+/// How [`Ai::cutout`] made its matte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CutoutRun {
+    pub variant: &'static str,
+    /// The seed of the run that made the matte; starting from it makes the same one again.
+    pub seed: u64,
+    /// No run gave a clean cutout. A half-transparent one is right for glass, smoke or a veil.
+    pub incomplete: bool,
 }
 
 /// A random 48-bit seed (what 0.7 used, so seeds stay interchangeable).
@@ -621,6 +643,13 @@ impl Ai {
         let loras = Self::validate_loras(info, &req.loras, f)?;
         let (prompt, negative) = prompt_rules(f, &req.prompt, &req.negative);
         let (source, refs) = req.source_and_refs();
+        if m.recipe.is_none() && f.pipeline.encode == Encode::QwenImage21 && matches!(req.mode, GenerateMode::Create | GenerateMode::Edit) {
+            let out = self.qwen21_generate(req, a, &loras, info, imaging::QWEN_EDIT_AREA, ctl)?;
+            return Ok(imaging::over_white(&match source {
+                Some(source) if req.mode == GenerateMode::Edit => resize_to(&out, source.width(), source.height()),
+                _ => out,
+            }));
+        }
         let sampler = req.sampler.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
         let base = Params {
             task: Task::Create,
@@ -856,6 +885,107 @@ impl Ai {
         recipe.run(&self.client, &src, &p, ctl)
     }
 
+    /// Qwen Image 2.1 create and edit, with the transparency the model returned. An edit follows
+    /// its first image, sent with at most `area` pixels, and comes back at the size it was sent.
+    fn qwen21_generate(&self, req: &GenerateRequest, a: &Availability, loras: &[LoraUse], info: &ObjectInfo, area: u32, ctl: &JobControl) -> Result<RgbaImage> {
+        let f = &req.model.info().resolved;
+        let (source, refs) = req.source_and_refs();
+        let edit = req.mode == GenerateMode::Edit;
+        if edit && source.is_none() {
+            bail!("Open an image to edit.");
+        }
+        let images: Vec<&RgbaImage> = source.into_iter().chain(refs).collect();
+        let (w, h) = if edit { images[0].dimensions() } else { imaging::snap_size(req.width, req.height, if images.is_empty() { 16 } else { 32 }) };
+        let prompt = if edit { req.prompt.clone() } else { format!("{}\nReturn a fully opaque image with a complete background.", req.prompt.trim()) };
+        let native = u64::from(f.sizes.native).pow(2);
+        let pngs = images
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                if i == 0 && !edit {
+                    return imaging::encode_png(&imaging::pad_to(r, w, h));
+                }
+                // The result takes the first image's size, and the model fails on thumbnails.
+                let (mut rw, mut rh) = r.dimensions();
+                if i == 0 && u64::from(rw) * u64::from(rh) < native {
+                    (rw, rh) = crate::inpaint::work_size(rw, rh, f.sizes.native, f.sizes.max, 32);
+                }
+                let (rw, rh) = imaging::qwen_fit(rw, rh, if i == 0 { area } else { imaging::qwen_reference_area(images.len() - 1) });
+                imaging::encode_png(&li_raster::resize_rgba8(r, rw, rh, li_raster::Filter::Lanczos3))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (sampler_name, scheduler) =
+            req.sampler.as_ref().map_or((&f.pipeline.sampler_name, &f.pipeline.scheduler), |(sampler, scheduler)| (sampler, scheduler));
+        let built = workflows::qwen(
+            &a.files,
+            &workflows::QwenParams {
+                sampler_name,
+                scheduler,
+                prompt: &prompt,
+                negative: &req.negative,
+                width: w,
+                height: h,
+                seed: req.seed,
+                steps: req.steps,
+                cfg: req.guidance,
+                references: pngs.len(),
+                use_cache: info.has_node("QwenImage21Cache"),
+                loras,
+            },
+        );
+        let uploads: Vec<_> = built.image_nodes.iter().cloned().zip(pngs).collect();
+        imaging::decode_rgba(&self.run(built.graph, &uploads, ctl)?)
+    }
+
+    /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size, and the
+    /// run that made it. Callers put the matte over the original pixels, since the model repaints
+    /// the colours. A result that is empty, opaque, largely half-transparent or still has its
+    /// background is run again with another seed, since a seed that fails keeps failing whatever
+    /// the steps, guidance or prompt.
+    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, CutoutRun)> {
+        ctl.check()?;
+        ctl.set_stage(Stage::Preparing);
+        let info = self.inventory()?;
+        let (preset, a) = catalog::ready_preset(ModelId::Qwen, &info)?;
+        let mut req = GenerateRequest::new(ModelId::Qwen, "Remove the background, and output a PNG image");
+        req.mode = GenerateMode::Edit;
+        req.variant = preset.variant.clone();
+        req.source = Some(image.clone());
+        req.seed = seed;
+        let mut best: Option<((bool, f32), GrayImage, CutoutRun)> = None;
+        let mut runs = 1;
+        loop {
+            let last = runs == CUTOUT_RUNS;
+            let picture = match self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_CUTOUT_AREA, ctl) {
+                Ok(picture) => picture,
+                Err(error) => {
+                    let Some((_, matte, run)) = best.filter(|_| !error.is::<Cancelled>()) else { return Err(error) };
+                    log::warn!("cutout run {runs} failed, using an earlier result: {error:#}");
+                    return Ok((matte, run));
+                }
+            };
+            let sent = resize_to(image, picture.width(), picture.height());
+            match imaging::finish_cutout(&resize_to(&picture, image.width(), image.height())) {
+                Ok(matte) => {
+                    let (soft, colours) = imaging::cutout_flaws(&sent, &picture);
+                    let flaws = (colours > CUTOUT_COLOUR_DIFFERENCE, soft);
+                    let incomplete = flaws.0 || soft > CUTOUT_SOFT_SHARE;
+                    if best.as_ref().is_none_or(|(least, ..)| flaws < *least) {
+                        best = Some((flaws, matte, CutoutRun { variant: &preset.variant, seed: req.seed, incomplete }));
+                    }
+                }
+                Err(error) if last && best.is_none() => return Err(error),
+                Err(_) => {}
+            }
+            if let Some((_, matte, run)) = best.take_if(|(.., run)| last || !run.incomplete) {
+                return Ok((matte, run));
+            }
+            runs += 1;
+            req.seed = req.seed.wrapping_add(1);
+            ctl.set_message("The cutout was not clean, trying again");
+        }
+    }
+
     /// Runs an imported custom workflow: its marked fields get `inputs`; `images` fills its
     /// `li:image…` inputs in order, `mask` its `li:mask`.
     pub fn run_custom(
@@ -990,6 +1120,8 @@ pub fn prompt_rules(f: &Family, prompt: &str, negative: &str) -> (String, String
 
 /// Reference images as PNGs, sized for how the family takes them.
 fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
+    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
+    let area = if f.pipeline.encode == Encode::QwenImage21 { imaging::qwen_reference_area(refs.len()) } else { 1024 * 1024 };
     refs.iter()
         .map(|r| {
             let white = imaging::over_white(r);
@@ -1004,8 +1136,7 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
                     )
                 }
                 _ => {
-                    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
-                    let s = (1_048_576.0 / (white.width() as f64 * white.height() as f64)).sqrt();
+                    let s = (f64::from(area) / (white.width() as f64 * white.height() as f64)).sqrt();
                     let (sw, sh) = (((white.width() as f64 * s) as u32).max(32), ((white.height() as f64 * s) as u32).max(32));
                     let (rw, rh) = imaging::qwen_canvas_size(sw, sh);
                     li_raster::resize_rgba8(&white, rw, rh, li_raster::Filter::Lanczos3)

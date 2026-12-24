@@ -23,8 +23,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::catalog::{self, ModelInfo};
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry};
+use crate::detect::Gen;
+use crate::family::{Commercial, Family, Loader, Registry};
 
 pub mod hf;
 
@@ -217,8 +219,9 @@ pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
             return Some(f.id.clone());
         }
     }
-    // A generation no profile lists ("HiDream O1", "Flux.3", "Qwen 2.1") is not its older namesake.
-    if matches!(crate::detect::generation(l), crate::detect::Gen::Unknown(_)) || low.starts_with("qwen 2") {
+    // A generation no profile lists ("HiDream O1", "Flux.3", "Qwen 2.5") is not its older namesake.
+    let other_qwen_2 = low.starts_with("qwen 2") && low != "qwen 2" && !low.starts_with("qwen 2.1");
+    if other_qwen_2 || matches!(crate::detect::generation(l), crate::detect::Gen::Unknown(_)) {
         return None;
     }
     // ComfyUI-Manager's `base` spellings and common Civitai variants.
@@ -234,6 +237,7 @@ pub fn family_for_label(reg: &Registry, label: &str) -> Option<String> {
         ("flux.2", "flux2"),
         ("qwen-image-edit", "qwen-edit"),
         ("qwen-image", "qwen-image"),
+        ("qwen 2", "qwen-image-21"),
         ("qwen", "qwen-image"),
         ("hidream", "hidream"),
         ("ernie", "ernie"),
@@ -941,6 +945,32 @@ pub struct Plan {
     pub license: String,
     pub license_url: Option<String>,
     pub gated: bool,
+}
+
+impl Plan {
+    /// The model whose own licence covers non-commercial use only, when this plan downloads a file
+    /// under it: a network for `family`, or a file that by its name or address is one of the
+    /// model's own. The text encoder it uses, and a VAE or LoRA from elsewhere, are not. No licence
+    /// is on record for its prompt enhancers, so they count as its own.
+    pub fn non_commercial(&self, family: Option<&str>) -> Option<&'static ModelInfo> {
+        let repo = |url: &str| url.split_once("/resolve/").map(|(repo, _)| repo.to_owned());
+        let under = |m: &'static ModelInfo, file: &PlannedFile| {
+            let folder = file.folder.as_str();
+            let named = || crate::detect::generation(&file.name) == Gen::Known(&m.family);
+            match folder {
+                "text_encoders" | "clip" if !hf::is_prompt_enhancer(&file.name) => return false,
+                "text_encoders" | "clip" | "vae" | "loras" => {}
+                _ if family == Some(m.family.as_str()) => return true,
+                _ => {}
+            }
+            folder != "loras" && named()
+                || catalog::presets_for(m.id)
+                    .filter(|p| !p.installed)
+                    .flat_map(|p| &p.files)
+                    .any(|own| own.name == file.name || repo(&own.url).is_some_and(|r| repo(&file.url) == Some(r)))
+        };
+        catalog::catalog().models.iter().find(|m| m.resolved.commercial == Commercial::No && self.files.iter().any(|f| under(m, f)))
+    }
 }
 
 /// A card for a model the user must install themselves (it or one of its files is never downloaded).

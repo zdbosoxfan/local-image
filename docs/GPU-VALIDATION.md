@@ -221,6 +221,17 @@ cargo test --locked -p lightcraft-gpu --lib \
   -- --ignored --exact --nocapture --test-threads=1
 ```
 
+## Live Qwen Image 2.1 cutout
+
+`live_qwen_21_cuts_out_a_photo` cuts out one photo on the memory-capped test ComfyUI. Hosted CI has
+neither the server nor the model. Set the variables as in `docs/MODEL-SETUP.md#live-test`, then run
+it by hand when the cutout graph, the picture sizes or the retry limits change:
+
+```sh
+cargo test --locked -p li-ai --test live_models live_qwen_21_cuts_out_a_photo \
+  -- --ignored --exact --nocapture
+```
+
 ## Opt-in sample-file tests (not GPU)
 
 These tests need sample folders or external tools that are not in the repository, so they

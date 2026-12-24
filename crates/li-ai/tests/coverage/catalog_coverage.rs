@@ -1,6 +1,6 @@
 use li_ai::catalog;
 use li_ai::catalog::catalog as current_catalog;
-use li_ai::catalog::{InstalledModel, ModelId, Preset, Role, availability, default_variant, preset, presets, presets_for};
+use li_ai::catalog::{InstalledModel, ModelId, Preset, Role, availability, default_variant, preset, presets, presets_for, ready_preset};
 use li_ai::comfy::ObjectInfo;
 use serde_json::json;
 
@@ -273,6 +273,92 @@ fn klein_9b_files_get_the_8b_text_encoder() {
     assert_eq!(got[0], (Some("qwen_3_8b_fp8mixed.safetensors".into()), 20.0), "base 9B: 8B encoder and base sampling");
     assert_eq!(got[1].0.as_deref(), Some("qwen_3_8b_fp8mixed.safetensors"), "renamed 9B by its detected variant");
     assert_eq!(got[2], (Some("qwen_3_4b.safetensors".into()), 20.0), "base 4B keeps the 4B encoder");
+}
+
+/// An installed Qwen Image 2.1 file resolves its text encoder (any precision), and
+/// is unavailable rather than run with an empty `clip_name` when none is installed.
+#[test]
+fn qwen_21_installed_files_need_their_text_encoder() {
+    let model = || vec![installed("unet:qwen_image_2.1_custom_bf16.safetensors", "qwen-image-21", Role::Unet, "qwen_image_2.1_custom_bf16.safetensors", None)];
+    let with_te = info_with(&[
+        ("UNETLoader", "unet_name", &["qwen_image_2.1_custom_bf16.safetensors"]),
+        ("CLIPLoader", "clip_name", &["qwen3vl_8b_int8_convrot.safetensors"]),
+        ("VAELoader", "vae_name", &["qwen_image_2.1_vae_bf16.safetensors"]),
+    ]);
+    let a =
+        with_installed(model(), || availability(presets().iter().find(|p| p.model.key() == "unet:qwen_image_2.1_custom_bf16.safetensors").unwrap(), &with_te));
+    assert!(a.available, "{a:?}");
+    assert_eq!(a.files[&Role::Clip], "qwen3vl_8b_int8_convrot.safetensors");
+    let without = info_with(&[
+        ("UNETLoader", "unet_name", &["qwen_image_2.1_custom_bf16.safetensors"]),
+        ("CLIPLoader", "clip_name", &["qwen_3_4b.safetensors"]),
+        ("VAELoader", "vae_name", &["qwen_image_2.1_vae_bf16.safetensors"]),
+    ]);
+    let a =
+        with_installed(model(), || availability(presets().iter().find(|p| p.model.key() == "unet:qwen_image_2.1_custom_bf16.safetensors").unwrap(), &without));
+    assert!(!a.available && a.reason.contains("qwen3vl_8b"), "{a:?}");
+    // Turbo runs its own template (ManualSigmas, cfg 1), never the 25-step builder.
+    let turbo =
+        vec![installed("unet:qwen_image_2.1_turbo_bf16.safetensors", "qwen-image-21", Role::Unet, "qwen_image_2.1_turbo_bf16.safetensors", Some("turbo"))];
+    let a = with_installed(turbo, || {
+        let p = presets().iter().find(|p| p.model.key() == "unet:qwen_image_2.1_turbo_bf16.safetensors").unwrap();
+        assert!(p.model.info().template_engine);
+        availability(p, &with_te)
+    });
+    assert!(!a.available && a.reason.contains("Set up"), "{a:?}");
+}
+
+/// The curated Klein 9B runs with its 8B text encoder at any precision, never with the 4B one of
+/// its family.
+#[test]
+fn klein_9b_is_not_ready_with_the_4b_text_encoder() {
+    let with = |clips: &[&str]| {
+        let mut info = info_with(&[
+            ("UNETLoader", "unet_name", &["flux-2-klein-9b-fp8.safetensors"]),
+            ("CLIPLoader", "clip_name", clips),
+            ("VAELoader", "vae_name", &["flux2-vae.safetensors"]),
+        ]);
+        info.0["CLIPLoader"]["input"]["required"]["type"] = json!([["flux2"]]);
+        availability(preset(ModelId::Klein9B, "fp8").unwrap(), &info)
+    };
+    let a = with(&["qwen_3_4b.safetensors"]);
+    assert!(!a.available && a.reason.contains("qwen_3_8b_fp8mixed.safetensors"), "{a:?}");
+    let a = with(&["qwen_3_4b.safetensors", "qwen_3_8b.safetensors"]);
+    assert!(a.available, "{a:?}");
+    assert_eq!(a.files[&Role::Clip], "qwen_3_8b.safetensors");
+}
+
+/// The BF16 model with the INT8 text encoder, or the other way round, is ready as it is.
+#[test]
+fn qwen_21_is_ready_with_any_mix_of_precisions() {
+    let with = |unets: &[&str], clips: &[&str]| {
+        let mut info = info_with(&[
+            ("UNETLoader", "unet_name", unets),
+            ("CLIPLoader", "clip_name", clips),
+            ("VAELoader", "vae_name", &["qwen_image_2.1_vae_bf16.safetensors"]),
+        ]);
+        info.0["CLIPLoader"]["input"]["required"]["type"] = json!([["qwen_image"]]);
+        info
+    };
+    let (bf16, int8) = ("qwen_image_2.1_bf16.safetensors", "qwen_image_2.1_int8_convrot.safetensors");
+    let (clip_bf16, clip_int8) = ("qwen3vl_8b_bf16.safetensors", "qwen3vl_8b_int8_convrot.safetensors");
+    for (unet, clip, variant) in [(bf16, clip_int8, "bf16"), (int8, clip_bf16, "int8"), (bf16, clip_bf16, "bf16"), (int8, clip_int8, "int8")] {
+        let (preset, a) = ready_preset(ModelId::Qwen, &with(&[unet], &[clip])).unwrap();
+        assert_eq!(preset.variant, variant);
+        assert_eq!((a.files[&Role::Unet].as_str(), a.files[&Role::Clip].as_str()), (unet, clip));
+    }
+    // Both encoders installed: each model takes the one it is published with.
+    assert_eq!(ready_preset(ModelId::Qwen, &with(&[bf16], &[clip_int8, clip_bf16])).unwrap().1.files[&Role::Clip], clip_bf16);
+    let missing = |unets: &[&str], clips: &[&str]| ready_preset(ModelId::Qwen, &with(unets, clips)).unwrap_err().to_string();
+    assert!(missing(&[], &[clip_int8]).contains(int8), "names the default download");
+    assert!(missing(&[bf16], &["qwen3vl_4b_bf16.safetensors"]).contains("qwen3vl_8b"), "another encoder does not serve");
+    // The graph loads its encoder with CLIPLoader, so one only the GGUF loader lists does not serve.
+    let mut gguf = with(&[bf16], &["qwen_3_4b.safetensors"]);
+    gguf.0["CLIPLoaderGGUF"] = json!({ "input": { "required": { "clip_name": [["qwen3vl_8b_Q4_K_M.gguf"]] } } });
+    let error = ready_preset(ModelId::Qwen, &gguf).unwrap_err().to_string();
+    assert!(error.contains("qwen3vl_8b"), "{error}");
+    gguf.0["CLIPLoader"]["input"]["required"]["clip_name"] = json!([[clip_int8]]);
+    assert_eq!(ready_preset(ModelId::Qwen, &gguf).unwrap().1.files[&Role::Clip], clip_int8);
 }
 
 /// `ae.safetensors` is matched by name or stem, never as a substring of another VAE.

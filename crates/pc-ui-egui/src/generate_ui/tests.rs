@@ -665,6 +665,14 @@ fn saved_z_image_settings_load_and_fall_back_to_klein() {
     assert_eq!(old_preset.model.as_deref(), Some("z-image-turbo"));
 }
 
+/// Settings saved with Qwen Image 2.1 run it again; it is not what new settings start with.
+#[test]
+fn saved_qwen_21_settings_run_it_and_new_ones_start_with_klein() {
+    let saved: GenerateState = serde_json::from_value(json!({"model":"qwen"})).unwrap();
+    assert_eq!(local_request(&saved, "a fox".into(), None, Vec::new()).unwrap().0.model, ModelId::Qwen);
+    assert_eq!(model_of(&GenerateState::default()), ModelId::Klein4B);
+}
+
 #[test]
 fn restored_upscale_keeps_non_official_model_choice() {
     for model in [ModelId::Klein4B.key(), "custom:saved-workflow", "cloud:saved-model"] {
@@ -1401,4 +1409,53 @@ fn recreate_restores_a_cloud_result_model() {
     app.ui.ai.generate.model = ModelId::Klein4B.key().into();
     entry_action(&mut app, &egui::Context::default(), &entry, "recreate");
     assert_eq!(app.ui.ai.generate.model, "cloud:openai:gpt-image-1");
+}
+
+/// The batch cuts out with the model that was chosen when it started, and names the photos whose
+/// cutout may be incomplete.
+#[test]
+fn a_batch_uses_the_chosen_removal_model() {
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let server = li_ai::mock::MockComfy::start().unwrap();
+    li_ai::set_service_override(Some(server.host().into()));
+    let dir = std::env::temp_dir().join(format!("li-batch-qwen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = vec![dir.join("a.png"), dir.join("b.png")];
+    let inside = |x: u32, y: u32| (30..66).contains(&x) && (16..48).contains(&y);
+    let photo = image::RgbaImage::from_fn(96, 64, |x, y| image::Rgba(if inside(x, y) { [230, 80, 60, 255] } else { [30, 50, 80, 255] }));
+    for file in &files {
+        photo.save(file).unwrap();
+    }
+    let mut see_through = std::io::Cursor::new(Vec::new());
+    let cut = image::RgbaImage::from_fn(96, 64, |x, _| image::Rgba([9, 9, 9, [128, 255, 0][x as usize / 32]]));
+    cut.write_to(&mut see_through, image::ImageFormat::Png).unwrap();
+    server.queue_outputs(vec![see_through.into_inner(); 3]);
+    let b = BatchState {
+        files,
+        output: Some(dir.clone()),
+        template: "{name}-out".into(),
+        format: "png".into(),
+        conflict: "overwrite".into(),
+        ..Default::default()
+    };
+    // Automatic. The status is this thread's own, so for the batch's thread ComfyUI has gone away.
+    let options = crate::ai_ui::AiOptions { cutout_output: "transparent".into(), ..Default::default() };
+    let mut status = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
+    status.presets.insert("qwen:int8".into(), Ok(()));
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
+    let run = start_batch(&b, &options);
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !run.lock().unwrap().finished {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    li_ai::set_service_override(None);
+    let row = |name: &str, status: &str| (name.to_owned(), status.to_owned());
+    assert_eq!(run.lock().unwrap().status, [row("a.png", "Saved a-out.png. This cutout may be incomplete."), row("b.png", "Saved b-out.png")]);
+    assert_eq!(server.prompts().len(), 3 + 1);
+    let cut = image::open(dir.join("b-out.png")).unwrap().to_rgba8();
+    assert_eq!(cut.get_pixel(48, 32), photo.get_pixel(48, 32));
+    assert_eq!(cut.get_pixel(3, 3)[3], 0);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

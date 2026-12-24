@@ -296,7 +296,8 @@ pub fn sync(app: &mut PhotocraftApp, ctx: &egui::Context) {
 }
 
 /// What the menus' rows depend on, cheaply: commands run, the documents and their revisions,
-/// selection, recent files, panels and view state, the language. `input` forces a change on
+/// selection, recent files, panels and view state, the language, and whether ComfyUI can run Remove
+/// Background. `input` forces a change on
 /// frames with a click or key press, which covers state the hash doesn't list.
 fn state_hash(app: &PhotocraftApp, input: Option<u64>, modal: bool) -> u64 {
     let mut h = DefaultHasher::new();
@@ -314,6 +315,7 @@ fn state_hash(app: &PhotocraftApp, input: Option<u64>, modal: bool) -> u64 {
     (&ui.recent_files, &ui.workspace, ui.palette_open, ui.transform.is_some(), ui.text_edit.is_some(), ui.dialogs.len()).hash(&mut h);
     (&ui.panels, &ui.extras, &ui.view, ui.theme, ui.tool).hash(&mut h);
     s.prefs().interface.language.hash(&mut h);
+    crate::background_ui::menu_qwen(app).hash(&mut h);
     h.finish()
 }
 
@@ -321,6 +323,22 @@ fn state_hash(app: &PhotocraftApp, input: Option<u64>, modal: bool) -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_menu_follows_comfyui_becoming_ready_for_remove_background() {
+        let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = app(true);
+        app.ui.ai.cutout_model = "qwen".into();
+        let mut status = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
+        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status.clone()));
+        let before = state_hash(&app, None, false);
+        assert_eq!(state_hash(&app, None, false), before);
+        status.presets.insert("qwen:int8".into(), Ok(()));
+        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
+        let after = state_hash(&app, None, false);
+        crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
+        assert_ne!(after, before);
+    }
 
     #[test]
     fn queued_native_clicks_cannot_bypass_modal_ownership() {

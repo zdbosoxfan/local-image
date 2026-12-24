@@ -27695,6 +27695,13 @@
           "url": "https://civitai.com/models/257749"
         },
         {
+          "name": "Qwen Image 2.1",
+          "used_for": "Qwen Image 2.1 (7B): edits with up to ten reference images and cuts subjects out with real transparency.",
+          "upstream": "Qwen Image 2.1",
+          "licence": "Qwen Research License",
+          "url": "https://github.com/QwenLM/Qwen-Image-2.1/blob/main/LICENSE"
+        },
+        {
           "name": "Qwen Image",
           "used_for": "Alibaba's Qwen Image (20B MMDiT): excellent text rendering and prompt following.",
           "licence": "Apache 2.0",

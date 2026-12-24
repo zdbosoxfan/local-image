@@ -119,6 +119,51 @@ fn a_card_with_several_precisions_installs_only_the_one_chosen() {
     with(|s| s.confirm = None);
 }
 
+/// The install window names a Qwen Image 2.1 model's licence, links it and says what it leaves to the
+/// person, and installs only once it is accepted. A LoRA for the model and the text encoder it uses
+/// have their own licences.
+#[test]
+fn the_install_window_shows_the_qwen_21_licence_before_installing() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(crate::ai_ui::EngineStatus { checked: true, ..Default::default() }));
+    let info = li_ai::ModelId::Qwen.info();
+    let note = info.resolved.license_summary.clone().unwrap();
+    for (kind, folder) in [(Kind::Model, "diffusion_models"), (Kind::Model, "text_encoders"), (Kind::Lora, "loras")] {
+        let file = browser::PlannedFile { name: "mine.safetensors".into(), folder: folder.into(), url: String::new(), bytes: 1, sha256: String::new() };
+        let _plan = test_install_plan(Plan { files: vec![file], ..Default::default() });
+        with(|s| {
+            s.confirm = Some(Confirm::new(Item {
+                id: "hf:someone/mine".into(),
+                kind: Some(kind),
+                title: "Mine".into(),
+                family: Some("qwen-image-21".into()),
+                ..Default::default()
+            }))
+        });
+        let mut initialized = false;
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(700.0, 500.0)).build_ui(move |ui| {
+            if !initialized {
+                PhotocraftApp::setup_context(ui.ctx(), crate::theme::ThemeKind::Studio);
+                initialized = true;
+                ui.ctx().request_repaint();
+                return;
+            }
+            confirm_window(ui.ctx(), &Tokens::get(ui.ctx()));
+        });
+        h.run_steps(3);
+        for label in [&info.license, &note] {
+            assert_eq!(h.query_by_label(label).is_some(), folder == "diffusion_models", "{folder}: {label}");
+        }
+        assert!(h.get_by_label("Install").accesskit_node().is_disabled());
+        h.get_by_label("I have read and accept the licence").click();
+        h.run_steps(3);
+        assert!(!h.get_by_label("Install").accesskit_node().is_disabled());
+        with(|s| s.confirm = None);
+    }
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
+}
+
 #[test]
 fn ds_finding_installed_names_are_cached_across_repaints() {
     let mut state = State::default();

@@ -437,6 +437,7 @@ pub fn object_info_with(model_dir: Option<&std::path::Path>) -> Value {
         "PreviewImage",
         "LoadImage",
         "JoinImageWithAlpha",
+        "QwenImage21Cache",
         "LoraLoader",
         "LoraLoaderModelOnly",
         "SeedVR2Preprocess",
@@ -736,8 +737,9 @@ fn hash_color(s: &str) -> [u8; 3] {
 }
 
 fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
-    let prompt = input_of(graph, "TextEncodeQwenImageEditPlus")
+    let prompt = input_of(graph, "TextEncodeQwenImage21")
         .and_then(|i| i["prompt"].as_str())
+        .or_else(|| input_of(graph, "TextEncodeQwenImageEditPlus").and_then(|i| i["prompt"].as_str()))
         .or_else(|| input_of(graph, "CLIPTextEncode").and_then(|i| i["text"].as_str()))
         .unwrap_or("")
         .to_owned();
@@ -761,6 +763,18 @@ fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
         }
         return png(&img);
     }
+    // Background removal: keep what differs from the border colour.
+    if prompt.starts_with("Remove the background")
+        && let Some(src) = uploaded(graph, uploads, 0)
+    {
+        let b = src.get_pixel(0, 0).0;
+        let out = RgbaImage::from_fn(src.width(), src.height(), |x, y| {
+            let p = src.get_pixel(x, y).0;
+            let d: i32 = (0..3).map(|k| (p[k] as i32 - b[k] as i32).abs()).sum();
+            Rgba([p[0], p[1], p[2], if d > 60 { 255 } else { 0 }])
+        });
+        return png(&out);
+    }
     // Enlargement uses the checkpoint's native scale. Original-resolution restoration
     // continues through the tint fixture below, even though it uses the same core nodes.
     if input_of(graph, "ImageUpscaleWithModel").is_some()
@@ -779,7 +793,9 @@ fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
         }
     }
     // Instruction edits and upscales: return the (first) input, tinted slightly.
-    if (input_of(graph, "ImageUpscaleWithModel").is_some() || input_of(graph, "SeedVR2Preprocess").is_some())
+    if (input_of(graph, "ImageUpscaleWithModel").is_some()
+        || input_of(graph, "SeedVR2Preprocess").is_some()
+        || input_of(graph, "TextEncodeQwenImage21").is_some_and(|i| i["resolution"] == json!(0)))
         && let Some(mut src) = uploaded(graph, uploads, 0)
     {
         let tint = hash_color(&prompt);
@@ -908,6 +924,249 @@ mod tests {
         let err = gone.generate(&GenerateRequest::new(ModelId::Klein4B, "x"), &JobControl::new()).unwrap_err();
         assert!(err.to_string().contains("Cannot reach ComfyUI"), "{err}");
         assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn qwen_21_edits_and_cuts_out_at_the_source_size() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(20, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let ctl = JobControl::new();
+        let input = |class: &str| {
+            let graph = server.prompts().last().unwrap().clone();
+            graph.as_object().unwrap().values().find(|n| n["class_type"] == class).unwrap_or_else(|| panic!("no {class}"))["inputs"].clone()
+        };
+        let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+        req.mode = GenerateMode::Edit;
+        req.source = Some(RgbaImage::from_pixel(300, 200, Rgba([200, 30, 30, 255])));
+        req.references = vec![RgbaImage::new(64, 64); 9];
+        assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), (300, 200));
+        let encoder = input("TextEncodeQwenImage21");
+        assert!(encoder["images.image_10"].is_array() && encoder["images.image_11"].is_null(), "the source and nine references");
+        // The official edit: 25 steps at cfg 1, through the cache node.
+        let sampler = input("KSampler");
+        assert_eq!((&sampler["steps"], &sampler["cfg"]), (&json!(25), &json!(1.0)));
+        assert_eq!((&sampler["sampler_name"], &sampler["scheduler"]), (&json!("euler"), &json!("simple")));
+        assert_eq!(server.prompts().last().unwrap()[sampler["model"][0].as_str().unwrap()]["class_type"], "QwenImage21Cache");
+        req.references.push(RgbaImage::new(64, 64));
+        assert!(ai.generate(&req, &ctl).unwrap_err().to_string().contains("at most 9"));
+
+        let subject =
+            RgbaImage::from_fn(
+                200,
+                160,
+                |x, y| if (60..140).contains(&x) && (40..120).contains(&y) { Rgba([250, 200, 0, 255]) } else { Rgba([20, 20, 20, 255]) },
+            );
+        let (matte, _) = ai.cutout(&subject, 3, &ctl).unwrap();
+        assert_eq!(input("TextEncodeQwenImage21")["prompt"], "Remove the background, and output a PNG image");
+        assert_eq!(matte.dimensions(), (200, 160));
+        assert_eq!((matte.get_pixel(100, 80)[0], matte.get_pixel(5, 5)[0]), (255, 0));
+
+        // A picture without transparency is an error, not an all-white matte.
+        server.queue_outputs(vec![png(&RgbaImage::from_pixel(64, 64, Rgba([9, 9, 9, 255]))); 3]);
+        assert!(ai.cutout(&subject, 3, &ctl).unwrap_err().to_string().contains("no transparency"));
+    }
+
+    /// A 100 x 80 cutout whose subject is 60 columns wide, `soft` of them half-transparent.
+    fn cut(soft: u32) -> Vec<u8> {
+        png(&RgbaImage::from_fn(100, 80, |x, _| {
+            Rgba([
+                9,
+                9,
+                9,
+                if x < soft {
+                    128
+                } else if x < 60 {
+                    255
+                } else {
+                    0
+                },
+            ])
+        }))
+    }
+
+    /// A cutout without a subject (alpha 0), or with nothing taken away (255).
+    fn flat_cut(alpha: u8) -> Vec<u8> {
+        png(&RgbaImage::from_pixel(100, 80, Rgba([9, 9, 9, alpha])))
+    }
+
+    /// The whole picture kept but for a strip, in colours far from the photo's black.
+    fn kept_background() -> Vec<u8> {
+        png(&RgbaImage::from_fn(100, 80, |x, _| Rgba([40, 40, 40, if x < 90 { 255 } else { 0 }])))
+    }
+
+    fn soft_pixels(matte: &GrayImage) -> usize {
+        matte.pixels().filter(|p| (1..255).contains(&p[0])).count()
+    }
+
+    /// The seed of every job so far.
+    fn seeds(server: &MockComfy) -> Vec<u64> {
+        server.prompts().iter().map(|graph| input_of(graph, "KSampler").unwrap()["seed"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_half_transparent_cutout_runs_again_with_a_seed_that_repeats_it() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+
+        server.queue_outputs([cut(40), cut(1)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete), (80, false), "the second result");
+        let used = seeds(&server);
+        assert_eq!((used.len(), used[0], used[1]), (2, 7, run.seed));
+        assert_ne!(run.seed, 7);
+
+        server.queue_outputs([cut(1)]);
+        assert_eq!(ai.cutout(&photo, run.seed, &ctl).unwrap().1.seed, run.seed);
+        assert_eq!(seeds(&server)[2..], [run.seed], "a clean first result is used");
+
+        // A subject that covers little of the picture, all of it half-transparent.
+        let small = RgbaImage::from_fn(100, 80, |x, y| Rgba([9, 9, 9, if x < 10 && y < 10 { 128 } else { 0 }]));
+        server.queue_outputs([png(&small), cut(1)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete, seeds(&server).len()), (80, false, 5));
+    }
+
+    #[test]
+    fn a_cutout_that_kept_the_background_in_wrong_colours_runs_again() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+        // The clean cutout's colours are a little off the photo's too.
+        server.queue_outputs([kept_background(), cut(1)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete), (80, false));
+        assert_eq!(seeds(&server), [7, run.seed]);
+
+        server.queue_outputs([kept_background(), cut(50), cut(40)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete), (40 * 80, true), "a see-through subject before a kept background");
+        assert_eq!(seeds(&server)[4], run.seed);
+    }
+
+    #[test]
+    fn a_cutout_that_stays_half_transparent_is_the_best_of_three_and_says_so() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+        for (outputs, soft, best) in
+            [([cut(50), cut(40), cut(45)], 40, 1), ([flat_cut(0), cut(50), flat_cut(255)], 50, 1), ([cut(40), cut(50), cut(45)], 40, 0)]
+        {
+            let before = seeds(&server).len();
+            server.queue_outputs(outputs);
+            let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+            assert_eq!((soft_pixels(&matte), run.incomplete), (soft * 80, true));
+            let used = seeds(&server).split_off(before);
+            assert_eq!((used.len(), used[best]), (3, run.seed));
+        }
+    }
+
+    #[test]
+    fn a_cutout_without_a_subject_three_times_is_an_error() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        server.queue_outputs(vec![flat_cut(0); 3]);
+        let error = Ai::new(server.host()).cutout(&RgbaImage::new(100, 80), 7, &JobControl::new()).unwrap_err();
+        assert!(error.to_string().contains("empty picture"), "{error}");
+        assert_eq!(server.prompts().len(), 3);
+    }
+
+    #[test]
+    fn a_later_run_that_fails_leaves_the_result_there_is() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(100, Ordering::SeqCst);
+        server.queue_outputs([cut(40)]);
+        let (host, ctl) = (server.host().to_owned(), JobControl::new());
+        let job = std::thread::spawn(move || Ai::new(host).cutout(&RgbaImage::new(100, 80), 7, &ctl));
+        while server.prompts().is_empty() && !job.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The first job is under way, so this fails the second.
+        server.fail_next_with("6", "KSampler", "CUDA out of memory");
+        let (matte, run) = job.join().unwrap().unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete, run.seed), (40 * 80, true, 7));
+        assert_eq!(server.prompts().len(), 2);
+    }
+
+    #[test]
+    fn stop_between_two_cutout_runs_sends_no_further_job() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        server.queue_outputs([cut(40)]);
+        let (host, ctl) = (server.host().to_owned(), JobControl::new());
+        let control = ctl.clone();
+        // Large enough that preparing the second run takes longer than noticing it below.
+        let job = std::thread::spawn(move || Ai::new(host).cutout(&RgbaImage::new(3000, 2400), 7, &control));
+        while ctl.progress().message.is_empty() && !job.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ctl.cancel();
+        let error = job.join().unwrap().map(|(_, run)| run).unwrap_err();
+        assert!(error.is::<Cancelled>(), "{error:#}");
+        assert_eq!(server.prompts().len(), 1);
+    }
+
+    /// The size of the pictures the last job was given, in order.
+    fn sent(server: &MockComfy) -> Vec<(u32, u32)> {
+        let state = server.state.lock().unwrap();
+        let graph = state.prompts.last().unwrap();
+        (0..).map_while(|i| uploaded(graph, &state.uploads, i)).map(|img| img.dimensions()).collect()
+    }
+
+    #[test]
+    fn qwen_21_gets_large_and_very_wide_photos_at_sizes_the_card_can_run() {
+        let _inventory = INVENTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let ctl = JobControl::new();
+        for (photo, edited, small) in [((2100, 1400), (1856, 1248), (1248, 832)), ((6000, 450), (3840, 288), (3424, 256))] {
+            let source = RgbaImage::from_fn(photo.0, photo.1, |x, _| if x < photo.0 / 2 { Rgba([20, 20, 20, 255]) } else { Rgba([250, 200, 0, 255]) });
+            assert_eq!(ai.cutout(&source, 3, &ctl).unwrap().0.dimensions(), photo);
+            assert_eq!(sent(&server), [small], "cutout of {photo:?}");
+
+            let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+            req.references = vec![source.clone(); 2];
+            req.mask = Some(GrayImage::from_fn(photo.0, photo.1, |x, y| Luma([if x < 200 && y < 200 { 255 } else { 0 }])));
+            req.source = Some(source);
+            req.mode = GenerateMode::Edit;
+            assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);
+            assert_eq!(sent(&server), [edited, small, small], "edit of {photo:?}");
+            req.mode = GenerateMode::Create;
+            ai.generate(&req, &ctl).unwrap();
+            assert_eq!(sent(&server)[1..], [small, small], "references of a new picture, {photo:?}");
+            for mode in [GenerateMode::Inpaint, GenerateMode::Refine] {
+                req.mode = mode;
+                assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);
+                let sizes = sent(&server);
+                assert!(sizes[0].0 * sizes[0].1 <= 1536 * 1536, "{mode:?} of {photo:?}: {sizes:?}");
+                assert!(sizes[1..].iter().all(|(w, h)| w * h <= 1024 * 1024), "{mode:?} of {photo:?}: {sizes:?}");
+            }
+        }
+        // Up to five references go at full size; more share the area of five.
+        let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+        req.source = Some(RgbaImage::new(1024, 1024));
+        req.mask = Some(GrayImage::from_fn(1024, 1024, |x, y| Luma([if x < 200 && y < 200 { 255 } else { 0 }])));
+        for count in [5, 9] {
+            let most = 5 * 1024 * 1024 / count as u32;
+            req.references = vec![RgbaImage::new(2100, 1400); count];
+            for mode in [GenerateMode::Edit, GenerateMode::Create, GenerateMode::Inpaint] {
+                req.mode = mode;
+                ai.generate(&req, &ctl).unwrap();
+                let sizes = sent(&server).split_off(1);
+                assert_eq!(sizes.len(), count);
+                assert!(sizes.iter().all(|(w, h)| (most * 9 / 10..=most).contains(&(w * h))), "{mode:?}: {sizes:?}");
+            }
+        }
+
+        // A small photo is enlarged, but not past the limit.
+        ai.cutout(&RgbaImage::from_fn(360, 290, |x, _| Rgba([if x < 180 { 20 } else { 250 }, 20, 20, 255])), 3, &ctl).unwrap();
+        let (w, h) = sent(&server)[0];
+        assert!((900_000..=1024 * 1024).contains(&(w * h)), "{w}x{h}");
     }
 
     /// Stop generation: `/interrupt` only while one of our prompts is the one executing.

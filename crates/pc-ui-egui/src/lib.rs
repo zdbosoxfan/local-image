@@ -1107,6 +1107,9 @@ impl PhotocraftApp {
         self.perf.command_ms = gpu_canvas::now_ms() - t0;
         match &r {
             Ok(_) => {
+                if id == "layer.removeBackground" {
+                    background_ui::drop_notice(self);
+                }
                 // The newly requested mask is the next painting target. A script callback
                 // that changed document/selection keeps its own UI target instead.
                 if let Some((doc, previous_layer, layer)) = created_mask

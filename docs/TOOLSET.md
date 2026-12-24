@@ -98,18 +98,18 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Feature | Source | Status |
 | --- | --- | --- |
 | Generate panel: Create, Edit, Fill, Refine, Upscale with any installed model; presets; LoRAs; Draft → Refine | Krita AI Diffusion (ported), Photoshop names | ✅ |
-| Family profiles as data (SD 1.5, SDXL, Pony, SD 3.5, FLUX.2, Klein, Qwen Image/Edit, ERNIE, HiDream) with live updates | Krita's per-architecture rules, ComfyUI templates | ✅ |
+| Family profiles as data (SD 1.5, SDXL, Pony, SD 3.5, FLUX.2, Klein, Qwen Image/Edit/2.1, ERNIE, HiDream) with live updates | Krita's per-architecture rules, ComfyUI templates | ✅ |
 | Installed-model detection from `/object_info` and safetensors/GGUF headers | Krita's and ComfyUI's model detection, safetensors spec | ✅ |
 | Inpaint geometry (grow, feather, context crop, blur pre-fill, green-fill instruction) | Krita AI Diffusion (ported) | ✅ |
 | Custom workflows (`li:` markers; editor or API format, subgraphs flattened) and official templates with basic controls | Krita's custom workflows, ComfyUI templates | ✅ |
 | Model Browser (Hugging Face, Civitai, templates, ComfyUI-Manager list; verified installs) | SwarmUI and InvokeAI model managers (ideas) | ✅ |
 | Library tab (0.7-compatible generated library) | Local Image 0.7 | ✅ |
-| AI Cutout tool: Remove Background (on-device BiRefNet lite), refine Erase/Restore, Add Background (colour, image, generated) | Local Image 0.7, PhotoCraft | ✅ |
+| AI Cutout tool: Remove Background (Qwen Image 2.1 on ComfyUI, or on-device BiRefNet lite), refine Erase/Restore, Add Background (colour, image, generated) | Local Image 0.7, PhotoCraft | ✅ |
 | Generative Fill, Generate Background, AI Enhance (SeedVR2) | Local Image 0.7 | ✅ |
 | Batch Remove Backgrounds | Local Image 0.7 | ✅ |
 | Cloud generation with your own API key (OpenAI GPT Image, Google Gemini image, Stability AI) | Provider APIs; fills composite through the feathered selection | ✅ |
 | Contextual Task Bar under a new selection or closed pen path: **Remove (AI)**, Generative Fill, Invert, Mask, Deselect | Photoshop | ✅ |
-| Remove Background: the editor's own on-device BiRefNet lite on ONNX Runtime (Cutout tool, Properties) | PhotoCraft + Local Image | ✅ |
+| Remove Background: Qwen Image 2.1 while ComfyUI has it, otherwise the editor's own on-device BiRefNet lite on ONNX Runtime (Cutout tool, Properties, task bar, menu, batch) | PhotoCraft + Local Image | ✅ |
 
 ## Cataloguing
 

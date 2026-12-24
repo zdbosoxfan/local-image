@@ -65,6 +65,8 @@ pub struct JobsUi {
     place_finished: bool,
     /// Durable filter choices wait for this exact submitted job to apply.
     pub(crate) filter_defaults: Vec<(JobId, String, crate::filter_dialog::Remembered)>,
+    /// The notice about each document's latest cutout, while that one may be incomplete.
+    pub(crate) cutout_notices: std::collections::HashMap<photocraft_doc::DocId, u64>,
 }
 
 /// Run command `id`: in the background when background jobs are on and the command is a job
@@ -361,6 +363,7 @@ fn on_event(app: &mut PhotocraftApp, mut e: JobEvent, previous: Option<photocraf
             app.ui.status = v.get("message").and_then(Value::as_str).filter(|_| non_modal_text(&e.command).is_some()).map_or(e.label, str::to_string);
             app.ui.status_error = false;
             photomerge_landed(app, &e.command, &v);
+            crate::background_ui::landed(app, &e.command, e.document, &v);
         }
         JobOutcome::Failed(err) => {
             app.sync_views();

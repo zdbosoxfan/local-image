@@ -96,7 +96,8 @@ browser UI in a WebView and a Python server. V2 is a single editor in which the 
 ### AI Cutout tool (W, object-selection group)
 * **Remove Background** button on the options bar (also Layer › Remove Background, and the Layers
   context menu). The editor's own on-device Remove Background (BiRefNet lite on ONNX Runtime:
-  subject matte plus edge refinement; uses a GPU where ONNX Runtime has one).
+  subject matte plus edge refinement; uses a GPU where ONNX Runtime has one), or Qwen Image 2.1
+  while the connected ComfyUI has it.
 * The result is a **layer mask** on the active layer: the original pixels stay; the mask hides the
   background.
 * Refine: drag on the canvas with the Cutout tool to paint the mask — **Erase** (hide) or
@@ -166,7 +167,7 @@ the PhotoCraft Pro theme (one dark window, no extra chrome).
 
 ### The open model system
 * **Families as data** (`crates/li-ai/families/*.json`): SD 1.5, SDXL, Pony,
-  SD 3.5, FLUX.2, FLUX.2 Klein, Qwen Image, Qwen Image Edit, ERNIE-Image,
+  SD 3.5, FLUX.2, FLUX.2 Klein, Qwen Image, Qwen Image Edit, Qwen Image 2.1, ERNIE-Image,
   HiDream, SeedVR2. A profile states the loaders, text encoders, sampling
   defaults, capabilities, LoRA rules, prompt conventions, component files and the Civitai/Hugging
   Face names that mean it; derived families inherit (`base`). 0.7's curated models live in the

@@ -339,10 +339,44 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
     x
 }
 
+// Measured on a 31 GB card at 25 steps: 1024 x 1024 takes 10-13 s and 1536 x 1536 31 s, while
+// 2048 x 2048 fills the card and is not done after 4 minutes.
+/// The most pixels of a photo Qwen Image 2.1 edits.
+pub(crate) const QWEN_EDIT_AREA: u32 = 1536 * 1536;
+/// The most pixels of a photo it cuts out: the matte is as good at this size as at a larger one.
+pub(crate) const QWEN_CUTOUT_AREA: u32 = 1024 * 1024;
+
+/// The share of a cutout's subject that is half-transparent, and how far the colours of its solid
+/// parts are from `photo`'s, which has the same size (mean absolute difference per channel, of 255).
+pub(crate) fn cutout_flaws(photo: &RgbaImage, cut: &RgbaImage) -> (f32, f32) {
+    let (mut kept, mut soft, mut solid, mut difference) = (0u32, 0u32, 0u32, 0u64);
+    for (from, to) in photo.pixels().zip(cut.pixels()).filter(|(_, to)| to[3] > 1) {
+        kept += 1;
+        soft += u32::from(to[3] < 254);
+        if to[3] >= 200 {
+            solid += 1;
+            difference += (0..3).map(|c| u64::from(from[c].abs_diff(to[c]))).sum::<u64>();
+        }
+    }
+    (soft as f32 / kept.max(1) as f32, difference as f32 / (3 * solid.max(1)) as f32)
+}
+
+/// The most pixels of each of `count` further references: 1024 x 1024, or an equal share of five
+/// times that. An edit at the largest size takes 35 s with one such reference and 53 s with five,
+/// and is not done after 150 s with nine.
+pub(crate) fn qwen_reference_area(count: usize) -> u32 {
+    5 * 1024 * 1024 / count.max(5) as u32
+}
+
 /// Size for a reference image: at most 4 MP and 4096 px, aligned to 32.
 pub fn qwen_canvas_size(w: u32, h: u32) -> (u32, u32) {
+    qwen_fit(w, h, 4194304)
+}
+
+/// `w x h` scaled down to at most `area` pixels and 4096 px a side, aligned to 32.
+pub(crate) fn qwen_fit(w: u32, h: u32, area: u32) -> (u32, u32) {
     let (wf, hf) = (w as f64, h as f64);
-    let scale = 1f64.min((4194304.0 / (wf * hf)).sqrt()).min(4096.0 / wf.max(hf));
+    let scale = 1f64.min((f64::from(area) / (wf * hf)).sqrt()).min(4096.0 / wf.max(hf));
     let bound = |v: f64| 32u32.max(((v * scale) as u32) / 32 * 32);
     let (bw, bh) = (bound(wf), bound(hf));
     let fit = (bw as f64 / wf).min(bh as f64 / hf);
@@ -350,10 +384,35 @@ pub fn qwen_canvas_size(w: u32, h: u32) -> (u32, u32) {
     (al(wf, bw), al(hf, bh))
 }
 
-/// Snaps a generation canvas to the model's grid, within 256..=4096 per edge.
+/// Snaps a generation canvas to the model's grid (16 px; 32 for Qwen 2.1 with references), within
+/// 256..=4096 per edge.
 pub fn snap_size(w: u32, h: u32, grid: u32) -> (u32, u32) {
     let s = |v: u32| (((v.clamp(256, 4096) + grid / 2) / grid) * grid).clamp(256, 4096);
     (s(w), s(h))
+}
+
+/// The matte in the alpha of a cutout: alpha ≤1 → 0, ≥254 → 255. Fails when the model returned no
+/// usable transparency.
+pub fn finish_cutout(img: &RgbaImage) -> anyhow::Result<GrayImage> {
+    let (lo, hi) = img.pixels().fold((255u8, 0u8), |(l, h), p| (l.min(p[3]), h.max(p[3])));
+    if lo >= 250 {
+        anyhow::bail!(
+            "The model returned a picture with no transparency, so there is nothing to cut out. Run it again (each run uses a new seed), or choose another model."
+        );
+    }
+    if hi <= 5 {
+        anyhow::bail!("The model returned an empty picture: it found no subject to keep. Run it again (each run uses a new seed), or choose another model.");
+    }
+    Ok(GrayImage::from_fn(img.width(), img.height(), |x, y| {
+        let a = img.get_pixel(x, y)[3];
+        Luma([if a <= 1 {
+            0
+        } else if a >= 254 {
+            255
+        } else {
+            a
+        }])
+    }))
 }
 
 /// Composite an RGBA result over white (opaque outputs whose invisible pixels may hold junk).
@@ -364,6 +423,17 @@ pub fn over_white(img: &RgbaImage) -> RgbaImage {
         let c = |k: usize| (p[k] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
         Rgba([c(0), c(1), c(2), 255])
     })
+}
+
+/// Pads `img` into `w × h` keeping its aspect (letterboxed with transparency), as Qwen 2.1's first
+/// generation reference.
+pub fn pad_to(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let scale = (w as f64 / img.width() as f64).min(h as f64 / img.height() as f64);
+    let (nw, nh) = (((img.width() as f64 * scale).round() as u32).max(1), ((img.height() as f64 * scale).round() as u32).max(1));
+    let r = li_raster::resize_rgba8(img, nw, nh, li_raster::Filter::Lanczos3);
+    let mut out = RgbaImage::new(w, h);
+    imageops::overlay(&mut out, &r, ((w - nw) / 2) as i64, ((h - nh) / 2) as i64);
+    out
 }
 
 /// Centre-crops to fill `w × h`.
@@ -395,6 +465,53 @@ pub fn decode_frame(bytes: &[u8]) -> anyhow::Result<RgbaFrame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_resize_cc0_cutout_preserves_colour_at_transparent_edges() {
+        // Original synthetic cutout authored for this regression, dedicated to CC0-1.0.
+        // The disc's visible colour is constant, so its exact composite at every alpha
+        // is known. Hidden black deliberately reproduces the old dark-fringe failure.
+        const COLOUR: [u8; 3] = [224, 176, 96];
+        let source = RgbaImage::from_fn(128, 96, |x, y| {
+            let distance = ((x as f32 - 63.5).powi(2) + (y as f32 - 47.5).powi(2)).sqrt();
+            let alpha = ((35.5 - distance).clamp(0.0, 1.0) * 255.0).round() as u8;
+            if alpha == 0 { Rgba([0, 0, 0, 0]) } else { Rgba([COLOUR[0], COLOUR[1], COLOUR[2], alpha]) }
+        });
+        let fringe_error = |img: &RgbaImage| {
+            let white = over_white(img);
+            let mut total = 0u64;
+            let mut samples = 0u64;
+            for (x, y, p) in img.enumerate_pixels() {
+                if !(2..254).contains(&p[3]) {
+                    continue;
+                }
+                let alpha = f32::from(p[3]) / 255.0;
+                for (c, colour) in COLOUR.iter().enumerate() {
+                    let expected = (f32::from(*colour) * alpha + 255.0 * (1.0 - alpha)).round() as u8;
+                    total += u64::from(white.get_pixel(x, y)[c].abs_diff(expected));
+                    samples += 1;
+                }
+            }
+            assert!(samples > 30, "must sample actual antialiased edges");
+            total as f64 / samples as f64
+        };
+        for (w, h) in [(257, 193), (65, 49)] {
+            // These matching aspect ratios round to exactly w × h in pad_to's fit.
+            let scale = (f64::from(w) / 128.0).min(f64::from(h) / 96.0);
+            let nw = (128.0 * scale).round() as u32;
+            let nh = (96.0 * scale).round() as u32;
+            let old_resize = imageops::resize(&source, nw, nh, imageops::FilterType::Lanczos3);
+            let mut old = RgbaImage::new(w, h);
+            imageops::overlay(&mut old, &old_resize, i64::from((w - nw) / 2), i64::from((h - nh) / 2));
+            let new = pad_to(&source, w, h);
+            assert_eq!(new.dimensions(), (w, h));
+            let before = fringe_error(&old);
+            let after = fringe_error(&new);
+            eprintln!("CC0 cutout {w}x{h}: white-composite edge MAE {before:.6} -> {after:.6} u8 levels");
+            assert!(before > 1.0, "fixture must expose the old fringe: {before}");
+            assert!(after < 0.1 && after < before * 0.1, "premultiplied resize must remove the fringe: {before} -> {after}");
+        }
+    }
 
     #[test]
     fn regions_split_at_wide_gaps() {
@@ -471,6 +588,17 @@ mod tests {
         assert!(w % 32 == 0 && h % 32 == 0 && w * h <= 4194304, "{w}x{h}");
         assert_eq!(snap_size(1000, 1500, 16), (1008, 1504));
         assert_eq!(snap_size(10, 9000, 32), (256, 4096));
+    }
+
+    #[test]
+    fn cutout_alpha_validation() {
+        let opaque = RgbaImage::from_pixel(8, 8, Rgba([1, 2, 3, 255]));
+        assert!(finish_cutout(&opaque).is_err());
+        let mut cut = opaque.clone();
+        cut.put_pixel(0, 0, Rgba([0, 0, 0, 1]));
+        cut.put_pixel(1, 0, Rgba([0, 0, 0, 128]));
+        let a = finish_cutout(&cut).unwrap();
+        assert_eq!((a.get_pixel(0, 0)[0], a.get_pixel(1, 0)[0], a.get_pixel(2, 0)[0]), (0, 128, 255));
     }
 }
 
