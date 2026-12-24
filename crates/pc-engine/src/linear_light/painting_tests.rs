@@ -158,3 +158,39 @@ fn a_copied_shape_fill_keeps_its_look_in_a_document_of_another_depth() {
     s.execute("path.style.pasteFill", json!({})).unwrap();
     assert_shows(&s, 16, 16, BYTES, "pasted at 32 bits");
 }
+
+/// Colour distances are judged on what the canvas shows, so a tolerance selects the same pixels.
+#[test]
+fn a_magic_wand_tolerance_selects_the_same_pixels_at_32_bits() {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 32, "height": 32, "background": "#101010"})).unwrap();
+    s.execute("select.rect", json!({"x": 16, "y": 0, "width": 16, "height": 32})).unwrap();
+    s.execute("edit.fill", json!({"contents": "color", "color": "#404040"})).unwrap();
+    let mut covered = |command: &str| {
+        s.execute(command, json!({})).unwrap();
+        s.execute("select.magicWand", json!({"x": 2, "y": 2, "tolerance": 32})).unwrap();
+        let doc = &s.active().unwrap().doc;
+        doc.selection.as_ref().unwrap().sample_channel(24, 16, 0)
+    };
+    assert_eq!((covered("select.deselect"), covered("image.mode.bits32")), (0.0, 0.0));
+}
+
+#[test]
+fn indexed_and_multichannel_read_encoded_values() {
+    let mut s = session("rgb", PICKED);
+    s.execute("image.mode.indexedColor", json!({"palette": "exact", "forced": "none"})).unwrap();
+    assert_eq!(s.active().unwrap().doc.color_table.as_ref().unwrap().colors, [BYTES]);
+    assert_shows(&s, 16, 16, BYTES, "indexed");
+    let mut s = session("rgb", PICKED);
+    s.execute("image.mode.multichannel", json!({})).unwrap();
+    let cyan = s.active().unwrap().doc.channels[0].surface.sample_channel(16, 16, 0);
+    assert!((cyan - (1.0 - 133.0 / 255.0)).abs() < 2e-3, "{cyan}");
+}
+
+#[test]
+fn a_bitmap_threshold_cuts_a_32_bit_gray_where_it_cuts_an_8_bit_one() {
+    // 128 to 187 are above half encoded and below it in linear light.
+    let mut s = session("grayscale", "#a0a0a0");
+    s.execute("image.mode.bitmap", json!({"method": "threshold"})).unwrap();
+    assert_eq!(s.active().unwrap().doc.layers[0].surface().unwrap().pixel(4, 4)[0], 1.0);
+}

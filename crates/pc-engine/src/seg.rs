@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use photocraft_algo::selection::{self as sel, Region};
+use photocraft_algo::selection::Region;
 use photocraft_doc::{AlphaChannel, ColorMode, Document, GlobalLight, Layer, LayerId, Pattern, SampleType, Surface};
 use photocraft_geom::Rect;
 use serde_json::Value;
+
+use crate::linear_light::{holds_linear_light, picked_rgba8};
 
 /// Where segmentation models live: `<AI model folder>/segmentation/`.
 pub fn models_dir() -> PathBuf {
@@ -37,14 +39,8 @@ pub fn requested_model(p: &Value) -> std::result::Result<Option<SubjectModel>, S
 /// 8-bit RGBA of `layer` (or the composite with `all_layers`, or when it has no pixels).
 fn rgba8(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> (Rect, Vec<u8>) {
     let area = doc.bounds();
-    let px: Vec<[u8; 4]> = match (all_layers, layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface())) {
-        (false, Some(surf)) => sel::rgba8_image(surf, area),
-        _ => {
-            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            photocraft_compose::render(doc, area).px.iter().map(|p| p.map(q)).collect()
-        }
-    };
-    (area, px.into_flattened())
+    let surface = layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()).filter(|_| !all_layers);
+    (area, picked_rgba8(doc, surface, area).into_flattened())
 }
 
 /// The pixels a model samples, by value: the layer's own surface, or everything the composite is
@@ -55,6 +51,7 @@ enum PixelKey {
     Layer {
         area: Rect,
         surface: Surface,
+        linear: bool,
     },
     Composite {
         area: Rect,
@@ -73,7 +70,7 @@ impl PixelKey {
     fn new(doc: &Document, layer: Option<LayerId>, all_layers: bool) -> Self {
         let area = doc.bounds();
         match layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()).filter(|_| !all_layers) {
-            Some(surface) => Self::Layer { area, surface: surface.clone() },
+            Some(surface) => Self::Layer { area, surface: surface.clone(), linear: holds_linear_light(doc) },
             None => Self::Composite {
                 area,
                 layers: doc.layers.clone(),

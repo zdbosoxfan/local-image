@@ -9,13 +9,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use photocraft_algo::selection::rgba8_image;
 pub(crate) use photocraft_cms::linear::is_linear;
-use photocraft_cms::linear::{curves, encoded_profile, encoding_curves};
+use photocraft_cms::linear::{curves, encode_samples, encoded_profile, encoding_curves};
 use photocraft_cms::{Builtin, Intent, Profile};
 use photocraft_color::{Color, ColorMode, SampleType, read_sample, write_sample};
 use photocraft_doc::text_styles::StyleAttrs;
 use photocraft_doc::vector_design::{appearance::AppearanceItem, live::LiveGroup};
-use photocraft_doc::{Artboard, ArtboardBackground, Document, Layer, LayerContent, Pattern, TextStyles};
+use photocraft_doc::{Artboard, ArtboardBackground, Document, Layer, LayerContent, LayerId, Pattern, TextStyles};
+use photocraft_geom::Rect;
 use photocraft_raster::{Surface, Tile};
 use rayon::prelude::*;
 use serde::Deserialize;
@@ -100,6 +102,36 @@ pub(crate) fn encoded_for_output(doc: Document) -> Result<Document> {
     let mut flat = flattened_float(&doc)?;
     encode_document(&mut flat, SampleType::F32);
     Ok(flat)
+}
+
+/// Merges a `doc` that holds linear light into one encoded layer, for a mode that reads its numbers
+/// as inks or palette colours.
+pub(crate) fn merge_encoded(doc: &mut Document, active: &mut Option<LayerId>) -> Result<()> {
+    if holds_linear_light(doc) {
+        doc.layers = flattened_float(doc)?.layers;
+        *active = doc.layers.first().map(|l| l.id);
+        encode_document(doc, doc.depth);
+    }
+    Ok(())
+}
+
+/// 8-bit RGBA of `area` of `surface`, a layer of `doc` (`None`: of the composite), in the values a
+/// picker shows. Selection tolerances and the models are made for those.
+pub(crate) fn picked_rgba8(doc: &Document, surface: Option<&Surface>, area: Rect) -> Vec<[u8; 4]> {
+    let linear = holds_linear_light(doc);
+    let mut px = match surface {
+        Some(surface) if !linear => return rgba8_image(surface, area),
+        Some(surface) => {
+            let mut px = vec![[0.0; 4]; area.width() as usize * area.height() as usize];
+            surface.read_rgba_into(area, &mut px);
+            px
+        }
+        None => photocraft_compose::render(doc, area).px,
+    };
+    if linear {
+        encode_samples(&document_profile(doc), px.as_flattened_mut(), 4);
+    }
+    px.iter().map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect()
 }
 
 /// `source` for pixels that go into `target` without a profile conversion: linear light or

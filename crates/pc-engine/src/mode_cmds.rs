@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::canvas_geom::Turn;
 use crate::commands::CommandSpec;
+use crate::linear_light::{encode_document, merge_encoded};
 use crate::prefs::Interpolation;
 use crate::{EngineError, Result, Session};
 
@@ -236,6 +237,7 @@ fn indexed_color(s: &mut Session, p: &Value) -> Result<Value> {
     let amount = num(p, "amount", 75.0).clamp(0.0, 100.0) / 100.0;
     let transparency = p.get("transparency").and_then(Value::as_bool).unwrap_or(true);
     let (pal_len, transparent) = s.edit("Indexed Color", |doc, active| {
+        merge_encoded(doc, active)?;
         let mut px = composite(doc, !transparency, "Indexed Color")?;
         let has_clear = transparency && px.iter().any(|q| q[3] < 0.5);
         let mut pal = quantize::build_palette(&px, kind, if has_clear { colors.saturating_sub(1).max(2) } else { colors }, forced).map_err(|e| bad(CMD, e))?;
@@ -398,6 +400,7 @@ fn bitmap(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     s.edit("Bitmap", |doc, active| {
+        merge_encoded(doc, active)?;
         let px = composite(doc, true, "Bitmap")?;
         let mut gray: Vec<f32> = px.iter().map(|q| li_color::convert::rgb_to_gray([q[0], q[1], q[2]])).collect();
         quantize::to_bitmap(&mut gray, doc.size.width as usize, method);
@@ -463,6 +466,7 @@ fn duotone(s: &mut Session, p: &Value) -> Result<Value> {
     inks.truncate(n);
     let names: Vec<String> = inks.iter().map(|i| i.name.clone()).collect();
     s.edit("Duotone", |doc, _| {
+        encode_document(doc, doc.depth);
         doc.mode = ColorMode::Duotone;
         doc.duotone = Some(Duotone { inks, psd_raw: None });
         doc.color_table = None;
