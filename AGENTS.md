@@ -147,6 +147,8 @@ CI repeats all of them on a pull request except clippy, so a clippy failure is c
 - **Never change what an existing test checks to make it pass:** assertions, expected values, tolerances,
   goldens or `#[ignore]`. If a test looks wrong, stop and report expected, actual and why. When the task
   names that test, change it in its own commit that says why.
+- **Delete a test only when** the behaviour is gone, it cannot fail, or a named test fails on every
+  breakage it catches. Do it in its own commit that gives the reason.
 - **One table, property or round-trip test beats many that differ only in literals.** Keep a case for each
   real boundary. No coverage targets.
 - **New integration tests are modules of the crate's existing binary** (`tests/it/` where it exists): each

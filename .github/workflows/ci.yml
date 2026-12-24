@@ -202,8 +202,8 @@ jobs:
   result:
     # Stable single check for branch protection: green when the lanes passed or were skipped
     # for a documentation-only change, red if any of them failed or was cancelled. Branch
-    # protection also requires deslop.yml's slop-check and deslop-review, which re-run on label
-    # changes and so cannot be jobs this one waits on.
+    # protection also requires slop-check (deslop.yml) and deslop-review (deslop-review.yml), which
+    # are other workflows, so this job cannot wait on them.
     if: always()
     needs: [changes, deny, fast, fast-updates]
     runs-on: ubuntu-22.04
