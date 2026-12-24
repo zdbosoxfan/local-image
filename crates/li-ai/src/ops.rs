@@ -298,7 +298,7 @@ impl Ai {
         Ok(a)
     }
 
-    pub fn inventory(&self) -> Result<ObjectInfo> {
+    fn inventory(&self) -> Result<ObjectInfo> {
         self.client
             .object_info()
             .map_err(|e| anyhow::anyhow!("Cannot reach ComfyUI at {}. Start the AI engine in Preferences › Local AI. ({e:#})", self.client.host()))
