@@ -1124,6 +1124,22 @@ mod tests {
                 assert!(sizes[1..].iter().all(|(w, h)| w * h <= 1024 * 1024), "{mode:?} of {photo:?}: {sizes:?}");
             }
         }
+        // Up to five references go at full size; more share the area of five.
+        let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+        req.source = Some(RgbaImage::new(1024, 1024));
+        req.mask = Some(GrayImage::from_fn(1024, 1024, |x, y| Luma([if x < 200 && y < 200 { 255 } else { 0 }])));
+        for count in [5, 9] {
+            let most = 5 * 1024 * 1024 / count as u32;
+            req.references = vec![RgbaImage::new(2100, 1400); count];
+            for mode in [GenerateMode::Edit, GenerateMode::Create, GenerateMode::Inpaint] {
+                req.mode = mode;
+                ai.generate(&req, &ctl).unwrap();
+                let sizes = sent(&server).split_off(1);
+                assert_eq!(sizes.len(), count);
+                assert!(sizes.iter().all(|(w, h)| (most * 9 / 10..=most).contains(&(w * h))), "{mode:?}: {sizes:?}");
+            }
+        }
+
         // A small photo is enlarged, but not past the limit.
         ai.cutout(&RgbaImage::from_fn(360, 290, |x, _| Rgba([if x < 180 { 20 } else { 250 }, 20, 20, 255])), 3, &ctl).unwrap();
         let (w, h) = sent(&server)[0];

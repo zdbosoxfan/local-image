@@ -343,9 +343,15 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
 // 2048 x 2048 fills the card and is not done after 4 minutes.
 /// The most pixels of a photo Qwen Image 2.1 edits.
 pub(crate) const QWEN_EDIT_AREA: u32 = 1536 * 1536;
-/// The most pixels of a further reference, or of a photo to cut out: its matte is as good at this
-/// size as at a larger one.
-pub(crate) const QWEN_REFERENCE_AREA: u32 = 1024 * 1024;
+/// The most pixels of a photo it cuts out: the matte is as good at this size as at a larger one.
+pub(crate) const QWEN_CUTOUT_AREA: u32 = 1024 * 1024;
+
+/// The most pixels of each of `count` further references: 1024 x 1024, or an equal share of five
+/// times that. An edit at the largest size takes 35 s with one such reference and 53 s with five,
+/// and is not done after 150 s with nine.
+pub(crate) fn qwen_reference_area(count: usize) -> u32 {
+    5 * 1024 * 1024 / count.max(5) as u32
+}
 
 /// Size for a reference image: at most 4 MP and 4096 px, aligned to 32.
 pub fn qwen_canvas_size(w: u32, h: u32) -> (u32, u32) {

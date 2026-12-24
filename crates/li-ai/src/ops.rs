@@ -902,7 +902,7 @@ impl Ai {
                 if i == 0 && u64::from(rw) * u64::from(rh) < native {
                     (rw, rh) = crate::inpaint::work_size(rw, rh, f.sizes.native, f.sizes.max, 32);
                 }
-                let (rw, rh) = imaging::qwen_fit(rw, rh, if i == 0 { area } else { imaging::QWEN_REFERENCE_AREA });
+                let (rw, rh) = imaging::qwen_fit(rw, rh, if i == 0 { area } else { imaging::qwen_reference_area(images.len() - 1) });
                 imaging::encode_png(&li_raster::resize_rgba8(r, rw, rh, li_raster::Filter::Lanczos3))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -948,7 +948,7 @@ impl Ai {
         let mut runs = 1;
         loop {
             let last = runs == CUTOUT_RUNS;
-            let picture = match self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl) {
+            let picture = match self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_CUTOUT_AREA, ctl) {
                 Ok(picture) => picture,
                 Err(error) => {
                     let Some((_, matte, run)) = best.filter(|_| !error.is::<Cancelled>()) else { return Err(error) };
@@ -1112,6 +1112,8 @@ pub fn prompt_rules(f: &Family, prompt: &str, negative: &str) -> (String, String
 
 /// Reference images as PNGs, sized for how the family takes them.
 fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
+    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
+    let area = if f.pipeline.encode == Encode::QwenImage21 { imaging::qwen_reference_area(refs.len()) } else { 1024 * 1024 };
     refs.iter()
         .map(|r| {
             let white = imaging::over_white(r);
@@ -1126,8 +1128,7 @@ fn prepare_refs(f: &Family, refs: &[RgbaImage]) -> Result<Vec<Vec<u8>>> {
                     )
                 }
                 _ => {
-                    // About one megapixel on a 32 px grid: the reference size used for FLUX.2 Klein.
-                    let s = (1_048_576.0 / (white.width() as f64 * white.height() as f64)).sqrt();
+                    let s = (f64::from(area) / (white.width() as f64 * white.height() as f64)).sqrt();
                     let (sw, sh) = (((white.width() as f64 * s) as u32).max(32), ((white.height() as f64 * s) as u32).max(32));
                     let (rw, rh) = imaging::qwen_canvas_size(sw, sh);
                     li_raster::resize_rgba8(&white, rw, rh, li_raster::Filter::Lanczos3)
