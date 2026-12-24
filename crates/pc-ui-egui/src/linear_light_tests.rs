@@ -102,3 +102,19 @@ fn an_artboard_and_a_type_style_read_back_the_picked_colour() {
     assert_eq!(color.to_rgba8(), [133, 200, 40, 255]);
     assert!(matches!(doc(&app).layers.last().unwrap().content, LayerContent::Text(_)));
 }
+
+#[test]
+fn the_preview_of_an_adjustment_has_the_picked_colours() {
+    let mut app = app(32);
+    let stops = json!({"stops": [[0, PICKED], [1, PICKED]]});
+    let target = app.session.active().unwrap().active_layer.unwrap();
+    let preview = crate::adjust_preview::preview_document(doc(&app), target, "gradientMap", &stops).unwrap();
+    let shown = |doc: &Document| photocraft_engine::linear_light::picked_color(doc, photocraft_compose::render(doc, Rect::new(32, 32, 33, 33)).px[0]);
+    let near = |got: [f32; 4]| got.iter().zip(BYTES).all(|(g, w)| (g * 255.0 - f32::from(w)).abs() < 1.0);
+    assert!(near(shown(&preview)), "{:?}", shown(&preview));
+
+    let layer = app.run("layer.newAdjustmentLayer.gradientMap", json!({})).unwrap()["layer"].as_u64().unwrap();
+    app.live_adjust = Some((photocraft_doc::LayerId(layer), stops));
+    let (live, _) = crate::canvas::display_doc(&mut app, &egui::Context::default(), 0);
+    assert!(near(shown(&live)), "{:?}", shown(&live));
+}

@@ -21,6 +21,8 @@ pub const HUE_RANGES: [&str; 6] = ["reds", "yellows", "greens", "cyans", "blues"
 
 /// Black & White default weights (percent) for [`HUE_RANGES`].
 pub const BW_DEFAULTS: [f32; 6] = [40.0, 60.0, 40.0, 60.0, 20.0, 80.0];
+/// Photoshop's default tint colour for Black & White, a light sepia.
+pub(crate) const BW_TINT: [f32; 3] = [0.882, 0.827, 0.702];
 
 /// Photo Filter presets `(id, label, colour)`: common photographic filter colours.
 pub const PHOTO_FILTERS: &[(&str, &str, [u8; 3])] = &[
@@ -147,8 +149,7 @@ pub fn from_params(kind: &str, p: &Value, base: Option<&Adjustment>, mode: Color
             for (i, key) in HUE_RANGES.iter().enumerate() {
                 weights[i] = r.num(key, weights[i], -200.0, 300.0)?;
             }
-            // Photoshop's default tint colour is a light sepia.
-            let color = r.color("tintColor", tint0.unwrap_or([0.882, 0.827, 0.702]))?;
+            let color = r.color("tintColor", tint0.unwrap_or(BW_TINT))?;
             let tint = r.boolean("tint", tint0.is_some())?.then_some(color);
             Adjustment::BlackWhite { weights, tint }
         }
@@ -259,7 +260,7 @@ pub fn to_params(adj: &Adjustment) -> Value {
             json!({"shadows": shadows, "midtones": midtones, "highlights": highlights, "preserveLuminosity": preserve_luminosity})
         }
         Adjustment::BlackWhite { weights, tint } => {
-            let mut v = json!({"tint": tint.is_some(), "tintColor": hex(tint.unwrap_or([0.882, 0.827, 0.702]))});
+            let mut v = json!({"tint": tint.is_some(), "tintColor": hex(tint.unwrap_or(BW_TINT))});
             for (key, w) in HUE_RANGES.iter().zip(weights.iter()) {
                 v[*key] = json!(w);
             }

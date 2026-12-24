@@ -24,6 +24,11 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod parameters;
+
+pub(crate) use parameters::picked_layers;
+pub use parameters::{adjustment_from_params, adjustment_params};
+
 use crate::channel_cmds::{ChanRef, Target, target_of};
 use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
 use crate::image_cmds::{for_each_layer, for_each_surface};
@@ -471,6 +476,7 @@ fn map_color(c: &mut Color, gray: bool, f: Tone) {
 /// Applies `f` to the colours of `layer` itself, not of a group's children, that are not among its
 /// [`layer_colors`].
 fn unprofiled_colors(layer: &mut Layer, f: &mut impl FnMut(&mut Color)) {
+    parameters::recorded_colors(layer, f);
     if let LayerContent::Group(group) = &mut layer.content
         && let Some(Artboard { background: ArtboardBackground::Custom(c), .. }) = &mut group.artboard
     {
@@ -524,3 +530,6 @@ mod transfer_tests;
 
 #[cfg(test)]
 mod comparing_tests;
+
+#[cfg(test)]
+mod recorded_colour_tests;

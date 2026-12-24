@@ -14,7 +14,7 @@ mod ops;
 mod params;
 pub(crate) use adjust_params::inject_kind;
 pub use adjust_params::{adjustment_from_params, adjustment_kind};
-use adjust_params::{destructive_adjust, doc_mode, new_adjustment};
+use adjust_params::{destructive_adjust, new_adjustment};
 pub(crate) use enabled::{always, has_paintable, is_mask_target, paint_surface};
 use enabled::{can_redo, can_undo, has_doc, has_layer, has_pixel_layer, has_pixel_or_channel, has_selection};
 pub use layer_params::blend_from_str;
@@ -613,19 +613,19 @@ fn build() -> Vec<CommandSpec> {
         cmd!("layer.setAdjustment", "Adjustment Properties", [], None, r##"{"layer":id?, …params of that adjustment kind}"##, has_layer, |s, p| {
             let id = layer_param(s, p)?;
             s.edit("Modify Adjustment", |doc, _| {
-                let mode = doc.mode;
-                let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-                let LayerContent::Adjustment(adj) = &mut l.content else { return Err(EngineError::Other("not an adjustment layer".into())) };
+                let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+                let LayerContent::Adjustment(adj) = &l.content else { return Err(EngineError::Other("not an adjustment layer".into())) };
                 if matches!(adj, Adjustment::Unsupported { .. }) {
                     return Err(EngineError::Other("this adjustment can't be edited (kept as imported)".into()));
                 }
                 let kind = adjustment_kind(adj);
                 // No params resets to the defaults; otherwise params merge over the current values.
-                *adj = if crate::adjust_params::user_keys(p).is_empty() {
-                    crate::adjust_params::default_for(kind, mode)?
+                let new = if crate::adjust_params::user_keys(p).is_empty() {
+                    crate::adjust_params::default_for(kind, doc.mode)?
                 } else {
-                    crate::adjust_params::from_params(kind, p, Some(adj), mode)?
+                    crate::linear_light::adjustment_from_params(doc, kind, p, Some(adj))?
                 };
+                doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content = LayerContent::Adjustment(new);
                 Ok(())
             })?;
             Ok(Value::Null)
@@ -918,7 +918,10 @@ fn build() -> Vec<CommandSpec> {
             enabled: has_doc,
             run: |s, p| {
                 let kind = p.get("__kind").and_then(Value::as_str).unwrap_or("invert").to_string();
-                let adj = crate::adjust_params::from_params(&kind, p, None, doc_mode(s))?;
+                let adj = match s.active() {
+                    Some(d) => crate::linear_light::adjustment_from_params(&d.doc, &kind, p, None)?,
+                    None => crate::adjust_params::from_params(&kind, p, None, ColorMode::Rgb)?,
+                };
                 new_adjustment(s, adj)
             },
             journal: true,
@@ -956,8 +959,10 @@ fn build() -> Vec<CommandSpec> {
                         params.remove(key);
                     }
                 }
-                let mode = if gray_target { ColorMode::Grayscale } else { doc_mode(s) };
-                let adj = crate::adjust_params::from_params(&kind, &tone, None, mode)?;
+                let adj = match s.active() {
+                    Some(d) if !gray_target => crate::linear_light::adjustment_from_params(&d.doc, &kind, &tone, None)?,
+                    _ => crate::adjust_params::from_params(&kind, &tone, None, ColorMode::Grayscale)?,
+                };
                 let label = adj.label().to_string();
                 destructive_adjust(s, &label, adj, p)
             },

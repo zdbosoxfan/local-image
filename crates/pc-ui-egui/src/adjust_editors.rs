@@ -14,6 +14,7 @@ use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2}
 use photocraft_doc::adjust::{HueRange, ToneSpace};
 use photocraft_doc::{Adjustment, LayerId};
 use photocraft_engine::adjust_params::{self, HUE_RANGES, PHOTO_FILTERS};
+use photocraft_engine::linear_light::adjustment_params;
 use serde_json::{Map, Value, json};
 
 use crate::PhotocraftApp;
@@ -1280,7 +1281,10 @@ pub fn layer_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, adj
         }
         _ => {}
     }
-    let committed = adjust_params::to_params(adj);
+    let committed = match app.session.active() {
+        Some(s) => adjustment_params(&s.doc, adj),
+        None => adjust_params::to_params(adj),
+    };
     let mut values = match &app.live_adjust {
         Some((l, v)) if *l == id => v.clone(),
         _ => committed.clone(),
