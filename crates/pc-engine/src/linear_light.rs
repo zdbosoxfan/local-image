@@ -31,7 +31,7 @@ pub(crate) use parameters::{picked_layers, stored_filter};
 
 use crate::channel_cmds::{ChanRef, Target, target_of};
 use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
-use crate::image_cmds::{for_each_layer, for_each_surface};
+use crate::image_cmds::{convert_trees_depth, for_each_layer, for_each_surface};
 use crate::{Result, Session};
 
 /// Whether `doc` stores linear light. Only a tag says so.
@@ -138,14 +138,16 @@ pub(crate) fn decode_document(doc: &mut Document, profile: &Arc<Profile>) -> Res
     Ok(())
 }
 
-/// Encodes the colour samples of a 32-bit `doc` that holds linear light, before they are narrowed
-/// to `depth`, and tags it with the encoded profile. A 32-bit document of encoded samples is left
-/// alone.
+/// Encodes the colour samples of a `doc` that holds linear light, stores them at `depth`, and tags
+/// it with the encoded profile. A document of encoded samples is left alone.
 pub(crate) fn encode_document(doc: &mut Document, depth: SampleType) {
     if let Some(linear) = linear_tag(doc)
         && let Some(tones) = Tones::between(Some(&linear), None)
     {
         tones.with(|f| map_document(doc, depth, f));
+        // The layers are 32-bit now, whatever they were.
+        doc.depth = SampleType::F32;
+        convert_trees_depth(doc, depth);
         doc.icc_profile = Some(encoded_profile(&linear).to_bytes());
     }
 }

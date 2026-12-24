@@ -333,3 +333,18 @@ fn a_converted_document_reopens_as_it_was_and_still_returns_exactly() {
         }
     }
 }
+
+#[test]
+fn an_encoded_document_keeps_its_own_depth() {
+    let linear = photocraft_cms::builtin::linear_gray();
+    for depth in [SampleType::U8, SampleType::U16] {
+        for command in ["image.mode.duotone", "image.mode.multichannel"] {
+            let mut s = session(ColorMode::Grayscale, depth, Some(linear), 16, |x| [x as f32 / 15.0, 0.0, 0.0, 1.0]);
+            run(&mut s, command, json!({}));
+            assert!(!holds_linear_light(doc(&s)), "{command}");
+            for layer in &doc(&s).layers {
+                assert_eq!((doc(&s).depth, layer.surface().unwrap().format().sample), (depth, depth), "{command}");
+            }
+        }
+    }
+}
