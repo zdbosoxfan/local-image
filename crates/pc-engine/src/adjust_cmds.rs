@@ -334,7 +334,8 @@ fn match_color(s: &mut Session, p: &Value) -> Result<Value> {
         Some(i) if i >= 0 => {
             let d = s.documents().get(i as usize).ok_or_else(|| bad(CMD, format!("no document {i}")))?;
             let layer = p.get("sourceLayer").and_then(Value::as_u64);
-            let (px, mask) = stats_pixels(&d.doc, layer, p.get("useSelectionInSource").and_then(Value::as_bool).unwrap_or(false))?;
+            let (mut px, mask) = stats_pixels(&d.doc, layer, p.get("useSelectionInSource").and_then(Value::as_bool).unwrap_or(false))?;
+            crate::linear_light::store_like(&d.doc, s.active().map(|d| &*d.doc), px.as_flattened_mut(), 4, 3);
             Some(tone::lab_stats(&px, mask.as_deref()).ok_or_else(|| bad(CMD, "the source has no opaque pixels"))?)
         }
         _ => None,

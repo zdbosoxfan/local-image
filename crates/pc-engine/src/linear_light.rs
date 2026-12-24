@@ -190,6 +190,21 @@ pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
     Ok(flat)
 }
 
+/// Turns interleaved samples `doc` stores, the first `colors` of every `channels` a colour, into
+/// what `like` stores for them, or into encoded values (`None`).
+pub(crate) fn store_like(doc: &Document, like: Option<&Document>, samples: &mut [f32], channels: usize, colors: usize) {
+    let to = like.and_then(linear_tag);
+    let Some(tones) = Tones::between(linear_tag(doc).as_deref(), to.as_deref()) else { return };
+    tones.with(|f| {
+        samples.par_chunks_exact_mut(channels).for_each(|pixel| {
+            for (channel, v) in pixel[..colors].iter_mut().enumerate() {
+                // The numbers of a fourth ink are read like the third's.
+                *v = f(channel.min(2), *v);
+            }
+        });
+    });
+}
+
 /// Turns colours picked on screen (a swatch, a picker or hex value: encoded) into the numbers
 /// `doc` stores, so painting with one shows that colour.
 pub fn storing(doc: &Document) -> impl Fn(&mut Color) + use<> {

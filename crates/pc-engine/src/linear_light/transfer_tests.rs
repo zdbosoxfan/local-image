@@ -68,3 +68,64 @@ fn a_file_of_any_mode_placed_into_linear_light_keeps_its_look() {
         assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2), "{mode}: {got:?}, the file shows {want:?}");
     }
 }
+
+/// Two documents of one flat colour, the source at `from` bits and the active one at `to`.
+fn pair(from: u32, to: u32) -> Session {
+    let mut s = encoded(PICKED);
+    if from == 32 {
+        s.execute("image.mode.bits32", json!({})).unwrap();
+    }
+    s.execute("file.new", json!({"width": 32, "height": 32, "background": "#4060a0"})).unwrap();
+    if to == 32 {
+        s.execute("image.mode.bits32", json!({})).unwrap();
+    }
+    s
+}
+
+#[test]
+fn applying_the_image_of_another_document_brings_its_colour() {
+    for (from, to) in [(8, 32), (32, 8), (32, 32)] {
+        let mut s = pair(from, to);
+        s.execute("image.applyImage", json!({"source": {"document": 0}, "blending": "normal"})).unwrap();
+        assert_shows(&s, 8, 8, BYTES, &format!("from {from} to {to} bits"));
+    }
+}
+
+/// Red of [`PICKED`], as coverage and as an encoded number.
+const RED: f32 = 133.0 / 255.0;
+
+#[test]
+fn calculations_read_a_colour_channel_alike_from_every_document() {
+    for (from, to) in [(8, 32), (32, 8), (32, 32)] {
+        let mut s = pair(from, to);
+        let source = json!({"document": 0, "channel": "red"});
+        s.execute("image.calculations", json!({"source1": source, "source2": source, "blending": "normal"})).unwrap();
+        let got = s.active().unwrap().doc.channels.last().unwrap().surface.pixel(4, 4)[0];
+        assert!((got - RED).abs() < 2.0 / 255.0, "from {from} to {to} bits: {got}, not {RED}");
+    }
+}
+
+#[test]
+fn a_colour_channel_becomes_the_same_coverage_at_every_depth() {
+    let near = |got: f32, what: &str| assert!((got - RED).abs() < 2.0 / 255.0, "{what}: {got}, not {RED}");
+    for mut s in [encoded(PICKED), session("rgb", PICKED)] {
+        s.execute("channel.duplicate", json!({"channel": "red"})).unwrap();
+        near(s.active().unwrap().doc.channels[0].surface.pixel(4, 4)[0], "duplicated");
+        s.execute("select.loadSelection", json!({"channel": "red"})).unwrap();
+        near(s.active().unwrap().doc.selection.as_ref().unwrap().pixel(4, 4)[0], "loaded as a selection");
+        s.execute("select.deselect", json!({})).unwrap();
+        let params = json!({"source": {"channel": "red"}, "blending": "normal", "target": {"channel": 0}});
+        s.execute("image.applyImage", params).unwrap();
+        near(s.active().unwrap().doc.channels[0].surface.pixel(4, 4)[0], "applied to an alpha channel");
+    }
+}
+
+#[test]
+fn matching_the_colour_of_another_document_takes_its_look() {
+    for (from, to) in [(8, 32), (32, 8)] {
+        let mut s = pair(from, to);
+        s.execute("image.adjustments.matchColor", json!({"source": 0})).unwrap();
+        let got = shown(&s, 8, 8);
+        assert!(got.iter().zip(BYTES).all(|(g, w)| g.abs_diff(w) <= 3), "from {from} to {to} bits: {got:?}, not {BYTES:?}");
+    }
+}
