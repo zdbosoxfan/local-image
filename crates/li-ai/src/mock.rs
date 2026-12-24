@@ -1053,6 +1053,23 @@ mod tests {
     }
 
     #[test]
+    fn a_later_run_that_fails_leaves_the_result_there_is() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(100, Ordering::SeqCst);
+        server.queue_outputs([cut(40)]);
+        let (host, ctl) = (server.host().to_owned(), JobControl::new());
+        let job = std::thread::spawn(move || Ai::new(host).cutout(&RgbaImage::new(100, 80), 7, &ctl));
+        while server.prompts().is_empty() && !job.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The first job is under way, so this fails the second.
+        server.fail_next_with("6", "KSampler", "CUDA out of memory");
+        let (matte, run) = job.join().unwrap().unwrap();
+        assert_eq!((soft_pixels(&matte), run.see_through, run.seed), (40 * 80, true, 7));
+        assert_eq!(server.prompts().len(), 2);
+    }
+
+    #[test]
     fn stop_between_two_cutout_runs_sends_no_further_job() {
         let server = MockComfy::start().unwrap();
         server.delay_ms.store(1, Ordering::SeqCst);

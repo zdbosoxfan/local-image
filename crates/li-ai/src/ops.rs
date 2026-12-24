@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 use image::{GrayImage, Luma, RgbImage, RgbaImage, imageops};
 use li_raster::RgbFrame;
+use lightcraft_sysmem::Cancelled;
 
 use crate::builders::{self, Params, Slot, Task};
 use crate::catalog::{self, Availability, ModelId};
@@ -947,7 +948,15 @@ impl Ai {
         let mut runs = 1;
         loop {
             let last = runs == CUTOUT_RUNS;
-            match imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl)?) {
+            let picture = match self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl) {
+                Ok(picture) => picture,
+                Err(error) => {
+                    let Some((_, matte, run)) = best.filter(|_| !error.is::<Cancelled>()) else { return Err(error) };
+                    log::warn!("cutout run {runs} failed, using an earlier result: {error:#}");
+                    return Ok((matte, run));
+                }
+            };
+            match imaging::finish_cutout(&picture) {
                 Ok(matte) => {
                     let subject = matte.pixels().filter(|p| p[0] > 0);
                     let (kept, soft) = subject.fold((0u32, 0u32), |(kept, soft), p| (kept + 1, soft + u32::from(p[0] < 255)));
