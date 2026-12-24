@@ -16,7 +16,9 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use photocraft_compose::gradient_fill as gf;
 use photocraft_doc::{Document, Fill, GradientStyle, Layer, LayerContent, LayerId};
+use photocraft_engine::color_cmds::fill_colors;
 use photocraft_engine::gradient_fill_cmds as cmds;
+use photocraft_engine::linear_light::{holds_linear_light, picking, storing, through};
 use serde_json::{Value, json};
 
 use crate::PhotocraftApp;
@@ -102,15 +104,26 @@ fn fill_of(l: &Layer) -> Option<&Fill> {
     }
 }
 
-/// The fill an in-progress edit shows (`None` when it can't apply, e.g. a stale index).
+/// The fill an in-progress edit shows (`None` when it can't apply, e.g. a stale index), as the
+/// document stores it.
 fn edited_fill(app: &PhotocraftApp, layer: &Layer, canvas: Rect32, cmd: &str, p: &Value) -> Option<Fill> {
-    let f = fill_of(layer)?;
+    let doc = &app.session.active()?.doc;
+    let f = &picked(doc, fill_of(layer)?);
     let (fg, bg) = (app.session.tools.foreground, app.session.tools.background);
-    match cmd {
-        cmds::SET => cmds::apply_set(layer, f, canvas, p, fg, bg).ok(),
-        cmds::STOP => cmds::apply_stop(f, p, fg, bg).ok(),
-        _ => None,
-    }
+    let mut edited = match cmd {
+        cmds::SET => cmds::apply_set(layer, f, canvas, p, fg, bg).ok()?,
+        cmds::STOP => cmds::apply_stop(f, p, fg, bg).ok()?,
+        _ => return None,
+    };
+    fill_colors(&mut edited, &mut storing(doc));
+    Some(edited)
+}
+
+/// `f`, a fill of `doc`, with its colours as a picker shows them.
+fn picked(doc: &Document, f: &Fill) -> Fill {
+    let mut f = f.clone();
+    fill_colors(&mut f, &mut picking(doc));
+    f
 }
 
 /// Options-bar params of a new live gradient.
@@ -330,7 +343,8 @@ pub fn edit_stop_color(app: &mut PhotocraftApp, layer: LayerId, i: usize) {
     let Some(Fill::Gradient { stops, .. }) = st.doc.layer(layer).and_then(fill_of) else { return };
     let mut sorted = stops.clone();
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, c)) = sorted.get(i) else { return };
+    let Some((_, mut c)) = sorted.get(i).cloned() else { return };
+    picking(&st.doc)(&mut c);
     app.gradient.last_click = None;
     crate::color_picker_ui::open_for_command(
         app,
@@ -451,7 +465,8 @@ pub fn draw_overlay(app: &PhotocraftApp, painter: &egui::Painter, xf: &ViewXform
         return;
     }
     let Some((fill, frame, grabbed)) = shown_fill(app) else { return };
-    let Some(w) = Widget::new(&fill, frame) else { return };
+    let Some(st) = app.session.active() else { return };
+    let Some(w) = Widget::new(&picked(&st.doc, &fill), frame) else { return };
     let accent = Tokens::get(painter.ctx()).accent;
     let sp = |p: [f32; 2]| xf.to_screen(p[0], p[1]);
     let (s, e) = (sp(w.start), sp(w.end));
@@ -529,7 +544,7 @@ const THUMB_PX: u32 = 64;
 /// Pixels of a gradient fill's Layers-panel thumbnail: the fill as it lays out (style, angle,
 /// scale, offset, reverse, stops, midpoints and opacity) in a square, as Photoshop shows it.
 /// `None` for other fills.
-pub fn thumbnail_image(f: &Fill) -> Option<egui::ColorImage> {
+pub fn thumbnail_image(doc: &Document, f: &Fill) -> Option<egui::ColorImage> {
     let Fill::Gradient { .. } = f else { return None };
     let n = THUMB_PX as i32;
     let square = photocraft_geom::Rect::new(0, 0, n, n);
@@ -540,23 +555,24 @@ pub fn thumbnail_image(f: &Fill) -> Option<egui::ColorImage> {
     }
     let px = gf::render(&plain, square, square);
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let rgba: Vec<Color32> = px.iter().map(|c| Color32::from_rgba_unmultiplied(q(c[0]), q(c[1]), q(c[2]), q(c[3]))).collect();
+    let pick = picking(doc);
+    let rgba: Vec<Color32> = px.iter().map(|c| through(&pick, *c).map(q)).map(|[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a)).collect();
     Some(egui::ColorImage::new([THUMB_PX as usize; 2], rgba))
 }
 
 /// Paints a gradient fill layer's thumbnail into `rect` over a checkerboard (opacity stops show
-/// through), cached per layer until its fill changes. Returns `false` for other fills.
-pub fn paint_thumbnail(ui: &egui::Ui, layer: LayerId, f: &Fill, rect: Rect) -> bool {
+/// through), cached per layer until its fill or how `doc` stores colours changes. Returns `false` for other fills.
+pub fn paint_thumbnail(ui: &egui::Ui, doc: &Document, layer: LayerId, f: &Fill, rect: Rect) -> bool {
     if !matches!(f, Fill::Gradient { .. }) {
         return false;
     }
     let ctx = ui.ctx();
-    let key = egui::Id::new(("gradient-thumb", layer.0));
+    let key = egui::Id::new(("gradient-thumb", layer.0, holds_linear_light(doc)));
     let cached: Option<(Fill, egui::TextureHandle)> = ctx.data(|d| d.get_temp(key));
     let tex = match cached {
         Some((cf, t)) if cf == *f => t,
         _ => {
-            let Some(img) = thumbnail_image(f) else { return false };
+            let Some(img) = thumbnail_image(doc, f) else { return false };
             let t = ctx.load_texture(format!("gradient-thumb-{}", layer.0), img, egui::TextureOptions::LINEAR);
             ctx.data_mut(|d| d.insert_temp(key, (f.clone(), t.clone())));
             t
@@ -769,9 +785,12 @@ fn stops_editor(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: &Layer) {
     // The ramp being shown (with a pending drag's edit applied).
     let pending = app.gradient.panel.clone().filter(|(l, ..)| *l == id);
     let shown = pending.as_ref().and_then(|(_, cmd, p)| edited_fill(app, layer, Rect32::new(0, 0, 1, 1), cmd, p)).unwrap_or_else(|| f.clone());
+    let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return };
     if let Some(ramp) = gf::Ramp::new(&shown) {
-        paint_ramp(ui.painter(), bar, |u| ramp.sample(u));
+        let pick = picking(&doc);
+        paint_ramp(ui.painter(), bar, |u| through(&pick, ramp.sample(u)));
     }
+    let shown = picked(&doc, &shown);
     ui.painter().rect_stroke(bar, 0.0, Stroke::new(1.0, t.field_border), StrokeKind::Outside);
     let (ss, os, mids) = match &shown {
         Fill::Gradient { stops, opacity_stops, midpoints, .. } => (stops.clone(), opacity_stops.clone(), midpoints.clone()),
@@ -928,7 +947,8 @@ mod tests {
         use photocraft_color::Color;
         // Black to white, left to right: the left edge is dark, the right light, top = bottom.
         let f = Fill::gradient(vec![(0.0, Color::BLACK), (1.0, Color::WHITE)], 0.0, 1.0, GradientStyle::Linear, false);
-        let img = thumbnail_image(&f).unwrap();
+        let doc = Document::new("thumb", photocraft_geom::Size::new(8, 8), photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8);
+        let img = thumbnail_image(&doc, &f).unwrap();
         let n = img.size[0];
         let at = |x: usize, y: usize| img.pixels[y * n + x];
         assert!(at(0, n / 2).r() < 10 && at(n - 1, n / 2).r() > 245, "{:?} {:?}", at(0, n / 2), at(n - 1, n / 2));
@@ -939,14 +959,14 @@ mod tests {
             *reverse = true;
             *opacity_stops = vec![(0.0, 1.0), (1.0, 0.0)];
         }
-        let img = thumbnail_image(&r).unwrap();
+        let img = thumbnail_image(&doc, &r).unwrap();
         let (left, right) = (img.pixels[n / 2 * n], img.pixels[n / 2 * n + n - 1]);
         assert!(left.a() < 10 && right.r() < 10 && right.a() > 245, "{left:?} {right:?}");
         // A radial thumbnail is centred.
         let rad = Fill::gradient(vec![(0.0, Color::BLACK), (1.0, Color::WHITE)], 0.0, 1.0, GradientStyle::Radial, false);
-        let img = thumbnail_image(&rad).unwrap();
+        let img = thumbnail_image(&doc, &rad).unwrap();
         assert!(img.pixels[n / 2 * n + n / 2].r() < img.pixels[0].r());
-        assert!(thumbnail_image(&Fill::Solid(Color::WHITE)).is_none());
+        assert!(thumbnail_image(&doc, &Fill::Solid(Color::WHITE)).is_none());
     }
 
     #[test]

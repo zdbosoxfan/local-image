@@ -259,6 +259,7 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use photocraft_doc::{DocId, Document};
 use photocraft_engine::Session;
+use photocraft_engine::linear_light::{holds_linear_light, picking, through};
 use serde_json::Value;
 
 pub use control::{ControlRequest, ControlResponse};
@@ -1846,7 +1847,10 @@ impl PhotocraftApp {
     pub fn layer_thumb(&mut self, ctx: &egui::Context, doc: &Document, layer: &photocraft_doc::Layer) -> egui::TextureId {
         // Surface revisions keep unrelated edits (e.g. painting another layer) from rebuilding
         // this thumbnail, without inspecting every COW tile each frame.
-        let rev = layer.surface().map_or(0, surface_fingerprint) ^ (doc.size.width as u64) << 40 ^ (doc.size.height as u64) << 20;
+        let rev = layer.surface().map_or(0, surface_fingerprint)
+            ^ (doc.size.width as u64) << 40
+            ^ (doc.size.height as u64) << 20
+            ^ u64::from(holds_linear_light(doc)) << 63;
         let key = (layer.id, mask_thumbs_ui::THUMB_LAYER);
         if let Some((r, tex)) = self.thumbs.get(&key)
             && *r == rev
@@ -1854,11 +1858,12 @@ impl PhotocraftApp {
             return tex.id();
         }
         let mut px = [0.0f32; 8];
+        let pick = picking(doc);
         let img = thumb_image(doc, 64, |x, y| {
             let Some(s) = layer.surface() else { return [0.0; 4] };
             let n = s.channels();
             s.read_pixel(x, y, &mut px[..n]);
-            photocraft_raster::to_rgba(&s.format(), &px[..n])
+            through(&pick, photocraft_raster::to_rgba(&s.format(), &px[..n]))
         });
         self.store_thumb(ctx, key, rev, img)
     }
@@ -2040,7 +2045,7 @@ impl PhotocraftApp {
         let snapshot = std::sync::Arc::downgrade(&doc);
         let show_color = self.session.prefs().interface.show_channels_in_color;
         if !matches!(&self.channel_thumbs, Some((d, old, in_color, _)) if *d == id && old.ptr_eq(&snapshot) && *in_color == show_color) {
-            let comp = photocraft_compose::thumbnail(&doc, 56);
+            let comp = photocraft_io::preview(&doc, 56);
             let (w, h) = (comp.width as usize, comp.height as usize);
             let side = w.max(h);
             let make = |f: &dyn Fn(&[u8]) -> egui::Color32, name: &str| {
@@ -2224,6 +2229,9 @@ mod tool_icon_tests;
 
 #[cfg(test)]
 mod input_tests;
+
+#[cfg(test)]
+mod linear_light_tests;
 
 #[cfg(test)]
 mod pencil_tests;

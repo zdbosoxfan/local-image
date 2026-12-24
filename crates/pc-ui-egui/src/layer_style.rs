@@ -14,6 +14,8 @@
 use egui::{Color32, RichText, Sense, Stroke, StrokeKind, vec2};
 use photocraft_doc::effects::{FxPaint, StrokePosition};
 use photocraft_doc::{Effect, Layer};
+use photocraft_engine::color_cmds::effect_colors;
+use photocraft_engine::linear_light::picking;
 use serde_json::{Map, Value, json};
 
 use crate::theme::Tokens;
@@ -470,7 +472,8 @@ pub fn initial_fields(layer: &Layer, select: Option<&str>, light: f32) -> Map<St
 
 pub fn open(app: &mut PhotocraftApp, select: Option<&str>) -> Option<u64> {
     let st = app.session.active()?;
-    let layer = st.doc.layer(st.active_layer?)?.clone();
+    let mut layer = st.doc.layer(st.active_layer?)?.clone();
+    effect_colors(&mut layer.effects.items, &mut picking(&st.doc));
     let light = st.doc.global_light.angle;
     let mut f = initial_fields(&layer, select, light);
     f.insert("patternList".into(), pattern_list(app));

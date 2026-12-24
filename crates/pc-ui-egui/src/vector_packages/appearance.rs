@@ -6,6 +6,7 @@ use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, Arro
 use photocraft_doc::{BlendMode, Color, Document, Fill, GradientStyle, LayerContent, LayerId, LineCap, LineJoin, ShapeStroke, StrokeAlign};
 use photocraft_engine::{
     EngineError, Result, Session,
+    linear_light::{picking, storing},
     vector_packages::appearance::{self as engine, Gesture},
 };
 use photocraft_geom::Point;
@@ -315,6 +316,19 @@ fn combo<T: Copy + PartialEq>(ui: &mut Ui, key: &str, value: &mut T, choices: &[
     });
     old != *value
 }
+/// A colour button for `c`, a colour of `doc`, shown and edited as picked.
+fn color_edit(ui: &mut Ui, doc: &Document, c: &mut Color) -> bool {
+    let mut shown = *c;
+    picking(doc)(&mut shown);
+    let [r, g, b] = shown.to_rgb();
+    let mut rgba = [r, g, b, c.alpha];
+    let changed = ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed();
+    if changed {
+        *c = Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+        storing(doc)(c);
+    }
+    changed
+}
 fn paint_editor(ui: &mut Ui, p: &mut Fill, doc: &Document, selected_stop: &mut Option<usize>) -> bool {
     let mut kind = match p {
         Fill::Solid(_) => 0,
@@ -341,13 +355,7 @@ fn paint_editor(ui: &mut Ui, p: &mut Fill, doc: &Document, selected_stop: &mut O
     }
     match p {
         Fill::Solid(c) => {
-            let rgb = c.to_rgb();
-            let mut rgba = [rgb[0], rgb[1], rgb[2], c.alpha];
-            if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-                *c = Color::rgb(rgba[0], rgba[1], rgba[2]);
-                c.alpha = rgba[3];
-                changed = true;
-            }
+            changed |= color_edit(ui, doc, c);
         }
         Fill::Gradient { method, stops, angle, scale, style, reverse, opacity_stops, midpoints, offset, dither, align } => {
             ui.horizontal(|ui| {
@@ -385,13 +393,7 @@ fn paint_editor(ui: &mut Ui, p: &mut Fill, doc: &Document, selected_stop: &mut O
                         *selected_stop = Some(i);
                     }
                     changed |= ui.add(egui::DragValue::new(t).range(0.0..=1.0).prefix(format!("{} {} ", tl!("Stop"), i + 1))).changed();
-                    let rgb = c.to_rgb();
-                    let mut rgba = [rgb[0], rgb[1], rgb[2], c.alpha];
-                    if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-                        *c = Color::rgb(rgba[0], rgba[1], rgba[2]);
-                        c.alpha = rgba[3];
-                        changed = true;
-                    }
+                    changed |= color_edit(ui, doc, c);
                 });
             }
             if crate::widgets::secondary_button(ui, tl!("Add color stop"), 0.0).clicked() {

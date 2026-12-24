@@ -714,10 +714,14 @@ pub(super) fn draw_layer_thumb(
             icons::paint(ui, rect, "type", 20.0, Color32::from_gray(40));
         }
         // Gradient fills show the gradient itself (Photoshop); solid ones their colour.
-        LayerContent::Fill(f) if crate::gradient_ui::paint_thumbnail(ui, l.id, f, rect) => {}
+        LayerContent::Fill(f) if crate::gradient_ui::paint_thumbnail(ui, doc, l.id, f, rect) => {}
         LayerContent::Fill(f) => {
             let c = match f {
-                photocraft_doc::Fill::Solid(c) => c.to_rgba8(),
+                photocraft_doc::Fill::Solid(c) => {
+                    let mut c = *c;
+                    photocraft_engine::linear_light::picking(doc)(&mut c);
+                    c.to_rgba8()
+                }
                 _ => [128, 128, 128, 255],
             };
             p.rect_filled(rect, 6.0, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]));

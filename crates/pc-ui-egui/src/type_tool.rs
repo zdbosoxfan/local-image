@@ -866,7 +866,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         let run = tl.char_runs().into_iter().next().map(|r| r.style);
         // The size at the selection (else the first run), as the layer shows it (#124).
         let size = styles_at(app).map_or(tl.size_pt, |(c, _)| c.size_pt) * shown_scale(app);
-        Some((tl.font_family.clone(), run.as_ref().map(|s| s.font_style.clone()).unwrap_or_default(), size, tl.color))
+        Some((tl.font_family.clone(), run.as_ref().map(|s| s.font_style.clone()).unwrap_or_default(), size, picked(app, tl.color)))
     });
     let o = app.ui.tool_options.clone();
     let (mut fam, mut style, mut size) = match &shown {
@@ -996,7 +996,7 @@ pub fn quick_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
         let k = shown_scale(app);
         apply(app, ui.ctx(), json!({"size": size / k}));
     }
-    let v = color.to_rgb();
+    let v = picked(app, color).to_rgb();
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 18.0), egui::Sense::click());
     ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(q(v[0]), q(v[1]), q(v[2])));
@@ -1010,6 +1010,14 @@ pub fn quick_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
         }
     });
     true
+}
+
+/// A colour of the type in the active document, as a picker shows it.
+fn picked(app: &PhotocraftApp, mut color: photocraft_doc::Color) -> photocraft_doc::Color {
+    if let Some(st) = app.session.active() {
+        photocraft_engine::linear_light::picking(&st.doc)(&mut color);
+    }
+    color
 }
 
 /// Character and paragraph style at the target (selection start, else the layer's first run).
@@ -1283,7 +1291,7 @@ fn type_sections(app: &mut PhotocraftApp, ui: &mut egui::Ui, character: bool, pa
                 let lw = g.size().x.max(LABEL_W);
                 let (lr, _) = ui.allocate_exact_size(egui::vec2(lw, 22.0), egui::Sense::hover());
                 ui.painter().galley(egui::pos2(lr.left(), lr.center().y - g.size().y / 2.0), g, t.text_dim);
-                let rgb = c.color.to_rgb();
+                let rgb = picked(app, c.color).to_rgb();
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                 let sw = (LABEL_W + LABEL_GAP + w - lw - LABEL_GAP).max(24.0);
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(sw, 22.0), egui::Sense::click());

@@ -10,6 +10,7 @@
 use egui::{Color32, TextureOptions};
 use photocraft_doc::{AlphaChannel, ColorMode, Document};
 use photocraft_engine::channel_cmds::{ChannelView, color_count};
+use photocraft_engine::linear_light::{picking, through};
 use photocraft_engine::mask_view_cmds::MaskViewMode;
 use photocraft_geom::Rect;
 use photocraft_raster::{Surface, from_rgba, to_rgba};
@@ -46,8 +47,10 @@ fn sample(s: &Surface, r: Rect, factor: u32) -> Vec<f32> {
     out
 }
 
-/// Composite RGBA (over white, like Photoshop's channel views) at `factor` stride.
+/// Composite RGBA (over white, like Photoshop's channel views) at `factor` stride, encoded where
+/// the document holds linear light.
 fn composite(doc: &Document, r: Rect, factor: u32) -> Vec<[f32; 4]> {
+    let pick = picking(doc);
     let buf = photocraft_compose::render(doc, r);
     let (w, h) = (r.width().div_ceil(factor), r.height().div_ceil(factor));
     let bw = r.width();
@@ -56,7 +59,7 @@ fn composite(doc: &Document, r: Rect, factor: u32) -> Vec<[f32; 4]> {
         for x in 0..w {
             let p = buf.px[((y * factor) * bw + x * factor) as usize];
             let a = p[3].clamp(0.0, 1.0);
-            out.push([p[0] * a + 1.0 - a, p[1] * a + 1.0 - a, p[2] * a + 1.0 - a, 1.0]);
+            out.push(through(&pick, [p[0] * a + 1.0 - a, p[1] * a + 1.0 - a, p[2] * a + 1.0 - a, 1.0]));
         }
     }
     out

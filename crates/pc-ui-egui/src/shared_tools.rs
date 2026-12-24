@@ -427,7 +427,7 @@ fn point(ev: ToolEvent) -> Point {
 fn solid([r, g, b, a]: [f32; 4]) -> Fill {
     Fill::Solid(Color::rgba(r, g, b, a))
 }
-/// The next shape's fill and stroke: the shape tools' own, not the foreground and background.
+/// The next shape's fill and stroke as picked: the shape tools' own, not the foreground and background.
 pub fn paints(app: &PhotocraftApp) -> (Option<Fill>, Option<ShapeStroke>) {
     let o = &app.ui.tool_options;
     (
@@ -435,9 +435,20 @@ pub fn paints(app: &PhotocraftApp) -> (Option<Fill>, Option<ShapeStroke>) {
         (o.stroke_width > 0.).then(|| ShapeStroke { width: o.stroke_width, paint: solid(o.shape_stroke_color), ..Default::default() }),
     )
 }
+/// [`paints`] as the active document stores them.
+fn stored_paints(app: &PhotocraftApp) -> (Option<Fill>, Option<ShapeStroke>) {
+    let (fill, stroke) = paints(app);
+    (fill.map(|f| stored(app, f)), stroke.map(|s| ShapeStroke { paint: stored(app, s.paint), ..s }))
+}
+fn stored(app: &PhotocraftApp, mut fill: Fill) -> Fill {
+    if let (Some(st), Fill::Solid(color)) = (app.session.active(), &mut fill) {
+        photocraft_engine::linear_light::storing(&st.doc)(color);
+    }
+    fill
+}
 /// A line's stroke, in the Fill colour.
 fn line_stroke(app: &PhotocraftApp, width: f32) -> ShapeStroke {
-    ShapeStroke { width: width.max(1.), paint: solid(app.ui.tool_options.shape_fill_color), ..Default::default() }
+    ShapeStroke { width: width.max(1.), paint: stored(app, solid(app.ui.tool_options.shape_fill_color)), ..Default::default() }
 }
 pub fn shape_paints(app: &PhotocraftApp, parameters: &photocraft_doc::vector_design::drawing::ShapeParameters) -> (Option<Fill>, Option<ShapeStroke>) {
     if photocraft_engine::vector_packages::drawing::geometry::stroke_only(parameters) {
@@ -448,11 +459,15 @@ pub fn shape_paints(app: &PhotocraftApp, parameters: &photocraft_doc::vector_des
         };
         (None, Some(line_stroke(app, width)))
     } else {
-        paints(app)
+        stored_paints(app)
     }
 }
 pub fn pen_paints(app: &PhotocraftApp, mode: photocraft_engine::vector_packages::pen::Mode) -> (Option<Fill>, Option<ShapeStroke>) {
-    if mode == photocraft_engine::vector_packages::pen::Mode::Line { (None, Some(line_stroke(app, app.ui.tool_options.stroke_width))) } else { paints(app) }
+    if mode == photocraft_engine::vector_packages::pen::Mode::Line {
+        (None, Some(line_stroke(app, app.ui.tool_options.stroke_width)))
+    } else {
+        stored_paints(app)
+    }
 }
 pub fn pen_pointer(
     state: &mut pen::State,
@@ -666,7 +681,7 @@ pub fn commit_legacy_pen(app: &mut PhotocraftApp, path: photocraft_doc::Path) ->
         false,
     )?;
     let st = app.session.active().ok_or(EngineError::NoDocument)?;
-    let (fill, stroke) = paints(app);
+    let (fill, stroke) = stored_paints(app);
     let commit = photocraft_engine::vector_packages::pen::Commit { document: st.doc.id.0, revision: st.revision, target, path, fill, stroke };
     app.session.execute("path.penCommit", serde_json::to_value(commit).map_err(|e| EngineError::Other(e.to_string()))?).map(|_| ())
 }
