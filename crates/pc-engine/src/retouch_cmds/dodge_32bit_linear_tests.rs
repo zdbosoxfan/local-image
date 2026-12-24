@@ -16,11 +16,18 @@ const SIDE: i32 = 60;
 /// An RGB document of `PATCHES` side by side at `depth` bits; a 32-bit one holds their linear
 /// values in a Linear sRGB document, as the reference's does.
 fn patches(depth: u32) -> Session {
+    patches_in(depth, (depth == 32).then_some(Builtin::LinearSrgb))
+}
+
+/// An RGB document of `PATCHES` side by side at `depth` bits, tagged with `profile`; Linear sRGB
+/// holds their linear values, any other profile and an untagged document the encoded ones.
+fn patches_in(depth: u32, profile: Option<Builtin>) -> Session {
+    let linear = profile == Some(Builtin::LinearSrgb);
     let mut s = Session::new();
     s.execute("file.new", json!({"width": SIDE * PATCHES.len() as i32, "height": SIDE, "depth": depth, "mode": "rgb"})).unwrap();
     s.edit("patches", |doc, active| {
-        if depth == 32 {
-            doc.icc_profile = Some(Builtin::LinearSrgb.profile().to_bytes());
+        if let Some(profile) = profile {
+            doc.icc_profile = Some(profile.profile().to_bytes());
         }
         let b = doc.bounds();
         let surf = doc.layer_mut(active.unwrap()).unwrap().surface_mut().unwrap();
@@ -28,7 +35,7 @@ fn patches(depth: u32) -> Session {
         let mut data = Vec::new();
         for _ in b.y0..b.y1 {
             for x in b.x0..b.x1 {
-                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0).map(|v| if depth == 32 { srgb_to_linear(v) } else { v });
+                let c = PATCHES[(x / SIDE) as usize].map(|v| f32::from(v) / 255.0).map(|v| if linear { srgb_to_linear(v) } else { v });
                 data.extend(photocraft_raster::from_rgba(&fmt, [c[0], c[1], c[2], 1.0]));
             }
         }
@@ -91,16 +98,27 @@ fn dodge_tones_linear_values_in_32_bit() {
 
 #[test]
 fn dodge_in_a_32_bit_srgb_document_does_not_take_the_linear_curve() {
-    // image.mode.bits32 here keeps the sRGB-encoded values and the sRGB profile (it does not
-    // linearise as upstream's does), so the linear Midtones curve must not run on them.
+    // A 32-bit document made as one holds encoded values in its sRGB profile (only
+    // image.mode.bits32 decodes them), so the linear Midtones curve must not run on them.
     let mut s8 = patches(8);
     let want: Vec<_> = dodge_each(&mut s8, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
-    let mut s = patches(8);
-    s.execute("image.mode.bits32", json!({})).unwrap();
+    let mut s = patches_in(32, Some(Builtin::Srgb));
     let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(|c| c.map(|v| (v * 255.0).round() as i32)).collect();
     // Before the gate fix: grey 128 -> 143 (linear curve on gamma values); 8-bit gives 161.
     for (g, w) in got.iter().zip(&want) {
         assert!(g.iter().zip(w).all(|(g, w)| (g - w).abs() <= 1), "32-bit sRGB Dodge got {got:?}, the sRGB document's curve gives {want:?}");
+    }
+}
+
+#[test]
+fn dodge_in_a_document_converted_to_32_bits_takes_the_linear_curve() {
+    // The conversion stores linear light, so the values measured in the reference apply.
+    let expected = [[32, 32, 32], [134, 134, 134], [230, 230, 230], [210, 40, 40], [227, 177, 147], [191, 209, 235]];
+    let mut s = patches(8);
+    s.execute("image.mode.bits32", json!({})).unwrap();
+    let got: Vec<_> = dodge_each(&mut s, json!({})).into_iter().map(as_8bit).collect();
+    for (g, e) in got.iter().zip(expected) {
+        assert!(g.iter().zip(e).all(|(g, e)| (g - e).abs() <= 2), "converted Dodge: got {got:?}, expected {expected:?} (+-2)");
     }
 }
 
