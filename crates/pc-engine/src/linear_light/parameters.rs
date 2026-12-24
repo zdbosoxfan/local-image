@@ -100,7 +100,7 @@ pub(super) fn filter_colors(command: &str, params: &mut Value, f: &mut impl FnMu
 }
 
 /// The parameters of filter `command`, given with picked colours, as `doc` records them.
-pub(crate) fn stored_filter(doc: &Document, command: &str, mut params: Value) -> Value {
+pub fn stored_filter(doc: &Document, command: &str, mut params: Value) -> Value {
     if holds_linear_light(doc) {
         filter_colors(command, &mut params, &mut storing(doc));
     }

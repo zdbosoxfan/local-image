@@ -148,3 +148,20 @@ fn the_preview_of_an_adjustment_has_the_picked_colours() {
     let (live, _) = crate::canvas::display_doc(&mut app, &egui::Context::default(), 0);
     assert!(near(shown(&live)), "{:?}", shown(&live));
 }
+
+#[test]
+fn a_layer_drawn_by_a_tool_or_dialog_looks_as_on_the_canvas() {
+    let mut app = app(32);
+    app.run("edit.fill", json!({"color": PICKED})).unwrap();
+    let (_, pixels, _) = crate::distort_ui::preview_pixels(&app).unwrap();
+    let image = crate::distort_ui::surface_image(&pixels, Rect::new(0, 0, 4, 4), 4);
+    let near = |c: egui::Color32| [c.r(), c.g(), c.b()].iter().zip(BYTES).all(|(c, w)| c.abs_diff(w) <= 1);
+    assert!(near(image.pixels[0]), "warps: {:?}", image.pixels[0]);
+
+    let raster = app.session.active().unwrap().active_layer.unwrap();
+    let fill = app.run("layer.newFillLayer.solidColor", json!({"color": PICKED})).unwrap()["layer"].as_u64().unwrap();
+    for layer in [raster, photocraft_doc::LayerId(fill)] {
+        let (image, _) = crate::transform_tool::preview_image(doc(&app), layer, None, Rect::new(0, 0, 4, 4), 4);
+        assert!(near(image.pixels[0]), "Free Transform: {:?}", image.pixels[0]);
+    }
+}

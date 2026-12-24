@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 
 mod parameters;
 
-pub use parameters::{adjustment_from_params, adjustment_params, picked_filter};
-pub(crate) use parameters::{picked_layers, stored_filter};
+pub(crate) use parameters::picked_layers;
+pub use parameters::{adjustment_from_params, adjustment_params, picked_filter, stored_filter};
 
 use crate::channel_cmds::{ChanRef, Target, target_of};
 use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
@@ -418,6 +418,15 @@ pub(crate) fn picked_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
         tones.with(|f| map_own_surface(&mut pattern.surface, SampleType::F32, f));
     }
     pattern
+}
+
+/// `surface`, the pixels of a layer of `doc`, with encoded colours, for a view that draws them
+/// itself instead of through the canvas's display conversion.
+pub fn encoded_surface<'a>(doc: &Document, surface: &'a Surface) -> Cow<'a, Surface> {
+    let Some(tones) = Tones::picked(doc) else { return Cow::Borrowed(surface) };
+    let mut surface = surface.clone();
+    tones.with(|f| map_own_surface(&mut surface, SampleType::F32, f));
+    Cow::Owned(surface)
 }
 
 /// Applies `f` to the colours of a surface that keeps its own format in a document, and stores it

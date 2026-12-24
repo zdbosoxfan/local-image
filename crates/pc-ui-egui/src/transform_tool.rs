@@ -496,7 +496,7 @@ pub fn leave_warp(app: &mut PhotocraftApp) {
 /// Texels of the moving pixels over `b`: full resolution unless the long side exceeds the GPU's
 /// `max_side` (#91: this used to be capped at 2048 px, so big layers previewed blurry), plus the
 /// uv extent covering `b`.
-fn preview_image(
+pub(crate) fn preview_image(
     doc: &Document,
     id: LayerId,
     lifted: Option<&photocraft_raster::Surface>,
@@ -522,7 +522,7 @@ fn preview_image(
                 }
             }
             let buf = photocraft_compose::render(&solo, b);
-            let mut s = photocraft_raster::Surface::new(photocraft_color::PixelFormat::RGBA8);
+            let mut s = photocraft_raster::Surface::new(photocraft_color::PixelFormat::RGBA8.with_sample(doc.depth));
             let flat: Vec<f32> = buf.px.iter().flat_map(|p| *p).collect();
             s.write_region(b, &flat);
             rendered = s;
@@ -532,7 +532,8 @@ fn preview_image(
     let Some(surf) = surf else { return (egui::ColorImage::new([1, 1], vec![Color32::TRANSPARENT]), [1.0, 1.0]) };
     // A flattened render already has the masks applied.
     let raw = lifted.is_some() || layer.is_some_and(|l| matches!(l.content, LayerContent::Raster(_)));
-    crate::transform_tex::read_surface(surf, mask.as_ref().filter(|_| raw), b, max_side)
+    let shown = photocraft_engine::linear_light::encoded_surface(doc, surf);
+    crate::transform_tex::read_surface(&shown, mask.as_ref().filter(|_| raw), b, max_side)
 }
 
 /// The layer's masks as the moving texels carry them: the enabled masks when all of them are linked
