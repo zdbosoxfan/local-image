@@ -223,7 +223,7 @@ pub fn batch_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
                         let ok =
                             !b.files.is_empty() && crate::background_ui::model_ready(&app.ui.ai) && batch_name(&b.template, &example, 1, &b.format).is_ok();
                         if ui.add_enabled_ui(ok, |ui| widgets::primary_button(ui, tl!("Remove Backgrounds"), 0.0)).inner.clicked() {
-                            b.run = Some(start_batch(b, &crate::background_ui::pinned(&app.ui.ai)));
+                            b.run = Some(start_batch(b, &app.ui.ai));
                         }
                     }
                 });
@@ -286,8 +286,9 @@ pub(super) fn batch_export(
     Ok(())
 }
 
+/// Every photo is cut out with the model that `options` mean now.
 pub(super) fn start_batch(b: &BatchState, options: &crate::ai_ui::AiOptions) -> Arc<std::sync::Mutex<BatchRun>> {
-    start_batch_with(b, options, &batch_export)
+    start_batch_with(b, &crate::background_ui::pinned(options), &batch_export)
 }
 
 // Inject the work operation in deterministic cancellation tests; the worker loop is real.

@@ -1417,23 +1417,36 @@ fn a_batch_uses_the_chosen_removal_model() {
     let _lock = crate::ai_ui::AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let server = li_ai::mock::MockComfy::start().unwrap();
     li_ai::set_service_override(Some(server.host().into()));
-    let mut status = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
-    status.presets.insert("qwen:int8".into(), Ok(()));
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
-    let options = crate::background_ui::pinned(&crate::ai_ui::AiOptions { cutout_output: "transparent".into(), ..Default::default() });
-    // The batch runs on its own thread; ComfyUI going away there must not switch the model.
-    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
     let dir = std::env::temp_dir().join(format!("li-batch-qwen-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (input, output) = (dir.join("in.png"), dir.join("out.png"));
+    let input = dir.join("in.png");
     let inside = |x: u32, y: u32| (30..66).contains(&x) && (16..48).contains(&y);
     let photo = image::RgbaImage::from_fn(96, 64, |x, y| image::Rgba(if inside(x, y) { [230, 80, 60, 255] } else { [30, 50, 80, 255] }));
     photo.save(&input).unwrap();
-    let result = batch_export(&input, &output, "png", &options, &lightcraft_sysmem::JobCtl::new());
+    let b = BatchState {
+        files: vec![input],
+        output: Some(dir.clone()),
+        template: "out".into(),
+        format: "png".into(),
+        conflict: "overwrite".into(),
+        ..Default::default()
+    };
+    // Automatic. The status is this thread's own, so for the batch's thread ComfyUI has gone away.
+    let options = crate::ai_ui::AiOptions { cutout_output: "transparent".into(), ..Default::default() };
+    let mut status = crate::ai_ui::EngineStatus { checked: true, connected: true, ..Default::default() };
+    status.presets.insert("qwen:int8".into(), Ok(()));
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
+    let run = start_batch(&b, &options);
+    crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !run.lock().unwrap().finished {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     li_ai::set_service_override(None);
-    result.unwrap();
+    assert_eq!(run.lock().unwrap().status, [("in.png".to_owned(), "Saved out.png".to_owned())]);
     assert_eq!(server.prompts().len(), 1);
-    let cut = image::open(&output).unwrap().to_rgba8();
+    let cut = image::open(dir.join("out.png")).unwrap().to_rgba8();
     assert_eq!(cut.get_pixel(48, 32), photo.get_pixel(48, 32));
     assert_eq!(cut.get_pixel(3, 3)[3], 0);
     std::fs::remove_dir_all(&dir).unwrap();
