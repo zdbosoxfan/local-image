@@ -650,6 +650,9 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
         img = matte_over_white(&img)?;
         warnings.push(format!("transparency composited over white for {format:?}"));
     }
+    if format.caps().icc && format.caps().depths.iter().all(|d| *d == CSample::U8) {
+        img = encode_linear(img)?;
+    }
     if img.layout().is_cmyk() && !format.caps().layouts.iter().any(|l| l.is_cmyk()) {
         img = cmyk_image_to_srgb(&img)?;
         warnings.push(format!("CMYK converted to sRGB for {format:?} through the document's colour profile"));
@@ -690,6 +693,25 @@ pub fn export_flat(doc: &Document, format: Format, opts: &ExportOptions) -> Resu
     }
     let bytes = codecs::encode(&img, format, &opts.encode)?;
     Ok(ExportResult { bytes, warnings })
+}
+
+/// The profile `icc` when it is one of linear light.
+pub(crate) fn linear_profile(icc: Option<&[u8]>) -> Option<photocraft_cms::Profile> {
+    icc.and_then(|bytes| photocraft_cms::Profile::parse(bytes).ok()).filter(photocraft_cms::linear::is_linear)
+}
+
+/// Float linear light encoded for a format of 8-bit samples, where linear shadows would band, and
+/// tagged with the encoded profile.
+fn encode_linear(img: Image) -> Result<Image, IoError> {
+    let Some(linear) = linear_profile(img.icc.as_deref()).filter(|_| matches!(img.sample_type(), CSample::F16 | CSample::F32)) else {
+        return Ok(img);
+    };
+    let layout = img.layout();
+    let encoded = map_bands(&img, layout, CSample::F32, |mut vals| {
+        photocraft_cms::linear::encode_samples(&linear, &mut vals, layout.channels());
+        Ok(vals)
+    })?;
+    Ok(encoded.with_icc(Some(photocraft_cms::linear::encoded_profile(&linear).to_bytes().to_vec())))
 }
 
 /// `img` with every band of rows mapped by `f` (normalized samples in, normalized `layout`

@@ -238,6 +238,15 @@ pub fn export_with_projection(
     Ok(result)
 }
 
+/// [`photocraft_compose::thumbnail`] for a viewer that knows no profile: linear light is encoded.
+pub fn preview(doc: &Document, max_side: u32) -> photocraft_raster::Rgba8Image {
+    let mut buffer = photocraft_compose::thumbnail_buffer(doc, max_side);
+    if let Some(linear) = flat::linear_profile(doc.icc_profile.as_ref().map(|i| i.as_slice())) {
+        photocraft_cms::linear::encode_samples(&linear, buffer.px.as_flattened_mut(), 4);
+    }
+    buffer.to_rgba8()
+}
+
 fn export_with_projection_inner(
     doc: &Document,
     name_or_ext: &str,
@@ -246,10 +255,7 @@ fn export_with_projection_inner(
 ) -> Result<ExportResult, IoError> {
     let ext = extension(name_or_ext);
     if ext == photocraft_format::EXTENSION {
-        let previews = photocraft_format::SaveOptions {
-            thumbnail: Some(photocraft_compose::thumbnail(doc, 256)),
-            composite: Some(photocraft_compose::thumbnail(doc, 1024)),
-        };
+        let previews = photocraft_format::SaveOptions { thumbnail: Some(preview(doc, 256)), composite: Some(preview(doc, 1024)) };
         return Ok(ExportResult { bytes: photocraft_format::save_to_bytes(doc, &previews)?, warnings: Vec::new() });
     }
     if ext == "psd" || ext == "psb" {

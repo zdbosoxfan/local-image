@@ -69,7 +69,7 @@ pub fn summarize(doc: &Document) -> DocLayers {
                 let mut shown = l.clone();
                 shown.visible = true;
                 single.layers = vec![shown];
-                let img = photocraft_compose::thumbnail(&single, THUMB);
+                let img = photocraft_io::preview(&single, THUMB);
                 li_raster::Rgba8 { width: img.width as usize, height: img.height as usize, data: img.pixels.as_chunks::<4>().0.to_vec() }
             });
             DocLayer {
