@@ -368,20 +368,21 @@ fn lens_correction(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let frame = st.doc.bounds();
     let info = camera_info(&st.doc);
-    let setup = lens_setup(LENS, p, frame, info.as_ref(), st.doc.metadata.exif.as_deref().map(Vec::as_slice))?;
+    let recorded = crate::linear_light::stored_filter(&st.doc, LENS, p.clone());
+    let setup = lens_setup(LENS, &recorded, frame, info.as_ref(), st.doc.metadata.exif.as_deref().map(Vec::as_slice))?;
     let profile = crate::color_cmds::composite_profile(&st.doc);
     let lc = &setup.manual;
-    let stored = resolved_lens_params(p, &setup);
+    let (stored, resolved) = (resolved_lens_params(&recorded, &setup), resolved_lens_params(p, &setup));
     let name = setup.database.as_ref().map(LensProfile::label).or_else(|| lc.profile.as_ref().map(|p| p.name.clone()));
     let (database, angle, scale, float_bg) = (setup.database.is_some(), lc.angle, lc.scale, matches!(lc.edge, EdgeMode::Transparency));
     run_filter(
         s,
         LENS,
         "Lens Correction",
-        stored.clone(),
+        stored,
         float_bg,
         move |surf, canvas| lens_surface(surf, canvas, &setup, &profile),
-        move |id, ms| json!({"layer": id.0, "profile": name, "lensDatabase": database, "angle": angle, "scale": scale, "params": stored, "ms": ms}),
+        move |id, ms| json!({"layer": id.0, "profile": name, "lensDatabase": database, "angle": angle, "scale": scale, "params": resolved, "ms": ms}),
     )
 }
 

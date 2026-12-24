@@ -1,5 +1,6 @@
-//! Colours that adjustments keep as parameters show as picked in linear light.
+//! Colours that adjustments and filters keep as parameters show as picked in linear light.
 use super::painting_tests::{BYTES, PICKED, assert_shows, session};
+use super::parameters::filter_colors;
 use super::*;
 use photocraft_doc::Adjustment;
 
@@ -85,6 +86,100 @@ fn a_photo_filter_colour_stays_as_picked() {
     s.execute("layer.newAdjustmentLayer.photoFilter", json!({"color": PICKED})).unwrap();
     let LayerContent::Adjustment(Adjustment::PhotoFilter { color, .. }) = &active_layer(&s).content else { panic!("no Photo Filter layer") };
     assert!((color[0] - 133.0 / 255.0).abs() < 1e-3, "{color:?}");
+}
+
+/// Runs a filter whose colour covers (1, 1), given in its params or as the tool colour.
+fn filtered(s: &mut Session, explicit: bool) {
+    let mut params = json!({"scale": 50, "edge": "color"});
+    params["edgeColor"] = json!(PICKED);
+    if explicit {
+        s.execute("filter.lensCorrection", params).unwrap();
+    } else {
+        s.execute("tools.setColors", json!({"foreground": PICKED, "background": PICKED})).unwrap();
+        s.execute("filter.gallery.stainedGlass", json!({"cellSize": 2, "borderThickness": 20, "lightIntensity": 0})).unwrap();
+    }
+}
+
+#[test]
+fn a_colour_given_to_a_filter_shows_as_picked() {
+    let mut s = session("rgb", "#808080");
+    filtered(&mut s, true);
+    assert_shows(&s, 1, 1, BYTES, "Lens Correction");
+
+    let mut s = session("rgb", "#808080");
+    s.execute("filter.stylize.tiles", json!({"count": 2, "maxOffset": 90, "fill": "foreground", "seed": 3, "foreground": PICKED})).unwrap();
+    let doc = &s.active().unwrap().doc;
+    let near = |p: &[u8; 4]| p.iter().zip(BYTES).all(|(p, b)| p.abs_diff(b) <= 1);
+    assert!(picked_rgba8(doc, None, doc.bounds()).iter().any(near), "no gap between the tiles has the picked colour");
+}
+
+#[test]
+fn a_smart_filter_keeps_its_colour_through_editing_and_the_depths() {
+    let mut s = session("rgb", "#808080");
+    s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    filtered(&mut s, true);
+    assert_shows(&s, 1, 1, BYTES, "recorded");
+    for (cmd, params) in [
+        ("image.mode.bits8", json!({})),
+        ("layer.smartFilter.setParams", json!({"index": 0, "params": {"scale": 60}})),
+        ("image.mode.bits32", json!({})),
+        ("layer.smartFilter.setParams", json!({"index": 0, "params": {"scale": 50}})),
+    ] {
+        s.execute(cmd, params).unwrap();
+        assert_shows(&s, 1, 1, BYTES, cmd);
+    }
+    s.execute("layer.smartFilter.setParams", json!({"index": 0, "params": {"edgeColor": "#204080"}})).unwrap();
+    assert_shows(&s, 1, 1, [0x20, 0x40, 0x80], "edited");
+}
+
+#[test]
+fn every_colour_a_filter_records_is_converted() {
+    let doc = session("rgb", "white").active().unwrap().doc.clone();
+    let stored = stored_color(&doc, [133.0 / 255.0, 200.0 / 255.0, 40.0 / 255.0, 1.0]);
+    let is_stored = |v: &Value| crate::commands::parse_color(v).unwrap().iter().zip(stored).all(|(g, w)| (g - w).abs() < 2e-3);
+    let cases = [
+        ("filter.stylize.tiles", json!({"foreground": PICKED, "background": PICKED}), vec!["/foreground", "/background"]),
+        ("filter.render.lightingEffects", json!({"color": PICKED}), vec!["/color"]),
+        ("filter.lensCorrection", json!({"edgeColor": PICKED}), vec!["/edgeColor"]),
+        ("image.adjustments.gradientMap", json!({"stops": [[0, PICKED], [1, PICKED]]}), vec!["/stops/0/1", "/stops/1/1"]),
+        ("image.adjustments.blackWhite", json!({"tintColor": PICKED}), vec!["/tintColor"]),
+        (
+            "filter.filterGallery",
+            json!({"foreground": PICKED, "effects": [{"filter": "neonGlow", "params": {"glowColor": PICKED}}, {"filter": "neonGlow", "glowColor": PICKED}]}),
+            vec!["/foreground", "/effects/0/params/glowColor", "/effects/1/glowColor"],
+        ),
+    ];
+    for (command, params, colours) in cases {
+        let mut params = params;
+        filter_colors(command, &mut params, &mut storing(&doc));
+        for at in colours {
+            assert!(is_stored(params.pointer(at).unwrap()), "{command} {at}: {params}");
+        }
+    }
+    let mut photo_filter = json!({"color": PICKED});
+    filter_colors("image.adjustments.photoFilter", &mut photo_filter, &mut storing(&doc));
+    assert_eq!(photo_filter, json!({"color": PICKED}));
+}
+
+#[test]
+fn the_default_colour_of_a_filter_looks_as_at_8_bits() {
+    let glow = |depth: &str, smart: bool| {
+        let mut s = session("rgb", "#808080");
+        s.execute(depth, json!({})).unwrap();
+        s.execute("select.rect", json!({"x": 8, "y": 8, "width": 16, "height": 16})).unwrap();
+        s.execute("edit.fill", json!({"color": "#e0e0e0"})).unwrap();
+        s.execute("select.deselect", json!({})).unwrap();
+        if smart {
+            s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        }
+        s.execute("filter.gallery.neonGlow", json!({})).unwrap();
+        let LayerContent::Smart(smart) = &active_layer(&s).content else { return None };
+        Some(picked_filter(&s.active().unwrap().doc, "filter.gallery.neonGlow", smart.smart_filters[0].params.clone())["glowColor"].clone())
+    };
+    let picked = glow("image.mode.bits32", true).unwrap();
+    let picked = crate::commands::parse_color(&picked).unwrap();
+    assert!(picked.iter().zip(photocraft_algo::NEON_DEFAULT).all(|(p, d)| (p - d).abs() < 2e-3), "{picked:?}");
+    assert_eq!(glow("image.mode.bits8", true), Some(Value::Null), "an 8-bit document records only what was given");
 }
 
 #[test]

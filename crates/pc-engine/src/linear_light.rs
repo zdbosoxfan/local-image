@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 
 mod parameters;
 
-pub(crate) use parameters::picked_layers;
-pub use parameters::{adjustment_from_params, adjustment_params};
+pub use parameters::{adjustment_from_params, adjustment_params, picked_filter};
+pub(crate) use parameters::{picked_layers, stored_filter};
 
 use crate::channel_cmds::{ChanRef, Target, target_of};
 use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};

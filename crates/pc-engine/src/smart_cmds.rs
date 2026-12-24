@@ -1199,20 +1199,20 @@ fn set_filter_params(s: &mut Session, p: &Value) -> Result<Value> {
             None
         }
     };
+    // The new settings merge with the recorded ones as picked colours, and are recorded as stored.
+    let doc = s.active().ok_or(EngineError::NoDocument)?.doc.clone();
     edit_filters(s, p, "Edit Smart Filter", |sm| {
         let i = filter_index(CMD, p, sm)?;
         let f = &mut sm.smart_filters[i];
         if crate::commands::find(&f.command).is_none() {
             return Err(bad(CMD, "this smart filter isn't implemented in PhotoCraft: it is kept as is (it can only be deleted)"));
         }
-        if replace {
-            f.params = new;
-        } else {
-            match (&mut f.params, new) {
-                (Value::Object(old), Value::Object(n)) => old.extend(n),
-                (slot, n) => *slot = n,
-            }
+        let mut params = if replace { Value::Null } else { crate::linear_light::picked_filter(&doc, &f.command, f.params.take()) };
+        match (&mut params, new) {
+            (Value::Object(old), Value::Object(n)) => old.extend(n),
+            (slot, n) => *slot = n,
         }
+        f.params = crate::linear_light::stored_filter(&doc, &f.command, params);
         // The request alone can't be trusted: authorize the filter's command with the complete
         // merged params, including paths already stored in the document, before re-rendering.
         if let Some(gate) = authorize {

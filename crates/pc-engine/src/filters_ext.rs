@@ -392,20 +392,19 @@ pub(crate) fn check_colours(id: &str, p: &Value) -> crate::Result<()> {
 }
 
 /// Ids whose rendering uses the foreground/background colours.
-fn uses_colours(id: &str) -> bool {
+pub(crate) fn uses_colours(id: &str) -> bool {
     matches!(id, "filter.render.fibers" | "filter.stylize.tiles" | "filter.pixelate.pointillize") || crate::gallery_cmds::uses_colours(id)
 }
 
 /// Fills in session state a filter reads (the current colours) as explicit params, so the
-/// recorded params (journal, smart filters) reproduce the result. They are the numbers the target
-/// stores.
+/// recorded params (journal, smart filters) reproduce the result.
 pub(crate) fn prepare(s: &Session, id: &str, p: &Value) -> Value {
     let mut out = if p.is_object() { p.clone() } else { json!({}) };
     if uses_colours(id)
         && let Value::Object(m) = &mut out
     {
-        m.entry("foreground").or_insert_with(|| json!(crate::linear_light::paint_color(s, p, s.tools.foreground)));
-        m.entry("background").or_insert_with(|| json!(crate::linear_light::paint_color(s, p, s.tools.background)));
+        m.entry("foreground").or_insert_with(|| json!(s.tools.foreground));
+        m.entry("background").or_insert_with(|| json!(s.tools.background));
     }
     out
 }

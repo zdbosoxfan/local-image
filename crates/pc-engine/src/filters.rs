@@ -314,6 +314,9 @@ pub(crate) fn run_filter(s: &mut Session, id: &str, p: &Value) -> Result<Value> 
     if id == "filter.distort.displace" {
         prepared = crate::filters_ext::displace_request(&prepared);
     }
+    if let Some(d) = s.active().filter(|_| crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels) {
+        prepared = crate::linear_light::stored_filter(&d.doc, id, prepared);
+    }
     let p = &prepared;
     if let Some(gate) = s.authorize {
         gate(id, p)?;

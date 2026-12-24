@@ -103,6 +103,36 @@ fn an_artboard_and_a_type_style_read_back_the_picked_colour() {
     assert!(matches!(doc(&app).layers.last().unwrap().content, LayerContent::Text(_)));
 }
 
+/// A 32-bit document whose layer is a smart object with a Gradient Map to the picked colour.
+fn with_recorded_gradient_map() -> (PhotocraftApp, u64) {
+    let mut app = app(32);
+    let layer = app.run("layer.smartObjects.convertToSmartObject", json!({})).unwrap()["layer"].as_u64().unwrap();
+    app.session
+        .edit("record filter", |doc, _| {
+            let Some(LayerContent::Smart(smart)) = doc.layer_mut(photocraft_doc::LayerId(layer)).map(|l| &mut l.content) else { panic!("a smart object") };
+            smart.smart_filters.push(photocraft_doc::SmartFilter {
+                command: "image.adjustments.gradientMap".into(),
+                params: json!({"stops": [[0, "#000000"], [1, "#000000"]]}),
+                blend: photocraft_doc::BlendMode::Normal,
+                opacity: 1.0,
+                visible: true,
+            });
+            Ok(())
+        })
+        .unwrap();
+    app.run("layer.smartFilter.setParams", json!({"layer": layer, "params": {"stops": [[0, PICKED], [1, PICKED]]}})).unwrap();
+    (app, layer)
+}
+
+#[test]
+fn reopening_a_smart_filter_shows_the_picked_colours() {
+    let (mut app, layer) = with_recorded_gradient_map();
+    assert_centre_shows(&app, BYTES);
+    let Some(LayerContent::Smart(smart)) = doc(&app).layer(photocraft_doc::LayerId(layer)).map(|l| l.content.clone()) else { panic!("a smart object") };
+    crate::smart_ui::open_editor(&mut app, &egui::Context::default(), layer, &smart, 0);
+    assert_eq!(app.ui.dialogs.last().unwrap().fields["stops"][0][1], PICKED);
+}
+
 #[test]
 fn the_preview_of_an_adjustment_has_the_picked_colours() {
     let mut app = app(32);
