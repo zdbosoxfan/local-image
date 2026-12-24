@@ -48,6 +48,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
+  while the model works: it runs in the background with progress in the status bar, Stop or Esc
+  cancels it, and it is still one undo step.
 - Masking brush: Flow and Feather now work as in Lightroom for strokes you paint from now on. Flow is
   how much a stroke adds for each brush radius it travels, so a low Flow stays light however slowly
   you drag, and a soft brush leaves the same soft edge along a stroke as it does with one click. Auto

@@ -1,6 +1,9 @@
 //! Shared Remove Background settings and dispatch for all three editor surfaces.
 
 use egui::vec2;
+use lightcraft_sysmem::JobCtl;
+use photocraft_doc::{Document, LayerId};
+use photocraft_engine::jobs::Started;
 use serde_json::{Value, json};
 
 use crate::{PhotocraftApp, widgets};
@@ -42,12 +45,15 @@ pub(crate) fn request(ai: &crate::ai_ui::AiOptions, layer: Option<u64>) -> (&'st
     ("layer.removeBackground", p)
 }
 
+/// Job label, and the name of its undo step.
+const LABEL: &str = "Remove Background";
+
 pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, String> {
     #[cfg(test)]
     {
         let (cmd, p) = request(&app.ui.ai, layer);
-        if let Some(result) = tests::injected_result(app, cmd, &p) {
-            return result;
+        if let Some(work) = tests::injected_work(app, cmd, &p) {
+            return submit(app, work);
         }
     }
     if !can_remove(app) {
@@ -55,18 +61,60 @@ pub(crate) fn run(app: &mut PhotocraftApp, layer: Option<u64>) -> Result<Value, 
     }
     let options = app.ui.ai.clone();
     let state = app.session.active().ok_or("No document open")?;
-    let id = layer.map(photocraft_doc::LayerId).or(state.active_layer).ok_or("No layer selected")?;
-    photocraft_engine::jobs::edit_job(
-        &mut app.session,
-        "Remove Background",
-        move |doc, active, ctx| {
-            let result = apply_cutout(doc, id, &options, ctx)?;
-            *active = Some(result);
-            Ok(result)
-        },
-        |id| json!({"layer": id.0}),
-    )
-    .map_err(|e| e.to_string())
+    let id = layer.map(LayerId).or(state.active_layer).ok_or("No layer selected")?;
+    submit(app, move |doc, ctx| apply_cutout(doc, id, &options, ctx))
+}
+
+/// Runs `work` as one undo step that selects the layer it returns: on a worker while background
+/// jobs are on (the result is then `{"job", "pending": true}`), else before returning.
+fn submit(app: &mut PhotocraftApp, work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static) -> Result<Value, String> {
+    if !app.background_jobs {
+        return photocraft_engine::jobs::edit_job(
+            &mut app.session,
+            LABEL,
+            move |doc, active, ctx| {
+                let result = work(doc, ctx)?;
+                *active = Some(result);
+                Ok(result)
+            },
+            |id| json!({"layer": id.0}),
+        )
+        .map_err(|e| e.to_string());
+    }
+    let base = app.session.active().ok_or("No document open")?.doc.clone();
+    // The `ai.` prefix gives the job the status bar's Stop.
+    let started = app
+        .session
+        .start_job(
+            "ai.removeBackground",
+            json!({}),
+            LABEL,
+            true,
+            move |ctx| {
+                let mut doc = (*base).clone();
+                let result = work(&mut doc, ctx)?;
+                Ok((doc, result))
+            },
+            |session, (doc, result)| {
+                session.edit(LABEL, move |d, active| {
+                    *d = doc;
+                    *active = Some(result);
+                    Ok(())
+                })?;
+                Ok(json!({"layer": result.0}))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(match started {
+        Started::Done(value) => value,
+        Started::Job(job) => {
+            app.jobs.last_started = Some(job);
+            // The status bar's progress readout names the job; clear any old message.
+            app.ui.status.clear();
+            app.ui.status_error = false;
+            json!({"job": job.0, "pending": true})
+        }
+    })
 }
 
 /// Installed, and ONNX Runtime is there to run it.
@@ -212,12 +260,7 @@ pub(crate) fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: u64)
 
 /// Shared single/batch processing. Uses the editor's profile-aware sampler, closed-form
 /// matting and output implementation, keeping document changes in one undoable job.
-pub(crate) fn apply_cutout(
-    doc: &mut photocraft_doc::Document,
-    id: photocraft_doc::LayerId,
-    options: &crate::ai_ui::AiOptions,
-    ctx: &lightcraft_sysmem::JobCtl,
-) -> photocraft_engine::Result<photocraft_doc::LayerId> {
+pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &crate::ai_ui::AiOptions, ctx: &JobCtl) -> photocraft_engine::Result<LayerId> {
     use photocraft_engine::{EngineError, ai_cmds, cutout_cmds};
     let bounds = doc.bounds();
     let mut layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?.clone();

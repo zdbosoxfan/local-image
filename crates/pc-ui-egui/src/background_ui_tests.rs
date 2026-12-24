@@ -1,12 +1,14 @@
 use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
-use lightcraft_sysmem::JobCtl;
-use photocraft_doc::{Color, ColorMode, Document, LayerId, SampleType, Size};
+use photocraft_doc::{Color, ColorMode, SampleType, Size};
 use photocraft_engine::cutout_cmds::{BackgroundOutput, apply_output};
 use photocraft_geom::Rect as ImageRect;
 use photocraft_raster::Surface;
@@ -18,27 +20,30 @@ thread_local! {
     /// Stands in for the installed on-device model, which tests must not depend on.
     pub(super) static MODEL_READY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static MATTE: RefCell<Option<Surface>> = const { RefCell::new(None) };
+    /// While set and false, the injected removal waits for it.
+    static GATE: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
     static REQUESTS: RefCell<Vec<(String, Value)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Inject only the model's matte; the real shared engine output still edits the document.
 /// This makes UI clicks and requests testable without installed models.
-pub(super) fn injected_result(app: &mut PhotocraftApp, cmd: &str, p: &Value) -> Option<Result<Value, String>> {
+pub(super) fn injected_work(
+    app: &PhotocraftApp,
+    cmd: &str,
+    p: &Value,
+) -> Option<impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static> {
     let matte = MATTE.with(|m| m.borrow().clone())?;
+    let gate = GATE.with(|g| g.borrow().clone());
     REQUESTS.with(|r| r.borrow_mut().push((cmd.to_owned(), p.clone())));
     let id = p["layer"].as_u64().map(LayerId).or(app.session.active()?.active_layer)?;
-    Some((|| {
-        let output = BackgroundOutput::from_params(p, cmd).map_err(|e| e.to_string())?;
-        let result = app
-            .session
-            .edit("Remove Background", |doc, active| {
-                let id = apply_output(doc, id, matte, &output, &JobCtl::new())?;
-                *active = Some(id);
-                Ok(id)
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(json!({"layer": result.0}))
-    })())
+    let output = BackgroundOutput::from_params(p, cmd).unwrap();
+    Some(move |doc: &mut Document, ctx: &JobCtl| {
+        while gate.as_ref().is_some_and(|open| !open.load(Ordering::Relaxed)) {
+            ctx.check()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        apply_output(doc, id, matte, &output, ctx)
+    })
 }
 
 /// Holds the AI test lock, with the engine status and the model readiness stood in for.
@@ -63,6 +68,7 @@ impl Drop for Ready {
         crate::ai_ui::TEST_STATUS.with(|s| *s.borrow_mut() = None);
         MODEL_READY.with(|r| r.set(None));
         MATTE.with(|m| *m.borrow_mut() = None);
+        GATE.with(|g| *g.borrow_mut() = None);
         REQUESTS.with(|r| r.borrow_mut().clear());
     }
 }
@@ -171,6 +177,49 @@ fn background_ui_properties_clicks_every_output_and_undoes_once() {
         }
         h.state_mut().session.undo();
         assert_eq!(h.state().session.active().unwrap().doc, before);
+    }
+}
+
+/// The click returns while the removal still runs; it then lands as one undo step, or, stopped
+/// from the status bar's job list, leaves the document as it was.
+#[test]
+fn background_ui_removal_runs_in_the_background_and_can_be_stopped() {
+    let _ready = Ready::new();
+    for stop in [false, true] {
+        let gate = Arc::new(AtomicBool::new(false));
+        GATE.with(|g| *g.borrow_mut() = Some(gate.clone()));
+        let mut h = harness();
+        h.state_mut().background_jobs = true;
+        let before = h.state().session.active().unwrap().doc.clone();
+        let history = h.state().session.active().unwrap().history.past_len();
+        let at = in_rect(&h, "Remove Background", properties_rect(&h));
+        click(&mut h, at);
+        let jobs = crate::ai_ui::ai_jobs(h.state());
+        let [job] = jobs[..] else { panic!("one removal is running: {jobs:?}") };
+        assert_eq!(h.state().session.active().unwrap().doc, before);
+        assert!(!can_remove(h.state()), "a second removal waits for the first");
+        if stop {
+            crate::ai_ui::stop_generation(h.state_mut(), &[job]);
+        }
+        gate.store(true, Ordering::Relaxed);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while h.state().session.has_jobs() {
+            assert!(std::time::Instant::now() < deadline, "the removal ends");
+            h.step();
+        }
+        h.state_mut().session.join_cancelled_jobs();
+        h.run_steps(2);
+        let st = h.state().session.active().unwrap();
+        if stop {
+            assert_eq!(st.doc, before);
+            assert_eq!(st.history.past_len(), history);
+        } else {
+            assert_eq!(st.history.past_len(), history + 1);
+            let mask = st.doc.layers[0].mask.as_ref().unwrap();
+            assert_eq!((mask.value(0, 0), mask.value(3, 2)), (0.0, 1.0));
+            h.state_mut().session.undo();
+            assert_eq!(h.state().session.active().unwrap().doc, before);
+        }
     }
 }
 
