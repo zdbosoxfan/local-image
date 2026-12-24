@@ -31,6 +31,15 @@ tests = ["photocraft-ui-egui::the_options_bar_keeps_behind_mode_red_eye_and_wand
 why = "The options bar adds Behind and Clear to the painting Mode list, the Red Eye and Pet Eye options and the Magic Wand Sample Size."
 
 [[change]]
+id = "linear-light-by-profile"
+files = ["crates/pc-engine/src/linear_light.rs", "crates/pc-engine/src/web_cmds/linear.rs"]
+tests = [
+    "photocraft-engine::a_32_bit_document_of_encoded_samples_opens_and_narrows_unchanged",
+    "photocraft-engine::a_32_bit_document_of_encoded_samples_exports_what_the_canvas_shows",
+]
+why = "Only a linear profile says a 32-bit document holds linear light. Upstream also takes untagged and encoded-tagged ones for linear, which would change how files saved before look when narrowed or exported."
+
+[[change]]
 id = "content-aware-fill-quality"
 files = ["crates/pc-algo/src/inpaint.rs"]
 tests = ["photocraft-algo::completion_leaves_no_seam_where_the_light_changes"]

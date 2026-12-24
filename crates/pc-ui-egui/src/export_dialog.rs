@@ -276,7 +276,7 @@ struct PreviewPixels {
 }
 
 fn preview_pixels(proxy: &Document, estimate: Option<u64>) -> PreviewPixels {
-    let img = photocraft_compose::thumbnail(proxy, 360);
+    let img = photocraft_io::preview(proxy, 360);
     PreviewPixels { estimate, width: img.width as usize, height: img.height as usize, rgba: img.pixels }
 }
 

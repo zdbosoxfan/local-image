@@ -16,6 +16,7 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{picked_pattern, stored_pattern};
 use crate::{EngineError, Result, Session};
 
 /// The app-level pattern library (Window › Patterns).
@@ -110,24 +111,53 @@ fn has_pattern(s: &Session) -> std::result::Result<(), String> {
     if s.patterns.items.is_empty() && s.active().is_none_or(|d| d.doc.patterns.is_empty()) { Err("no patterns".into()) } else { Ok(()) }
 }
 
-/// Finds a pattern by id or name: the active document's first, then the library. An empty key
-/// picks the first library pattern (Photoshop's default).
+/// Finds a pattern by id or name, as the active document stores its pixels: the document's first,
+/// then the library. An empty key picks the first library pattern (Photoshop's default).
 pub fn resolve(s: &Session, key: &str) -> Option<Pattern> {
+    match find(s, key)? {
+        (pattern, Place::Document) => Some(pattern.clone()),
+        (pattern, Place::Library) => Some(from_library(s, pattern)),
+    }
+}
+
+/// [`resolve`] with the pixels as the library keeps them, for what leaves the active document.
+fn resolve_picked(s: &Session, key: &str) -> Option<Pattern> {
+    match (find(s, key)?, s.active()) {
+        ((pattern, Place::Document), Some(d)) => Some(picked_pattern(&d.doc, pattern.clone())),
+        ((pattern, _), _) => Some(pattern.clone()),
+    }
+}
+
+enum Place {
+    Document,
+    Library,
+}
+
+fn find<'a>(s: &'a Session, key: &str) -> Option<(&'a Pattern, Place)> {
     if key.is_empty() {
         // The Patterns panel's selection, else the first library pattern.
-        return crate::presets::patterns::current(s).or(s.patterns.items.first()).cloned();
+        return crate::presets::patterns::current(s).or(s.patterns.items.first()).map(|p| (p, Place::Library));
     }
-    if let Some(d) = s.active()
-        && let Some(p) = photocraft_doc::pattern::find(&d.doc.patterns, key, key)
-    {
-        return Some(p.clone());
-    }
-    photocraft_doc::pattern::find(&s.patterns.items, key, key).cloned()
+    let in_document = s.active().and_then(|d| photocraft_doc::pattern::find(&d.doc.patterns, key, key));
+    in_document.map(|p| (p, Place::Document)).or_else(|| photocraft_doc::pattern::find(&s.patterns.items, key, key).map(|p| (p, Place::Library)))
+}
+
+/// A library pattern as the active document stores its pixels.
+fn from_library(s: &Session, pattern: &Pattern) -> Pattern {
+    s.active().map_or_else(|| pattern.clone(), |d| stored_pattern(&d.doc, pattern.clone()))
 }
 
 pub(crate) fn resolve_param(s: &Session, cmd: &str, p: &Value) -> Result<Pattern> {
-    let key = p.get("pattern").and_then(Value::as_str).unwrap_or("");
-    resolve(s, key).ok_or_else(|| bad(cmd, format!("no pattern \"{key}\" (see pattern.list)")))
+    let key = pattern_key(p);
+    resolve(s, key).ok_or_else(|| no_pattern(cmd, key))
+}
+
+fn pattern_key(p: &Value) -> &str {
+    p.get("pattern").and_then(Value::as_str).unwrap_or("")
+}
+
+fn no_pattern(cmd: &str, key: &str) -> EngineError {
+    bad(cmd, format!("no pattern \"{key}\" (see pattern.list)"))
 }
 
 /// Copies `pat` into the document's patterns unless it is already there (by id).
@@ -149,8 +179,8 @@ pub(crate) fn of_effect(s: &Session, fx: &photocraft_doc::Effect) -> Option<Patt
         | Effect::InnerGlow(Glow { paint: FxPaint::Pattern { name, id, .. }, .. }) => (name, id),
         _ => return None,
     };
-    let find = |patterns: &[Pattern]| photocraft_doc::pattern::find(patterns, id, name).cloned();
-    s.active().and_then(|d| find(&d.doc.patterns)).or_else(|| find(&s.patterns.items))
+    let find = |patterns| photocraft_doc::pattern::find(patterns, id, name);
+    s.active().and_then(|d| find(&d.doc.patterns)).cloned().or_else(|| find(&s.patterns.items).map(|p| from_library(s, p)))
 }
 
 /// Resolves the pattern of a Pattern Overlay / pattern stroke built from params (its `name`
@@ -238,7 +268,7 @@ fn define(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     };
-    let pat = Pattern::new(name, surf, r.width(), r.height());
+    let pat = picked_pattern(doc, Pattern::new(name, surf, r.width(), r.height()));
     let id = pat.id.clone();
     let out = info(&pat, false, true);
     if !s.patterns.items.iter().any(|q| q.id == id) {
@@ -299,7 +329,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = p.get("path").and_then(Value::as_str).ok_or_else(|| bad(cmd, "missing `path`"))?;
     let pats: Vec<Pattern> = match p.get("patterns").and_then(Value::as_array) {
         Some(keys) => {
-            keys.iter().filter_map(Value::as_str).map(|k| resolve(s, k).ok_or_else(|| bad(cmd, format!("no pattern \"{k}\"")))).collect::<Result<_>>()?
+            keys.iter().filter_map(Value::as_str).map(|k| resolve_picked(s, k).ok_or_else(|| bad(cmd, format!("no pattern \"{k}\"")))).collect::<Result<_>>()?
         }
         None => s.patterns.items.clone(),
     };
@@ -332,7 +362,8 @@ fn new_fill_layer(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn brush_texture(s: &mut Session, p: &Value) -> Result<Value> {
-    let pat = resolve_param(s, "brush.texturePattern", p)?;
+    let key = pattern_key(p);
+    let pat = resolve_picked(s, key).ok_or_else(|| no_pattern("brush.texturePattern", key))?;
     // Upstream fd21e734: `width * height` overflowed u32 for a huge declared pattern.
     let Some(n) = pat.is_paintable().then(|| usize::try_from(pat.pixel_count()).ok()).flatten() else {
         return Err(bad("brush.texturePattern", "the pattern is empty or too large to paint"));

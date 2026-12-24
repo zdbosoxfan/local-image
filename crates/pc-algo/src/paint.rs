@@ -179,14 +179,17 @@ pub fn bucket_fill(
     opacity: f32,
     selection: Option<&Surface>,
 ) -> bool {
-    bucket_fill_src(s, area, seed, tolerance, contiguous, anti_alias, opacity, selection, |_, _| color)
+    let img = crate::selection::rgba8_image(s, area);
+    bucket_fill_src(s, img, area, seed, tolerance, contiguous, anti_alias, opacity, selection, |_, _| color)
 }
 
 /// Like [`bucket_fill`] but the fill colour comes from `src(x, y)` — e.g. a pattern sampled at the
-/// canvas position — so the Paint Bucket can fill with a pattern as well as a solid colour.
+/// canvas position — so the Paint Bucket can fill with a pattern as well as a solid colour, and the
+/// colours are compared in `img`, the 8-bit RGBA of `area` (row-major).
 #[allow(clippy::too_many_arguments)]
 pub fn bucket_fill_src(
     s: &mut Surface,
+    img: Vec<[u8; 4]>,
     area: Rect,
     seed: (i32, i32),
     tolerance: f32,
@@ -199,7 +202,6 @@ pub fn bucket_fill_src(
     if !area.contains(seed.0, seed.1) {
         return false;
     }
-    let img = crate::selection::rgba8_image(s, area);
     let Some(region) = crate::selection::wand_region(&img, area, seed, tolerance, contiguous, anti_alias) else { return false };
     // Clicked on transparency with Anti-alias on: the wand's fringe gives the partly transparent
     // pixels around the flood no coverage (their alpha is measured against the seed's 0), but the

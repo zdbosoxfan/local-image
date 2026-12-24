@@ -587,7 +587,14 @@ fn import(app: &mut PhotocraftApp, scope: Scope, name: &str, bytes: &[u8]) -> Re
     Ok(result.warnings)
 }
 fn export(app: &PhotocraftApp, scope: Scope, ext: &str) -> Result<(Vec<u8>, Vec<String>), String> {
-    let b = book(app, scope);
+    let mut b = book(app, scope);
+    // The other formats go through the document's profile, which decodes linear light.
+    if matches!(ext, "ase" | "aco")
+        && scope == Scope::Document
+        && let Some(st) = app.session.active()
+    {
+        crate::swatches_doc::book_colors(&mut b, photocraft_engine::linear_light::picking(&st.doc));
+    }
     let mut result = swatches::to_palette(&b)?;
     if matches!(ext, "aco" | "gpl") {
         result.warnings.push("This format flattens folders and does not store live or spot flags".into());

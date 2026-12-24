@@ -26,7 +26,9 @@ use photocraft_geom::{Affine, Point, Rect};
 use photocraft_vector as vector;
 use serde_json::{Value, json};
 
+use crate::color_cmds::fill_colors;
 use crate::commands::{CommandSpec, blend_from_str, color_param};
+use crate::linear_light::{picking, storing};
 use crate::{EngineError, Result, Session};
 
 /// Keys PSD uses for a shape layer's vector data; dropped when a shape is rasterized.
@@ -78,19 +80,22 @@ fn can_paste_shape_stroke(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn copy_shape_fill(s: &mut Session, _p: &Value) -> Result<Value> {
-    let fill = active_shape(s).map_err(EngineError::Other)?.fill.clone().ok_or_else(|| EngineError::Other("shape has no fill".into()))?;
+    let mut fill = active_shape(s).map_err(EngineError::Other)?.fill.clone().ok_or_else(|| EngineError::Other("shape has no fill".into()))?;
+    fill_colors(&mut fill, &mut picking(&s.active().ok_or(EngineError::NoDocument)?.doc));
     s.path_fill_clipboard = Some(fill);
     Ok(Value::Null)
 }
 
 fn copy_shape_stroke(s: &mut Session, _p: &Value) -> Result<Value> {
-    let stroke = active_shape(s).map_err(EngineError::Other)?.stroke.clone().ok_or_else(|| EngineError::Other("shape has no stroke".into()))?;
+    let mut stroke = active_shape(s).map_err(EngineError::Other)?.stroke.clone().ok_or_else(|| EngineError::Other("shape has no stroke".into()))?;
+    fill_colors(&mut stroke.paint, &mut picking(&s.active().ok_or(EngineError::NoDocument)?.doc));
     s.path_stroke_clipboard = Some(stroke);
     Ok(Value::Null)
 }
 
 fn paste_shape_fill(s: &mut Session, p: &Value) -> Result<Value> {
-    let fill = s.path_fill_clipboard.clone().ok_or_else(|| EngineError::Other("no shape fill copied".into()))?;
+    let mut fill = s.path_fill_clipboard.clone().ok_or_else(|| EngineError::Other("no shape fill copied".into()))?;
+    fill_colors(&mut fill, &mut storing(&s.active().ok_or(EngineError::NoDocument)?.doc));
     let id = layer_id(s, p)?;
     with_shape(s, id, "Paste Fill", |shape, layer| {
         shape.fill = Some(fill);
@@ -101,7 +106,8 @@ fn paste_shape_fill(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn paste_shape_stroke(s: &mut Session, p: &Value) -> Result<Value> {
-    let stroke = s.path_stroke_clipboard.clone().ok_or_else(|| EngineError::Other("no shape stroke copied".into()))?;
+    let mut stroke = s.path_stroke_clipboard.clone().ok_or_else(|| EngineError::Other("no shape stroke copied".into()))?;
+    fill_colors(&mut stroke.paint, &mut storing(&s.active().ok_or(EngineError::NoDocument)?.doc));
     let id = layer_id(s, p)?;
     with_shape(s, id, "Paste Complete Stroke", |shape, layer| {
         shape.stroke = Some(stroke);
@@ -559,12 +565,16 @@ fn shape_info(s: &Session, id: LayerId) -> Result<Value> {
         return Err(EngineError::Other(format!("layer {} is a {} layer, not a shape layer", id.0, l.content.kind_name())));
     };
     let bounds = sh.cache.as_ref().map(|c| c.content_bounds()).filter(|r| !r.is_empty()).map(|r| json!([r.x0, r.y0, r.width(), r.height()]));
+    // Colours as a picker shows them.
+    let (mut fill, mut stroke) = (sh.fill.clone(), sh.stroke.clone());
+    let mut pick = picking(&d.doc);
+    fill.iter_mut().chain(stroke.iter_mut().map(|s| &mut s.paint)).for_each(|paint| fill_colors(paint, &mut pick));
     Ok(json!({
         "layer": id.0,
         "name": l.name,
         "path": path_json(&sh.path),
-        "fill": sh.fill.as_ref().map(fill_json),
-        "stroke": sh.stroke.as_ref().map(stroke_json),
+        "fill": fill.as_ref().map(fill_json),
+        "stroke": stroke.as_ref().map(stroke_json),
         "live": sh.live.as_ref().map(live_json),
         "kind": sh.live.as_ref().map_or("path", live_kind),
         "bounds": bounds,
@@ -629,6 +639,9 @@ fn shape_create(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => parse_stroke(v, None, fgc).map_err(|e| bad(CMD, e))?,
         None => None,
     };
+    let (mut fill, mut stroke) = (fill, stroke);
+    let mut store = storing(&s.active().ok_or(EngineError::NoDocument)?.doc);
+    fill.iter_mut().chain(stroke.iter_mut().map(|s| &mut s.paint)).for_each(|paint| fill_colors(paint, &mut store));
     // Add to an existing shape layer with a path operation (Shape tool in combine/subtract… mode).
     if let Some(target) = p.get("addTo").and_then(Value::as_u64) {
         let op = p.get("op").and_then(Value::as_str).map_or(Some(PathOp::Combine), op_from).ok_or_else(|| bad(CMD, "unknown `op`"))?;
@@ -695,6 +708,7 @@ fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let fg = s.tools.foreground;
     let fgc = Color::rgba(fg[0], fg[1], fg[2], fg[3]);
     let name = p.get("name").and_then(Value::as_str).map(str::to_string);
+    let mut store = storing(&s.active().ok_or(EngineError::NoDocument)?.doc);
     with_shape(s, id, "Edit Shape", |sh, layer| {
         if let Some(v) = p.get("path") {
             sh.path = parse_path(v).map_err(|e| bad(CMD, e))?;
@@ -736,10 +750,14 @@ fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(v) = p.get("fill") {
             sh.fill = parse_fill(v).map_err(|e| bad(CMD, e))?;
+            sh.fill.iter_mut().for_each(|paint| fill_colors(paint, &mut store));
             sync_appearance_fill(sh, layer);
         }
         if let Some(v) = p.get("stroke") {
+            // A stroke that keeps its paint keeps the stored numbers.
+            let repainted = sh.stroke.is_none() || v.get("color").is_some() || v.get("fill").is_some();
             sh.stroke = parse_stroke(v, sh.stroke.clone(), fgc).map_err(|e| bad(CMD, e))?;
+            sh.stroke.iter_mut().filter(|_| repainted).for_each(|s| fill_colors(&mut s.paint, &mut store));
             sync_appearance_stroke(sh, layer);
         }
         if let Some(n) = name {
@@ -1032,7 +1050,7 @@ fn select_to_work_path(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn path_fill(s: &mut Session, p: &Value) -> Result<Value> {
     let path = resolve_path(s, p.get("name").and_then(Value::as_str))?;
-    let src = color_param("path.fill", p, "color", s.tools.foreground)?;
+    let src = crate::linear_light::paint_color(s, p, color_param("path.fill", p, "color", s.tools.foreground)?);
     let opacity = (f64p(p, "opacity").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0) as f32;
     let mode = p.get("mode").and_then(Value::as_str).and_then(blend_from_str).unwrap_or(BlendMode::Normal);
     let feather = f64p(p, "feather").unwrap_or(0.0) as f32;
@@ -1192,7 +1210,7 @@ fn path_stroke(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad("path.stroke", "`simulatePressure` must be true or false"))?,
     };
-    let color = color_param("path.stroke", p, "color", s.tools.foreground)?;
+    let color = crate::linear_light::paint_color(s, p, color_param("path.stroke", p, "color", s.tools.foreground)?);
     if let Some(&(_, cmd)) = STROKE_PATH_TOOLS.iter().find(|(t, _)| *t == tool && *t != "patternStamp") {
         let lines = vector::flatten_path(&path, 0.1);
         return stroke_with_command(s, p, cmd, &lines, simulate);
@@ -1229,7 +1247,7 @@ fn path_stroke(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let lines = vector::flatten_path(&path, 0.1);
     let id = layer_id(s, p)?;
-    let bg = s.tools.background;
+    let bg = crate::linear_light::paint_color(s, p, s.tools.background);
     let dmg = s.edit("Stroke Path", |doc, _| {
         let canvas = doc.bounds();
         let sel = doc.selection.clone();

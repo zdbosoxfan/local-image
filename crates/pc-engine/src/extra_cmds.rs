@@ -123,6 +123,7 @@ fn stroke(s: &mut Session, p: &Value) -> Result<Value> {
     // Stroke keeps its layer behaviour for channel views; an explicit mask target edits that mask.
     let pixels = Value::Null;
     let target = if crate::commands::is_mask_target(p) { p } else { &pixels };
+    let color = crate::linear_light::paint_color(s, target, color);
     s.edit("Stroke", |doc, _| {
         let canvas = doc.bounds();
         let (w, h) = (canvas.width() as usize, canvas.height() as usize);
@@ -237,7 +238,7 @@ pub(crate) fn clouds_value(x: f32, y: f32, base: f32, seed: u32) -> f32 {
 
 /// Filter › Render › Clouds / Difference Clouds, between the foreground and background colours.
 fn clouds(s: &mut Session, p: &Value, difference: bool) -> Result<Value> {
-    let (fg, bg) = (s.tools.foreground, s.tools.background);
+    let [fg, bg] = [s.tools.foreground, s.tools.background].map(|c| crate::linear_light::paint_color(s, &Value::Null, c));
     let seed = p.get("seed").and_then(Value::as_u64).unwrap_or(0) as u32;
     let size = s.active().map_or(256.0, |d| d.doc.size.width.max(d.doc.size.height) as f32);
     let base = (size / 4.0).clamp(16.0, 512.0);
@@ -695,14 +696,18 @@ pub fn specs() -> Vec<CommandSpec> {
             let id = layer_param(s, p)?;
             let d = s.active().ok_or(EngineError::NoDocument)?;
             let l = d.doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+            let mut effects = l.effects.clone();
+            crate::color_cmds::effect_colors(&mut effects.items, &mut crate::linear_light::picking(&d.doc));
             let style = crate::CopiedStyle {
-                effects: l.effects.clone(),
+                effects,
                 blend: l.blend,
                 fill: l.fill_opacity,
                 blend_if: l.blend_if.clone(),
                 excluded_channels: l.excluded_channels,
                 mode: d.doc.mode,
-                patterns: l.effects.items.iter().filter_map(|fx| crate::pattern_cmds::of_effect(s, fx)).collect(),
+                patterns: (l.effects.items.iter().filter_map(|fx| crate::pattern_cmds::of_effect(s, fx)))
+                    .map(|pattern| crate::linear_light::picked_pattern(&d.doc, pattern))
+                    .collect(),
             };
             s.style_clipboard = Some(style);
             Ok(Value::Null)
@@ -719,13 +724,14 @@ pub fn specs() -> Vec<CommandSpec> {
             },
             |s, p| {
                 let id = layer_param(s, p)?;
-                let style = s.style_clipboard.clone().ok_or(EngineError::Other("no layer style has been copied".into()))?;
+                let mut style = s.style_clipboard.clone().ok_or(EngineError::Other("no layer style has been copied".into()))?;
                 s.edit("Paste Layer Style", |doc, _| {
+                    crate::color_cmds::effect_colors(&mut style.effects.items, &mut crate::linear_light::storing(doc));
                     let same_mode = doc.mode == style.mode;
                     let mut blend_if = photocraft_doc::BlendIf::default();
                     blend_if.set(0, style.blend_if.get(0));
-                    for pat in &style.patterns {
-                        crate::pattern_cmds::ensure_in_doc(doc, pat);
+                    for pattern in std::mem::take(&mut style.patterns) {
+                        crate::pattern_cmds::ensure_in_doc(doc, &crate::linear_light::stored_pattern(doc, pattern));
                     }
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     l.effects = style.effects;

@@ -604,7 +604,8 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
         });
     }
     let (dx, dy) = ((center.0 - w * scale / 2.0).round(), (center.1 - h * scale / 2.0).round());
-    let mut px = flattened_checked(&src, fmt, "file.place")?;
+    let source_bounds = src.bounds();
+    let mut px = flattened_checked(&crate::linear_light::toned_like(src, &d.doc)?, fmt, "file.place")?;
     if (scale - 1.0).abs() > 1e-9 {
         px = resize_surface(&px, scale, scale, Resample::Bicubic);
     }
@@ -617,7 +618,7 @@ fn place_decoded_with(s: &mut Session, name: &str, bytes: Vec<u8>, linked: Optio
         None => SmartSource::Embedded { file_name: file_name(name), bytes: Arc::new(bytes) },
     };
     let mut so = SmartObject::new(source, Affine { m: [scale, 0.0, 0.0, scale, dx, dy] }, Some(px));
-    so.source_size = crate::smart_cmds::linked_size(&so, src.bounds());
+    so.source_size = crate::smart_cmds::linked_size(&so, source_bounds);
     let layer_name = stem(name);
     let label = if matches!(so.source, SmartSource::Linked { .. }) { "Place Linked" } else { PLACE_EMBEDDED };
     let id = s.edit(label, |doc, active| {
@@ -956,8 +957,9 @@ fn load_files_into_stack(s: &mut Session, p: &Value) -> Result<Value> {
     stack.metadata.xmp = base.metadata.xmp.clone();
     let fmt = stack.pixel_format();
     // Layers are stored bottom first, so the first file goes in last.
-    for (name, d) in docs.iter().rev() {
-        stack.layers.push(Layer::new(name.clone(), LayerContent::Raster(flattened_checked(d, fmt, cmd)?)));
+    for (name, d) in docs.into_iter().rev() {
+        let d = crate::linear_light::toned_like(d, &stack)?;
+        stack.layers.push(Layer::new(name, LayerContent::Raster(flattened_checked(&d, fmt, cmd)?)));
     }
     let n = stack.layers.len();
     if p.get("createSmartObject").and_then(Value::as_bool).unwrap_or(false) {

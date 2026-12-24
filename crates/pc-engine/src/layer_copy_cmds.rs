@@ -219,6 +219,7 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     crate::vector_packages::symbols::transfer_definitions(&sdoc, &ddoc, &mut copies)?;
     // Smart objects imported from a PSD re-render from the files in these blocks.
     copies.metadata.psd_global_blocks = sdoc.metadata.psd_global_blocks.clone();
+    copies.patterns = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
     // A shape without a cache has no bounds to place it by: render it in the source's space.
     prepare_shapes(&mut copies.layers, &sdoc, false);
     let centred = p.get("center").and_then(Value::as_bool).unwrap_or(false);
@@ -230,26 +231,16 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         Rect::EMPTY
     };
-    if (copies.mode, &copies.icc_profile) != (ddoc.mode, &ddoc.icc_profile) {
+    crate::color_cmds::convert_with_depth(&mut copies, ddoc.depth, |copies| {
+        if (copies.mode, &copies.icc_profile) == (ddoc.mode, &ddoc.icc_profile) {
+            return Ok(());
+        }
         // Untagged documents are read in the working space they are shown in, so the copies keep
         // their look on the destination's canvas.
-        let untagged = s.color.untagged_profile(&copies);
+        let untagged = s.color.untagged_profile(copies);
         let profile = s.color.document_profile(&ddoc);
-        crate::color_cmds::convert_document_from(&mut copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
-    }
-    if copies.depth != ddoc.depth {
-        crate::image_cmds::for_each_surface(&mut copies.layers, true, &mut |surf, _| {
-            let f = surf.format().with_sample(ddoc.depth);
-            *surf = surf.convert(f);
-        });
-    }
-    if copies.depth != ddoc.depth {
-        for master in &mut copies.symbols {
-            crate::image_cmds::for_each_surface(&mut master.layers, true, &mut |surf, _| {
-                *surf = surf.convert(surf.format().with_sample(ddoc.depth));
-            });
-        }
-    }
+        crate::color_cmds::convert_document_from(copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)
+    })?;
     let new_canvas = copies.bounds() != ddoc.bounds();
     prepare_shapes(&mut copies.layers, &ddoc, new_canvas);
     // Placement: centred on the destination's canvas, centred on a point, or offset from where
@@ -279,12 +270,11 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     if !copies.symbols.is_empty() {
         crate::vector_packages::symbols::validation::document(&copies).map_err(|e| EngineError::Other(e.to_string()))?;
     }
-    let patterns: Vec<_> = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
     let linked = linked_files_to_land(&mut copies, &ddoc);
     s.set_active(dest);
     let label = if ids.len() == 1 { "Duplicate Layer" } else { "Duplicate Layers" };
     let edited = s.edit(label, |doc, active| {
-        doc.patterns.extend(patterns);
+        doc.patterns.extend(copies.patterns);
         doc.symbols.extend(copies.symbols);
         doc.metadata.psd_global_blocks.extend(linked);
         let mut above = *active;

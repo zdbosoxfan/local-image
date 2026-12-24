@@ -215,8 +215,8 @@ fn keep_frame(frames: &mut Vec<Surface>, surface: Surface, kept_bytes: &mut u64)
 }
 
 /// Load frames from `path`: a single image (1 frame), or a directory of images (sorted = an image
-/// sequence). Each becomes a full raster frame in the document's format.
-fn load_frames(path: &str, fmt: photocraft_color::PixelFormat) -> Result<Vec<Surface>> {
+/// sequence). Each becomes a full raster frame in `target`'s format.
+fn load_frames(path: &str, target: &Document) -> Result<Vec<Surface>> {
     let p = std::path::Path::new(path);
     let is_img = |f: &std::path::Path| {
         matches!(
@@ -250,7 +250,8 @@ fn load_frames(path: &str, fmt: photocraft_color::PixelFormat) -> Result<Vec<Sur
         let name = f.to_string_lossy();
         let bytes = crate::file_cmds::read_file(&name)?;
         let doc = photocraft_io::import(&name, &bytes).map_err(|e| EngineError::Other(format!("`{}`: {e}", f.display())))?.document;
-        keep_frame(&mut frames, crate::file_cmds::flattened_checked(&doc, fmt, "footage import")?, &mut kept_bytes)?;
+        let doc = crate::linear_light::toned_like(doc, target)?;
+        keep_frame(&mut frames, crate::file_cmds::flattened_checked(&doc, target.pixel_format(), "footage import")?, &mut kept_bytes)?;
     }
     Ok(frames)
 }
@@ -263,7 +264,7 @@ fn new_from_file(s: &mut Session, p: &Value) -> Result<Value> {
         .to_string();
     let fps = crate::timeline_cmds::fps_param("layer.videoLayers.newVideoLayerFromFile", p)?.unwrap_or(30.0);
     let fmt = s.active().ok_or(EngineError::NoDocument)?.doc.pixel_format();
-    let frames = load_frames(&path, fmt)?;
+    let frames = load_frames(&path, &s.active().ok_or(EngineError::NoDocument)?.doc)?;
     let n = frames.len();
     let id = s.edit("New Video Layer from File", |doc, active| {
         if doc.timeline.is_none() {
@@ -291,8 +292,7 @@ fn replace_footage(s: &mut Session, p: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .ok_or_else(|| EngineError::BadParams { cmd: "layer.videoLayers.replaceFootage".into(), msg: "need `path`".into() })?
         .to_string();
-    let fmt = s.active().ok_or(EngineError::NoDocument)?.doc.pixel_format();
-    let frames = load_frames(&path, fmt)?;
+    let frames = load_frames(&path, &s.active().ok_or(EngineError::NoDocument)?.doc)?;
     edit_video(s, "Replace Footage", move |v, _| {
         v.frames = frames;
         v.source = photocraft_doc::VideoSource::File { path: path.clone() };
@@ -312,7 +312,7 @@ fn interpret_footage(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn reload_frame(s: &mut Session, _p: &Value) -> Result<Value> {
     // Reload the whole stack from its file source (what a frame reload needs for a sequence).
-    let (src, fmt) = {
+    let src = {
         let st = s.active().ok_or(EngineError::NoDocument)?;
         let id = st.active_layer.ok_or(EngineError::NoDocument)?;
         let v = st
@@ -320,12 +320,12 @@ fn reload_frame(s: &mut Session, _p: &Value) -> Result<Value> {
             .layer(id)
             .and_then(|l| l.video.as_ref())
             .ok_or_else(|| EngineError::BadParams { cmd: "layer.videoLayers.reloadFrame".into(), msg: "not a video layer".into() })?;
-        (v.source.clone(), st.doc.pixel_format())
+        v.source.clone()
     };
     let photocraft_doc::VideoSource::File { path } = src else {
         return Err(EngineError::BadParams { cmd: "layer.videoLayers.reloadFrame".into(), msg: "this layer has no file source to reload".into() });
     };
-    let frames = load_frames(&path, fmt)?;
+    let frames = load_frames(&path, &s.active().ok_or(EngineError::NoDocument)?.doc)?;
     edit_video(s, "Reload Frame", move |v, _| {
         v.frames = frames;
         Ok(())
@@ -340,7 +340,7 @@ fn frames_to_layers(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| EngineError::BadParams { cmd: "file.import.videoFramesToLayers".into(), msg: "need `path`".into() })?
         .to_string();
     let fmt = s.active().ok_or(EngineError::NoDocument)?.doc.pixel_format();
-    let frames = load_frames(&path, fmt)?;
+    let frames = load_frames(&path, &s.active().ok_or(EngineError::NoDocument)?.doc)?;
     let n = frames.len();
     s.edit("Video Frames to Layers", |doc, active| {
         let mut above = *active;
@@ -397,6 +397,7 @@ fn render_video(s: &mut Session, p: &Value) -> Result<Value> {
                 t.current = f;
             }
             sync(&mut doc);
+            let doc = crate::linear_light::encoded_for_output(doc)?;
             let surf = crate::file_cmds::flattened(&doc, fmt)?;
             let mut px = vec![[0.0f32; 4]; w * h];
             surf.read_rgba_into(bounds, &mut px);

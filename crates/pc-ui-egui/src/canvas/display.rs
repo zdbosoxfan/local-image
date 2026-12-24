@@ -145,7 +145,7 @@ fn pixel_display_doc(app: &mut PhotocraftApp, idx: usize) -> (std::sync::Arc<Doc
         && let LayerContent::Adjustment(a) = &l.content
     {
         let kind = photocraft_engine::commands::adjustment_kind(a);
-        let preview = photocraft_engine::adjust_params::from_params(kind, params, Some(a), st.doc.mode).unwrap_or_else(|_| a.clone());
+        let preview = photocraft_engine::linear_light::adjustment_from_params(&st.doc, kind, params, Some(a)).unwrap_or_else(|_| a.clone());
         let mut doc = (*st.doc).clone();
         if let Some(lm) = doc.layer_mut(*layer) {
             lm.content = LayerContent::Adjustment(preview);
@@ -792,7 +792,7 @@ pub(super) fn ensure_proxy_preview(app: &mut PhotocraftApp, idx: usize) -> Optio
         let l = proxy.layer(layer)?;
         let LayerContent::Adjustment(a) = &l.content else { return None };
         let kind = photocraft_engine::commands::adjustment_kind(a);
-        let preview = photocraft_engine::adjust_params::from_params(kind, &params, Some(a), proxy.mode).unwrap_or_else(|_| a.clone());
+        let preview = photocraft_engine::linear_light::adjustment_from_params(&proxy, kind, &params, Some(a)).unwrap_or_else(|_| a.clone());
         let mut p = (*proxy).clone();
         if let Some(lm) = p.layer_mut(layer) {
             lm.content = LayerContent::Adjustment(preview);

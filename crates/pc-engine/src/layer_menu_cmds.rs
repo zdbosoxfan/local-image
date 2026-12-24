@@ -228,20 +228,9 @@ fn mask_all_objects(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let doc = d.doc.clone();
     let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
-    let region: Option<Region> = match layer.surface() {
-        Some(surf) if matches!(layer.content, LayerContent::Raster(_)) => {
-            photocraft_algo::segment::subject::select_subject(&photocraft_algo::segment::SurfaceSampler(surf), doc.bounds())
-        }
-        _ => {
-            struct Composite<'a>(&'a Document);
-            impl photocraft_algo::segment::Sampler for Composite<'_> {
-                fn rgba(&self, r: Rect) -> Vec<[f32; 4]> {
-                    photocraft_compose::render(self.0, r).px
-                }
-            }
-            photocraft_algo::segment::subject::select_subject(&Composite(&doc), doc.bounds())
-        }
-    };
+    let composite = !matches!(layer.content, LayerContent::Raster(_));
+    let region: Option<Region> =
+        crate::smartselect_cmds::with_doc_sampler(&doc, Some(id), composite, |smp, doc| photocraft_algo::segment::subject::select_subject(smp, doc.bounds()));
     let region = region.ok_or_else(|| other("no objects were found"))?;
     let bbox = region.bbox;
     s.edit("Mask All Objects", |doc, _| {

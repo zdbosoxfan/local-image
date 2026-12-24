@@ -118,7 +118,7 @@ pub fn open_editor(app: &mut PhotocraftApp, ctx: &egui::Context, layer: u64, sm:
     // Image › Adjustments editor, like the filters below.
     if crate::adjust_dialog::has_dialog(&f.command) {
         if let Some(id) = crate::adjust_dialog::open(app, &f.command) {
-            edit_filter(app, id, layer, index, &f.params);
+            edit_filter(app, id, layer, index, &f.command, &f.params);
         }
         return;
     }
@@ -126,13 +126,17 @@ pub fn open_editor(app: &mut PhotocraftApp, ctx: &egui::Context, layer: u64, sm:
         return;
     }
     let Some(id) = crate::filter_dialog::open(app, &f.command) else { return };
-    edit_filter(app, id, layer, index, &f.params);
+    edit_filter(app, id, layer, index, &f.command, &f.params);
 }
 
 /// Hands the open dialog `id` the smart filter's recorded `params` and makes OK update that
 /// filter (`layer.smartFilter.setParams`, see [`confirm_command`]) instead of adding another.
-fn edit_filter(app: &mut PhotocraftApp, id: u64, layer: u64, index: usize, params: &Value) {
+fn edit_filter(app: &mut PhotocraftApp, id: u64, layer: u64, index: usize, command: &str, params: &Value) {
     let mode = app.session.active().map(|s| s.doc.mode);
+    let params = &match app.session.active() {
+        Some(s) => photocraft_engine::linear_light::picked_filter(&s.doc, command, params.clone()),
+        None => params.clone(),
+    };
     if let Some(d) = app.ui.dialog_mut(id) {
         // The live preview would stack a second copy of the filter on the smart object.
         d.fields.remove("__preview");

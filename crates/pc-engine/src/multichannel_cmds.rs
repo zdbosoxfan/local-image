@@ -131,6 +131,7 @@ fn to_multichannel(s: &mut Session, _p: &Value) -> Result<Value> {
         };
         let per_px = cc.saturating_mul(4).saturating_add(ink_count.saturating_mul(8)).saturating_add(16);
         crate::allocation::check_dense(doc.bounds(), per_px, "converting to Multichannel")?;
+        crate::linear_light::merge_encoded(doc, active)?;
         let inks = inks_of(doc);
         let mut channels: Vec<AlphaChannel> = inks
             .iter()

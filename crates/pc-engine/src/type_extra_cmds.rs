@@ -510,15 +510,17 @@ fn resolve_missing(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn save_defaults(s: &mut Session) -> Result<Value> {
     let t = active_text(s).map_err(EngineError::Other)?;
-    let c = t.char_runs().first().map(|r| r.style.clone()).unwrap_or_default();
+    let mut c = t.char_runs().first().map(|r| r.style.clone()).unwrap_or_default();
     let pp = t.paragraph_runs().first().map(|r| r.style.clone()).unwrap_or_default();
+    crate::linear_light::picking(&s.active().ok_or(EngineError::NoDocument)?.doc)(&mut c.color);
     let out = json!({"font": c.font_family, "size": c.size_pt});
     s.type_defaults = Some((c, pp));
     Ok(out)
 }
 
 fn load_defaults(s: &mut Session, p: &Value) -> Result<Value> {
-    let (c, pp) = s.type_defaults.clone().ok_or(EngineError::Other("no default type styles have been saved".into()))?;
+    let (mut c, pp) = s.type_defaults.clone().ok_or(EngineError::Other("no default type styles have been saved".into()))?;
+    crate::linear_light::storing(&s.active().ok_or(EngineError::NoDocument)?.doc)(&mut c.color);
     with_text(s, p, "Load Default Type Styles", |t, _| {
         let n = t.text.len();
         style_range(t, 0, n, &|st| *st = c.clone());

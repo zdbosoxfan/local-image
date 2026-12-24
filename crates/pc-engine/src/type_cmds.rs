@@ -104,6 +104,14 @@ pub fn check_char_values(cmd: &str, p: &Value) -> Result<()> {
     Ok(())
 }
 
+/// [`apply_char_props`] for type in `doc`, which stores a given colour its own way.
+fn apply_char_props_in(doc: &Document, s: &mut CharStyle, p: &Value) {
+    apply_char_props(s, p);
+    if p.get("color").and_then(crate::commands::parse_color).is_some() {
+        crate::linear_light::storing(doc)(&mut s.color);
+    }
+}
+
 /// Applies character-style keys from JSON. Returns true if any key was present.
 pub fn apply_char_props(s: &mut CharStyle, p: &Value) -> bool {
     let mut any = false;
@@ -455,10 +463,12 @@ fn info(s: &Session, p: &Value) -> Result<Value> {
     };
     let text = &t.text;
     let mut at = 0;
+    let picked = crate::linear_light::picking(&d.doc);
     let runs: Vec<Value> = t
         .char_runs()
         .into_iter()
-        .map(|r| {
+        .map(|mut r| {
+            picked(&mut r.style.color);
             let v = json!({ "start": char_at(text, at), "end": char_at(text, at + r.len), "style": r.style });
             at += r.len;
             v
@@ -581,6 +591,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let fg = s.tools.foreground;
                 style.color = Color::rgba(fg[0], fg[1], fg[2], fg[3]);
                 apply_char_props(&mut style, p);
+                crate::linear_light::storing(&s.active().ok_or(EngineError::NoDocument)?.doc)(&mut style.color);
                 apply_para_props(&mut para, p);
                 let (shape, transform) = match p.get("box").and_then(Value::as_array) {
                     Some(b) if b.len() == 4 => {
@@ -695,7 +706,7 @@ pub fn specs() -> Vec<CommandSpec> {
                             let a = byte_at(&t.text, r.get("start").and_then(Value::as_u64).unwrap_or(0) as usize);
                             let b = byte_at(&t.text, r.get("end").and_then(Value::as_u64).map_or(usize::MAX, |x| x as usize));
                             style_range(t, a, b, &|st| {
-                                apply_char_props(st, r);
+                                apply_char_props_in(doc, st, r);
                             });
                         }
                     }
@@ -749,12 +760,12 @@ pub fn specs() -> Vec<CommandSpec> {
                 let id = layer_id(s, p)?;
                 check_kerning(p).map_err(|m| bad("type.setStyle", m))?;
                 check_char_values("type.setStyle", p)?;
-                with_text_layer(s, p, "Set Type Style", |t, _, _| {
+                with_text_layer(s, p, "Set Type Style", |t, doc, _| {
                     let (a, b) = range_param(&t.text, p);
                     let mut probe = CharStyle::default();
                     if apply_char_props(&mut probe, p) {
                         style_range(t, a, b, &|st| {
-                            apply_char_props(st, p);
+                            apply_char_props_in(doc, st, p);
                         });
                     }
                     let mut pprobe = ParagraphStyle::default();

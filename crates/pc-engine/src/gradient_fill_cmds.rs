@@ -17,6 +17,7 @@ use photocraft_doc::{Document, Fill, GradientMethod, GradientStyle, Layer, Layer
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
+use crate::color_cmds::fill_colors;
 use crate::commands::{CommandSpec, blend_from_str, layer_param};
 use crate::presets::gradients::{GradientPreset, transparency_param};
 use crate::{EngineError, Result, Session};
@@ -133,12 +134,16 @@ fn preset_param(s: &Session, p: &Value, cmd: &str) -> Result<GradientPreset> {
     s.presets.gradient.clone().with_transparency(p, cmd)
 }
 
-/// The fill and frame of gradient fill layer `id`.
+/// The fill and frame of gradient fill layer `id`, its colours as a picker shows them.
 fn gradient_of(s: &Session, id: LayerId, cmd: &str) -> Result<(Fill, Rect)> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let l = d.doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     match &l.content {
-        LayerContent::Fill(f @ Fill::Gradient { .. }) => Ok((f.clone(), photocraft_compose::fill_frame(l, d.doc.bounds()))),
+        LayerContent::Fill(f @ Fill::Gradient { .. }) => {
+            let mut fill = f.clone();
+            fill_colors(&mut fill, &mut crate::linear_light::picking(&d.doc));
+            Ok((fill, photocraft_compose::fill_frame(l, d.doc.bounds())))
+        }
         _ => Err(bad(cmd, format!("layer \"{}\" is not a gradient fill layer", l.name))),
     }
 }
@@ -279,7 +284,8 @@ pub fn new_layer(s: &Session, doc: &Document, p: &Value) -> Result<Layer> {
     let g = preset_param(s, p, CMD)?;
     let (stops, opacity_stops) = g.fill_stops(s.tools.foreground, s.tools.background);
     let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
-    let dither = p.get("dither").and_then(Value::as_bool).unwrap_or(true);
+    // As paint.gradient: no 8-bit noise in linear light.
+    let dither = p.get("dither").and_then(Value::as_bool).unwrap_or(true) && !crate::linear_light::holds_linear_light(doc);
     let opacity = num(p, "opacity").unwrap_or(100.0).clamp(0.0, 100.0) / 100.0;
     let blend = match p.get("mode").and_then(Value::as_str) {
         None | Some("") => photocraft_color::BlendMode::Normal,
@@ -290,8 +296,9 @@ pub fn new_layer(s: &Session, doc: &Document, p: &Value) -> Result<Layer> {
         return Err(bad(CMD, "the document is empty"));
     }
     let (angle, scale, offset) = gf::from_handles(style, from, to, canvas, 0.0);
-    let fill =
+    let mut fill =
         Fill::Gradient { method, stops, angle, scale: clamp_scale(scale), style, reverse, opacity_stops, midpoints: Vec::new(), offset, dither, align: false };
+    fill_colors(&mut fill, &mut crate::linear_light::storing(doc));
     let mut l = Layer::new(doc.next_layer_name("Gradient Fill"), LayerContent::Fill(fill));
     l.opacity = opacity;
     l.blend = blend;
@@ -377,9 +384,11 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     describe(s, id)
 }
 
-fn replace_fill(s: &mut Session, id: LayerId, label: &str, new: Fill) -> Result<()> {
+/// Gives fill layer `id` the fill `new`, whose colours are as a picker shows them.
+fn replace_fill(s: &mut Session, id: LayerId, label: &str, mut new: Fill) -> Result<()> {
     crate::commands::check_layer_unlocked(&s.active().ok_or(EngineError::NoDocument)?.doc, id, true)?;
     s.edit(label, |doc, _| {
+        fill_colors(&mut new, &mut crate::linear_light::storing(doc));
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         l.content = LayerContent::Fill(new);
         Ok(())

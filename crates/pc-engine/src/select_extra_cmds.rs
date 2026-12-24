@@ -9,7 +9,6 @@
 //!   reference point, or a warp (same params as `edit.transform.warp`).
 
 use photocraft_algo::segment::sky::{self, SkyParams};
-use photocraft_algo::segment::{Sampler, SurfaceSampler};
 use photocraft_algo::selection::{SelectionMode, combine_region};
 use photocraft_algo::transform::{Homography, Interp, QuadMap};
 use photocraft_algo::warp::warp_mesh_gray;
@@ -34,14 +33,6 @@ fn f(p: &Value, k: &str, d: f64) -> f64 {
 }
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
-}
-
-struct CompositeSampler<'a>(&'a Document);
-
-impl Sampler for CompositeSampler<'_> {
-    fn rgba(&self, r: Rect) -> Vec<[f32; 4]> {
-        photocraft_compose::render(self.0, r).px
-    }
 }
 
 // Sky
@@ -80,10 +71,7 @@ fn select_sky(s: &mut Session, p: &Value) -> Result<Value> {
                     crate::seg::region(area, &prob)
                 })
             } else {
-                match (all, layer) {
-                    (false, Some(surf)) => sky::select_sky(&SurfaceSampler(surf), canvas, params),
-                    _ => sky::select_sky(&CompositeSampler(&doc), canvas, params),
-                }
+                crate::smartselect_cmds::with_doc_sampler(&doc, active, all, |smp, _| sky::select_sky(smp, canvas, params))
             };
             ctx.check()?;
             Ok(region)

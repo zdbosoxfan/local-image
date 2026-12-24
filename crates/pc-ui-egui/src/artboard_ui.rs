@@ -135,7 +135,10 @@ pub fn properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, layer: &Layer) {
         if crate::widgets::dropdown(ui, &key("bg"), &mut bg, &opts, 120.0) {
             edit = Some(json!({"layer": layer.id.0, "background": bg}));
         }
-        if let ArtboardBackground::Custom(c) = a.background {
+        if let ArtboardBackground::Custom(mut c) = a.background {
+            if let Some(st) = app.session.active() {
+                photocraft_engine::linear_light::picking(&st.doc)(&mut c);
+            }
             let [r8, g8, b8, _] = c.to_rgba8();
             let mut rgb = [r8, g8, b8];
             if ui.color_edit_button_srgb(&mut rgb).changed() {

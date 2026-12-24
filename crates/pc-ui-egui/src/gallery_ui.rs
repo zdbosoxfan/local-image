@@ -12,7 +12,8 @@ use std::hash::{Hash, Hasher};
 
 use egui::{Align2, Color32, FontId, Rect as ERect, Sense, Stroke, TextureHandle, pos2, vec2};
 use photocraft_algo::{FilterParams, GALLERY_CATEGORIES, GalleryFilter};
-use photocraft_doc::LayerId;
+use photocraft_doc::{Document, LayerId};
+use photocraft_engine::linear_light::{encoded_surface, stored_filter};
 use photocraft_geom::Rect;
 use photocraft_raster::Surface;
 use serde_json::{Map, Value, json};
@@ -129,6 +130,8 @@ pub struct GalleryDialog {
     target: crate::command_feedback::SelectionTarget,
     pub layer: LayerId,
     layer_name: String,
+    /// The document the dialog was opened on: its colours and those of `src` are stored alike.
+    doc: std::sync::Arc<Document>,
     canvas: Rect,
     src: Surface,
     /// Apply order: index 0 runs first (shown at the bottom of the list).
@@ -228,6 +231,12 @@ fn render(src: &Surface, params: &Value) -> Surface {
     photocraft_algo::apply_in(src, &FilterParams::FilterGallery { effects }, b, b, None, b)
 }
 
+/// [`render`] for a view of the pixels `src` of a layer of `doc`: `params` hold picked colours.
+fn shown(doc: &Document, src: &Surface, params: &Value) -> Surface {
+    let params = stored_filter(doc, "filter.filterGallery", params.clone());
+    encoded_surface(doc, &render(src, &params)).into_owned()
+}
+
 fn image(surf: &Surface, w: usize, h: usize) -> egui::ColorImage {
     let mut px = vec![[0u8; 4]; w * h];
     for y in 0..h {
@@ -262,6 +271,7 @@ pub fn open(app: &mut PhotocraftApp) -> Result<(), String> {
         target: crate::command_feedback::SelectionTarget::capture(app).ok_or("no document")?,
         layer,
         layer_name,
+        doc: st.doc.clone(),
         canvas,
         src,
         effects,
@@ -378,7 +388,7 @@ fn update_preview(d: &mut GalleryDialog, ctx: &egui::Context, area: ERect) {
     }
     let t0 = crate::gpu_canvas::now_ms();
     let small = sample(&d.src, vis, k);
-    let out = render(&small, &params);
+    let out = shown(&d.doc, &small, &params);
     let (w, hgt) = (vis.width().div_ceil(k) as usize, vis.height().div_ceil(k) as usize);
     let img = image(&out, w, hgt);
     match &mut d.tex {
@@ -401,7 +411,7 @@ fn update_thumbs(d: &mut GalleryDialog, ctx: &egui::Context, budget: usize) {
             return;
         }
         let p = json!({"effects": [{"filter": f.key()}], "foreground": d.foreground, "background": d.background});
-        let out = render(&d.thumb_src, &p);
+        let out = shown(&d.doc, &d.thumb_src, &p);
         let b = d.thumb_src.content_bounds();
         let img = image(&out, b.x1.max(1) as usize, b.y1.max(1) as usize);
         d.thumbs[i] = Some(ctx.load_texture(format!("gallery-thumb-{}", f.key()), img, egui::TextureOptions::LINEAR));
@@ -729,6 +739,26 @@ mod tests {
         assert_eq!(app.distort.gallery.as_ref().unwrap().effects.len(), 2);
         control(&mut app, &json!({"cancel": true})).unwrap();
         assert_eq!(app.session.active().unwrap().history.past_len(), before + 1, "cancel records nothing");
+    }
+
+    #[test]
+    fn the_preview_of_linear_light_looks_as_the_canvas_will() {
+        let mut app = app();
+        app.run("image.mode.bits32", json!({})).unwrap();
+        app.run("tools.setColors", json!({"foreground": "#85c828", "background": "#204080"})).unwrap();
+        open(&mut app).unwrap();
+        let d = app.distort.gallery.as_mut().unwrap();
+        *d.cur() = EffectLayer::new(GalleryFilter::StainedGlass);
+        let (params, layer, area) = (d.params(), d.layer, d.canvas);
+        let mut preview = vec![[0; 4]; area.width() as usize * area.height() as usize];
+        shown(&d.doc, &sample(&d.src, area, 1), &params).read_rgba8_into(area, &mut preview);
+        app.run("filter.filterGallery", params).unwrap();
+        let doc = &app.session.active().unwrap().doc;
+        let mut canvas = preview.clone();
+        encoded_surface(doc, doc.layer(layer).unwrap().surface().unwrap()).read_rgba8_into(area, &mut canvas);
+        let off = preview.iter().flatten().zip(canvas.iter().flatten()).map(|(p, c)| p.abs_diff(*c)).max().unwrap();
+        assert!(off <= 1, "the preview is off by {off}");
+        assert!(preview.iter().any(|p| p[..3].iter().zip([133, 200, 40]).all(|(p, w)| p.abs_diff(w) <= 1)), "no pixel has the foreground colour");
     }
 
     #[test]

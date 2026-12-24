@@ -164,6 +164,7 @@ fn clear_selected(doc: &mut Document, id: LayerId, background: [f32; 4]) -> Resu
 /// Cut / Clear on a layer: makes the selected pixels transparent. The Background can't hold
 /// transparency, so there the area is filled with the background colour instead (Photoshop).
 pub(crate) fn clear_area(doc: &mut Document, id: LayerId, area: Rect, sel: Option<&Surface>, background: [f32; 4]) -> Result<()> {
+    let background = crate::linear_light::stored_color(doc, background);
     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
     let bg = crate::extra_cmds::is_background(l);
     let surf = l.surface_mut().ok_or(EngineError::Other("the active layer has no pixels".into()))?;

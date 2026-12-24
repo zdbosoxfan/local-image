@@ -163,7 +163,7 @@ pub fn begin(app: &mut PhotocraftApp, ctx: &egui::Context, command: &str) -> Res
     if app.ui.transform.is_some() {
         return Err("finish Free Transform first".into());
     }
-    let (layer, surface, _) = crate::distort_ui::active_pixels(app)?;
+    let (layer, surface, _) = crate::distort_ui::preview_pixels(app)?;
     let st = app.session.active().ok_or("no document")?;
     let l = st.doc.layer(layer).ok_or("no layer")?;
     // Sized by what is covered, as the command sizes it.

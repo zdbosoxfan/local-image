@@ -243,7 +243,7 @@ fn replace_pixels(doc: &mut Document, document: Option<&Path>, layer: LayerId, p
         let source = SmartSource::Embedded { file_name: crate::file_cmds::file_name(path), bytes: Arc::new(bytes) };
         return crate::smart_cmds::replace_placed_contents(doc, layer, source, Affine { m: [sx, 0.0, 0.0, sy, f64::from(dx), f64::from(dy)] });
     }
-    let img = crate::file_cmds::flattened(&src, fmt)?;
+    let img = crate::file_cmds::flattened(&crate::linear_light::toned_like(src, doc)?, fmt)?;
     let scaled = if (sx - 1.0).abs() > 1e-9 || (sy - 1.0).abs() > 1e-9 { resize_surface(&img, sx, sy, Resample::Bicubic) } else { img };
     let placed = translate_surface(&scaled, dx, dy);
     let placed = if clip { photocraft_algo::resample::crop_surface(&placed, target) } else { placed };

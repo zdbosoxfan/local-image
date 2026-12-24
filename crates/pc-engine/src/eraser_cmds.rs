@@ -12,11 +12,12 @@ use photocraft_color::{ColorMode, SampleType};
 use photocraft_doc::{Document, Layer, LayerContent, LayerId};
 use photocraft_geom::Rect;
 use photocraft_paint::Stroke;
-use photocraft_paint::bg_erase::{BgEraseSettings, apply_background_eraser};
+use photocraft_paint::bg_erase::{BgEraseSettings, apply_background_eraser_by};
 use photocraft_paint::replace::{Limits, Sampling};
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{Tones, with_tone};
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -112,7 +113,7 @@ fn magic_eraser(s: &mut Session, p: &Value) -> Result<Value> {
     let region = sel::wand_region_within(&img, area, (x, y), 1, tolerance, contiguous, anti_alias, None, distance);
     drop(img);
     let Some(region) = region else { return Ok(damage(s, Rect::EMPTY, false)) };
-    let bg = s.tools.background;
+    let bg = crate::linear_light::paint_color(s, &Value::Null, s.tools.background);
     let dmg = s.edit("Magic Eraser", |doc, _| {
         let selection = doc.selection.clone();
         unlock_background(doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?);
@@ -140,8 +141,8 @@ fn background_eraser(s: &mut Session, p: &Value) -> Result<Value> {
         limits: enum_param(p, CMD, "limits", Limits::Contiguous, "discontiguous|contiguous|findEdges")?,
         tolerance: number(p, CMD, "tolerance", 50.0, 0.0..=100.0)? as f32 / 100.0,
         protect_foreground: flag(p, "protectForegroundColor", false),
-        foreground: s.tools.foreground,
-        background: s.tools.background,
+        foreground: crate::linear_light::paint_color(s, &Value::Null, s.tools.foreground),
+        background: crate::linear_light::paint_color(s, &Value::Null, s.tools.background),
     };
     let id = active_pixel_layer(s, CMD)?;
     {
@@ -157,10 +158,11 @@ fn background_eraser(s: &mut Session, p: &Value) -> Result<Value> {
     let stroke = Stroke { brush, points: pts };
     let dmg = s.edit("Background Eraser", |doc, _| {
         let selection = doc.selection.clone();
+        let tones = Tones::picked(doc);
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         unlock_background(l);
         let surf = l.surface_mut().ok_or_else(|| bad(CMD, "not a pixel layer"))?;
-        apply_background_eraser(surf, &stroke, &bs, selection.as_ref()).map_err(|e| bad(CMD, e.to_string()))
+        with_tone(tones.as_ref(), |compare| apply_background_eraser_by(surf, &stroke, &bs, compare, selection.as_ref())).map_err(|e| bad(CMD, e.to_string()))
     })?;
     Ok(damage(s, dmg, true))
 }

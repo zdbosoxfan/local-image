@@ -15,6 +15,7 @@ use photocraft_raster::{Surface, from_rgba_into, to_rgba};
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{Tones, picked_pixels, store_like};
 use crate::{EngineError, Result, Session};
 
 /// Built-in Color Lookup looks `(id, label)`.
@@ -294,11 +295,13 @@ fn shadows_highlights_params(p: &Value) -> ShadowsHighlights {
 }
 
 fn replace_color(s: &mut Session, p: &Value) -> Result<Value> {
-    let c = crate::commands::color_param("adjust.replaceColor", p, "color", s.tools.foreground)?;
+    let [r, g, b, _] = crate::commands::color_param("adjust.replaceColor", p, "color", s.tools.foreground)?;
+    let tones = s.active().and_then(|d| Tones::picked_target(&d.doc, p));
     let fuzz = num(p, "fuzziness", 40.0).clamp(0.0, 200.0);
     let (h, sat, l) = (num(p, "hue", 0.0).clamp(-180.0, 180.0), num(p, "saturation", 0.0).clamp(-100.0, 100.0), num(p, "lightness", 0.0).clamp(-100.0, 100.0));
     rgba_edit(s, "Replace Color", p, |px, _| {
-        tone::replace_color(px, [c[0], c[1], c[2]], fuzz, h, sat, l);
+        let mask = photocraft_algo::selection::color_range(&picked_pixels(tones.as_ref(), px), [r, g, b], fuzz);
+        tone::shift_masked(px, &mask, h, sat, l);
     })
 }
 
@@ -334,7 +337,8 @@ fn match_color(s: &mut Session, p: &Value) -> Result<Value> {
         Some(i) if i >= 0 => {
             let d = s.documents().get(i as usize).ok_or_else(|| bad(CMD, format!("no document {i}")))?;
             let layer = p.get("sourceLayer").and_then(Value::as_u64);
-            let (px, mask) = stats_pixels(&d.doc, layer, p.get("useSelectionInSource").and_then(Value::as_bool).unwrap_or(false))?;
+            let (mut px, mask) = stats_pixels(&d.doc, layer, p.get("useSelectionInSource").and_then(Value::as_bool).unwrap_or(false))?;
+            store_like(&d.doc, s.active().map(|d| &*d.doc), px.as_flattened_mut(), 4, 3);
             Some(tone::lab_stats(&px, mask.as_deref()).ok_or_else(|| bad(CMD, "the source has no opaque pixels"))?)
         }
         _ => None,

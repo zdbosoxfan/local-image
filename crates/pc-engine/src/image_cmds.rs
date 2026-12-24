@@ -65,6 +65,15 @@ pub(crate) fn convert_layers_depth(layers: &mut [Layer], depth: SampleType) {
     });
 }
 
+/// [`convert_layers_depth`] for the layers and symbols of `doc`, which becomes a document of `depth`.
+pub(crate) fn convert_trees_depth(doc: &mut Document, depth: SampleType) {
+    if doc.depth != depth {
+        convert_layers_depth(&mut doc.layers, depth);
+        doc.symbols.iter_mut().for_each(|def| convert_layers_depth(&mut def.layers, depth));
+        doc.depth = depth;
+    }
+}
+
 pub(crate) fn for_each_layer(layers: &mut [Layer], f: &mut dyn FnMut(&mut Layer)) {
     for l in layers {
         f(l);
@@ -411,7 +420,7 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
     // An odd change on a centred axis drops the half pixel toward zero, as Photoshop does.
     let dx = ((nw as f64 - ow) * ax).trunc() as i32;
     let dy = ((nh as f64 - oh) * ay).trunc() as i32;
-    let ext = extension_color(s, p)?;
+    let ext = crate::linear_light::stored_color(&s.active().ok_or(EngineError::NoDocument)?.doc, extension_color(s, p)?);
     s.edit("Canvas Size", |doc, _| {
         translate_doc(doc, "image.canvasSize", dx, dy)?;
         // As in Photoshop, a Canvas Size that changes the size drops the selection.
@@ -559,11 +568,12 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     let canvas = d.doc.bounds();
     check_render_limit(&d.doc, "trim")?;
     let buf = photocraft_compose::flatten(&d.doc);
+    let px = crate::linear_light::picked_pixels(crate::linear_light::Tones::picked(&d.doc).as_ref(), &buf.px);
     let based = p.get("basedOn").and_then(Value::as_str).unwrap_or("transparent");
     let w = canvas.width() as usize;
     let reference = match based {
-        "topLeft" => Some(buf.px[0]),
-        "bottomRight" => buf.px.last().copied(),
+        "topLeft" => Some(px[0]),
+        "bottomRight" => px.last().copied(),
         _ => None,
     };
     // Transparency is judged on the image as stored at its depth: alpha under half a step rounds to 0.
@@ -577,7 +587,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         Some(r) => (0..4).any(|c| (q[c] * q[3] - r[c] * r[3]).abs() > 0.5 / 255.0 || (c == 3 && (q[3] - r[3]).abs() > 0.5 / 255.0)),
     };
     let mut b = Rect::EMPTY;
-    for (i, q) in buf.px.iter().enumerate() {
+    for (i, q) in px.iter().enumerate() {
         if differs(*q) {
             let (x, y) = ((i % w) as i32, (i / w) as i32);
             b = if b.is_empty() { Rect::new(x, y, x + 1, y + 1) } else { b.union(&Rect::new(x, y, x + 1, y + 1)) };
@@ -607,22 +617,22 @@ fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value> {
 
 /// Image → Mode → 8/16/32 Bits/Channel.
 fn convert_depth(s: &mut Session, depth: SampleType) -> Result<Value> {
-    let current = s.active().ok_or(EngineError::NoDocument)?.doc.depth;
-    if current == depth {
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    if doc.depth == depth {
         // History::record clears redo even when an edit closure leaves the document unchanged.
         return Ok(Value::Null);
     }
+    let profile = s.color.document_profile(doc);
     s.edit("Bit Depth", |doc, _| {
-        convert_layers_depth(&mut doc.layers, depth);
-        for def in &mut doc.symbols {
-            convert_layers_depth(&mut def.layers, depth);
+        if doc.depth == SampleType::F32 {
+            crate::linear_light::encode_document(doc, depth);
         }
+        convert_trees_depth(doc, depth);
         for ch in doc.channels.iter_mut().chain(doc.quick_mask.as_mut()) {
             let f = ch.surface.format().with_sample(depth);
             ch.surface = ch.surface.convert(f);
         }
-        doc.depth = depth;
-        Ok(())
+        if depth == SampleType::F32 { crate::linear_light::decode_document(doc, &profile) } else { Ok(()) }
     })?;
     Ok(Value::Null)
 }

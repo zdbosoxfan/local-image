@@ -11,9 +11,11 @@ use photocraft_algo::segment::{Sampler, SurfaceSampler, focus, grabcut, quick, s
 use photocraft_algo::selection::{Region, SelectionMode, combine_region};
 use photocraft_doc::{Document, Layer, LayerContent, LayerId, LayerMask};
 use photocraft_geom::Rect;
+use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{Tones, picked_pixels};
 use crate::{EngineError, Result, Session};
 use lightcraft_sysmem::JobCtl;
 
@@ -38,12 +40,17 @@ fn bad(cmd: &str, msg: &str) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
 }
 
-/// Composite of all visible layers.
-struct CompositeSampler<'a>(&'a Document);
+/// Samples a layer's surface, or the composite (`None`), in the values a picker shows.
+struct DocSampler<'a> {
+    doc: &'a Document,
+    surface: Option<&'a Surface>,
+    tones: Option<Tones>,
+}
 
-impl Sampler for CompositeSampler<'_> {
+impl Sampler for DocSampler<'_> {
     fn rgba(&self, r: Rect) -> Vec<[f32; 4]> {
-        photocraft_compose::render(self.0, r).px
+        let px = self.surface.map_or_else(|| photocraft_compose::render(self.doc, r).px, |s| SurfaceSampler(s).rgba(r));
+        if self.tones.is_some() { picked_pixels(self.tones.as_ref(), &px).into_owned() } else { px }
     }
 }
 
@@ -57,10 +64,8 @@ fn with_sampler<R>(s: &Session, all_layers: bool, f: impl FnOnce(&dyn Sampler, &
 /// Runs `f` with a sampler over `layer`'s pixels in `doc` (or the composite with `all_layers`, or
 /// when the layer has no pixels).
 pub(crate) fn with_doc_sampler<R>(doc: &Document, layer: Option<LayerId>, all_layers: bool, f: impl FnOnce(&dyn Sampler, &Document) -> R) -> R {
-    match (all_layers, layer.and_then(|id| doc.layer(id)).and_then(Layer::surface)) {
-        (false, Some(surf)) => f(&SurfaceSampler(surf), doc),
-        _ => f(&CompositeSampler(doc), doc),
-    }
+    let surface = layer.filter(|_| !all_layers).and_then(|id| doc.layer(id)).and_then(Layer::surface);
+    f(&DocSampler { doc, surface, tones: Tones::picked(doc) }, doc)
 }
 
 /// Stores `region` combined with the current selection by `m` as one history step.

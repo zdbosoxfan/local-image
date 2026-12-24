@@ -542,13 +542,23 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
 // these controls, so each edits the selected layer the same way (`shape.edit`).
 
 /// The active layer when it is a shape layer.
+/// Its colours are as a picker shows them.
 pub fn active_shape(app: &PhotocraftApp) -> Option<(photocraft_doc::LayerId, photocraft_doc::vector::ShapeLayer)> {
     let st = app.session.active()?;
     let id = st.active_layer?;
     match &st.doc.layer(id)?.content {
-        LayerContent::Shape(sh) => Some((id, sh.clone())),
+        LayerContent::Shape(sh) => Some((id, picked_shape(&st.doc, sh))),
         _ => None,
     }
+}
+
+/// `sh`, a shape of `doc`, with its colours as a picker shows them.
+pub fn picked_shape(doc: &Document, sh: &photocraft_doc::vector::ShapeLayer) -> photocraft_doc::vector::ShapeLayer {
+    let mut sh = sh.clone();
+    let mut pick = photocraft_engine::linear_light::picking(doc);
+    let paints = sh.fill.iter_mut().chain(sh.stroke.iter_mut().map(|s| &mut s.paint));
+    paints.for_each(|paint| photocraft_engine::color_cmds::fill_colors(paint, &mut pick));
+    sh
 }
 
 /// One `shape.edit` per gesture: edits sharing a key coalesce into one history step.
@@ -759,6 +769,7 @@ pub fn shape_layer_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> bool {
     let doc = st.doc.clone();
     let Some(layer) = doc.layer(id) else { return false };
     let LayerContent::Shape(sh) = &layer.content else { return false };
+    let sh = &picked_shape(&doc, sh);
     let mut edit = tool_paint::controls(ui, sh, id);
     if is_shape_tool(app.ui.tool) || app.ui.tool == Tool::Pen {
         tool_paint::adopt(app, sh, edit.as_mut());
@@ -897,8 +908,8 @@ fn swatch_opening(ui: &mut egui::Ui, fill: Option<&photocraft_doc::Fill>, tip: &
 /// Properties panel for a shape layer: Appearance (fill, stroke) and the shape's geometry: W, H,
 /// X, Y for any shape, and the live shape's corner radii, sides or line weight.
 pub fn shape_properties(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: photocraft_doc::LayerId) {
-    let Some(sh) = app.session.active().and_then(|s| s.doc.layer(id)).and_then(|l| match &l.content {
-        LayerContent::Shape(sh) => Some(sh.clone()),
+    let Some(sh) = app.session.active().and_then(|s| match &s.doc.layer(id)?.content {
+        LayerContent::Shape(sh) => Some(picked_shape(&s.doc, sh)),
         _ => None,
     }) else {
         return;

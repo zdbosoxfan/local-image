@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use photocraft_algo::magnetic::{self, Settings, Tracer};
-use photocraft_algo::selection as sel;
 use photocraft_doc::{ColorMode, DocId, Document, LayerId};
 use photocraft_geom::Rect;
 use serde_json::{Value, json};
@@ -80,13 +79,7 @@ impl EdgeSource {
 
 /// Straight RGBA8 pixels of `r` from the layer, or the visible composite without one.
 fn read(doc: &Document, layer: Option<LayerId>, r: Rect) -> Vec<[u8; 4]> {
-    match layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()) {
-        Some(surface) => sel::rgba8_image(surface, r),
-        None => {
-            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            photocraft_compose::render(doc, r).px.iter().map(|p| p.map(q)).collect()
-        }
-    }
+    crate::linear_light::picked_rgba8(doc, layer.and_then(|id| doc.layer(id)).and_then(|l| l.surface()), r)
 }
 
 fn bad(msg: impl Into<String>) -> EngineError {

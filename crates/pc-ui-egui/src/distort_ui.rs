@@ -77,6 +77,13 @@ pub(crate) fn active_pixels(app: &PhotocraftApp) -> Result<(LayerId, Surface, bo
     }
 }
 
+/// [`active_pixels`] for a view to draw: with encoded colours.
+pub(crate) fn preview_pixels(app: &PhotocraftApp) -> Result<(LayerId, Surface, bool), String> {
+    let (id, surface, smart) = active_pixels(app)?;
+    let doc = &app.session.active().ok_or("no document")?.doc;
+    Ok((id, photocraft_engine::linear_light::encoded_surface(doc, &surface).into_owned(), smart))
+}
+
 /// The document with layer `id` hidden (what shows behind a live preview of that layer).
 pub(crate) fn without_layer(doc: &Document, id: LayerId) -> Arc<Document> {
     let mut d = doc.clone();

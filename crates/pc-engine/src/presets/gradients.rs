@@ -86,7 +86,12 @@ impl GradientPreset {
     }
 
     /// RGBA stops for painting: colour and transparency stops merged (see [`apply_opacity`]).
-    pub fn resolve(&self, fg: [f32; 4], bg: [f32; 4]) -> Vec<(f32, [f32; 4])> {
+    pub fn resolve(&self, fg: [f32; 4], bg: [f32; 4]) -> Stops {
+        apply_opacity(self.opaque_stops(fg, bg), &self.opacity)
+    }
+
+    /// The colour stops (live colours resolved now, sorted) without the transparency stops.
+    fn opaque_stops(&self, fg: [f32; 4], bg: [f32; 4]) -> Stops {
         let rgb = |c: StopColor| match c {
             StopColor::Foreground => [fg[0], fg[1], fg[2], 1.0],
             StopColor::Background => [bg[0], bg[1], bg[2], 1.0],
@@ -97,7 +102,7 @@ impl GradientPreset {
         if cs.is_empty() {
             cs = vec![(0.0, [fg[0], fg[1], fg[2], 1.0]), (1.0, [bg[0], bg[1], bg[2], 1.0])];
         }
-        apply_opacity(cs, &self.opacity)
+        cs
     }
 
     /// Colour stops (live colours resolved now, sorted, opaque) and opacity stops (sorted; empty
@@ -387,7 +392,9 @@ pub fn tool_stops(s: &Session, p: &Value) -> Result<Option<Stops>> {
         Some(preset) => preset.clone().with_transparency(p, CMD)?,
         None => GradientPreset::from_params("Custom", p, CMD)?,
     };
-    Ok(Some(g.resolve(s.tools.foreground, s.tools.background)))
+    let stored = |c| crate::linear_light::paint_color(s, p, c);
+    let colors = g.opaque_stops(s.tools.foreground, s.tools.background).into_iter().map(|(t, c)| (t, stored(c))).collect();
+    Ok(Some(apply_opacity(colors, &g.opacity)))
 }
 
 /// The preset named by `"preset"` (else the current gradient), or explicit `"stops"`.
@@ -424,8 +431,10 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("applyToLayer").and_then(Value::as_bool).unwrap_or(true)
         && let Some(id) = active_gradient_fill(s)
     {
-        let (stops_new, opacity_new) = g.fill_stops(s.tools.foreground, s.tools.background);
+        let (mut stops_new, opacity_new) = g.fill_stops(s.tools.foreground, s.tools.background);
         s.edit("Change Gradient Fill", |doc, _| {
+            let store = crate::linear_light::storing(doc);
+            stops_new.iter_mut().for_each(|(_, c)| store(c));
             if let Some(l) = doc.layer_mut(id)
                 && let LayerContent::Fill(Fill::Gradient { stops, opacity_stops, midpoints, .. }) = &mut l.content
             {
@@ -449,7 +458,8 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     let style = crate::layer_style::gradient_style(p.get("style").and_then(Value::as_str).unwrap_or("linear"));
     let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
     let id = s.edit("New Gradient Fill Layer", |doc, active| {
-        let fill = Fill::gradient(stops, angle, scale, style, reverse);
+        let mut fill = Fill::gradient(stops, angle, scale, style, reverse);
+        crate::color_cmds::fill_colors(&mut fill, &mut crate::linear_light::storing(doc));
         let id = doc.insert_above(*active, Layer::new(doc.next_layer_name("Gradient Fill"), LayerContent::Fill(fill)));
         *active = Some(id);
         Ok(id)

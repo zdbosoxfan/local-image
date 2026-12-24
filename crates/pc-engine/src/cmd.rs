@@ -14,7 +14,7 @@ mod ops;
 mod params;
 pub(crate) use adjust_params::inject_kind;
 pub use adjust_params::{adjustment_from_params, adjustment_kind};
-use adjust_params::{destructive_adjust, doc_mode, new_adjustment};
+use adjust_params::{destructive_adjust, new_adjustment};
 pub(crate) use enabled::{always, has_paintable, is_mask_target, paint_surface};
 use enabled::{can_redo, can_undo, has_doc, has_layer, has_pixel_layer, has_pixel_or_channel, has_selection};
 pub use layer_params::blend_from_str;
@@ -573,7 +573,7 @@ fn build() -> Vec<CommandSpec> {
             Ok(Value::Null)
         }),
         cmd!("layer.newFillLayer.solidColor", "Solid Color…", ["Layer", "New Fill Layer"], None, r##"{"color":"#rrggbb"=foreground}"##, has_doc, |s, p| {
-            let c = color_param("layer.newFillLayer.solidColor", p, "color", s.tools.foreground)?;
+            let c = crate::linear_light::paint_color(s, p, color_param("layer.newFillLayer.solidColor", p, "color", s.tools.foreground)?);
             let id = s.edit("New Color Fill Layer", |doc, active| {
                 let l = Layer::new(doc.next_layer_name("Color Fill"), LayerContent::Fill(Fill::Solid(Color::rgba(c[0], c[1], c[2], c[3]))));
                 let id = doc.insert_above(*active, l);
@@ -590,8 +590,8 @@ fn build() -> Vec<CommandSpec> {
             r##"{"from":"#rrggbb","to":"#rrggbb","angle":deg=90,"style":"linear|radial|angle|reflected|diamond","reverse":bool}"##,
             has_doc,
             |s, p| {
-                let a = color_param("layer.newFillLayer.gradient", p, "from", s.tools.foreground)?;
-                let b = color_param("layer.newFillLayer.gradient", p, "to", s.tools.background)?;
+                let a = crate::linear_light::paint_color(s, p, color_param("layer.newFillLayer.gradient", p, "from", s.tools.foreground)?);
+                let b = crate::linear_light::paint_color(s, p, color_param("layer.newFillLayer.gradient", p, "to", s.tools.background)?);
                 let angle = crate::gradient_fill_cmds::angle_param("layer.newFillLayer.gradient", p, 90.0)?;
                 let style = crate::layer_style::gradient_style(p.get("style").and_then(Value::as_str).unwrap_or("linear"));
                 let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
@@ -613,19 +613,19 @@ fn build() -> Vec<CommandSpec> {
         cmd!("layer.setAdjustment", "Adjustment Properties", [], None, r##"{"layer":id?, …params of that adjustment kind}"##, has_layer, |s, p| {
             let id = layer_param(s, p)?;
             s.edit("Modify Adjustment", |doc, _| {
-                let mode = doc.mode;
-                let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
-                let LayerContent::Adjustment(adj) = &mut l.content else { return Err(EngineError::Other("not an adjustment layer".into())) };
+                let l = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+                let LayerContent::Adjustment(adj) = &l.content else { return Err(EngineError::Other("not an adjustment layer".into())) };
                 if matches!(adj, Adjustment::Unsupported { .. }) {
                     return Err(EngineError::Other("this adjustment can't be edited (kept as imported)".into()));
                 }
                 let kind = adjustment_kind(adj);
                 // No params resets to the defaults; otherwise params merge over the current values.
-                *adj = if crate::adjust_params::user_keys(p).is_empty() {
-                    crate::adjust_params::default_for(kind, mode)?
+                let new = if crate::adjust_params::user_keys(p).is_empty() {
+                    crate::adjust_params::default_for(kind, doc.mode)?
                 } else {
-                    crate::adjust_params::from_params(kind, p, Some(adj), mode)?
+                    crate::linear_light::adjustment_from_params(doc, kind, p, Some(adj))?
                 };
+                doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?.content = LayerContent::Adjustment(new);
                 Ok(())
             })?;
             Ok(Value::Null)
@@ -835,7 +835,7 @@ fn build() -> Vec<CommandSpec> {
             label: "Read Composite Pixel",
             menu: &[],
             shortcut: None,
-            params: r##"{"x":i32,"y":i32}"##,
+            params: r##"{"x":i32,"y":i32} → [r,g,b,a], encoded as a picked colour is (also where the document stores linear light)"##,
             enabled: has_doc,
             run: |s, p| {
                 let coord = |k: &str| i32::try_from(int(p, k).unwrap_or(0)).map_err(|_| bad("document.pixel", format!("{k} must fit in 32 bits")));
@@ -843,7 +843,7 @@ fn build() -> Vec<CommandSpec> {
                 let d = s.active().ok_or(EngineError::NoDocument)?;
                 // At i32::MAX the 1x1 rect saturates to empty: a pixel that far out is transparent.
                 let px = photocraft_compose::render(&d.doc, Rect::from_xywh(x, y, 1, 1)).px.first().copied().unwrap_or_default();
-                Ok(json!(px))
+                Ok(json!(crate::linear_light::picked_color(&d.doc, px)))
             },
             journal: false,
         },
@@ -918,7 +918,10 @@ fn build() -> Vec<CommandSpec> {
             enabled: has_doc,
             run: |s, p| {
                 let kind = p.get("__kind").and_then(Value::as_str).unwrap_or("invert").to_string();
-                let adj = crate::adjust_params::from_params(&kind, p, None, doc_mode(s))?;
+                let adj = match s.active() {
+                    Some(d) => crate::linear_light::adjustment_from_params(&d.doc, &kind, p, None)?,
+                    None => crate::adjust_params::from_params(&kind, p, None, ColorMode::Rgb)?,
+                };
                 new_adjustment(s, adj)
             },
             journal: true,
@@ -956,8 +959,10 @@ fn build() -> Vec<CommandSpec> {
                         params.remove(key);
                     }
                 }
-                let mode = if gray_target { ColorMode::Grayscale } else { doc_mode(s) };
-                let adj = crate::adjust_params::from_params(&kind, &tone, None, mode)?;
+                let adj = match s.active() {
+                    Some(d) if !gray_target => crate::linear_light::adjustment_from_params(&d.doc, &kind, &tone, None)?,
+                    _ => crate::adjust_params::from_params(&kind, &tone, None, ColorMode::Grayscale)?,
+                };
                 let label = adj.label().to_string();
                 destructive_adjust(s, &label, adj, p)
             },

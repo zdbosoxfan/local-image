@@ -1708,7 +1708,10 @@ fn poll_ase(app: &mut PhotocraftApp) {
     app.vector_runtime.ase = None;
     let (capture, result) = result;
     match result {
-        Ok((palette, warnings)) => {
+        Ok((mut palette, warnings)) => {
+            if let Some(st) = app.session.active() {
+                crate::swatches_doc::book_colors(&mut palette, photocraft_engine::linear_light::storing(&st.doc));
+            }
             let request = photocraft_engine::vector_packages::colours::Request {
                 capture,
                 action: photocraft_engine::vector_packages::colours::Action::Import { palette, replace: false },
@@ -1726,6 +1729,8 @@ fn poll_ase(app: &mut PhotocraftApp) {
     }
 }
 
+#[cfg(test)]
+mod ase_tests;
 #[cfg(test)]
 mod preference_tests {
     use super::*;

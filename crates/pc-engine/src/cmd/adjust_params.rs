@@ -56,10 +56,6 @@ pub fn adjustment_from_params(kind: &str, p: &Value) -> Adjustment {
         .unwrap_or(Adjustment::Invert)
 }
 
-pub(super) fn doc_mode(s: &Session) -> ColorMode {
-    s.active().map_or(ColorMode::Rgb, |d| d.doc.mode)
-}
-
 /// Commands generated from a table share one `run` fn; the kind is recovered from the id.
 pub(crate) fn inject_kind(id: &str, params: Value) -> Value {
     let kind = id.strip_prefix("layer.newAdjustmentLayer.").or_else(|| id.strip_prefix("image.adjustments."));

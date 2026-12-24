@@ -37,7 +37,7 @@ pub fn document(d: &DocState) -> Value {
         "isolatedLayers": d.isolated_layers.iter().map(|l| l.0).collect::<Vec<_>>(),
         "hasSelection": doc.selection.is_some(),
         "selectionBounds": doc.selection.as_ref().map(|s| { let r = s.content_bounds(); [r.x0, r.y0, r.width() as i32, r.height() as i32] }),
-        "layers": doc.layers.iter().rev().map(|l| layer_sel(l, &selected)).collect::<Vec<_>>(),
+        "layers": crate::linear_light::picked_layers(doc).iter().rev().map(|l| layer_sel(l, &selected)).collect::<Vec<_>>(),
         "history": d.history.entries(),
         "canUndo": d.history.can_undo(),
         "canRedo": d.history.can_redo(),

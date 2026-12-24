@@ -9,6 +9,7 @@ use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{Tones, picked_pixels};
 use crate::{EngineError, Result, Session};
 
 fn has_doc(s: &Session) -> std::result::Result<(), String> {
@@ -28,7 +29,7 @@ fn mode(p: &Value) -> SelectionMode {
     SelectionMode::parse(p.get("mode").and_then(Value::as_str).unwrap_or("replace"))
 }
 
-/// RGBA pixels the tools sample: the composite, or the active layer.
+/// RGBA pixels the tools sample, in the values a picker shows: the composite, or the active layer.
 fn sample_pixels(s: &Session, all_layers: bool) -> Result<(Rect, Vec<[f32; 4]>)> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let area = d.doc.bounds();
@@ -39,15 +40,16 @@ fn sample_pixels(s: &Session, all_layers: bool) -> Result<(Rect, Vec<[f32; 4]>)>
         return Err(EngineError::Other("the canvas is too large to sample for a selection".into()));
     }
     let layer = d.active_layer.and_then(|id| d.doc.layer(id)).and_then(|l| l.surface());
-    match (all_layers, layer) {
+    let px = match (all_layers, layer) {
         (false, Some(surf)) => {
             let len = usize::try_from(len).map_err(|_| EngineError::Other("the canvas is too large to sample for a selection".into()))?;
             let mut px = crate::allocation::filled(len, [0.0f32; 4], "sampling pixels for a selection")?;
             surf.read_rgba_into(area, &mut px);
-            Ok((area, px))
+            px
         }
-        _ => Ok((area, photocraft_compose::render(&d.doc, area).px)),
-    }
+        _ => photocraft_compose::render(&d.doc, area).px,
+    };
+    Ok((area, if let Some(tones) = Tones::picked(&d.doc) { picked_pixels(Some(&tones), &px).into_owned() } else { px }))
 }
 
 fn set_selection(s: &mut Session, label: &str, area: Rect, mask: Vec<f32>, m: SelectionMode) -> Result<Value> {
@@ -68,13 +70,7 @@ pub(crate) fn sample_rgba8(s: &Session, all_layers: bool) -> Result<(Rect, Vec<[
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let area = d.doc.bounds();
     let layer = d.active_layer.and_then(|id| d.doc.layer(id)).and_then(|l| l.surface());
-    match (all_layers, layer) {
-        (false, Some(surf)) => Ok((area, sel::rgba8_image(surf, area))),
-        _ => {
-            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            Ok((area, photocraft_compose::render(&d.doc, area).px.iter().map(|p| p.map(q)).collect()))
-        }
-    }
+    Ok((area, crate::linear_light::picked_rgba8(&d.doc, layer.filter(|_| !all_layers), area)))
 }
 
 fn magic_wand(s: &mut Session, p: &Value) -> Result<Value> {

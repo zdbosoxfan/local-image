@@ -1,7 +1,8 @@
 //! Recolor Artwork dialog hook. Original GPL-3.0-or-later egui UI; the host supplies the menu
 //! and canvas preview router. Rows use egui typed drag/drop, all commits return a captured
 //! Plan for one journaled command. Closing, Escape or stale captures discard detached previews.
-use photocraft_doc::{Color, LayerId};
+use photocraft_doc::{Color, Document, LayerId};
+use photocraft_engine::linear_light::{picking, storing};
 use photocraft_engine::vector_packages::{
     colours::{Access, Preview},
     recolor::{self, Method, Plan},
@@ -25,7 +26,7 @@ impl State {
     pub fn open(&mut self, s: &Session, access: Access, ids: &[LayerId]) -> Result<()> {
         let plan = recolor::begin(s, access, ids)?;
         self.count = plan.colors.len();
-        self.hex = row_hex(&plan);
+        self.hex = row_hex(&s.active().ok_or(EngineError::NoDocument)?.doc, &plan);
         self.plan = Some(plan);
         self.generation = self.generation.wrapping_add(1);
         self.preview = None;
@@ -43,12 +44,14 @@ impl State {
         self.dirty = false;
     }
 }
-fn hex(c: Color) -> String {
+/// The hex text of a colour of `doc`, as a picker shows it.
+fn hex(doc: &Document, mut c: Color) -> String {
+    picking(doc)(&mut c);
     c.to_rgba8()[..3].iter().map(|v| format!("{v:02X}")).collect()
 }
 /// The hex text shown for each row's assigned colour.
-fn row_hex(plan: &Plan) -> Vec<String> {
-    plan.rows.iter().map(|r| hex(r.to)).collect()
+fn row_hex(doc: &Document, plan: &Plan) -> Vec<String> {
+    plan.rows.iter().map(|r| hex(doc, r.to)).collect()
 }
 fn valid_hex(value: &str) -> bool {
     value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -57,10 +60,13 @@ fn valid_hex(value: &str) -> bool {
 fn valid_group(save_group: bool, name: &str) -> bool {
     !save_group || photocraft_doc::vector_design::swatches::validate_name(name).is_ok()
 }
-fn color_button(ui: &mut egui::Ui, color: &mut Color) -> bool {
-    let mut bytes = color.to_rgba8();
+fn color_button(ui: &mut egui::Ui, doc: &Document, color: &mut Color) -> bool {
+    let mut shown = *color;
+    picking(doc)(&mut shown);
+    let mut bytes = shown.to_rgba8();
     if ui.color_edit_button_srgba_unmultiplied(&mut bytes).changed() {
         *color = Color::rgba(bytes[0] as f32 / 255., bytes[1] as f32 / 255., bytes[2] as f32 / 255., bytes[3] as f32 / 255.);
+        storing(doc)(color);
         true
     } else {
         false
@@ -76,6 +82,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
         state.error = Some(tl!("Document changed; start again").into());
         return Err(EngineError::Other(tl!("Document changed; start again").into()));
     }
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
     let escape = crate::shortcut_dispatch::Focus::of(ctx) == crate::shortcut_dispatch::Focus::None && ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut result = None;
     let mut cancel = false;
@@ -90,7 +97,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                     match plan.reduce(state.count, plan.seed) {
                         Ok(()) => {
                             state.dirty = true;
-                            state.hex = row_hex(plan);
+                            state.hex = row_hex(doc, plan);
                         }
                         Err(e) => error = Some(e.to_string()),
                     }
@@ -110,15 +117,17 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                         ui.horizontal(|ui| {
                             ui.label(format!("{} {}", tl!("Row"), row + 1));
                             for &i in &plan.rows[row].from {
-                                let [r, g, b, a] = plan.colors[i].color.to_rgba8();
+                                let mut source = plan.colors[i].color;
+                                picking(doc)(&mut source);
+                                let [r, g, b, a] = source.to_rgba8();
                                 ui.dnd_drag_source(egui::Id::new(("recolor_source", i)), i, |ui| {
                                     ui.add(egui::Button::new(format!("{} {}", tl!("Colour"), i + 1)).fill(egui::Color32::from_rgba_unmultiplied(r, g, b, a)));
                                 });
                             }
                             ui.label(tl!("Assign"));
-                            if color_button(ui, &mut plan.rows[row].to) {
+                            if color_button(ui, doc, &mut plan.rows[row].to) {
                                 state.dirty = true;
-                                state.hex[row] = hex(plan.rows[row].to);
+                                state.hex[row] = hex(doc, plan.rows[row].to);
                             }
                             let value = &mut state.hex[row];
                             let response = ui.add(egui::TextEdit::singleline(value).desired_width(70.).id(egui::Id::new(("recolor_hex", row))));
@@ -130,6 +139,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                                 let alpha = plan.rows[row].to.alpha;
                                 plan.rows[row].to =
                                     Color::rgba(((value >> 16) & 255) as f32 / 255., ((value >> 8) & 255) as f32 / 255., (value & 255) as f32 / 255., alpha);
+                                storing(doc)(&mut plan.rows[row].to);
                                 state.dirty = true;
                             }
                             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, format!("{} {}", tl!("Assign Row"), row + 1)));
@@ -144,13 +154,13 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
                 if ui.button(tl!("Randomize Order")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_order(plan.seed);
-                    state.hex = row_hex(plan);
+                    state.hex = row_hex(doc, plan);
                     state.dirty = true;
                 }
                 if ui.button(tl!("Randomize Saturation/Brightness")).clicked() {
                     plan.seed = plan.seed.wrapping_add(1);
                     plan.randomize_saturation_brightness(plan.seed);
-                    state.hex = row_hex(plan);
+                    state.hex = row_hex(doc, plan);
                     state.dirty = true;
                 }
             });
@@ -184,7 +194,7 @@ pub fn dialog(ctx: &egui::Context, s: &Session, access: Access, state: &mut Stat
             match plan.move_color(color, row) {
                 Ok(()) => {
                     state.dirty = true;
-                    state.hex = row_hex(plan);
+                    state.hex = row_hex(doc, plan);
                 }
                 Err(e) => error = Some(e.to_string()),
             }

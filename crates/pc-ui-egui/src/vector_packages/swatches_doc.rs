@@ -2,7 +2,9 @@
 //! Affinity Global Colors and Illustrator Swatches. `app_tab` routes returned events through
 //! Session::execute and the app's file dialogs. Previews never mutate Session.
 use egui::{Color32, Sense};
-use photocraft_doc::{Color, Fill, GradientStyle};
+use photocraft_doc::{Color, Document, Fill, GradientStyle};
+use photocraft_engine::color_cmds::fill_colors;
+use photocraft_engine::linear_light::{picking, storing};
 use photocraft_engine::vector_packages::colours::{self, Access, Action, Capture, PaintTarget, Preview, Request, Swatch, SwatchBook, SwatchGroup, SwatchId};
 use photocraft_engine::{EngineError, Result, Session};
 use std::collections::BTreeSet;
@@ -52,9 +54,17 @@ impl State {
         self.editor.is_some()
     }
 }
-fn chip(ui: &mut egui::Ui, paint: &Fill) -> egui::Response {
+/// Applies `f` to every colour of a palette: `picking` before it leaves a document for a file or
+/// another palette, `storing` when it comes into one.
+pub(crate) fn book_colors(book: &mut SwatchBook, mut f: impl FnMut(&mut Color)) {
+    book.swatches.iter_mut().for_each(|swatch| fill_colors(&mut swatch.paint, &mut f));
+}
+/// The paint of a swatch of `doc` as a tile, in the colours a picker shows.
+fn chip(ui: &mut egui::Ui, doc: &Document, paint: &Fill) -> egui::Response {
+    let mut paint = paint.clone();
+    fill_colors(&mut paint, &mut picking(doc));
     let (r, painter) = ui.allocate_painter(egui::vec2(28., 24.), Sense::click());
-    match paint {
+    match &paint {
         Fill::Solid(c) => {
             painter.rect_filled(r.rect, 2., Color32::from_rgba_unmultiplied(c.to_rgba8()[0], c.to_rgba8()[1], c.to_rgba8()[2], c.to_rgba8()[3]));
         }
@@ -85,26 +95,35 @@ fn edited_color(mode: photocraft_doc::ColorMode, bytes: [u8; 4]) -> Color {
     };
     Color { mode, c, alpha: f32::from(bytes[3]) / 255. }
 }
-fn edit_color(ui: &mut egui::Ui, c: &mut Color) -> bool {
-    let mut bytes = c.to_rgba8();
+fn edit_color(ui: &mut egui::Ui, doc: &Document, c: &mut Color) -> bool {
+    let mut shown = *c;
+    picking(doc)(&mut shown);
+    let mut bytes = shown.to_rgba8();
     if ui.color_edit_button_srgba_unmultiplied(&mut bytes).changed() {
         *c = edited_color(c.mode, bytes);
+        storing(doc)(c);
         true
     } else {
         false
     }
 }
 /// Red, green and blue rows for an RGB colour; other colour modes show none.
-fn rgb_rows(ui: &mut egui::Ui, c: &mut Color) -> bool {
+fn rgb_rows(ui: &mut egui::Ui, doc: &Document, c: &mut Color) -> bool {
     let mut changed = false;
     if c.mode == photocraft_doc::ColorMode::Rgb {
+        let mut shown = *c;
+        picking(doc)(&mut shown);
         for (index, label) in [(0, tl!("Swatch Red")), (1, tl!("Swatch Green")), (2, tl!("Swatch Blue"))] {
             ui.horizontal(|ui| {
                 ui.label(label);
-                let r = ui.add(egui::DragValue::new(&mut c.c[index]).range(0.0..=1.0).speed(0.01));
+                let r = ui.add(egui::DragValue::new(&mut shown.c[index]).range(0.0..=1.0).speed(0.01));
                 changed |= r.changed();
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, label));
             });
+        }
+        if changed {
+            storing(doc)(&mut shown);
+            *c = shown;
         }
     }
     changed
@@ -152,7 +171,8 @@ pub(crate) fn app_tab(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui) -> std:
 /// fill/stroke proxy; `targets` captures its exact paint locations (including gradient stops).
 pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targets: &[PaintTarget], state: &mut State) -> Result<Option<Event>> {
     let capture = Capture::begin(s)?;
-    let book = (access.read)(&s.active().ok_or(EngineError::NoDocument)?.doc)?;
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    let book = (access.read)(doc)?;
     if state.editor.as_ref().is_some_and(|r| r.capture != capture) {
         state.cancel();
         state.error = Some(tl!("Document changed; start again").into());
@@ -182,7 +202,9 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
             event = Some(Event::ImportAse(capture));
         }
         if ui.button(tl!("Export ASE…")).clicked() {
-            event = Some(Event::ExportAse(book.clone()));
+            let mut book = book.clone();
+            book_colors(&mut book, picking(doc));
+            event = Some(Event::ExportAse(book));
         }
         if ui.button(tl!("Recolor Artwork…")).clicked() {
             event = Some(Event::Recolor);
@@ -238,7 +260,7 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
             for w in grouped.get(&group.map(|g| g.id)).into_iter().flatten() {
                 ui.push_id(w.id.0, |ui| {
                     ui.horizontal(|ui| {
-                        let r = chip(ui, &w.paint).on_hover_text(&w.name);
+                        let r = chip(ui, doc, &w.paint).on_hover_text(&w.name);
                         let mut selected = state.selected.contains(&w.id);
                         let label = ui.checkbox(&mut selected, &w.name);
                         if selected {
@@ -278,8 +300,8 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                 });
                 match &mut swatch.paint {
                     Fill::Solid(c) => {
-                        changed |= edit_color(ui, c);
-                        changed |= rgb_rows(ui, c);
+                        changed |= edit_color(ui, doc, c);
+                        changed |= rgb_rows(ui, doc, c);
                         changed |= ui.checkbox(&mut swatch.global, tl!("Global Colour")).changed();
                         if ui.checkbox(&mut swatch.spot, tl!("Spot Colour")).changed() {
                             changed = true;
@@ -297,8 +319,8 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
                             ui.push_id(i, |ui| {
                                 ui.horizontal(|ui| {
                                     changed |= ui.add(egui::DragValue::new(at).range(0.0..=1.0)).changed();
-                                    changed |= edit_color(ui, c);
-                                    changed |= rgb_rows(ui, c);
+                                    changed |= edit_color(ui, doc, c);
+                                    changed |= rgb_rows(ui, doc, c);
                                 });
                             });
                         }

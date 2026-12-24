@@ -5,6 +5,7 @@ use egui::Modifiers;
 use egui::{Color32, Key, Sense, Ui};
 use photocraft_doc::vector_design::appearance::{Appearance, AppearanceItem, FillItem, StrokeItem};
 use photocraft_doc::{Color, Fill, LayerId, ShapeStroke};
+use photocraft_engine::linear_light::{picking, storing};
 use photocraft_engine::vector_toolbar_layout::{self as layout, Preset};
 use photocraft_engine::{EngineError, Result, Session, vector_packages::appearance::Gesture};
 use serde::{Deserialize, Serialize};
@@ -312,7 +313,10 @@ pub fn widget(ui: &mut Ui, state: &mut State, s: &mut Session, ids: &[LayerId], 
             Some(Fill::Gradient { stops, .. }) => stops.first().map(|(_, c)| *c),
             _ => None,
         };
-        let colour = colour.map_or(Color32::TRANSPARENT, |c| {
+        let colour = colour.map_or(Color32::TRANSPARENT, |mut c| {
+            if let Some(st) = s.active() {
+                picking(&st.doc)(&mut c);
+            }
             let rgb = c.to_rgb();
             Color32::from_rgba_unmultiplied((rgb[0] * 255.) as u8, (rgb[1] * 255.) as u8, (rgb[2] * 255.) as u8, (c.alpha * 255.) as u8)
         });
@@ -372,10 +376,11 @@ pub fn widget(ui: &mut Ui, state: &mut State, s: &mut Session, ids: &[LayerId], 
             if ui.button(tl!("Apply paint colour")).clicked() {
                 result = (|| {
                     let rgb = li_color::Rgb8::from_hex(state.hex.trim()).ok_or_else(|| error("Enter six hexadecimal digits"))?;
-                    let colour = Color::rgb(rgb.0 as f32 / 255., rgb.1 as f32 / 255., rgb.2 as f32 / 255.);
+                    let mut colour = Color::rgb(rgb.0 as f32 / 255., rgb.1 as f32 / 255., rgb.2 as f32 / 255.);
                     if state.gesture.is_none() {
                         return Err(error("The gesture was cancelled; try again"));
                     }
+                    storing(&s.active().ok_or(EngineError::NoDocument)?.doc)(&mut colour);
                     state.apply(s, ids, &Action::Colour(colour))?;
                     state.colour_open = false;
                     Ok(())

@@ -17,6 +17,7 @@ use photocraft_doc::{Document, Layer, LayerContent, LayerId, TextLayer, TextStyl
 use serde_json::{Map, Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{attrs_color, picking, storing, text_style_colors};
 use crate::type_cmds::{apply_char_props, apply_para_props};
 use crate::vector_integration::refresh_text;
 use crate::{EngineError, Result, Session};
@@ -143,6 +144,13 @@ fn touched<T: serde::Serialize + Default + Clone>(perturbed: T, apply: impl Fn(&
     };
     let all_b = obj(&b);
     obj(&a).into_iter().filter(|(k, v)| k != "style_sheet" && all_b.get(k) == Some(v)).collect()
+}
+
+/// [`parse_attrs`] for the active document, which stores a given colour its own way.
+fn attrs_param(s: &Session, cmd: &str, p: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
+    let (mut c, pa) = parse_attrs(cmd, p.get("attrs").unwrap_or(&Value::Null))?;
+    attrs_color(&mut c, &storing(&s.active().ok_or(EngineError::NoDocument)?.doc));
+    Ok((c, pa))
 }
 
 /// Splits `attrs` into character and paragraph attribute sets. Keys may be model field names
@@ -424,7 +432,9 @@ fn para_json(d: &ParagraphStyleDef, styles: &TextStyles) -> Value {
 }
 
 fn list(s: &Session, p: &Value, paragraph: bool) -> Result<Value> {
-    let st = styles(s)?;
+    let mut st = styles(s)?;
+    // Colours as a picker shows them.
+    text_style_colors(&mut st, &picking(&s.active().ok_or(EngineError::NoDocument)?.doc));
     let cur = current(s, p);
     Ok(if paragraph {
         let mut v = vec![para_json(&st.basic, &st)];
@@ -440,7 +450,7 @@ fn list(s: &Session, p: &Value, paragraph: bool) -> Result<Value> {
 fn new_style(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
     let cmd = if paragraph { "type.paragraphStyle.new" } else { "type.characterStyle.new" };
     let mut st = styles(s)?;
-    let (mut ca, mut pa) = parse_attrs(cmd, p.get("attrs").unwrap_or(&Value::Null))?;
+    let (mut ca, mut pa) = attrs_param(s, cmd, p)?;
     // With a type layer targeted, the style starts from the text's formatting (as Photoshop).
     let from_text = p.get("fromSelection").and_then(Value::as_bool).unwrap_or(true);
     if from_text && let Some((run, para, _, _)) = sample(s, p) {
@@ -582,7 +592,7 @@ fn set_options(s: &mut Session, p: &Value, paragraph: bool) -> Result<Value> {
     let cmd = if paragraph { "type.paragraphStyle.set" } else { "type.characterStyle.set" };
     let mut st = styles(s)?;
     let id = lookup_id(cmd, &st, p, paragraph, paragraph)?;
-    let (ca, pa) = parse_attrs(cmd, p.get("attrs").unwrap_or(&Value::Null))?;
+    let (ca, pa) = attrs_param(s, cmd, p)?;
     let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(false);
     let clear: Vec<String> =
         p.get("clear").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();

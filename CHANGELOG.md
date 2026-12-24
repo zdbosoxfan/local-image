@@ -48,6 +48,17 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Changed
 
+- Image > Mode > 32 Bits/Channel makes the document hold linear light, as in Photoshop: blending,
+  blur and adjustments then work on light, and the document gets the linear version of its profile.
+  Each layer keeps its colours, and going back to 8 or 16 bits restores them and the profile, but
+  layers mix differently in light: half-transparent layers, soft edges, blend modes and adjustment
+  layers change the picture. Flatten the image first to keep its look exactly. Picked colours, hex
+  values and the Eyedropper keep meaning the colour you see. 32-bit documents saved before, and new
+  documents made at 32 bits, keep their values and their look. A PNG, TIFF or OpenEXR copy of a
+  converted document holds the linear values with the linear profile; JPEG and WebP copies and every
+  web export hold ordinary encoded colours.
+- Copying a layer into a document with a different profile and more bits per channel converts its
+  colours at the higher depth, so they can differ from before by up to about one 8-bit level.
 - Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
   while the model works: it runs in the background with progress in the status bar, Stop or Esc
   cancels it, and it is still one undo step.
@@ -190,6 +201,9 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Fixed
 
+- Documents in linear light, such as OpenEXR and Radiance HDR files, no longer look too dark in web
+  and Quick Export files, PDF, SVG and print, layer and file thumbnails and the Magic Wand's and AI
+  selections' view of the image, and a colour painted or filled in them is the colour picked.
 - While you paint with the masking brush, the tint shows the stroke's real Flow and Feather and no
   longer leaves gaps when you drag fast.
 - Two photos of one export whose names differ only in how an accent is encoded no longer replace or

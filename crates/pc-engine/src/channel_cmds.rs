@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::{channel_profile, holds_linear_light, store_like, stored_color, stored_coverage};
 use crate::{DocState, EngineError, Result, Session};
 
 #[cfg(test)]
@@ -318,13 +319,15 @@ fn source_layer(p: &Value) -> Option<LayerId> {
 }
 
 /// Planes of channel `r` from document `doc` (`layer` = None: merged). A composite gives one
-/// plane per colour channel; everything else gives one plane.
-fn ref_planes(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r: ChanRef) -> Result<Vec<Vec<f32>>> {
+/// plane per colour channel; everything else gives one plane. Colours come as `like` stores its
+/// own, or encoded when they are to become coverage (`None`).
+fn ref_planes(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r: ChanRef, like: Option<&Document>) -> Result<Vec<Vec<f32>>> {
     let area = doc.bounds();
     let colors = color_count(doc);
     Ok(match r {
         ChanRef::Composite | ChanRef::Color(_) => {
-            let (px, n) = native_pixels(doc, layer)?;
+            let (mut px, n) = native_pixels(doc, layer)?;
+            store_like(doc, like, &mut px, n, colors.min(n));
             let planes: Vec<Vec<f32>> = (0..colors).map(|c| px.chunks_exact(n).map(|p| p[c]).collect()).collect();
             match r {
                 ChanRef::Color(k) => vec![planes.get(k).cloned().ok_or_else(|| EngineError::Other(format!("no colour channel {k}")))?],
@@ -365,8 +368,8 @@ fn ref_planes(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r
 }
 
 /// One grayscale plane (composites reduce to luminosity, as in Calculations).
-fn gray_plane(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r: ChanRef) -> Result<Vec<f32>> {
-    let mut planes = ref_planes(doc, layer, active, r)?;
+fn gray_plane(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r: ChanRef, like: Option<&Document>) -> Result<Vec<f32>> {
+    let mut planes = ref_planes(doc, layer, active, r, like)?;
     if planes.len() == 1
         && let Some(only) = planes.pop()
     {
@@ -389,8 +392,8 @@ fn gray_plane(doc: &Document, layer: Option<LayerId>, active: Option<LayerId>, r
 }
 
 /// A source spec `{document?, layer?, channel, invert?}`, reduced to planes over the canvas of
-/// the active document (sizes must match, as in Photoshop).
-fn source(s: &Session, p: &Value, cmd: &str, gray: bool) -> Result<Vec<Vec<f32>>> {
+/// the active document (sizes must match, as in Photoshop). `like` as for [`ref_planes`].
+fn source(s: &Session, p: &Value, cmd: &str, gray: bool, like: Option<&Document>) -> Result<Vec<Vec<f32>>> {
     let di = doc_index(s, p, "document")?;
     let st = &s.documents()[di];
     let target = s.active().ok_or(EngineError::NoDocument)?;
@@ -399,7 +402,7 @@ fn source(s: &Session, p: &Value, cmd: &str, gray: bool) -> Result<Vec<Vec<f32>>
     }
     let r = p.get("channel").map_or(Some(ChanRef::Composite), |v| parse_ref(v, &st.doc)).ok_or_else(|| bad(cmd, "unknown `channel`"))?;
     let layer = source_layer(p);
-    let mut planes = if gray { vec![gray_plane(&st.doc, layer, st.active_layer, r)?] } else { ref_planes(&st.doc, layer, st.active_layer, r)? };
+    let mut planes = if gray { vec![gray_plane(&st.doc, layer, st.active_layer, r, like)?] } else { ref_planes(&st.doc, layer, st.active_layer, r, like)? };
     // Guard every caller (`.remove(0)` / `src[0]`) against an empty source.
     if planes.is_empty() {
         return Err(bad(cmd, "the source has no channels"));
@@ -474,7 +477,7 @@ fn mask_plane(s: &Session, p: &Value, cmd: &str) -> Result<Option<Vec<f32>>> {
     match source_spec(p, "mask", "mask") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Ok(None),
         Some(m) if m.get("channel").is_none_or(|c| c == "none") => Ok(None),
-        Some(m) => Ok(Some(source(s, &m, cmd, true)?.remove(0))),
+        Some(m) => Ok(Some(source(s, &m, cmd, true, None)?.remove(0))),
     }
 }
 
@@ -772,7 +775,7 @@ fn load_selection(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "missing `channel`"));
     }
     // Composite and colour channels load their luminosity / values, as ⌘-clicking them does.
-    let plane = source(s, p, cmd, true)?.into_iter().next().ok_or_else(|| bad(cmd, "the channel has no pixels"))?;
+    let plane = source(s, p, cmd, true, None)?.into_iter().next().ok_or_else(|| bad(cmd, "the channel has no pixels"))?;
     let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
     let label = match p.get("channel").and_then(|v| parse_ref(v, doc)) {
         Some(ChanRef::Transparency) => "Load Transparency",
@@ -926,11 +929,12 @@ fn duplicate_channel(s: &mut Session, p: &Value) -> Result<Value> {
     let src = s.active().ok_or(EngineError::NoDocument)?;
     let area = src.doc.bounds();
     let r = p.get("channel").and_then(|v| parse_ref(v, &src.doc)).ok_or_else(|| bad(cmd, "missing or unknown `channel`"))?;
+    let new_document = p.get("document").and_then(Value::as_str) == Some("new");
     let mut ch = match r {
         ChanRef::Alpha(i) => src.doc.channels.get(i).cloned().ok_or_else(|| bad(cmd, format!("no alpha channel {i}")))?,
         ChanRef::QuickMask => src.doc.quick_mask.clone().ok_or_else(|| bad(cmd, "not in Quick Mask mode"))?,
         other => {
-            let plane = gray_plane(&src.doc, None, src.active_layer, other)?;
+            let plane = gray_plane(&src.doc, None, src.active_layer, other, new_document.then_some(&src.doc))?;
             AlphaChannel::new(String::new(), plane_surface(&plane, area, channel_format(&src.doc)))
         }
     };
@@ -945,9 +949,10 @@ fn duplicate_channel(s: &mut Session, p: &Value) -> Result<Value> {
         ch.surface = plane_surface(&v, area, ch.surface.format());
     }
     match p.get("document") {
-        Some(Value::String(x)) if x == "new" => {
+        _ if new_document => {
             // Photoshop makes a multichannel document; ours is grayscale with the channel as pixels.
-            let doc = gray_document(&ch.name, &src.doc, &read_plane(&ch.surface, area));
+            let mut doc = gray_document(&ch.name, &src.doc, &read_plane(&ch.surface, area));
+            doc.icc_profile = channel_profile(&src.doc, r);
             let i = s.add_unsaved_document(doc);
             Ok(json!({ "document": i }))
         }
@@ -1255,7 +1260,8 @@ fn merge_spot(s: &mut Session, p: &Value) -> Result<Value> {
         let fmt = doc.pixel_format();
         let comp = photocraft_compose::render(doc, area);
         let k = read_plane(&doc.channels[i].surface, area);
-        let ink = ink.to_rgb();
+        let [r, g, b] = ink.to_rgb();
+        let ink = stored_color(doc, [r, g, b, 1.0]);
         // Ink over the image: opaque at 100% solidity, multiplied (transparent ink) at 0%.
         let data: Vec<f32> = comp
             .px
@@ -1306,7 +1312,9 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
     let mut docs: Vec<Document> = Vec::new();
     for (c, name) in names.iter().enumerate() {
         let plane: Vec<f32> = px.chunks_exact(n).map(|p| p[c]).collect();
-        docs.push(gray_document(&format!("{}_{}", doc.name, short(name)), &doc, &plane));
+        let mut split = gray_document(&format!("{}_{}", doc.name, short(name)), &doc, &plane);
+        split.icc_profile = channel_profile(&doc, ChanRef::Color(c));
+        docs.push(split);
     }
     for ch in &doc.channels {
         docs.push(gray_document(&format!("{}_{}", doc.name, ch.name), &doc, &read_plane(&ch.surface, area)));
@@ -1356,18 +1364,21 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(first) = srcs.first().and_then(|&i| s.documents().get(i)).map(|d| d.doc.clone()) else {
         return Err(bad(cmd, "bad document index"));
     };
+    let cc = mode.color_channels();
+    // Linear light stays it when every colour comes as linear light.
+    let linear = mode == ColorMode::Rgb && srcs[..cc].iter().all(|&i| holds_linear_light(&s.documents()[i].doc));
     let mut planes = Vec::new();
-    for &i in &srcs {
+    for (k, &i) in srcs.iter().enumerate() {
         let d = &s.documents()[i].doc;
         if d.size != first.size || d.mode != ColorMode::Grayscale {
             return Err(bad(cmd, format!("\"{}\" is not a grayscale document of the same size", d.name)));
         }
-        planes.push(gray_plane(d, None, None, ChanRef::Composite)?);
+        planes.push(gray_plane(d, None, None, ChanRef::Composite, (linear && k < cc).then_some(d))?);
     }
     let mut out = Document::new(p.get("name").and_then(Value::as_str).unwrap_or("Untitled"), first.size, mode, first.depth);
     out.resolution_dpi = first.resolution_dpi;
+    out.icc_profile = linear.then(|| photocraft_cms::Builtin::LinearSrgb.profile().to_bytes());
     let fmt = out.pixel_format();
-    let cc = mode.color_channels();
     let npx = planes[0].len();
     let mut data = Vec::with_capacity(npx * fmt.channels());
     for i in 0..npx {
@@ -1410,7 +1421,14 @@ fn apply_image(s: &mut Session, p: &Value) -> Result<Value> {
     let opacity = p.get("opacity").and_then(Value::as_f64).unwrap_or(100.0).clamp(0.0, 100.0) as f32 / 100.0;
     let preserve = p.get("preserveTransparency").and_then(Value::as_bool).unwrap_or(false);
     let src_spec = source_spec(p, "source", "source").unwrap_or_else(|| json!({}));
-    let src = source(s, &src_spec, cmd, false)?;
+    // A mask or an alpha channel takes the colours as coverage.
+    let like = s.active().filter(|_| !is_channel_target(p)).map(|d| &*d.doc);
+    let mut src = source(s, &src_spec, cmd, false, like)?;
+    let from = &s.documents()[doc_index(s, &src_spec, "document")?].doc;
+    let coverage = src_spec.get("channel").and_then(|v| parse_ref(v, from)).is_some_and(|r| !matches!(r, ChanRef::Composite | ChanRef::Color(_)));
+    if let Some(like) = like.filter(|_| coverage) {
+        src = stored_coverage(like, src.remove(0));
+    }
     let mask = mask_plane(s, p, cmd)?;
     let layer = s.active().and_then(|d| d.active_layer);
     s.edit("Apply Image", |doc, _| {
@@ -1472,8 +1490,8 @@ fn calculations(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "image.calculations";
     let blending = Blending::parse(p).map_err(|e| bad(cmd, e))?;
     let opacity = p.get("opacity").and_then(Value::as_f64).unwrap_or(100.0).clamp(0.0, 100.0) as f32 / 100.0;
-    let s1 = source(s, &source_spec(p, "source1", "source1").unwrap_or_else(|| json!({})), cmd, true)?.remove(0);
-    let s2 = source(s, &source_spec(p, "source2", "source2").unwrap_or_else(|| json!({})), cmd, true)?.remove(0);
+    let s1 = source(s, &source_spec(p, "source1", "source1").unwrap_or_else(|| json!({})), cmd, true, None)?.remove(0);
+    let s2 = source(s, &source_spec(p, "source2", "source2").unwrap_or_else(|| json!({})), cmd, true, None)?.remove(0);
     let mask = mask_plane(s, p, cmd)?;
     // Source 1 is blended onto Source 2.
     let out: Vec<f32> =
