@@ -40,7 +40,6 @@ fn bad(cmd: &str, msg: &str) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
 }
 
-/// Composite of all visible layers.
 /// Samples a layer's surface, or the composite (`None`), in the values a picker shows.
 struct DocSampler<'a> {
     doc: &'a Document,

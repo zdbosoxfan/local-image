@@ -57,6 +57,8 @@ All notable changes to Local Image are recorded here. The format follows
   documents made at 32 bits, keep their values and their look. A PNG, TIFF or OpenEXR copy of a
   converted document holds the linear values with the linear profile; JPEG and WebP copies and every
   web export hold ordinary encoded colours.
+- Copying a layer into a document with a different profile and more bits per channel converts its
+  colours at the higher depth, so they can differ from before by up to about one 8-bit level.
 - Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
   while the model works: it runs in the background with progress in the status bar, Stop or Esc
   cancels it, and it is still one undo step.
