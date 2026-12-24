@@ -1285,6 +1285,18 @@ fn dls_running() -> bool {
     downloads().values().any(|d| !d.finished)
 }
 
+/// The name, licence and caveat of a model whose own licence covers non-commercial use only, shown
+/// wherever a download of it starts.
+pub(crate) fn licence_note(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&info.label).color(t.text_dim).size(11.5));
+        ui.hyperlink_to(RichText::new(&info.license).size(11.5), &info.license_url);
+    });
+    if let Some(summary) = &info.resolved.license_summary {
+        ui.add(egui::Label::new(RichText::new(summary).color(t.warning).size(11.5)).wrap());
+    }
+}
+
 fn model_row(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo, p: &catalog::Preset, st: &EngineStatus, dl: Option<&Download>, settings: &AiSettings) {
     ui.scope(|ui| {
         ui.set_width(ui.available_width());
@@ -1348,6 +1360,9 @@ fn model_row(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo, p: &catal
                 }
             });
         });
+        if info.resolved.commercial == li_ai::family::Commercial::No {
+            licence_note(ui, t, info);
+        }
         if let Some(err) = dl.and_then(|d| d.error.as_ref()) {
             ui.label(RichText::new(err).color(t.danger).size(11.5));
         } else if let Some(Err(why)) = st.presets.get(&p.id()).filter(|_| st.connected) {

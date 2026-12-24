@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{Color32, RichText};
-use li_ai::browser::{self, CatalogFile, HttpNet, Item, Plan};
+use li_ai::browser::{self, CatalogFile, HttpNet, Item, Kind, Plan};
 use li_ai::comfy::JobControl;
 use li_ai::settings::AiSettings;
 use serde_json::Value;
@@ -311,6 +311,10 @@ pub(super) fn confirm_window(ctx: &egui::Context, t: &Tokens) {
                     ui.label(RichText::new(if p.license.is_empty() { tl!("Not stated: check the model's page before use") } else { &p.license }).color(t.text));
                     if item.commercial == Some(false) {
                         ui.label(RichText::new(tl!("The author doesn't allow commercial use.")).color(t.warning));
+                    }
+                    // A LoRA for the family has its own publisher's licence.
+                    if let Some(model) = p.non_commercial(item.family.as_deref().filter(|_| item.kind != Some(Kind::Lora))) {
+                        crate::ai_ui::licence_note(ui, t, model);
                     }
                     if p.gated {
                         ui.label(

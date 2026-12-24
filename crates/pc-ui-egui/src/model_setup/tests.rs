@@ -191,6 +191,31 @@ fn fix_buttons_dispatch_their_setup_calls() {
     });
 }
 
+/// A missing Qwen Image 2.1 file can be all a download holds (the VAE for an installed Turbo model):
+/// its name, licence and caveat still come before Download. Other downloads have no such note.
+#[test]
+fn a_qwen_21_download_shows_its_licence_before_the_go_ahead() {
+    let info = li_ai::ModelId::Qwen.info();
+    let note = info.resolved.license_summary.clone().unwrap();
+    let mut h = harness(fixture(), FLUX3, vec2(1100.0, 760.0));
+    let vae = li_ai::catalog::preset(li_ai::ModelId::Qwen, "bf16").unwrap().files.iter().find(|f| f.role == li_ai::catalog::Role::Vae).unwrap();
+    for (name, url, shown) in [
+        (vae.name.as_str(), vae.url.as_str(), true),
+        ("flux2-vae.safetensors", "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors", false),
+    ] {
+        let file = li_ai::browser::PlannedFile { name: name.into(), folder: "vae".into(), url: url.into(), bytes: vae.bytes, sha256: vae.sha256.clone() };
+        with(|s| s.confirm_download = Some(li_ai::browser::Plan { files: vec![file], ..Default::default() }));
+        h.run_steps(3);
+        h.get_by_label("Download");
+        for label in [&info.label, &info.license, &note] {
+            assert_eq!(h.query_by_label(label).is_some(), shown, "{name}: {label}");
+        }
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+    }
+    assert!(recorded().is_empty(), "nothing downloads before the go-ahead");
+}
+
 #[test]
 fn verify_all_tests_the_untested_models_and_cancel_stops_it() {
     let mut h = harness(fixture(), FLUX3, vec2(1100.0, 760.0));

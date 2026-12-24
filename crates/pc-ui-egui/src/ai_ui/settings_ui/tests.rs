@@ -102,6 +102,32 @@ fn ai_preferences_families_start_folded_and_browser_escape_preserves_preferences
     TEST_STATUS.with(|s| *s.borrow_mut() = None);
 }
 
+/// Qwen Image 2.1's licence is named, linked and explained beside every button that downloads it.
+#[test]
+fn ai_preferences_show_the_qwen_21_licence_beside_downloads() {
+    let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = super::super::tests::temp_dir("licence-notes");
+    let mut h = harness("ai.models", vec2(1100.0, 850.0), 1.0, crate::theme::ThemeKind::Studio);
+    dialogs_mut(|d| {
+        d.model_search = "qwen image 2.1".into();
+        let settings = d.settings.as_mut().unwrap();
+        settings.setup_mode = "discover".into();
+        settings.comfy_host = "127.0.0.1".into();
+        settings.model_directory = dir.display().to_string();
+    });
+    h.run_steps(3);
+    assert!(h.query_by_label("Qwen Research License").is_none(), "the family is folded");
+    h.get_by_label_contains("   0/").click();
+    h.run_steps(4);
+    let downloads = h.query_all_by_label("Download").count();
+    assert_eq!(downloads, catalog::presets_for(ModelId::Qwen).count());
+    assert_eq!(h.query_all_by_label("Qwen Research License").count(), downloads);
+    assert_eq!(h.query_all_by_label_contains("on-commercial use only").count(), downloads);
+    reset();
+    TEST_STATUS.with(|s| *s.borrow_mut() = None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn ai_preferences_pages_fit_compact_and_normal_sizes_across_themes() {
     let _lock = AI_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

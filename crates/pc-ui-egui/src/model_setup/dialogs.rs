@@ -77,6 +77,9 @@ pub(super) fn show(ctx: &egui::Context, s: &mut State, t: &Tokens, out: &mut Vec
             if !plan.license.is_empty() {
                 ui.label(RichText::new(li_i18n::fmt(tl!("Licence: {licence}"), &[("licence", &plan.license)])).color(t.text_dim));
             }
+            if let Some(model) = plan.non_commercial(None) {
+                crate::ai_ui::licence_note(ui, t, model);
+            }
             ui.label(RichText::new(tl!("Local Image checks each file's size and SHA-256 before ComfyUI uses it.")).size(11.5).color(t.text_faint));
             if let Some(dir) = options().model_dir
                 && let Some(free) = li_ai::download::free_space(&dir)

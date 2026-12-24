@@ -23,8 +23,9 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::catalog::{self, ModelInfo, Preset};
 use crate::comfy::ObjectInfo;
-use crate::family::{Family, Loader, Registry};
+use crate::family::{Commercial, Family, Loader, Registry, Role};
 
 pub mod hf;
 
@@ -942,6 +943,23 @@ pub struct Plan {
     pub license: String,
     pub license_url: Option<String>,
     pub gated: bool,
+}
+
+impl Plan {
+    /// The model whose own licence covers non-commercial use only, when this plan downloads it: a
+    /// model of `family`, or a file from where such a model is published. A text encoder there is
+    /// another model with its own licence.
+    pub fn non_commercial(&self, family: Option<&str>) -> Option<&'static ModelInfo> {
+        let publishes = |preset: &Preset, file: &PlannedFile| {
+            let repo = |url: &str| url.split_once("/resolve/").map(|(repo, _)| repo.to_owned());
+            preset.files.iter().any(|f| f.name == file.name || repo(&f.url).is_some_and(|r| repo(&file.url) == Some(r)))
+        };
+        let files = self.files.iter().filter(|f| f.folder != Role::Clip.folder());
+        catalog::catalog().models.iter().find(|m| {
+            m.resolved.commercial == Commercial::No
+                && (family == Some(m.family.as_str()) || catalog::presets_for(m.id).any(|p| !p.installed && files.clone().any(|f| publishes(p, f))))
+        })
+    }
 }
 
 /// A card for a model the user must install themselves (it or one of its files is never downloaded).
