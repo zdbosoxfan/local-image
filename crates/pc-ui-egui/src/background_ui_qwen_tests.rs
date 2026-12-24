@@ -1,0 +1,234 @@
+//! Remove Background with Qwen Image 2.1, against the mock ComfyUI.
+
+use image::{Rgba, RgbaImage};
+use li_ai::mock::MockComfy;
+
+use super::*;
+use crate::ai_ui::{EngineStatus, TEST_STATUS};
+
+const REASON: &str = "Download the Qwen Image 2.1 files first.";
+const COMMAND: &str = "layer.removeBackground";
+
+/// A mock ComfyUI the app is connected to, with or without Qwen Image 2.1, and an on-device model
+/// that looks installed. Nothing here may run the on-device model.
+struct Comfy {
+    server: MockComfy,
+    _ready: Ready,
+}
+impl Comfy {
+    fn new(has_qwen: bool) -> Self {
+        let _ready = Ready::new();
+        MATTE.with(|m| *m.borrow_mut() = None);
+        let server = MockComfy::start().unwrap();
+        li_ai::set_service_override(Some(server.host().into()));
+        let mut status = EngineStatus { checked: true, connected: true, host: server.host().into(), ..Default::default() };
+        for p in li_ai::catalog::presets_for(ModelId::Qwen) {
+            // One precision is enough.
+            let ready = has_qwen && p.variant == "bf16";
+            status.presets.insert(p.id(), if ready { Ok(()) } else { Err(REASON.into()) });
+        }
+        TEST_STATUS.with(|s| *s.borrow_mut() = Some(status));
+        Self { server, _ready }
+    }
+    fn runs(&self) -> usize {
+        self.server.prompts().len()
+    }
+}
+impl Drop for Comfy {
+    fn drop(&mut self) {
+        li_ai::set_service_override(None);
+    }
+}
+
+/// A subject on a plain background, with values 8 bits cannot hold.
+fn subject(depth: SampleType) -> PhotocraftApp {
+    let mut doc = Document::with_background("Photo", Size::new(96, 64), ColorMode::Rgb, depth, Color::WHITE);
+    doc.layers[0].name = "Photo".into();
+    doc.layers[0].locks = Default::default();
+    let bounds = doc.bounds();
+    let channels = doc.layers[0].surface().unwrap().channels();
+    let data: Vec<f32> = (0..96 * 64)
+        .flat_map(|i| {
+            let inside = (30..66).contains(&(i % 96)) && (16..48).contains(&(i / 96));
+            let px = if inside { [0.912_345, 0.312_345, 0.212_345, 1.0] } else { [0.112_345, 0.212_345, 0.312_345, 1.0] };
+            px.into_iter().take(channels)
+        })
+        .collect();
+    doc.layers[0].surface_mut().unwrap().write_region(bounds, &data);
+    let mut s = photocraft_engine::Session::new();
+    s.add_document(doc, None);
+    PhotocraftApp::new(s, crate::Services::default())
+}
+
+fn doc(app: &PhotocraftApp) -> Document {
+    (*app.session.active().unwrap().doc).clone()
+}
+
+fn invoke(app: &mut PhotocraftApp) -> Result<Value, String> {
+    crate::menus::invoke(app, &egui::Context::default(), COMMAND, json!({}))
+}
+
+fn menu_item(app: &PhotocraftApp) -> li_commands::menu::MenuItem {
+    crate::menus::menu_items(app).into_iter().find(|i| i.id == COMMAND).unwrap()
+}
+
+fn assert_cut_out(layer: &photocraft_doc::Layer) {
+    let mask = layer.mask.as_ref().unwrap();
+    assert!(mask.value(48, 32) > 0.99 && mask.value(3, 3) < 0.01, "{} {}", mask.value(48, 32), mask.value(3, 3));
+}
+
+#[test]
+fn a_qwen_mask_keeps_every_pixel_at_every_depth_and_undoes_once() {
+    let comfy = Comfy::new(true);
+    for (i, depth) in [SampleType::U8, SampleType::U16, SampleType::F32].into_iter().enumerate() {
+        let mut app = subject(depth);
+        let before = doc(&app);
+        let history = app.session.active().unwrap().history.past_len();
+        run(&mut app, None).unwrap();
+        assert_eq!(comfy.runs(), i + 1);
+        let after = doc(&app);
+        assert_eq!(after.layers[0].surface(), before.layers[0].surface(), "{depth:?}");
+        assert_cut_out(&after.layers[0]);
+        assert_eq!(app.session.active().unwrap().history.past_len(), history + 1);
+        app.session.undo();
+        assert_eq!(doc(&app), before);
+    }
+}
+
+#[test]
+fn a_result_without_a_cutout_is_an_error_and_changes_nothing() {
+    let comfy = Comfy::new(true);
+    for (alpha, error) in [(255, "no transparency"), (0, "empty")] {
+        let mut app = subject(SampleType::U8);
+        let before = doc(&app);
+        let history = app.session.active().unwrap().history.past_len();
+        let mut png = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_pixel(96, 64, Rgba([9, 9, 9, alpha])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        comfy.server.next_output(png.into_inner());
+        let e = run(&mut app, None).unwrap_err();
+        assert!(e.contains(error), "{e}");
+        assert_eq!(doc(&app), before);
+        assert_eq!(app.session.active().unwrap().history.past_len(), history);
+    }
+}
+
+#[test]
+fn stopping_a_qwen_removal_leaves_the_document_as_it_was() {
+    let comfy = Comfy::new(true);
+    comfy.server.delay_ms.store(30_000, Ordering::SeqCst);
+    let mut app = subject(SampleType::U8);
+    app.background_jobs = true;
+    let before = doc(&app);
+    assert_eq!(run(&mut app, None).unwrap()["pending"], true);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while comfy.runs() == 0 {
+        assert!(std::time::Instant::now() < deadline, "the layer reaches ComfyUI");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let jobs = crate::ai_ui::ai_jobs(&app);
+    assert_eq!(jobs.len(), 1);
+    crate::ai_ui::stop_generation(&mut app, &jobs);
+    app.session.join_cancelled_jobs();
+    app.session.poll_jobs();
+    assert!(!app.session.has_jobs());
+    assert_eq!(doc(&app), before);
+}
+
+/// Automatic uses Qwen only while ComfyUI can run it. A pick stays, also when it cannot run.
+#[test]
+fn automatic_follows_comfyui_and_a_pick_stays() {
+    let load = |v: Value| serde_json::from_value::<AiOptions>(v).unwrap();
+    let with = |model: &str| load(json!({ "cutout_model": model }));
+    for (has_qwen, automatic) in [(true, Engine::Qwen), (false, Engine::OnDevice)] {
+        let _comfy = Comfy::new(has_qwen);
+        // New settings, those of the retired engine choice, and a value from a later version.
+        for ai in [AiOptions::default(), load(json!({"cutout_engine": "qwen-bf16"})), with("something-new")] {
+            assert_eq!((engine(&ai), model_key(&ai)), (automatic, AUTO));
+        }
+        for (key, pick) in [(DEVICE, Engine::OnDevice), (QWEN, Engine::Qwen)] {
+            let ai = with(key);
+            assert_eq!((engine(&ai), model_key(&ai)), (pick, key));
+            assert_eq!(load(serde_json::to_value(&ai).unwrap()), ai);
+        }
+        TEST_STATUS.with(|s| s.borrow_mut().as_mut().unwrap().connected = false);
+        assert_eq!(engine(&AiOptions::default()), Engine::OnDevice);
+        assert_eq!(engine(&with(QWEN)), Engine::Qwen);
+    }
+}
+
+#[test]
+fn a_picked_qwen_that_cannot_run_says_why_and_runs_nothing() {
+    let comfy = Comfy::new(false);
+    let mut h = harness();
+    h.state_mut().ui.ai.cutout_model = QWEN.into();
+    h.run_steps(4);
+    let area = properties_rect(&h);
+    in_rect(&h, REASON, area);
+    let at = in_rect(&h, "Remove Background", area);
+    assert!(h.query_all_by_label("Remove Background").find(|n| n.rect().contains(at)).unwrap().accesskit_node().is_disabled());
+    let before = doc(h.state());
+    let item = menu_item(h.state());
+    assert_eq!((item.enabled, item.tooltip.as_deref()), (false, Some(REASON)));
+    assert_eq!(run(h.state_mut(), None).unwrap_err(), REASON);
+    assert_eq!(invoke(h.state_mut()).unwrap_err(), REASON);
+    assert_eq!(doc(h.state()), before);
+    assert_eq!(comfy.runs(), 0);
+}
+
+/// The menu runs the same model as the button and makes the layer mask it always made.
+#[test]
+fn the_menu_command_follows_the_model() {
+    let comfy = Comfy::new(true);
+    let mut app = subject(SampleType::U8);
+    app.ui.ai.cutout_output = "white".into();
+    let item = menu_item(&app);
+    assert!(item.enabled && item.tooltip.unwrap().contains("Qwen Image 2.1 · ComfyUI"));
+    invoke(&mut app).unwrap();
+    assert_eq!(comfy.runs(), 1);
+    assert_eq!(doc(&app).layers.len(), 1);
+    assert_cut_out(&doc(&app).layers[0]);
+    assert_eq!(app.ui.ai.cutout_output, "white");
+    app.session.undo();
+
+    // Qwen cannot take a smart object, which the on-device command can.
+    app.run("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+    assert_eq!(menu_qwen(&app), None);
+    app.ui.ai.cutout_model = QWEN.into();
+    let why = menu_qwen(&app).unwrap().unwrap_err();
+    assert!(why.contains("needs a pixel layer"), "{why}");
+    assert!(!menu_item(&app).enabled);
+    assert_eq!(invoke(&mut app).unwrap_err(), why);
+    app.ui.ai.cutout_model = DEVICE.into();
+    assert_eq!(menu_qwen(&app), None);
+    assert_eq!(comfy.runs(), 1);
+}
+
+/// Without Qwen Image 2.1 there is no model to choose; with it every surface names what will run.
+#[test]
+fn the_model_choice_appears_with_qwen_and_is_shared() {
+    let comfy = Comfy::new(false);
+    let mut h = harness();
+    assert!(h.query_by_value("Automatic").is_none());
+    assert!(h.query_by_label_contains(model().label).is_some());
+    drop(comfy);
+    let _comfy = Comfy::new(true);
+    h.state_mut().ui.tool = Tool::AiCutout;
+    h.run_steps(4);
+    let toolbar = Rect::from_min_max(Pos2::ZERO, egui::pos2(3200.0, 80.0));
+    for area in [properties_rect(&h), toolbar] {
+        in_rect(&h, &qwen_line(), area);
+        in_rect(&h, "Automatic", area);
+    }
+    let area = properties_rect(&h);
+    choose(&mut h, "Automatic", "On this computer", area);
+    assert_eq!(h.state().ui.ai.cutout_model, DEVICE);
+    in_rect(&h, "On this computer", toolbar);
+    assert!(h.query_by_label(&qwen_line()).is_none());
+    h.state_mut().ui.tool = Tool::Move;
+    h.run_steps(4);
+    let at = h.get_by_label("Background removal options").rect().center();
+    click(&mut h, at);
+    let at = h.get_by_label("Qwen 2.1 on ComfyUI").rect().center();
+    click(&mut h, at);
+    assert_eq!(h.state().ui.ai.cutout_model, QWEN);
+}

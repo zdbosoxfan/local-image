@@ -55,7 +55,8 @@ on your local network, or a remote machine you reach through a tunnel or VPN. An
 is not the loopback address is treated as a remote server.
 
 To a ComfyUI server the app sends prompts, workflows, model names and images that it uploads for
-a job. It also reads status, queue, history, node information and the results it asked for.
+a job. Remove Background is one of these jobs while the server has Qwen Image 2.1, unless you set its
+model to On this computer. It also reads status, queue, history, node information and the results it asked for.
 
 If an installation folder is set and auto-start is on (the default), the app starts ComfyUI on
 this computer. ComfyUI, its custom nodes and any models you load run under their own rules.

@@ -2,8 +2,8 @@
 //!
 //! - **AI Remove Brush** (R): paint over a distraction; after confirmation the painted mask is removed by the
 //!   local model and the repair lands on its own layer (`ai.remove`).
-//! - **AI Cutout** (K): Remove Background makes a layer mask from the on-device matte
-//!   (`layer.removeBackground`); dragging paints that mask (Erase hides, Restore reveals; X swaps);
+//! - **AI Cutout** (K): Remove Background makes a layer mask from the matte of Qwen Image 2.1 on
+//!   ComfyUI or of the on-device model (`crate::background_ui`); dragging paints that mask (Erase hides, Restore reveals; X swaps);
 //!   Add Background puts a solid colour, an image or a generated plate below the cutout.
 //! - The **AI status pill** in the status bar and the **Local AI** window (connection, ComfyUI
 //!   installation, start/stop, verified model downloads, GPU).
@@ -53,6 +53,9 @@ pub struct AiOptions {
     /// Apply a painted removal stroke on release. Off by default (owner decision): the user brushes,
     /// adjusts the mask, then confirms with Remove.
     pub remove_immediately: bool,
+    /// Remove Background's model: `device`, `qwen`, or anything else for automatic
+    /// (`background_ui::engine`).
+    pub cutout_model: String,
     pub cutout_refine: bool,
     pub cutout_decontaminate: bool,
     /// Shared output for Properties, the AI Cutout options bar and the contextual task bar.
@@ -79,6 +82,7 @@ impl Default for AiOptions {
             settings_families: Default::default(),
             remove_engine: li_ai::RemoveEngine::GREYCARD.into(),
             remove_immediately: false,
+            cutout_model: "auto".into(),
             cutout_refine: true,
             cutout_decontaminate: false,
             cutout_output: "mask".into(),
@@ -1038,7 +1042,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, tool: Tool) -> bo
         }
         Tool::AiCutout => {
             crate::background_ui::remove_button(app, ui, None, 0.0);
-            crate::background_ui::readiness(ui);
+            crate::background_ui::readiness(app, ui);
             crate::background_ui::settings(app, ui, true);
             widgets::vline(ui, 22.0);
             opt(ui, tl!("Refine:"));
@@ -1411,6 +1415,13 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> Option<bool> {
 }
 
 pub fn menu(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    // The menus and the palette pass no parameters; the engine runs its own command with them.
+    if id == "layer.removeBackground"
+        && params.as_object().is_none_or(|p| p.is_empty())
+        && let Some(ready) = crate::background_ui::menu_qwen(app)
+    {
+        return Some(ready.and_then(|()| crate::background_ui::run_menu(app)));
+    }
     if !handles(id) {
         return None;
     }

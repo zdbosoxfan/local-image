@@ -402,10 +402,8 @@ All notable changes to Local Image are recorded here. The format follows
 - The Qwen engines for AI Remove are gone. AI Remove offers Automatic, on-device LaMa and FLUX.2
   Klein; a saved Qwen choice now runs as Automatic.
 
-- Remove Background (AI) and Select › Subject (AI) no longer use Qwen Image 2.1. Remove Background
-  uses the on-device Fast and Better Quality models (see Changed) everywhere (Layer › Layer Mask › Remove
-  Background (AI) now runs them too), and Select › Subject (AI) is gone: use Select › Subject. The
-  "Keep…" hint field went with the Qwen engine.
+- Select › Subject (AI) is gone: use Select › Subject, which runs on this computer. Remove Background
+  no longer has a "Keep…" hint field.
 
 - Transparent generation is gone: the Generate panel no longer offers "Transparent background"
   and the "Alpha" tag no longer appears.
@@ -437,6 +435,14 @@ All notable changes to Local Image are recorded here. The format follows
   licensed. BRIA RMBG-1.4, whose licence is non-commercial, is removed and its file is no longer
   used, so a new download is needed. Select › Subject and Remove Background use whichever of the
   two is installed.
+
+- Remove Background uses Qwen Image 2.1 while your ComfyUI is connected and has the model, and the
+  on-device model otherwise. This covers Properties, the options bar, the task bar, Layer › Layer
+  Mask › Remove Background (AI) and Batch Remove Backgrounds. With Qwen Image 2.1 available, Model
+  chooses between Automatic, On this computer and Qwen 2.1 on ComfyUI, and the choice is saved. The
+  layer is sent to the ComfyUI server set in Local AI; only the outline comes back from it, so the
+  photo's own pixels are kept. If a model you chose cannot run, the reason is shown and no other
+  model runs instead. The menu command keeps running smart objects on this computer under Automatic.
 
 - Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
   files work in any mix. Its own licence covers non-commercial use only; the publisher has said

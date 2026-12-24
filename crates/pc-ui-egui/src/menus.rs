@@ -948,7 +948,15 @@ pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {
         }
     }
     for item in &mut items {
-        if matches!(item.id.as_str(), "select.subject" | "layer.removeBackground")
+        if item.id == "layer.removeBackground"
+            && let Some(ready) = crate::background_ui::menu_qwen(app)
+        {
+            // Disabled by the engine, the item keeps the engine's reason below.
+            if item.enabled {
+                item.enabled = ready.is_ok();
+                item.tooltip = Some(ready.err().unwrap_or_else(crate::background_ui::qwen_line));
+            }
+        } else if matches!(item.id.as_str(), "select.subject" | "layer.removeBackground")
             && let Some(model) = photocraft_engine::seg::installed()
         {
             let estimate = model.cpu_estimate();

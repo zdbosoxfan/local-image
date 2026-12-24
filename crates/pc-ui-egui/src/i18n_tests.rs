@@ -43,6 +43,8 @@ const PENDING_OVERWRITE_TRANSLATIONS: &[&str] = &[
 const PENDING_LRC_UX_TRANSLATIONS: &[&str] = &["Library & Develop", "Pet Eye", "Add Catchlight", "Click a pet's glowing pupil"];
 
 const PENDING_AI_TRANSLATIONS: &[&str] = &[
+    "Remove Background sends the layer to this ComfyUI server.",
+    "Qwen Image 2.1 needs a pixel layer. Rasterize this layer, or choose another model for Remove Background.",
     "Download all masking models",
     "{size} in all",
     "Old model files",

@@ -468,3 +468,6 @@ fn background_ui_shared_field_labels_have_existing_translations() {
         }
     }
 }
+
+#[path = "background_ui_qwen_tests.rs"]
+mod qwen;
