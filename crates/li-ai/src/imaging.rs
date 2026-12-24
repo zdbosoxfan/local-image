@@ -339,10 +339,23 @@ fn solve_membrane(w: usize, h: usize, unknown: &[bool], boundary: &[[f32; 3]]) -
     x
 }
 
+// Measured on a 31 GB card at 25 steps: 1024 x 1024 takes 10-13 s and 1536 x 1536 31 s, while
+// 2048 x 2048 fills the card and is not done after 4 minutes.
+/// The most pixels of a photo Qwen Image 2.1 edits.
+pub(crate) const QWEN_EDIT_AREA: u32 = 1536 * 1536;
+/// The most pixels of a further reference, or of a photo to cut out: its matte is as good at this
+/// size as at a larger one.
+pub(crate) const QWEN_REFERENCE_AREA: u32 = 1024 * 1024;
+
 /// Size for a reference image: at most 4 MP and 4096 px, aligned to 32.
 pub fn qwen_canvas_size(w: u32, h: u32) -> (u32, u32) {
+    qwen_fit(w, h, 4194304)
+}
+
+/// `w x h` scaled down to at most `area` pixels and 4096 px a side, aligned to 32.
+pub(crate) fn qwen_fit(w: u32, h: u32, area: u32) -> (u32, u32) {
     let (wf, hf) = (w as f64, h as f64);
-    let scale = 1f64.min((4194304.0 / (wf * hf)).sqrt()).min(4096.0 / wf.max(hf));
+    let scale = 1f64.min((f64::from(area) / (wf * hf)).sqrt()).min(4096.0 / wf.max(hf));
     let bound = |v: f64| 32u32.max(((v * scale) as u32) / 32 * 32);
     let (bw, bh) = (bound(wf), bound(hf));
     let fit = (bw as f64 / wf).min(bh as f64 / hf);

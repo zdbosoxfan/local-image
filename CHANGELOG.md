@@ -447,7 +447,8 @@ All notable changes to Local Image are recorded here. The format follows
 - Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
   files work in any mix. Its own licence covers non-commercial use only; the publisher has said
   publicly that outputs are not covered by it. The licence is shown before a download: check it for
-  your own use.
+  your own use. A photo to edit is sent at no more than 1536 x 1536 pixels in area, and the result is
+  enlarged to the photo's size.
 
 - Generative Fill and Generate Background now run on FLUX.2 Klein 4B instead of Qwen Image 2.1.
   Their old "engine" setting is ignored.

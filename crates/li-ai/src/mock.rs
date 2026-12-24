@@ -967,6 +967,46 @@ mod tests {
         assert!(ai.cutout(&subject, 3, &ctl).unwrap_err().to_string().contains("no transparency"));
     }
 
+    /// The size of the pictures the last job was given, in order.
+    fn sent(server: &MockComfy) -> Vec<(u32, u32)> {
+        let state = server.state.lock().unwrap();
+        let graph = state.prompts.last().unwrap();
+        (0..).map_while(|i| uploaded(graph, &state.uploads, i)).map(|img| img.dimensions()).collect()
+    }
+
+    #[test]
+    fn qwen_21_gets_large_and_very_wide_photos_at_sizes_the_card_can_run() {
+        let _inventory = INVENTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let ctl = JobControl::new();
+        for (photo, edited, small) in [((3000, 2000), (1856, 1248), (1248, 832)), ((8000, 600), (3840, 288), (3424, 256))] {
+            let source = RgbaImage::from_fn(photo.0, photo.1, |x, _| if x < photo.0 / 2 { Rgba([20, 20, 20, 255]) } else { Rgba([250, 200, 0, 255]) });
+            assert_eq!(ai.cutout(&source, 3, &ctl).unwrap().0.dimensions(), photo);
+            assert_eq!(sent(&server), [small], "cutout of {photo:?}");
+
+            let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+            req.references = vec![source.clone(); 2];
+            req.mask = Some(GrayImage::from_pixel(photo.0, photo.1, Luma([255])));
+            req.source = Some(source);
+            req.mode = GenerateMode::Edit;
+            assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);
+            assert_eq!(sent(&server), [edited, small, small], "edit of {photo:?}");
+            for mode in [GenerateMode::Inpaint, GenerateMode::Refine] {
+                req.mode = mode;
+                assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);
+                let sizes = sent(&server);
+                assert!(sizes[0].0 * sizes[0].1 <= 1536 * 1536, "{mode:?} of {photo:?}: {sizes:?}");
+                assert!(sizes[1..].iter().all(|(w, h)| w * h <= 1024 * 1024), "{mode:?} of {photo:?}: {sizes:?}");
+            }
+        }
+        // A small photo is enlarged, but not past the limit.
+        ai.cutout(&RgbaImage::from_fn(360, 290, |x, _| Rgba([if x < 180 { 20 } else { 250 }, 20, 20, 255])), 3, &ctl).unwrap();
+        let (w, h) = sent(&server)[0];
+        assert!((900_000..=1024 * 1024).contains(&(w * h)), "{w}x{h}");
+    }
+
     /// Stop generation: `/interrupt` only while one of our prompts is the one executing.
     #[test]
     fn interrupt_stops_only_our_running_prompt() {

@@ -622,7 +622,7 @@ impl Ai {
         let (prompt, negative) = prompt_rules(f, &req.prompt, &req.negative);
         let (source, refs) = req.source_and_refs();
         if m.recipe.is_none() && f.pipeline.encode == Encode::QwenImage21 && matches!(req.mode, GenerateMode::Create | GenerateMode::Edit) {
-            return Ok(imaging::over_white(&self.qwen21_generate(req, a, &loras, info, ctl)?));
+            return Ok(imaging::over_white(&self.qwen21_generate(req, a, &loras, info, imaging::QWEN_EDIT_AREA, ctl)?));
         }
         let sampler = req.sampler.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
         let base = Params {
@@ -860,8 +860,8 @@ impl Ai {
     }
 
     /// Qwen Image 2.1 create and edit, with the transparency the model returned. An edit follows
-    /// its first image and comes back at that image's size.
-    fn qwen21_generate(&self, req: &GenerateRequest, a: &Availability, loras: &[LoraUse], info: &ObjectInfo, ctl: &JobControl) -> Result<RgbaImage> {
+    /// its first image, sent with at most `area` pixels, and comes back at that image's size.
+    fn qwen21_generate(&self, req: &GenerateRequest, a: &Availability, loras: &[LoraUse], info: &ObjectInfo, area: u32, ctl: &JobControl) -> Result<RgbaImage> {
         let f = &req.model.info().resolved;
         let (source, refs) = req.source_and_refs();
         let edit = req.mode == GenerateMode::Edit;
@@ -880,11 +880,14 @@ impl Ai {
                     return imaging::encode_png(&imaging::pad_to(r, w, h));
                 }
                 // The result takes the first image's size, and the model fails on thumbnails.
-                let small = i == 0 && u64::from(r.width()) * u64::from(r.height()) < native;
-                let (rw, rh) = if small {
-                    crate::inpaint::work_size(r.width(), r.height(), f.sizes.native, f.sizes.max, 32)
-                } else {
-                    imaging::qwen_canvas_size(r.width(), r.height())
+                let (mut rw, mut rh) = r.dimensions();
+                if i == 0 && u64::from(rw) * u64::from(rh) < native {
+                    (rw, rh) = crate::inpaint::work_size(rw, rh, f.sizes.native, f.sizes.max, 32);
+                }
+                let (rw, rh) = match (edit, i) {
+                    (false, _) => imaging::qwen_canvas_size(rw, rh),
+                    (true, 0) => imaging::qwen_fit(rw, rh, area),
+                    (true, _) => imaging::qwen_fit(rw, rh, imaging::QWEN_REFERENCE_AREA),
                 };
                 imaging::encode_png(&li_raster::resize_rgba8(r, rw, rh, li_raster::Filter::Lanczos3))
             })
@@ -926,7 +929,7 @@ impl Ai {
         req.variant = preset.variant.clone();
         req.source = Some(image.clone());
         req.seed = seed;
-        Ok((imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, ctl)?)?, &preset.variant))
+        Ok((imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl)?)?, &preset.variant))
     }
 
     /// Runs an imported custom workflow: its marked fields get `inputs`; `images` fills its
