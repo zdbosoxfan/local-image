@@ -52,6 +52,11 @@ pub(crate) fn pinned(ai: &AiOptions) -> AiOptions {
 
 /// Whether ComfyUI can run Qwen Image 2.1 in any precision, or why its default one cannot.
 fn qwen_ready() -> Result<(), String> {
+    // The status poller can see the mock ComfyUI of a test on another thread.
+    #[cfg(test)]
+    if crate::ai_ui::TEST_STATUS.with(|s| s.borrow().is_none()) {
+        return Err("This test sets no ComfyUI status.".into());
+    }
     let status = crate::ai_ui::status();
     let ready = |p: &li_ai::catalog::Preset| status.ready(ModelId::Qwen, &p.variant);
     if li_ai::catalog::presets_for(ModelId::Qwen).any(|p| ready(p).is_ok()) {
