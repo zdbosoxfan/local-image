@@ -12,7 +12,7 @@ use std::sync::Arc;
 use photocraft_algo::selection::rgba8_image;
 pub(crate) use photocraft_cms::linear::is_linear;
 use photocraft_cms::linear::{curves, encode_samples, encoded_profile, encoding_curves};
-use photocraft_cms::{Builtin, ColorSpace, Intent, Profile};
+use photocraft_cms::{Builtin, ColorSpace, Curve, Intent, Profile};
 use photocraft_color::{Color, ColorMode, SampleType, read_sample, write_sample};
 use photocraft_doc::text_styles::StyleAttrs;
 use photocraft_doc::vector_design::{appearance::AppearanceItem, live::LiveGroup};
@@ -42,19 +42,34 @@ fn linear_tag(doc: &Document) -> Option<Arc<Profile>> {
     holds_linear_light(doc).then(|| document_profile(doc))
 }
 
-/// Turns a colour channel's samples from one way of storing them into another, each given by the
-/// linear profile it holds light in, or `None` for encoded values. `None` when they need no change.
-fn between(from: Option<&Profile>, to: Option<&Profile>) -> Option<impl Fn(usize, f32) -> f32 + Sync + use<>> {
-    let (linear, decode) = match (from, to) {
-        (None, Some(linear)) => (linear, true),
-        (Some(linear), None) => (linear, false),
-        _ => return None,
-    };
-    let curves = encoding_curves(linear);
-    Some(move |channel: usize, v| {
-        let (curve, v) = (&curves[channel], f64::from(v));
-        (if decode { curve.eval64(v) } else { curve.eval_inverse64(v) }) as f32
-    })
+/// What a sample of a colour channel becomes.
+type Tone<'a> = &'a (dyn Fn(usize, f32) -> f32 + Sync);
+
+/// The way from one kind of colour samples, linear light or encoded, to the other.
+struct Tones {
+    curves: [Curve; 3],
+    decode: bool,
+}
+
+impl Tones {
+    /// Between two ways of storing colours, each given by the linear profile it holds light in, or
+    /// `None` for encoded values. `None` when the samples need no change.
+    fn between(from: Option<&Profile>, to: Option<&Profile>) -> Option<Tones> {
+        match (from, to) {
+            (None, Some(linear)) => Some(Tones { curves: encoding_curves(linear), decode: true }),
+            (Some(linear), None) => Some(Tones { curves: encoding_curves(linear), decode: false }),
+            _ => None,
+        }
+    }
+
+    /// Runs `f` with the function for the samples, made once for all of them.
+    fn with<R>(&self, f: impl FnOnce(Tone) -> R) -> R {
+        if self.decode {
+            return f(&|channel, v| self.curves[channel].eval64(f64::from(v)) as f32);
+        }
+        let inverse = self.curves.each_ref().map(|c| c.inverse64_many());
+        f(&|channel, v| inverse[channel](f64::from(v)) as f32)
+    }
 }
 
 /// `profile` for linear samples: linear sRGB for sRGB, else its [`linear_variant`]. `None` when
@@ -81,8 +96,7 @@ pub(crate) fn decode_document(doc: &mut Document, profile: &Arc<Profile>) -> Res
     };
     // sRGB's many copies differ in their sampled curves, not in the colours they mean.
     let encoded = if profile.same_colors(Builtin::Srgb.profile()) { Builtin::Srgb.profile() } else { profile };
-    let curves = curves(encoded);
-    map_document(doc, SampleType::F32, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+    Tones { curves: curves(encoded), decode: true }.with(|f| map_document(doc, SampleType::F32, f));
     doc.icc_profile = Some(linear.to_bytes());
     Ok(())
 }
@@ -91,14 +105,12 @@ pub(crate) fn decode_document(doc: &mut Document, profile: &Arc<Profile>) -> Res
 /// to `depth`, and tags it with the encoded profile. A 32-bit document of encoded samples is left
 /// alone.
 pub(crate) fn encode_document(doc: &mut Document, depth: SampleType) {
-    if !holds_linear_light(doc) {
-        return;
+    if let Some(linear) = linear_tag(doc)
+        && let Some(tones) = Tones::between(Some(&linear), None)
+    {
+        tones.with(|f| map_document(doc, depth, f));
+        doc.icc_profile = Some(encoded_profile(&linear).to_bytes());
     }
-    let linear = document_profile(doc);
-    let curves = encoding_curves(&linear);
-    let inverse = curves.each_ref().map(|c| c.inverse64_many());
-    map_document(doc, depth, &|channel, v| inverse[channel](f64::from(v)) as f32);
-    doc.icc_profile = Some(encoded_profile(&linear).to_bytes());
 }
 
 /// `doc` flattened to one 32-bit layer in its own space, without a matte.
@@ -179,10 +191,10 @@ pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
 /// `doc` stores, so painting with one shows that colour.
 pub fn storing(doc: &Document) -> impl Fn(&mut Color) + use<> {
     let gray = doc.mode == ColorMode::Grayscale;
-    let map = between(None, linear_tag(doc).as_deref());
+    let tones = Tones::between(None, linear_tag(doc).as_deref());
     move |c| {
-        if let Some(f) = &map {
-            map_color(c, gray, f);
+        if let Some(tones) = &tones {
+            tones.with(|f| map_color(c, gray, f));
         }
     }
 }
@@ -190,10 +202,10 @@ pub fn storing(doc: &Document) -> impl Fn(&mut Color) + use<> {
 /// Turns colours `doc` stores into what a picker shows: the inverse of [`storing`].
 pub fn picking(doc: &Document) -> impl Fn(&mut Color) + use<> {
     let gray = doc.mode == ColorMode::Grayscale;
-    let map = between(linear_tag(doc).as_deref(), None);
+    let tones = Tones::between(linear_tag(doc).as_deref(), None);
     move |c| {
-        if let Some(f) = &map {
-            map_color(c, gray, f);
+        if let Some(tones) = &tones {
+            tones.with(|f| map_color(c, gray, f));
         }
     }
 }
@@ -227,7 +239,7 @@ pub(crate) fn paint_color(s: &Session, p: &Value, rgba: [f32; 4]) -> [f32; 4] {
 
 /// Applies `f` to every colour value of `doc`: pixels and caches, the colours of fills, type,
 /// shapes and effects, and what [`map_unprofiled`] covers.
-fn map_document(doc: &mut Document, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+fn map_document(doc: &mut Document, depth: SampleType, f: Tone) {
     let gray = doc.mode == ColorMode::Grayscale;
     for layers in layer_trees(doc) {
         for_each_surface(layers, false, &mut |surface, _| map_surface(surface, f));
@@ -255,17 +267,18 @@ fn layer_trees(doc: &mut Document) -> impl Iterator<Item = &mut Vec<Layer>> {
 pub(crate) fn carry_tones(doc: &mut Document, profile: &Profile) {
     let from = linear_tag(doc);
     let to = is_linear(profile).then_some(profile);
-    if let Some(f) = between(from.as_deref(), to) {
+    if let Some(tones) = Tones::between(from.as_deref(), to) {
         let linear = from.as_deref().or(to);
         let gray = linear.is_some_and(|p| p.color_space == ColorSpace::Gray);
-        map_unprofiled(doc, if to.is_some() { SampleType::F32 } else { doc.depth }, gray, &f);
+        let depth = if to.is_some() { SampleType::F32 } else { doc.depth };
+        tones.with(|f| map_unprofiled(doc, depth, gray, f));
     }
 }
 
 /// Applies `f` to the colour values of `doc` that a profile conversion does not reach: video
 /// frames, the colours of [`unprofiled_colors`], swatches, type styles and patterns. Frames and
 /// patterns keep their own depth in a document, so they are stored at `depth`.
-fn map_unprofiled(doc: &mut Document, depth: SampleType, gray: bool, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+fn map_unprofiled(doc: &mut Document, depth: SampleType, gray: bool, f: Tone) {
     for layers in layer_trees(doc) {
         for_each_layer(layers, &mut |layer| {
             for frame in layer.video.iter_mut().flat_map(|v| &mut v.frames) {
@@ -308,23 +321,23 @@ pub(crate) fn attrs_color(attrs: &mut StyleAttrs, f: &impl Fn(&mut Color)) {
 
 /// A library pattern (its pixels are encoded) as `doc` stores it.
 pub(crate) fn stored_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
-    if let Some(f) = between(None, linear_tag(doc).as_deref()) {
-        map_own_surface(&mut pattern.surface, SampleType::F32, &f);
+    if let Some(tones) = Tones::between(None, linear_tag(doc).as_deref()) {
+        tones.with(|f| map_own_surface(&mut pattern.surface, SampleType::F32, f));
     }
     pattern
 }
 
 /// A pattern as `doc` stores it, the way the library keeps one: the inverse of [`stored_pattern`].
 pub(crate) fn picked_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
-    if let Some(f) = between(linear_tag(doc).as_deref(), None) {
-        map_own_surface(&mut pattern.surface, SampleType::F32, &f);
+    if let Some(tones) = Tones::between(linear_tag(doc).as_deref(), None) {
+        tones.with(|f| map_own_surface(&mut pattern.surface, SampleType::F32, f));
     }
     pattern
 }
 
 /// Applies `f` to the colours of a surface that keeps its own format in a document, and stores it
 /// at `depth`. Ink and palette modes have no tone curve.
-fn map_own_surface(surface: &mut Surface, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+fn map_own_surface(surface: &mut Surface, depth: SampleType, f: Tone) {
     if has_tone(surface.format().mode) {
         map_surface(surface, f);
         *surface = surface.convert(surface.format().with_sample(depth));
@@ -332,7 +345,7 @@ fn map_own_surface(surface: &mut Surface, depth: SampleType, f: &(impl Fn(usize,
 }
 
 /// Makes `surface` 32-bit float and applies `f` to its colour samples, not to its alpha.
-fn map_surface(surface: &mut Surface, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+fn map_surface(surface: &mut Surface, f: Tone) {
     let format = surface.format().with_sample(SampleType::F32);
     if surface.format() != format {
         *surface = surface.convert(format);
@@ -365,7 +378,7 @@ fn map_surface(surface: &mut Surface, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
     *surface = out;
 }
 
-fn map_color(c: &mut Color, gray: bool, f: &impl Fn(usize, f32) -> f32) {
+fn map_color(c: &mut Color, gray: bool, f: Tone) {
     let rgb = c.to_rgb();
     *c = if gray && c.mode == ColorMode::Grayscale {
         Color { alpha: c.alpha, ..Color::gray(f(0, c.c[0])) }
