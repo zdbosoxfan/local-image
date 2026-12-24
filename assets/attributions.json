@@ -27356,6 +27356,76 @@
           "url": "https://github.com/storytold/photocraft/commit/3c3c3f374570de4bcaa1adad5370c583bbf0efbe"
         },
         {
+          "name": "PhotoCraft",
+          "used_for": "fix(image): 32 Bits/Channel holds linear light, as in Photoshop (#3792) (adapted: the tone curve is that of the document's own profile, so Surface::map_color and the public Transfer methods are not ported; fills, type, shapes, effects, patterns, symbols and swatches are decoded with the pixels)",
+          "commit": "04d2874e380d949981bc78d5d73589420b894222",
+          "ours": "crates/pc-engine/src/linear_light.rs, crates/pc-engine/src/linear_light/tests.rs, crates/pc-engine/src/image_cmds.rs, crates/pc-engine/src/color_cmds.rs, crates/pc-cms/src/linear.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/04d2874e380d949981bc78d5d73589420b894222"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Image Mode: 32-bit depth conversion updates the document ICC profile to linear (adapted: the linear profile keeps the one it was made from in a private tag, so leaving 32 bits restores it)",
+          "commit": "df40314ea87312a4f962ba69b3c6ea91a1d26187",
+          "ours": "crates/pc-engine/src/linear_light.rs, crates/pc-engine/src/linear_light/tests.rs, crates/pc-engine/src/image_cmds.rs, crates/pc-engine/src/color_cmds.rs, crates/pc-cms/src/linear.rs, crates/pc-io/src/flat.rs, crates/pc-engine/src/linear_light/output_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/df40314ea87312a4f962ba69b3c6ea91a1d26187"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Image Mode: encode linear 32-bit docs tagged with encoded profiles on narrow, assert PNG pixels (partial: the PNG assertions; a 32-bit document with an encoded profile or none holds encoded samples here, as every such file saved before does, and narrows unchanged)",
+          "commit": "e0534fcbcb679cc6e5a794a85a3865604db933aa",
+          "ours": "crates/pc-engine/src/linear_light/output_tests.rs, crates/pc-engine/src/linear_light/tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/e0534fcbcb679cc6e5a794a85a3865604db933aa"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Encode untagged 32-bit RGB pixels for Quick Export PNG (adapted: for documents tagged linear, in every web format; untagged ones hold encoded samples here)",
+          "commit": "1b6f273527b1162a6452a7aad0928d382140d32e",
+          "ours": "crates/pc-engine/src/web_cmds.rs, crates/pc-engine/src/web_cmds/linear.rs, crates/pc-engine/src/web_cmds/quick_export_32bit_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/1b6f273527b1162a6452a7aad0928d382140d32e"
+        },
+        {
+          "name": "PhotoCraft",
+          "used_for": "Encode untagged 32-bit Quick Export JPEGs as sRGB (#19405) (adapted: as the commit above; layers and the matte blend in linear light)",
+          "commit": "30fa8f284845905aba2e92ab3985027f06dcc401",
+          "ours": "crates/pc-engine/src/web_cmds/linear.rs, crates/pc-engine/src/web_cmds/quick_export_32bit_tests.rs",
+          "licence": "MIT OR Apache-2.0",
+          "licence_files": [
+            "licenses/photocraft-ATTRIBUTION.md",
+            "licenses/photocraft-LICENSE-APACHE",
+            "licenses/photocraft-LICENSE-MIT",
+            "licenses/photocraft-NOTICE"
+          ],
+          "url": "https://github.com/storytold/photocraft/commit/30fa8f284845905aba2e92ab3985027f06dcc401"
+        },
+        {
           "name": "vkdt",
           "author": "Johannes Hanika",
           "used_for": "The local-Laplacian reduce/assemble stencils and sampled construction in LI Tone, with Local Image's exposure remapping and rectangular pyramid extensions.",
