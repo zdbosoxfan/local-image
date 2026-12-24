@@ -963,8 +963,105 @@ mod tests {
         assert_eq!((matte.get_pixel(100, 80)[0], matte.get_pixel(5, 5)[0]), (255, 0));
 
         // A picture without transparency is an error, not an all-white matte.
-        server.next_output(png(&RgbaImage::from_pixel(64, 64, Rgba([9, 9, 9, 255]))));
+        server.queue_outputs(vec![png(&RgbaImage::from_pixel(64, 64, Rgba([9, 9, 9, 255]))); 3]);
         assert!(ai.cutout(&subject, 3, &ctl).unwrap_err().to_string().contains("no transparency"));
+    }
+
+    /// A 100 x 80 cutout with `soft` percent of it half-transparent.
+    fn cut(soft: u32) -> Vec<u8> {
+        png(&RgbaImage::from_fn(100, 80, |x, _| {
+            Rgba([
+                9,
+                9,
+                9,
+                if x < soft {
+                    128
+                } else if x < 60 {
+                    255
+                } else {
+                    0
+                },
+            ])
+        }))
+    }
+
+    /// A cutout without a subject (alpha 0), or with nothing taken away (255).
+    fn flat_cut(alpha: u8) -> Vec<u8> {
+        png(&RgbaImage::from_pixel(100, 80, Rgba([9, 9, 9, alpha])))
+    }
+
+    fn soft_pixels(matte: &GrayImage) -> usize {
+        matte.pixels().filter(|p| (1..255).contains(&p[0])).count()
+    }
+
+    /// The seed of every job so far.
+    fn seeds(server: &MockComfy) -> Vec<u64> {
+        server.prompts().iter().map(|graph| input_of(graph, "KSampler").unwrap()["seed"].as_u64().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_half_transparent_cutout_runs_again_with_a_seed_that_repeats_it() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+
+        server.queue_outputs([cut(16), cut(15)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.see_through), (15 * 80, false), "the second result");
+        let used = seeds(&server);
+        assert_eq!((used.len(), used[0], used[1]), (2, 7, run.seed));
+        assert_ne!(run.seed, 7);
+
+        server.queue_outputs([cut(15)]);
+        assert_eq!(ai.cutout(&photo, run.seed, &ctl).unwrap().1.seed, run.seed);
+        assert_eq!(seeds(&server)[2..], [run.seed], "a clean first result is used");
+    }
+
+    #[test]
+    fn a_cutout_that_stays_half_transparent_is_the_best_of_three_and_says_so() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+        for (outputs, soft, best) in
+            [([cut(40), cut(20), cut(30)], 20, 1), ([flat_cut(0), cut(50), flat_cut(255)], 50, 1), ([cut(16), cut(30), cut(17)], 16, 0)]
+        {
+            let before = seeds(&server).len();
+            server.queue_outputs(outputs);
+            let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+            assert_eq!((soft_pixels(&matte), run.see_through), (soft * 80, true));
+            let used = seeds(&server).split_off(before);
+            assert_eq!((used.len(), used[best]), (3, run.seed));
+        }
+    }
+
+    #[test]
+    fn a_cutout_without_a_subject_three_times_is_an_error() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        server.queue_outputs(vec![flat_cut(0); 3]);
+        let error = Ai::new(server.host()).cutout(&RgbaImage::new(100, 80), 7, &JobControl::new()).unwrap_err();
+        assert!(error.to_string().contains("empty picture"), "{error}");
+        assert_eq!(server.prompts().len(), 3);
+    }
+
+    #[test]
+    fn stop_between_two_cutout_runs_sends_no_further_job() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        server.queue_outputs([cut(40)]);
+        let (host, ctl) = (server.host().to_owned(), JobControl::new());
+        let control = ctl.clone();
+        // Large enough that preparing the second run takes longer than noticing it below.
+        let job = std::thread::spawn(move || Ai::new(host).cutout(&RgbaImage::new(3000, 2400), 7, &control));
+        while ctl.progress().message.is_empty() && !job.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ctl.cancel();
+        let error = job.join().unwrap().map(|(_, run)| run).unwrap_err();
+        assert!(error.is::<Cancelled>(), "{error:#}");
+        assert_eq!(server.prompts().len(), 1);
     }
 
     /// The size of the pictures the last job was given, in order.

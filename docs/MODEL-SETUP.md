@@ -201,6 +201,9 @@ the test server, check `/queue`, run the tests one at a time
 (`-- --ignored --test-threads=1`), set `LOCAL_IMAGE_DATA_DIR` to a scratch folder so your own setup
 state is untouched, then free and stop the server.
 
+`live_qwen_21_cuts_out_a_photo` cuts out the photo at `LOCAL_IMAGE_LIVE_PHOTO` and writes the result
+to the existing folder `LOCAL_IMAGE_LIVE_OUT` (both absolute paths).
+
 ## Maintaining the data
 
 - `crates/li-ai/families/runtime.json` holds the equivalent and never-substitute stem groups, VAE

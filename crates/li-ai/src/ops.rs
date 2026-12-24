@@ -47,6 +47,24 @@ pub(crate) fn explain_with_recipe(e: anyhow::Error, recipe: Option<&crate::templ
     }
 }
 
+/// How often [`Ai::cutout`] asks the model before it settles for what it has.
+const CUTOUT_RUNS: u32 = 3;
+
+/// The half-transparent share of a cutout above which it runs again. In 29 measured cutouts, clean
+/// ones had at most 2.5% and see-through ones 31 to 90%.
+const CUTOUT_SOFT_PERCENT: usize = 15;
+
+/// How [`Ai::cutout`] made its matte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CutoutRun {
+    pub variant: &'static str,
+    /// The seed of the run that made the matte; starting from it makes the same one again.
+    pub seed: u64,
+    /// Every run left much of the picture half-transparent. That is right for glass, smoke or a
+    /// veil, and a failure for anything else.
+    pub see_through: bool,
+}
+
 /// A random 48-bit seed (what 0.7 used, so seeds stay interchangeable).
 pub fn new_seed() -> u64 {
     rand::random::<u64>() & ((1 << 48) - 1)
@@ -917,9 +935,10 @@ impl Ai {
     }
 
     /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size, and the
-    /// variant that made it. Callers put the matte over the original pixels, since the model
-    /// repaints the colours.
-    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, &'static str)> {
+    /// run that made it. Callers put the matte over the original pixels, since the model repaints
+    /// the colours. A result that is empty, opaque or largely half-transparent is run again with
+    /// another seed, since a seed that fails keeps failing whatever the steps, guidance or prompt.
+    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, CutoutRun)> {
         ctl.check()?;
         ctl.set_stage(Stage::Preparing);
         let info = self.inventory()?;
@@ -929,7 +948,28 @@ impl Ai {
         req.variant = preset.variant.clone();
         req.source = Some(image.clone());
         req.seed = seed;
-        Ok((imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl)?)?, &preset.variant))
+        let mut best: Option<(usize, GrayImage, CutoutRun)> = None;
+        let mut runs = 1;
+        loop {
+            let last = runs == CUTOUT_RUNS;
+            match imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl)?) {
+                Ok(matte) => {
+                    let soft = matte.pixels().filter(|p| (1..255).contains(&p[0])).count();
+                    let see_through = soft * 100 > matte.pixels().len() * CUTOUT_SOFT_PERCENT;
+                    if best.as_ref().is_none_or(|(least, ..)| soft < *least) {
+                        best = Some((soft, matte, CutoutRun { variant: &preset.variant, seed: req.seed, see_through }));
+                    }
+                }
+                Err(error) if last && best.is_none() => return Err(error),
+                Err(_) => {}
+            }
+            if let Some((_, matte, run)) = best.take_if(|(.., run)| last || !run.see_through) {
+                return Ok((matte, run));
+            }
+            runs += 1;
+            req.seed = req.seed.wrapping_add(1);
+            ctl.set_message("The cutout was not clean, trying again");
+        }
     }
 
     /// Runs an imported custom workflow: its marked fields get `inputs`; `images` fills its

@@ -104,7 +104,7 @@ fn a_result_without_a_cutout_is_an_error_and_changes_nothing() {
         let history = app.session.active().unwrap().history.past_len();
         let mut png = std::io::Cursor::new(Vec::new());
         RgbaImage::from_pixel(96, 64, Rgba([9, 9, 9, alpha])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        comfy.server.next_output(png.into_inner());
+        comfy.server.queue_outputs(vec![png.into_inner(); 3]);
         let e = run(&mut app, None).unwrap_err();
         assert!(e.contains(error), "{e}");
         assert_eq!(doc(&app), before);

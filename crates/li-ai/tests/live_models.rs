@@ -9,6 +9,9 @@
 //! LOCAL_IMAGE_LIVE_REPORT=<scratch>/live-report.json \
 //!   cargo test -p li-ai --test live_models -- --ignored --test-threads=1
 //! ```
+//!
+//! `live_qwen_21_cuts_out_a_photo` also needs `LOCAL_IMAGE_LIVE_PHOTO=<photo>` and
+//! `LOCAL_IMAGE_LIVE_OUT=<existing folder>`, both absolute.
 
 #![expect(clippy::let_underscore_must_use, reason = "baseline 2026-10-25: unreviewed")]
 
@@ -19,6 +22,7 @@ use anyhow::{Context, Result, ensure};
 use li_ai::catalog::{ModelId, TemplateModel};
 use li_ai::comfy::{ComfyClient, JobControl};
 use li_ai::modelsetup::{self, Options, state::Status};
+use li_ai::ops::Ai;
 use serde_json::{Value, json};
 
 struct Live {
@@ -239,5 +243,25 @@ fn live_negative_controls_fail_a_check() -> Result<()> {
     modelsetup::scan(&options(&l));
     ensure!(checked > 0, "zero controls checked: none of the negative-control models are installed");
     ensure!(unseparated.is_empty(), "no check separated: {}", unseparated.join(", "));
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs the memory-capped test ComfyUI; see docs/MODEL-SETUP.md#live-test"]
+fn live_qwen_21_cuts_out_a_photo() -> Result<()> {
+    let l = live()?;
+    let (photo, out) = (absolute("LOCAL_IMAGE_LIVE_PHOTO")?, absolute("LOCAL_IMAGE_LIVE_OUT")?);
+    ensure!(out.is_dir(), "LOCAL_IMAGE_LIVE_OUT is not a folder");
+    let mut picture = image::open(&photo).with_context(|| format!("open {}", photo.display()))?.to_rgba8();
+    let started = std::time::Instant::now();
+    // An empty or fully opaque result is an error.
+    let (matte, run) = Ai::new(&l.host).cutout(&picture, li_ai::ops::new_seed(), &JobControl::new())?;
+    for (pixel, coverage) in picture.pixels_mut().zip(matte.pixels()) {
+        pixel[3] = coverage[0];
+    }
+    let path = out.join("qwen-21-cutout.png");
+    picture.save(&path)?;
+    println!("CUTOUT {run:?} {:.1} s: {}", started.elapsed().as_secs_f32(), path.display());
+    ensure!(!run.see_through, "every run left much of the picture half-transparent");
     Ok(())
 }
