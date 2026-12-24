@@ -191,6 +191,8 @@ All notable changes to Local Image are recorded here. The format follows
   longer leaves gaps when you drag fast.
 - Two photos of one export whose names differ only in how an accent is encoded no longer replace or
   skip each other on macOS.
+- A batch or Image Processor run saving into its source folder no longer replaces another original
+  whose name differs only in how an accent is encoded, on macOS.
 - Renaming a photo to the same name with its accent encoded the other way works, Smart Sort keeps
   folders whose names differ only that way apart, and a batch reports such an output name as already
   written instead of replacing the earlier result.
