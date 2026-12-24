@@ -816,3 +816,6 @@ fn quick_webp_without_conversion_embeds_the_untagged_working_rgb() {
 
 #[path = "srgb_composite_convert_tests.rs"]
 mod srgb_composite_convert_tests;
+
+#[path = "quick_export_32bit_tests.rs"]
+mod quick_export_32bit_tests;

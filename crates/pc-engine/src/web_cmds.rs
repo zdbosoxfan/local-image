@@ -22,6 +22,9 @@ use crate::commands::CommandSpec;
 use crate::file_cmds::{join, native_doc, stem, write_file};
 use crate::{EngineError, Result, Session};
 
+mod linear;
+pub use linear::web_image;
+
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
     EngineError::BadParams { cmd: cmd.into(), msg: msg.into() }
 }
@@ -281,12 +284,14 @@ pub fn preset_settings(name: &str) -> Option<WebSettings> {
 /// The document as Save for Web sees it: RGB, converted to sRGB unless told otherwise, and resized
 /// by `"width"`/`"height"`/`"percent"`. At the original size, documents that
 /// `flattens_before_srgb` accepts are flattened before the conversion; every other export
-/// converts layer by layer, before any resize. Returns the document and the scale factors.
+/// converts layer by layer, before any resize. Documents of linear light stay as they are but for
+/// the resize: [`web_image`] converts them. Returns the document and the scale factors.
 pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Document, f64, f64)> {
     let mut tmp = Session::new();
     tmp.add_document(crate::vector_integration::project_for_output(doc)?, None);
+    let linear = linear::converts(doc, st);
     let mode = doc.mode;
-    if mode != photocraft_color::ColorMode::Rgb {
+    if mode != photocraft_color::ColorMode::Rgb && !linear {
         tmp.execute("image.mode.rgb", json!({}))?;
     }
     let (w0, h0) = (f64::from(doc.size.width), f64::from(doc.size.height));
@@ -302,7 +307,7 @@ pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Docu
     };
     let (nw, nh) = (nw.round().max(1.0), nh.round().max(1.0));
     let resized = (nw - w0).abs() >= 1.0 || (nh - h0).abs() >= 1.0;
-    if st.convert_to_srgb && doc.icc_profile.is_some() {
+    if st.convert_to_srgb && doc.icc_profile.is_some() && !linear {
         if !resized && flattens_before_srgb(doc) {
             tmp.edit("Flatten for export", |d, active| {
                 let format = d.pixel_format();
@@ -830,6 +835,7 @@ fn save_for_web(s: &mut Session, p: &Value) -> Result<Value> {
         std::sync::Arc::make_mut(&mut doc).icc_profile = Some(profile);
     }
     let (wdoc, sx, sy) = web_document(&doc, p, &st)?;
+    let wdoc = web_image(wdoc, &st)?;
     let buf = photocraft_compose::flatten(&wdoc);
     let bw = wdoc.size.width as usize;
     // Any other untagged image is treated as sRGB (see [`web_document`]); with Embed Color Profile
@@ -1046,7 +1052,7 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
         "webp" => {
             // WebP has no legacy Save for Web optimiser: write it through the regular exporter.
             let st = WebSettings::from_params(&Value::Object(o), cmd)?;
-            let (mut wdoc, _, _) = web_document(&doc, &json!({}), &st)?;
+            let mut wdoc = web_image(web_document(&doc, &json!({}), &st)?.0, &st)?;
             if !st.convert_to_srgb && doc.icc_profile.is_none() && doc.mode == photocraft_color::ColorMode::Rgb {
                 // That exporter always embeds a profile and takes untagged RGB for sRGB.
                 wdoc.icc_profile = Some(crate::color_cmds::export_working_profile(s, doc.mode)?.to_bytes());
@@ -1067,7 +1073,7 @@ fn quick_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let q = Value::Object(o);
     let st = WebSettings::from_params(&q, cmd)?;
-    let (wdoc, _, _) = web_document(&doc, &json!({}), &st)?;
+    let wdoc = web_image(web_document(&doc, &json!({}), &st)?.0, &st)?;
     let buf = photocraft_compose::flatten(&wdoc);
     let xmp = web_xmp(&doc, st.metadata);
     let opt = optimize_for_output(
@@ -1375,7 +1381,8 @@ pub fn generate_assets(doc: &Document, dir: &str) -> (Vec<String>, Vec<Value>) {
                 }
                 let st = asset_settings(spec);
                 let p = json!({"width": tw.round().max(1.0), "height": th.round().max(1.0)});
-                let (wdoc, _, _) = web_document(&one, &p, &WebSettings { convert_to_srgb: true, ..st.clone() })?;
+                let srgb = WebSettings { convert_to_srgb: true, ..st.clone() };
+                let wdoc = web_image(web_document(&one, &p, &srgb)?.0, &srgb)?;
                 if spec.format == "webp" {
                     let (out, reported) = asset_output_path(dir, &rel)?;
                     crate::file_cmds::save_doc(&wdoc, &out, None)?;
