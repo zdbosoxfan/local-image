@@ -23,7 +23,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::channel_cmds::{Target, target_of};
+use crate::channel_cmds::{ChanRef, Target, target_of};
 use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
 use crate::image_cmds::{for_each_layer, for_each_surface};
 use crate::{Result, Session};
@@ -203,6 +203,27 @@ pub(crate) fn store_like(doc: &Document, like: Option<&Document>, samples: &mut 
             }
         });
     });
+}
+
+/// The profile of a grayscale document that takes the samples of colour channel `channel` of `doc`
+/// as they are, when they are linear light: encoded, they get the channel's own numbers back.
+pub(crate) fn channel_profile(doc: &Document, channel: ChanRef) -> Option<Arc<Vec<u8>>> {
+    let channel = match channel {
+        ChanRef::Composite => 0,
+        ChanRef::Color(k) => k,
+        _ => return None,
+    };
+    let linear = linear_tag(doc)?;
+    if linear.color_space == ColorSpace::Gray {
+        return doc.icc_profile.clone();
+    }
+    let sgray = Builtin::SGray.profile();
+    let mut gray = sgray.clone();
+    gray.gray_trc = Some(encoding_curves(&linear)[channel].clone());
+    gray.description = format!("{} (one channel)", linear.description);
+    let gray = gray.with_encoded_bytes();
+    let gray = if gray.same_colors(sgray) { sgray } else { &gray };
+    linear_variant(gray).ok().map(|p| p.to_bytes())
 }
 
 /// Turns colours picked on screen (a swatch, a picker or hex value: encoded) into the numbers

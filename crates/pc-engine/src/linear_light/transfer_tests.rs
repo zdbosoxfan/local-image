@@ -69,6 +69,33 @@ fn a_file_of_any_mode_placed_into_linear_light_keeps_its_look() {
     }
 }
 
+#[test]
+fn split_channels_look_as_bright_as_the_channels_and_merge_back() {
+    let mut s = session("rgb", PICKED);
+    s.execute("channel.new", json!({"name": "Half", "fill": "white"})).unwrap();
+    let made = s.execute("channel.split", json!({})).unwrap()["documents"].clone();
+    let made: Vec<u64> = serde_json::from_value(made).unwrap();
+    let mut plain = encoded(PICKED);
+    plain.execute("channel.split", json!({})).unwrap();
+    for (i, index) in made[..3].iter().enumerate() {
+        s.execute("document.activate", json!({"document": index})).unwrap();
+        plain.execute("document.activate", json!({"document": i})).unwrap();
+        let (got, want) = (s.execute("document.pixel", json!({"x": 4, "y": 4})).unwrap(), plain.execute("document.pixel", json!({"x": 4, "y": 4})).unwrap());
+        let level = |v: &Value| v[0].as_f64().unwrap();
+        assert!((level(&got) - level(&want)).abs() < 2.0 / 255.0, "channel {i}: {got} {want}");
+    }
+    assert!(!holds_linear_light(&s.documents()[made[3] as usize].doc), "an alpha channel holds coverage");
+    s.execute("channel.merge", json!({"documents": made[..3]})).unwrap();
+    assert_shows(&s, 8, 8, BYTES, "merged");
+}
+
+#[test]
+fn a_colour_channel_duplicated_to_a_new_document_keeps_the_linear_tag() {
+    let mut s = session("rgb", PICKED);
+    s.execute("channel.duplicate", json!({"channel": "red", "document": "new"})).unwrap();
+    assert!(holds_linear_light(&s.active().unwrap().doc));
+}
+
 /// Two documents of one flat colour, the source at `from` bits and the active one at `to`.
 fn pair(from: u32, to: u32) -> Session {
     let mut s = encoded(PICKED);

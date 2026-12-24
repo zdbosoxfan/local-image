@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
-use crate::linear_light::store_like;
+use crate::linear_light::{channel_profile, holds_linear_light, store_like};
 use crate::{DocState, EngineError, Result, Session};
 
 #[cfg(test)]
@@ -929,11 +929,12 @@ fn duplicate_channel(s: &mut Session, p: &Value) -> Result<Value> {
     let src = s.active().ok_or(EngineError::NoDocument)?;
     let area = src.doc.bounds();
     let r = p.get("channel").and_then(|v| parse_ref(v, &src.doc)).ok_or_else(|| bad(cmd, "missing or unknown `channel`"))?;
+    let new_document = p.get("document").and_then(Value::as_str) == Some("new");
     let mut ch = match r {
         ChanRef::Alpha(i) => src.doc.channels.get(i).cloned().ok_or_else(|| bad(cmd, format!("no alpha channel {i}")))?,
         ChanRef::QuickMask => src.doc.quick_mask.clone().ok_or_else(|| bad(cmd, "not in Quick Mask mode"))?,
         other => {
-            let plane = gray_plane(&src.doc, None, src.active_layer, other, None)?;
+            let plane = gray_plane(&src.doc, None, src.active_layer, other, new_document.then_some(&src.doc))?;
             AlphaChannel::new(String::new(), plane_surface(&plane, area, channel_format(&src.doc)))
         }
     };
@@ -948,9 +949,10 @@ fn duplicate_channel(s: &mut Session, p: &Value) -> Result<Value> {
         ch.surface = plane_surface(&v, area, ch.surface.format());
     }
     match p.get("document") {
-        Some(Value::String(x)) if x == "new" => {
+        _ if new_document => {
             // Photoshop makes a multichannel document; ours is grayscale with the channel as pixels.
-            let doc = gray_document(&ch.name, &src.doc, &read_plane(&ch.surface, area));
+            let mut doc = gray_document(&ch.name, &src.doc, &read_plane(&ch.surface, area));
+            doc.icc_profile = channel_profile(&src.doc, r);
             let i = s.add_unsaved_document(doc);
             Ok(json!({ "document": i }))
         }
@@ -1309,7 +1311,9 @@ fn split(s: &mut Session, p: &Value) -> Result<Value> {
     let mut docs: Vec<Document> = Vec::new();
     for (c, name) in names.iter().enumerate() {
         let plane: Vec<f32> = px.chunks_exact(n).map(|p| p[c]).collect();
-        docs.push(gray_document(&format!("{}_{}", doc.name, short(name)), &doc, &plane));
+        let mut split = gray_document(&format!("{}_{}", doc.name, short(name)), &doc, &plane);
+        split.icc_profile = channel_profile(&doc, ChanRef::Color(c));
+        docs.push(split);
     }
     for ch in &doc.channels {
         docs.push(gray_document(&format!("{}_{}", doc.name, ch.name), &doc, &read_plane(&ch.surface, area)));
@@ -1359,18 +1363,21 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(first) = srcs.first().and_then(|&i| s.documents().get(i)).map(|d| d.doc.clone()) else {
         return Err(bad(cmd, "bad document index"));
     };
+    let cc = mode.color_channels();
+    // Linear light stays it when every colour comes as linear light.
+    let linear = mode == ColorMode::Rgb && srcs[..cc].iter().all(|&i| holds_linear_light(&s.documents()[i].doc));
     let mut planes = Vec::new();
-    for &i in &srcs {
+    for (k, &i) in srcs.iter().enumerate() {
         let d = &s.documents()[i].doc;
         if d.size != first.size || d.mode != ColorMode::Grayscale {
             return Err(bad(cmd, format!("\"{}\" is not a grayscale document of the same size", d.name)));
         }
-        planes.push(gray_plane(d, None, None, ChanRef::Composite, None)?);
+        planes.push(gray_plane(d, None, None, ChanRef::Composite, (linear && k < cc).then_some(d))?);
     }
     let mut out = Document::new(p.get("name").and_then(Value::as_str).unwrap_or("Untitled"), first.size, mode, first.depth);
     out.resolution_dpi = first.resolution_dpi;
+    out.icc_profile = linear.then(|| photocraft_cms::Builtin::LinearSrgb.profile().to_bytes());
     let fmt = out.pixel_format();
-    let cc = mode.color_channels();
     let npx = planes[0].len();
     let mut data = Vec::with_capacity(npx * fmt.channels());
     for i in 0..npx {
