@@ -609,3 +609,37 @@ fn dsfix_multiple_palette_drops_keep_earlier_error() {
     assert!(state.error.is_some());
     assert!(h.state().session.prefs().user_swatches.palette.swatches.iter().any(|s| s.name == "Good Ink"));
 }
+
+/// A 32-bit document of linear light with `#85c828` as its only swatch.
+fn linear_app() -> PhotocraftApp {
+    let mut app = PhotocraftApp::new(Session::new(), crate::Services::default());
+    app.run("file.new", serde_json::json!({"width": 8, "height": 8})).unwrap();
+    app.run("image.mode.bits32", serde_json::json!({})).unwrap();
+    let paint = Fill::Solid(native_color(&app.session, picked(), Scope::Document).unwrap());
+    let swatch = Swatch { id: SwatchId(1), name: "Leaf".into(), paint, global: false, spot: false, group: None, stops: vec![] };
+    apply(&mut app, Scope::Document, Action::Add { swatch }).unwrap();
+    app
+}
+
+fn picked() -> Color {
+    Color::rgb(133. / 255., 200. / 255., 40. / 255.)
+}
+
+fn swatch_bytes(book: &SwatchBook) -> Vec<[u8; 4]> {
+    let bytes = |w: &Swatch| if let Fill::Solid(c) = &w.paint { c.to_rgba8() } else { panic!("a solid swatch") };
+    book.swatches.iter().map(bytes).collect()
+}
+
+#[test]
+fn a_palette_of_linear_light_is_exported_and_imported_as_picked() {
+    for ext in ["ase", "aco", "gpl", "kpl"] {
+        let mut app = linear_app();
+        let (bytes, _) = export(&app, Scope::Document, ext).unwrap();
+        import(&mut app, Scope::User, &format!("palette.{ext}"), &bytes).unwrap();
+        assert_eq!(swatch_bytes(&book(&app, Scope::User)).last(), Some(&[133, 200, 40, 255]), "{ext}");
+        import(&mut app, Scope::Document, &format!("palette.{ext}"), &bytes).unwrap();
+        let mut stored = book(&app, Scope::Document);
+        crate::swatches_doc::book_colors(&mut stored, photocraft_engine::linear_light::picking(&app.session.active().unwrap().doc));
+        assert_eq!(swatch_bytes(&stored), [[133, 200, 40, 255]; 2], "{ext}");
+    }
+}

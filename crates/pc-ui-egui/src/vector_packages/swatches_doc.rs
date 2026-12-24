@@ -54,6 +54,11 @@ impl State {
         self.editor.is_some()
     }
 }
+/// Applies `f` to every colour of a palette: `picking` before it leaves a document for a file or
+/// another palette, `storing` when it comes into one.
+pub(crate) fn book_colors(book: &mut SwatchBook, mut f: impl FnMut(&mut Color)) {
+    book.swatches.iter_mut().for_each(|swatch| fill_colors(&mut swatch.paint, &mut f));
+}
 /// The paint of a swatch of `doc` as a tile, in the colours a picker shows.
 fn chip(ui: &mut egui::Ui, doc: &Document, paint: &Fill) -> egui::Response {
     let mut paint = paint.clone();
@@ -197,7 +202,9 @@ pub fn panel(ui: &mut egui::Ui, s: &Session, access: Access, paint: &Fill, targe
             event = Some(Event::ImportAse(capture));
         }
         if ui.button(tl!("Export ASE…")).clicked() {
-            event = Some(Event::ExportAse(book.clone()));
+            let mut book = book.clone();
+            book_colors(&mut book, picking(doc));
+            event = Some(Event::ExportAse(book));
         }
         if ui.button(tl!("Recolor Artwork…")).clicked() {
             event = Some(Event::Recolor);
