@@ -63,12 +63,6 @@ pub fn pattern_matches(pattern: &str, name: &str) -> bool {
     })
 }
 
-/// The installed file of `role` that is the model `name` at any precision (the shortest name wins).
-fn installed_stem(info: &ObjectInfo, role: Role, name: &str) -> Option<String> {
-    let key = crate::stem::stem_key(name).key;
-    component_choices(info, role).into_iter().filter(|x| crate::stem::stem_key(x).key == key).min_by_key(|x| x.len())
-}
-
 /// The installed files for each component the family needs (exact names first, then the
 /// precision-independent stems, then patterns in order; among stem or pattern hits the shortest
 /// name wins).
@@ -80,7 +74,12 @@ pub fn resolve_components(f: &Family, info: &ObjectInfo) -> Vec<(Role, String)> 
             let w = normalized_name(want);
             choices.iter().find(|x| normalized_name(x) == w).cloned()
         });
-        let stem = || c.stems.iter().find_map(|s| installed_stem(info, c.role, s));
+        let stem = || {
+            c.stems.iter().find_map(|s| {
+                let key = crate::stem::stem_key(s).key;
+                choices.iter().filter(|x| crate::stem::stem_key(x).key == key).min_by_key(|x| x.len()).cloned()
+            })
+        };
         let found = exact
             .or_else(stem)
             .or_else(|| c.patterns.iter().find_map(|pat| choices.iter().filter(|x| pattern_matches(pat, x)).min_by_key(|x| x.len()).cloned()));

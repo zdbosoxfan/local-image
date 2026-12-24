@@ -579,15 +579,14 @@ pub fn availability(preset: &Preset, info: &ObjectInfo) -> Availability {
         } else {
             let (class, input) = f.role.loader();
             // A text encoder or VAE in another precision serves as well as the pinned one, but only
-            // the same model (a family's sizes can take different encoders) and only one the pinned
-            // file's own loader lists: the graph has no GGUF loader for it. The family's order of
-            // preference comes first.
-            let listed = info.choices(class, input);
-            let key = crate::stem::stem_key(&f.name).key;
-            let same = |name: &&String| listed.contains(name) && crate::stem::stem_key(name).key == key;
-            info.find_file(class, input, &f.name)
-                .or_else(|| components.iter().filter(|(role, _)| *role == f.role).map(|(_, name)| name).find(same).cloned())
-                .or_else(|| listed.iter().filter(|name| is_component(f.role) && same(name)).min_by_key(|name| name.len()).cloned())
+            // the same model (a family's sizes can take different encoders) and only from the
+            // loader the graph uses. The family's order of preference comes first.
+            let stand_in = || {
+                let key = |name: &str| crate::stem::stem_key(name).key;
+                let same: Vec<String> = info.choices(class, input).into_iter().filter(|x| key(x) == key(&f.name)).collect();
+                components.iter().map(|(_, name)| name).find(|name| same.contains(name)).or_else(|| same.iter().min_by_key(|x| x.len())).cloned()
+            };
+            info.find_file(class, input, &f.name).or_else(|| is_component(f.role).then(stand_in).flatten())
         };
         match found {
             Some(found) => {
