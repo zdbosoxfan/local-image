@@ -1078,18 +1078,21 @@ mod tests {
         server.delay_ms.store(1, Ordering::SeqCst);
         let ai = Ai::new(server.host());
         let ctl = JobControl::new();
-        for (photo, edited, small) in [((3000, 2000), (1856, 1248), (1248, 832)), ((8000, 600), (3840, 288), (3424, 256))] {
+        for (photo, edited, small) in [((2100, 1400), (1856, 1248), (1248, 832)), ((6000, 450), (3840, 288), (3424, 256))] {
             let source = RgbaImage::from_fn(photo.0, photo.1, |x, _| if x < photo.0 / 2 { Rgba([20, 20, 20, 255]) } else { Rgba([250, 200, 0, 255]) });
             assert_eq!(ai.cutout(&source, 3, &ctl).unwrap().0.dimensions(), photo);
             assert_eq!(sent(&server), [small], "cutout of {photo:?}");
 
             let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
             req.references = vec![source.clone(); 2];
-            req.mask = Some(GrayImage::from_pixel(photo.0, photo.1, Luma([255])));
+            req.mask = Some(GrayImage::from_fn(photo.0, photo.1, |x, y| Luma([if x < 200 && y < 200 { 255 } else { 0 }])));
             req.source = Some(source);
             req.mode = GenerateMode::Edit;
             assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);
             assert_eq!(sent(&server), [edited, small, small], "edit of {photo:?}");
+            req.mode = GenerateMode::Create;
+            ai.generate(&req, &ctl).unwrap();
+            assert_eq!(sent(&server)[1..], [small, small], "references of a new picture, {photo:?}");
             for mode in [GenerateMode::Inpaint, GenerateMode::Refine] {
                 req.mode = mode;
                 assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), photo);

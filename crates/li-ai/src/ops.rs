@@ -902,11 +902,7 @@ impl Ai {
                 if i == 0 && u64::from(rw) * u64::from(rh) < native {
                     (rw, rh) = crate::inpaint::work_size(rw, rh, f.sizes.native, f.sizes.max, 32);
                 }
-                let (rw, rh) = match (edit, i) {
-                    (false, _) => imaging::qwen_canvas_size(rw, rh),
-                    (true, 0) => imaging::qwen_fit(rw, rh, area),
-                    (true, _) => imaging::qwen_fit(rw, rh, imaging::QWEN_REFERENCE_AREA),
-                };
+                let (rw, rh) = imaging::qwen_fit(rw, rh, if i == 0 { area } else { imaging::QWEN_REFERENCE_AREA });
                 imaging::encode_png(&li_raster::resize_rgba8(r, rw, rh, li_raster::Filter::Lanczos3))
             })
             .collect::<Result<Vec<_>>>()?;
