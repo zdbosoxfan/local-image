@@ -279,11 +279,11 @@ fn land(app: &mut PhotocraftApp) {
 #[test]
 fn a_recorded_menu_removal_replays_on_this_computer() {
     let comfy = Comfy::new(true);
-    let disc = photocraft_engine::seg::MockModel::new(None, |w, h| {
-        Some((0..w * h).map(|i| f32::from((30..66).contains(&(i % w)) && (h / 4..h * 3 / 4).contains(&(i / w)))).collect())
-    });
-    photocraft_engine::seg::mock_subject_model_on_thread(Some(disc.clone()));
     for (i, background) in [false, true].into_iter().enumerate() {
+        let disc = photocraft_engine::seg::MockModel::new(None, |w, h| {
+            Some((0..w * h).map(|i| f32::from((30..66).contains(&(i % w)) && (h / 4..h * 3 / 4).contains(&(i / w)))).collect())
+        });
+        photocraft_engine::seg::mock_subject_model_on_thread(Some(disc.clone()));
         let mut app = subject(SampleType::U8);
         app.background_jobs = background;
         app.run("actions.record", json!({"name": "Cut out"})).unwrap();
@@ -296,7 +296,7 @@ fn a_recorded_menu_removal_replays_on_this_computer() {
         app.background_jobs = false;
         app.run("actions.play", json!({"action": "Cut out"})).unwrap();
         assert!(doc(&app).layers[0].mask.is_some());
-        assert_eq!((comfy.runs(), disc.calls()), (i + 1, i + 1));
+        assert_eq!((comfy.runs(), disc.calls()), (i + 1, 1));
     }
     photocraft_engine::seg::mock_subject_model_on_thread(None);
 }
