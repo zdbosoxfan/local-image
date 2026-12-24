@@ -37,6 +37,26 @@ fn has_tone(mode: ColorMode) -> bool {
     matches!(mode, ColorMode::Rgb | ColorMode::Grayscale)
 }
 
+/// The profile `doc` holds linear light in, if it does.
+fn linear_tag(doc: &Document) -> Option<Arc<Profile>> {
+    holds_linear_light(doc).then(|| document_profile(doc))
+}
+
+/// Turns a colour channel's samples from one way of storing them into another, each given by the
+/// linear profile it holds light in, or `None` for encoded values. `None` when they need no change.
+fn between(from: Option<&Profile>, to: Option<&Profile>) -> Option<impl Fn(usize, f32) -> f32 + Sync + use<>> {
+    let (linear, decode) = match (from, to) {
+        (None, Some(linear)) => (linear, true),
+        (Some(linear), None) => (linear, false),
+        _ => return None,
+    };
+    let curves = encoding_curves(linear);
+    Some(move |channel: usize, v| {
+        let (curve, v) = (&curves[channel], f64::from(v));
+        (if decode { curve.eval64(v) } else { curve.eval_inverse64(v) }) as f32
+    })
+}
+
 /// `profile` for linear samples: linear sRGB for sRGB, else its [`linear_variant`]. `None` when
 /// it has no tone curves to leave out, only lookup tables.
 pub(crate) fn linear_profile(profile: &Profile) -> Option<Profile> {
@@ -158,22 +178,22 @@ pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
 /// Turns colours picked on screen (a swatch, a picker or hex value: encoded) into the numbers
 /// `doc` stores, so painting with one shows that colour.
 pub fn storing(doc: &Document) -> impl Fn(&mut Color) + use<> {
-    let curves = holds_linear_light(doc).then(|| encoding_curves(&document_profile(doc)));
     let gray = doc.mode == ColorMode::Grayscale;
+    let map = between(None, linear_tag(doc).as_deref());
     move |c| {
-        if let Some(curves) = &curves {
-            map_color(c, gray, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+        if let Some(f) = &map {
+            map_color(c, gray, f);
         }
     }
 }
 
 /// Turns colours `doc` stores into what a picker shows: the inverse of [`storing`].
 pub fn picking(doc: &Document) -> impl Fn(&mut Color) + use<> {
-    let curves = holds_linear_light(doc).then(|| encoding_curves(&document_profile(doc)));
     let gray = doc.mode == ColorMode::Grayscale;
+    let map = between(linear_tag(doc).as_deref(), None);
     move |c| {
-        if let Some(curves) = &curves {
-            map_color(c, gray, &|channel, v| curves[channel].eval_inverse64(f64::from(v)) as f32);
+        if let Some(f) = &map {
+            map_color(c, gray, f);
         }
     }
 }
@@ -231,10 +251,7 @@ fn map_document(doc: &mut Document, depth: SampleType, f: &(impl Fn(usize, f32) 
         fill_colors(&mut swatch.paint, &mut |c| map_color(c, gray, f));
     }
     text_style_colors(&mut doc.text_styles, &|c| map_color(c, gray, f));
-    for surface in doc.patterns.iter_mut().map(|p| &mut p.surface).filter(|s| has_tone(s.format().mode)) {
-        map_surface(surface, f);
-        *surface = surface.convert(surface.format().with_sample(depth));
-    }
+    doc.patterns.iter_mut().for_each(|p| map_pattern(p, depth, f));
 }
 
 /// Applies `f` to the colour of every named type style that sets one.
@@ -257,11 +274,28 @@ pub(crate) fn attrs_color(attrs: &mut StyleAttrs, f: &impl Fn(&mut Color)) {
 
 /// A library pattern (its pixels are encoded) as `doc` stores it.
 pub(crate) fn stored_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
-    if holds_linear_light(doc) && has_tone(pattern.surface.format().mode) {
-        let curves = encoding_curves(&document_profile(doc));
-        map_surface(&mut pattern.surface, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+    if let Some(f) = between(None, linear_tag(doc).as_deref()) {
+        map_pattern(&mut pattern, SampleType::F32, &f);
     }
     pattern
+}
+
+/// A pattern as `doc` stores it, the way the library keeps one: the inverse of [`stored_pattern`].
+pub(crate) fn picked_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
+    if let Some(f) = between(linear_tag(doc).as_deref(), None) {
+        map_pattern(&mut pattern, SampleType::F32, &f);
+    }
+    pattern
+}
+
+/// Applies `f` to the colours of `pattern` and stores it at `depth`. Its ink and palette modes have
+/// no tone curve.
+fn map_pattern(pattern: &mut Pattern, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+    let surface = &mut pattern.surface;
+    if has_tone(surface.format().mode) {
+        map_surface(surface, f);
+        *surface = surface.convert(surface.format().with_sample(depth));
+    }
 }
 
 /// Makes `surface` 32-bit float and applies `f` to its colour samples, not to its alpha.
@@ -357,3 +391,6 @@ mod painting_tests;
 
 #[cfg(test)]
 mod output_tests;
+
+#[cfg(test)]
+mod pattern_tests;

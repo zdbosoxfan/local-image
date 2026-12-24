@@ -2,30 +2,30 @@
 use crate::Session;
 use serde_json::{Value, json};
 
-const PICKED: &str = "#85c828";
-const BYTES: [u8; 3] = [133, 200, 40];
+pub(super) const PICKED: &str = "#85c828";
+pub(super) const BYTES: [u8; 3] = [133, 200, 40];
 
-fn session(mode: &str, background: &str) -> Session {
+pub(super) fn session(mode: &str, background: &str) -> Session {
     let mut s = Session::new();
     new_document(&mut s, mode, background);
     s
 }
 
 /// Adds a document converted to 32 bits.
-fn new_document(s: &mut Session, mode: &str, background: &str) {
+pub(super) fn new_document(s: &mut Session, mode: &str, background: &str) {
     s.execute("file.new", json!({"width": 32, "height": 32, "mode": mode, "background": background})).unwrap();
     s.execute("image.mode.bits32", json!({})).unwrap();
 }
 
 /// The canvas colour at (x, y), as monitor bytes.
-fn shown(s: &Session, x: usize, y: usize) -> [u8; 3] {
+pub(super) fn shown(s: &Session, x: usize, y: usize) -> [u8; 3] {
     let doc = &s.active().unwrap().doc;
     let image = s.color.canvas_display(doc).unwrap().to_rgba8(&photocraft_compose::flatten(doc));
     let i = (y * image.width as usize + x) * 4;
     [image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]]
 }
 
-fn assert_shows(s: &Session, x: usize, y: usize, want: [u8; 3], what: &str) {
+pub(super) fn assert_shows(s: &Session, x: usize, y: usize, want: [u8; 3], what: &str) {
     let got = shown(s, x, y);
     assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1), "{what}: the canvas shows {got:?}, not {want:?}");
 }

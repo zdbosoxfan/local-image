@@ -317,6 +317,8 @@ pub fn thumbnail(s: &Session, style: &StylePreset, size: u32) -> Vec<u8> {
     for fx in &style.effects {
         if let Ok((fx, pat)) = crate::pattern_cmds::resolve_effect(s, fx.clone()) {
             if let Some(p) = pat {
+                // The thumbnail is an encoded document, whatever the active one stores.
+                let p = s.active().map_or(p.clone(), |d| crate::linear_light::picked_pattern(&d.doc, p));
                 crate::pattern_cmds::ensure_in_doc(&mut doc, &p);
             }
             l.effects.items.push(fx);
