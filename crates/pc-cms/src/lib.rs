@@ -12,6 +12,7 @@
 pub use craft_cms::*;
 
 pub mod builtin;
+pub mod linear;
 
 /// li-color's tone curve as a craft-cms curve (the two enums have the same variants).
 pub fn from_li_curve(c: &li_color::curve::Curve) -> Curve {
