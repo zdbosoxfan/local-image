@@ -1,4 +1,4 @@
-//! Quick Export of 32-bit documents: linear light is encoded for sRGB files.
+//! Quick Export of 32-bit documents: linear light is encoded for sRGB files, after the JPEG matte.
 use super::*;
 use photocraft_cms::Builtin;
 use photocraft_codecs::{ChannelLayout, Image, SampleType};
@@ -69,6 +69,24 @@ fn png_keeps_alpha_and_the_conversion_preference() {
     cover(&mut s, [200, 30, 0], 0.5);
     assert_eq!(middle(export(&mut s, "q32-png-keeps", "png", true)), [229, 96, 0, 128]);
     assert_eq!(middle(export(&mut s, "q32-png-keeps", "png", false)), [200, 30, 0, 128]);
+}
+
+#[test]
+fn jpeg_encodes_32_bit_samples_when_conversion_is_on() {
+    for (depth, convert, want) in [(32, true, 96), (32, false, 30), (16, true, 30), (8, true, 30)] {
+        let mut s = document(depth, "white");
+        cover(&mut s, [30; 3], 1.0);
+        assert_near(middle(export(&mut s, "q32-jpeg-encodes", "jpg", convert)), [want, want, want, 255], &format!("{depth} bits, convert {convert}"));
+    }
+}
+
+#[test]
+fn jpeg_applies_the_matte_and_blends_layers_in_linear_light() {
+    for (background, convert, want) in [("transparent", true, 188), ("white", true, 188), ("transparent", false, 128)] {
+        let mut s = document(32, background);
+        cover(&mut s, [0; 3], 0.5);
+        assert_near(middle(export(&mut s, "q32-jpeg-applies", "jpg", convert)), [want, want, want, 255], &format!("{background}, convert {convert}"));
+    }
 }
 
 /// Such documents show their samples as they are, and so do their exports.
