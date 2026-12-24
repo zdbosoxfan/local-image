@@ -165,6 +165,8 @@ fn start(app: &mut PhotocraftApp, layer: Option<u64>, options: AiOptions) -> Res
 /// Runs `work` as one undo step that selects the layer it returns: on a worker while background
 /// jobs are on (the result is then `{"job", "pending": true}`), else before returning.
 fn submit(app: &mut PhotocraftApp, work: impl FnOnce(&mut Document, &JobCtl) -> photocraft_engine::Result<LayerId> + Send + 'static) -> Result<Value, String> {
+    // The engine does this before its own commands: pixels being moved are not in the document yet.
+    photocraft_engine::float_cmds::drop_floating(&mut app.session).map_err(|e| e.to_string())?;
     if !app.background_jobs {
         return photocraft_engine::jobs::edit_job(
             &mut app.session,

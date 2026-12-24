@@ -232,3 +232,45 @@ fn the_model_choice_appears_with_qwen_and_is_shared() {
     click(&mut h, at);
     assert_eq!(h.state().ui.ai.cutout_model, QWEN);
 }
+
+/// Pixels being moved land first, as before any other command, and the removal sees them there.
+#[test]
+fn a_removal_keeps_pixels_that_are_being_moved() {
+    let _comfy = Comfy::new(true);
+    let floating = || {
+        let mut app = subject(SampleType::U8);
+        app.run("select.rect", json!({"x": 30, "y": 16, "width": 36, "height": 32})).unwrap();
+        app.run("select.float", json!({"dx": 8, "dy": 4})).unwrap();
+        app
+    };
+    let mut control = floating();
+    let start = doc(&control);
+    control.run("select.drop", json!({})).unwrap();
+    let moved = doc(&control).layers[0].surface().cloned();
+    assert_ne!(moved.as_ref(), start.layers[0].surface());
+    for (menu, background) in [(true, false), (true, true), (false, false)] {
+        let mut app = floating();
+        app.background_jobs = background;
+        let history = app.session.active().unwrap().history.past_len();
+        if menu { invoke(&mut app) } else { run(&mut app, None) }.unwrap();
+        land(&mut app);
+        let after = doc(&app);
+        assert_eq!(after.layers[0].surface(), moved.as_ref(), "menu {menu}, background {background}");
+        assert!(after.layers[0].mask.is_some());
+        assert_eq!(app.session.active().unwrap().history.past_len(), history + 2);
+        app.session.undo();
+        assert_eq!(doc(&app).layers[0].surface(), moved.as_ref());
+        app.session.undo();
+        assert_eq!(doc(&app).layers[0].surface(), start.layers[0].surface());
+    }
+}
+
+/// Lets a removal that runs in the background finish.
+fn land(app: &mut PhotocraftApp) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while app.session.has_jobs() {
+        assert!(std::time::Instant::now() < deadline, "the removal ends");
+        crate::jobs_ui::tick(app, &egui::Context::default());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
