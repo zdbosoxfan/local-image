@@ -588,7 +588,9 @@ pub fn prepare_with_projection(s: &Session, access: Access, r: &Request, project
                     Some(w) => w.id,
                     None => {
                         let id = SwatchId(book.next_id().map_err(bad)?);
-                        let [r, g, b, _] = u.color.to_rgba8();
+                        let mut shown = u.color;
+                        crate::linear_light::picking(&document)(&mut shown);
+                        let [r, g, b, _] = shown.to_rgba8();
                         let name = book.free_name(&format!("#{r:02X}{g:02X}{b:02X}"));
                         book.swatches.push(Swatch { id, name, paint: Fill::Solid(u.color), global: *global, spot: false, group: *group, stops: Vec::new() });
                         id

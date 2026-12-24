@@ -132,6 +132,16 @@ fn colour39_global_late_locked_target_and_staleness_are_atomic() {
     assert_eq!(s.active().unwrap().doc, before);
 }
 #[test]
+fn a_colour_added_from_linear_light_is_named_as_picked() {
+    let mut s = Session::new();
+    s.execute("file.new", serde_json::json!({"width": 8, "height": 8})).unwrap();
+    s.execute("layer.newFillLayer.solidColor", serde_json::json!({"color": "#336699"})).unwrap();
+    s.execute("image.mode.bits32", serde_json::json!({})).unwrap();
+    let request = Request { capture: Capture::begin(&s).unwrap(), action: Action::AddUsed { global: false, group: None } };
+    let names: Vec<_> = prepare(&s, test_access(), &request).unwrap().book.swatches.into_iter().map(|w| w.name).collect();
+    assert_eq!(names, ["#336699"]);
+}
+#[test]
 fn colour39_groups_add_used_merge_off_and_import_replacement() {
     let (mut s, book) = fixture();
     let request = Request {
