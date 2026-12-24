@@ -798,6 +798,17 @@ pub fn convert_document_from(doc: &mut Document, untagged: &Arc<Profile>, dst: &
     Ok(())
 }
 
+/// Runs a profile conversion of `doc` that also takes it to `depth`, at the deeper of its two
+/// depths: 8 bits of linear light are too few for the dark tones of an 8-bit document.
+pub(crate) fn convert_with_depth(doc: &mut Document, depth: SampleType, convert: impl FnOnce(&mut Document) -> Result<()>) -> Result<()> {
+    if depth.bytes() > doc.depth.bytes() {
+        crate::image_cmds::convert_trees_depth(doc, depth);
+    }
+    convert(doc)?;
+    crate::image_cmds::convert_trees_depth(doc, depth);
+    Ok(())
+}
+
 /// The profile an explicit conversion starts from: the embedded one, or `untagged` when there is
 /// none. Explicit conversion must not silently treat malformed or wrong-model ICC bytes as a
 /// default profile. Display-only fallback remains document_profile().

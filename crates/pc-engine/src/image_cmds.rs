@@ -65,6 +65,15 @@ pub(crate) fn convert_layers_depth(layers: &mut [Layer], depth: SampleType) {
     });
 }
 
+/// [`convert_layers_depth`] for the layers and symbols of `doc`, which becomes a document of `depth`.
+pub(crate) fn convert_trees_depth(doc: &mut Document, depth: SampleType) {
+    if doc.depth != depth {
+        convert_layers_depth(&mut doc.layers, depth);
+        doc.symbols.iter_mut().for_each(|def| convert_layers_depth(&mut def.layers, depth));
+        doc.depth = depth;
+    }
+}
+
 pub(crate) fn for_each_layer(layers: &mut [Layer], f: &mut dyn FnMut(&mut Layer)) {
     for l in layers {
         f(l);
@@ -617,15 +626,11 @@ fn convert_depth(s: &mut Session, depth: SampleType) -> Result<Value> {
         if doc.depth == SampleType::F32 {
             crate::linear_light::encode_document(doc, depth);
         }
-        convert_layers_depth(&mut doc.layers, depth);
-        for def in &mut doc.symbols {
-            convert_layers_depth(&mut def.layers, depth);
-        }
+        convert_trees_depth(doc, depth);
         for ch in doc.channels.iter_mut().chain(doc.quick_mask.as_mut()) {
             let f = ch.surface.format().with_sample(depth);
             ch.surface = ch.surface.convert(f);
         }
-        doc.depth = depth;
         if depth == SampleType::F32 { crate::linear_light::decode_document(doc, &profile) } else { Ok(()) }
     })?;
     Ok(Value::Null)

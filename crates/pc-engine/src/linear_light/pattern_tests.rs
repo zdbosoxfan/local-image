@@ -33,7 +33,7 @@ fn a_pattern_exported_by_name_from_a_document_of_linear_light_is_encoded() {
     s.execute("file.new", json!({"width": 32, "height": 32, "background": PICKED})).unwrap();
     let id = define(&mut s);
     super::painting_tests::new_document(&mut s, "rgb", "white");
-    let mut export = |s: &mut Session, what: &str| {
+    let export = |s: &mut Session, what: &str| {
         s.execute("pattern.export", json!({"path": path, "patterns": [id]})).unwrap();
         let saved = photocraft_io::pattern_map::read_pat(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(first_pixel(&saved[0]), BYTES, "{what}");
@@ -68,7 +68,7 @@ fn a_style_thumbnail_shows_its_pattern_alike_whatever_document_is_open() {
 }
 
 /// A document whose layer shows a Pattern Overlay of a pattern of [`PICKED`].
-fn with_overlay(depth: u32) -> Session {
+pub(super) fn with_overlay(depth: u32) -> Session {
     let mut s = Session::new();
     s.execute("file.new", json!({"width": 32, "height": 32, "background": PICKED})).unwrap();
     let id = define(&mut s);

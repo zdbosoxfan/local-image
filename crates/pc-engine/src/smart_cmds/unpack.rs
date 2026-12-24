@@ -26,14 +26,14 @@ fn contents(s: &Session, doc: &Document, sm: &SmartObject, intent: Intent, bpc: 
     let (name, bytes) = source_bytes(&doc.metadata, &sm.source).ok_or_else(|| other("the smart object's contents are unavailable (missing linked file?)"))?;
     let mut src = decode_source(&name, &bytes)?;
     let mode = doc.pixel_format().mode;
-    if src.pixel_format().mode != mode || src.icc_profile != doc.icc_profile {
-        crate::color_cmds::convert_document(&mut src, &s.color.document_profile(doc), intent, bpc)?;
-        if src.pixel_format().mode != mode {
-            return Err(other(format!("can't convert the smart object's contents to the document's {:?} mode", doc.mode)));
+    crate::color_cmds::convert_with_depth(&mut src, doc.depth, |src| {
+        if src.pixel_format().mode != mode || src.icc_profile != doc.icc_profile {
+            crate::color_cmds::convert_document(src, &s.color.document_profile(doc), intent, bpc)?;
         }
-    }
-    if src.depth != doc.depth {
-        crate::image_cmds::convert_layers_depth(&mut src.layers, doc.depth);
+        Ok(())
+    })?;
+    if src.pixel_format().mode != mode {
+        return Err(other(format!("can't convert the smart object's contents to the document's {:?} mode", doc.mode)));
     }
     let mut layers = std::mem::take(&mut src.layers);
     for l in &mut layers {

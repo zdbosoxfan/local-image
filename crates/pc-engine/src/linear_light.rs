@@ -440,3 +440,6 @@ mod output_tests;
 
 #[cfg(test)]
 mod pattern_tests;
+
+#[cfg(test)]
+mod transfer_tests;

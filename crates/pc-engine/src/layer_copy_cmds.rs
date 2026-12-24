@@ -231,26 +231,16 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         Rect::EMPTY
     };
-    if (copies.mode, &copies.icc_profile) != (ddoc.mode, &ddoc.icc_profile) {
+    crate::color_cmds::convert_with_depth(&mut copies, ddoc.depth, |copies| {
+        if (copies.mode, &copies.icc_profile) == (ddoc.mode, &ddoc.icc_profile) {
+            return Ok(());
+        }
         // Untagged documents are read in the working space they are shown in, so the copies keep
         // their look on the destination's canvas.
-        let untagged = s.color.untagged_profile(&copies);
+        let untagged = s.color.untagged_profile(copies);
         let profile = s.color.document_profile(&ddoc);
-        crate::color_cmds::convert_document_from(&mut copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)?;
-    }
-    if copies.depth != ddoc.depth {
-        crate::image_cmds::for_each_surface(&mut copies.layers, true, &mut |surf, _| {
-            let f = surf.format().with_sample(ddoc.depth);
-            *surf = surf.convert(f);
-        });
-    }
-    if copies.depth != ddoc.depth {
-        for master in &mut copies.symbols {
-            crate::image_cmds::for_each_surface(&mut master.layers, true, &mut |surf, _| {
-                *surf = surf.convert(surf.format().with_sample(ddoc.depth));
-            });
-        }
-    }
+        crate::color_cmds::convert_document_from(copies, &untagged, &profile, s.color.settings.intent(), s.color.settings.bpc)
+    })?;
     let new_canvas = copies.bounds() != ddoc.bounds();
     prepare_shapes(&mut copies.layers, &ddoc, new_canvas);
     // Placement: centred on the destination's canvas, centred on a point, or offset from where
