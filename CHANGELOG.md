@@ -396,8 +396,8 @@ All notable changes to Local Image are recorded here. The format follows
 
 ### Removed
 
-- Qwen Image 2.1 Turbo is no longer offered or downloaded. An installed file runs through its ComfyUI
-  workflow template.
+- Qwen Image 2.1 Turbo is no longer among the downloads in Preferences. It installs and runs through
+  its ComfyUI workflow template.
 
 - The Qwen engines for AI Remove are gone. AI Remove offers Automatic, on-device LaMa and FLUX.2
   Klein; a saved Qwen choice now runs as Automatic.
