@@ -1,5 +1,5 @@
 //! Layers, files and channels that move between a document of linear light and an encoded one.
-use super::painting_tests::{BYTES, assert_shows, session};
+use super::painting_tests::{BYTES, PICKED, assert_shows, session, shown};
 use super::*;
 
 /// A dark grey that 8 bits of linear light cannot tell from its neighbours.
@@ -45,4 +45,26 @@ fn an_unpacked_smart_object_keeps_the_look_of_its_patterns() {
     s.execute("file.placeEmbedded", json!({"path": path})).unwrap();
     s.execute("layer.smartObjects.convertToLayers", json!({})).unwrap();
     assert_shows(&s, 8, 8, BYTES, "unpacked");
+}
+
+#[test]
+fn a_file_of_any_mode_placed_into_linear_light_keeps_its_look() {
+    for (mode, params) in [
+        ("cmyk", json!({})),
+        ("lab", json!({})),
+        ("indexedColor", json!({})),
+        ("duotone", json!({"type": "duotone", "inks": [{"name": "Ink", "color": "#203080"}, {"name": "Second", "color": "#c08020"}]})),
+    ] {
+        let path = temp(&format!("{mode}.psd"));
+        let mut file = encoded(PICKED);
+        if mode == "duotone" {
+            file.execute("image.mode.grayscale", json!({})).unwrap();
+        }
+        file.execute(&format!("image.mode.{mode}"), params).unwrap();
+        file.execute("file.saveACopy", json!({"path": path})).unwrap();
+        let mut s = session("rgb", "white");
+        s.execute("file.placeEmbedded", json!({"path": path})).unwrap();
+        let (want, got) = (shown(&file, 16, 16), shown(&s, 16, 16));
+        assert!(got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2), "{mode}: {got:?}, the file shows {want:?}");
+    }
 }

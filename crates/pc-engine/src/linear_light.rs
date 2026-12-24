@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::channel_cmds::{Target, target_of};
-use crate::color_cmds::{convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
+use crate::color_cmds::{composite_profile, convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
 use crate::image_cmds::{for_each_layer, for_each_surface};
 use crate::{Result, Session};
 
@@ -113,11 +113,13 @@ pub(crate) fn encode_document(doc: &mut Document, depth: SampleType) {
     }
 }
 
-/// `doc` flattened to one 32-bit layer in its own space, without a matte.
+/// `doc` flattened to one 32-bit layer without a matte, in its own space, or in the RGB it shows
+/// when its mode has no tone curves.
 pub(crate) fn flattened_float(doc: &Document) -> Result<Document> {
-    let mut flat = Document::new(&doc.name, doc.size, doc.mode, SampleType::F32);
+    let (mode, icc) = if has_tone(doc.mode) { (doc.mode, doc.icc_profile.clone()) } else { (ColorMode::Rgb, Some(composite_profile(doc).to_bytes())) };
+    let mut flat = Document::new(&doc.name, doc.size, mode, SampleType::F32);
     flat.resolution_dpi = doc.resolution_dpi;
-    flat.icc_profile = doc.icc_profile.clone();
+    flat.icc_profile = icc;
     flat.metadata = doc.metadata.clone();
     let mut layer = Layer::raster("Background", flat.pixel_format());
     *crate::pixels_mut(&mut layer)? = crate::file_cmds::flattened_checked(doc, flat.pixel_format(), "flattening")?;
@@ -172,9 +174,10 @@ pub(crate) fn toned_like(source: Document, target: &Document) -> Result<Document
     toned(source, holds_linear_light(target))
 }
 
-/// `source`, flattened when it has to be decoded to linear light (`linear`) or encoded.
+/// `source`, flattened when it has to be decoded to linear light (`linear`) or encoded. Modes
+/// without tone curves are decoded as the RGB they show.
 pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
-    if !has_tone(source.mode) || holds_linear_light(&source) == linear {
+    if holds_linear_light(&source) == linear {
         return Ok(source);
     }
     let mut flat = flattened_float(&source)?;
