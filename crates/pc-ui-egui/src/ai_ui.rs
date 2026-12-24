@@ -1332,7 +1332,7 @@ fn model_row(ui: &mut egui::Ui, t: &Tokens, info: &catalog::ModelInfo, p: &catal
                     _ if settings.is_remote() => {
                         ui.label(RichText::new(tl!("Install on server")).color(t.text_dim));
                     }
-                    _ if missing.is_empty() => {
+                    _ if li_ai::download::installed_files(&settings.model_dir(), p).is_some() => {
                         ui.label(RichText::new(if st.connected { tl!("Files present — restart ComfyUI") } else { tl!("Files present") }).color(t.text_dim));
                     }
                     _ => {

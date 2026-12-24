@@ -665,6 +665,14 @@ fn saved_z_image_settings_load_and_fall_back_to_klein() {
     assert_eq!(old_preset.model.as_deref(), Some("z-image-turbo"));
 }
 
+/// Settings saved with Qwen Image 2.1 run it again; it is not what new settings start with.
+#[test]
+fn saved_qwen_21_settings_run_it_and_new_ones_start_with_klein() {
+    let saved: GenerateState = serde_json::from_value(json!({"model":"qwen"})).unwrap();
+    assert_eq!(local_request(&saved, "a fox".into(), None, Vec::new()).unwrap().0.model, ModelId::Qwen);
+    assert_eq!(model_of(&GenerateState::default()), ModelId::Klein4B);
+}
+
 #[test]
 fn restored_upscale_keeps_non_official_model_choice() {
     for model in [ModelId::Klein4B.key(), "custom:saved-workflow", "cloud:saved-model"] {

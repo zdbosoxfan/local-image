@@ -166,7 +166,7 @@ the PhotoCraft Pro theme (one dark window, no extra chrome).
 
 ### The open model system
 * **Families as data** (`crates/li-ai/families/*.json`): SD 1.5, SDXL, Pony,
-  SD 3.5, FLUX.2, FLUX.2 Klein, Qwen Image, Qwen Image Edit, ERNIE-Image,
+  SD 3.5, FLUX.2, FLUX.2 Klein, Qwen Image, Qwen Image Edit, Qwen Image 2.1, ERNIE-Image,
   HiDream, SeedVR2. A profile states the loaders, text encoders, sampling
   defaults, capabilities, LoRA rules, prompt conventions, component files and the Civitai/Hugging
   Face names that mean it; derived families inherit (`base`). 0.7's curated models live in the

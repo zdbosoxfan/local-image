@@ -437,6 +437,7 @@ pub fn object_info_with(model_dir: Option<&std::path::Path>) -> Value {
         "PreviewImage",
         "LoadImage",
         "JoinImageWithAlpha",
+        "QwenImage21Cache",
         "LoraLoader",
         "LoraLoaderModelOnly",
         "SeedVR2Preprocess",
@@ -736,8 +737,9 @@ fn hash_color(s: &str) -> [u8; 3] {
 }
 
 fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
-    let prompt = input_of(graph, "TextEncodeQwenImageEditPlus")
+    let prompt = input_of(graph, "TextEncodeQwenImage21")
         .and_then(|i| i["prompt"].as_str())
+        .or_else(|| input_of(graph, "TextEncodeQwenImageEditPlus").and_then(|i| i["prompt"].as_str()))
         .or_else(|| input_of(graph, "CLIPTextEncode").and_then(|i| i["text"].as_str()))
         .unwrap_or("")
         .to_owned();
@@ -761,6 +763,18 @@ fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
         }
         return png(&img);
     }
+    // Background removal: keep what differs from the border colour.
+    if prompt.starts_with("Remove the background")
+        && let Some(src) = uploaded(graph, uploads, 0)
+    {
+        let b = src.get_pixel(0, 0).0;
+        let out = RgbaImage::from_fn(src.width(), src.height(), |x, y| {
+            let p = src.get_pixel(x, y).0;
+            let d: i32 = (0..3).map(|k| (p[k] as i32 - b[k] as i32).abs()).sum();
+            Rgba([p[0], p[1], p[2], if d > 60 { 255 } else { 0 }])
+        });
+        return png(&out);
+    }
     // Enlargement uses the checkpoint's native scale. Original-resolution restoration
     // continues through the tint fixture below, even though it uses the same core nodes.
     if input_of(graph, "ImageUpscaleWithModel").is_some()
@@ -779,7 +793,9 @@ fn render(graph: &Value, uploads: &HashMap<String, Vec<u8>>) -> Vec<u8> {
         }
     }
     // Instruction edits and upscales: return the (first) input, tinted slightly.
-    if (input_of(graph, "ImageUpscaleWithModel").is_some() || input_of(graph, "SeedVR2Preprocess").is_some())
+    if (input_of(graph, "ImageUpscaleWithModel").is_some()
+        || input_of(graph, "SeedVR2Preprocess").is_some()
+        || input_of(graph, "TextEncodeQwenImage21").is_some_and(|i| i["resolution"] == json!(0)))
         && let Some(mut src) = uploaded(graph, uploads, 0)
     {
         let tint = hash_color(&prompt);
@@ -908,6 +924,47 @@ mod tests {
         let err = gone.generate(&GenerateRequest::new(ModelId::Klein4B, "x"), &JobControl::new()).unwrap_err();
         assert!(err.to_string().contains("Cannot reach ComfyUI"), "{err}");
         assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn qwen_21_edits_and_cuts_out_at_the_source_size() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(20, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let ctl = JobControl::new();
+        let input = |class: &str| {
+            let graph = server.prompts().last().unwrap().clone();
+            graph.as_object().unwrap().values().find(|n| n["class_type"] == class).unwrap_or_else(|| panic!("no {class}"))["inputs"].clone()
+        };
+        let mut req = GenerateRequest::new(ModelId::Qwen, "make it blue");
+        req.mode = GenerateMode::Edit;
+        req.source = Some(RgbaImage::from_pixel(300, 200, Rgba([200, 30, 30, 255])));
+        req.references = vec![RgbaImage::new(64, 64); 9];
+        assert_eq!(ai.generate(&req, &ctl).unwrap().dimensions(), (300, 200));
+        let encoder = input("TextEncodeQwenImage21");
+        assert!(encoder["images.image_10"].is_array() && encoder["images.image_11"].is_null(), "the source and nine references");
+        // The official edit: 25 steps at cfg 1, through the cache node.
+        let sampler = input("KSampler");
+        assert_eq!((&sampler["steps"], &sampler["cfg"]), (&json!(25), &json!(1.0)));
+        assert_eq!((&sampler["sampler_name"], &sampler["scheduler"]), (&json!("euler"), &json!("simple")));
+        assert_eq!(server.prompts().last().unwrap()[sampler["model"][0].as_str().unwrap()]["class_type"], "QwenImage21Cache");
+        req.references.push(RgbaImage::new(64, 64));
+        assert!(ai.generate(&req, &ctl).unwrap_err().to_string().contains("at most 9"));
+
+        let subject =
+            RgbaImage::from_fn(
+                200,
+                160,
+                |x, y| if (60..140).contains(&x) && (40..120).contains(&y) { Rgba([250, 200, 0, 255]) } else { Rgba([20, 20, 20, 255]) },
+            );
+        let (matte, _) = ai.cutout(&subject, 3, &ctl).unwrap();
+        assert_eq!(input("TextEncodeQwenImage21")["prompt"], "Remove the background, and output a PNG image");
+        assert_eq!(matte.dimensions(), (200, 160));
+        assert_eq!((matte.get_pixel(100, 80)[0], matte.get_pixel(5, 5)[0]), (255, 0));
+
+        // A picture without transparency is an error, not an all-white matte.
+        server.next_output(png(&RgbaImage::from_pixel(64, 64, Rgba([9, 9, 9, 255]))));
+        assert!(ai.cutout(&subject, 3, &ctl).unwrap_err().to_string().contains("no transparency"));
     }
 
     /// Stop generation: `/interrupt` only while one of our prompts is the one executing.

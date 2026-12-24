@@ -6,6 +6,8 @@
 //! starting latent with a noise mask for refine and inpaint, and the family's sampler. Only core
 //! ComfyUI nodes are used (IP-Adapter references need ComfyUI_IPAdapter_plus); masks are grown,
 //! feathered and composited by Local Image itself.
+//!
+//! Qwen Image 2.1 keeps its own graph ([`crate::workflows::qwen`]).
 
 use serde_json::{Map, Value, json};
 
@@ -97,6 +99,9 @@ fn is_gguf(name: &str) -> bool {
 
 /// The graph for `p` on family `f` (with the model's overrides applied) and the resolved files.
 pub fn build(f: &Family, files: &Files, p: &Params) -> Built {
+    if f.pipeline.encode == Encode::QwenImage21 {
+        return qwen21(f, files, p);
+    }
     let pl = &f.pipeline;
     let mut g = G::default();
     // Loaders.
@@ -366,6 +371,54 @@ fn finish(g: G) -> Built {
     Built { graph: Value::Object(g.nodes), image_nodes: images.into_iter().map(|(id, _)| id).collect(), slots }
 }
 
+/// Qwen Image 2.1. Full refine uses the official edit path; partial refine also encodes the
+/// source, since the text encoder's latent is empty.
+fn qwen21(f: &Family, files: &Files, p: &Params) -> Built {
+    let with_source = !matches!(p.task, Task::Create);
+    let refs = p.references + usize::from(with_source);
+    let (sampler_name, scheduler) = p.sampler.unwrap_or((&f.pipeline.sampler_name, &f.pipeline.scheduler));
+    let mut b = crate::workflows::qwen(
+        files,
+        &crate::workflows::QwenParams {
+            sampler_name,
+            scheduler,
+            prompt: p.prompt,
+            negative: p.negative,
+            width: p.width,
+            height: p.height,
+            seed: p.seed,
+            steps: p.steps,
+            cfg: p.cfg,
+            references: refs,
+            use_cache: false,
+            loras: p.loras,
+        },
+    );
+    b.slots = (0..refs).map(|i| if with_source && i == 0 { Slot::Source } else { Slot::Reference(i - usize::from(with_source)) }).collect();
+    if let Task::Refine { denoise } | Task::Inpaint { denoise } = p.task {
+        let denoise = denoise.clamp(0.0, 1.0);
+        b.graph["6"]["inputs"]["denoise"] = json!(denoise);
+        if denoise < 1.0 {
+            // Match TextEncodeQwenImage21's resolution=0 rounding. Both the vision reference
+            // and the starting latent must describe the same canvas, including RGBA channels.
+            let snap = |v: u32| ((f64::from(v) / 32.0).round_ties_even().max(1.0) as u32) * 32;
+            let source = b.graph["4"]["inputs"]["images.image_1"].clone();
+            b.graph["200"] = json!({ "class_type": "ImageScale", "inputs": {
+                "image": source, "width": snap(p.width), "height": snap(p.height), "upscale_method": "lanczos", "crop": "disabled"
+            }});
+            b.graph["4"]["inputs"]["images.image_1"] = json!(["200", 0]);
+            b.graph["201"] = json!({ "class_type": "VAEEncode", "inputs": { "pixels": ["200", 0], "vae": ["3", 0] }});
+            b.graph["6"]["inputs"]["latent_image"] = json!(["201", 0]);
+        }
+    }
+    if p.batch > 1 {
+        let latent = b.graph["6"]["inputs"]["latent_image"].clone();
+        b.graph["202"] = json!({ "class_type": "RepeatLatentBatch", "inputs": { "samples": latent, "amount": p.batch }});
+        b.graph["6"]["inputs"]["latent_image"] = json!(["202", 0]);
+    }
+    b
+}
+
 fn graph_classes(b: &Built) -> Vec<String> {
     let mut nodes: Vec<String> = b
         .graph
@@ -447,6 +500,41 @@ mod tests {
 
     fn upstream<'a>(b: &'a Built, n: &Value, input: &str) -> &'a Value {
         &b.graph[n["inputs"][input][0].as_str().unwrap()]
+    }
+
+    #[test]
+    fn qwen21_refines_like_the_official_edit_and_encodes_for_partial_denoise() {
+        let f = registry().family("qwen-image-21").unwrap();
+        for denoise in [1.0, 0.4] {
+            let mut p = Params::create("keep the composition", 1360, 768, 3, 25, 1.0);
+            p.task = Task::Refine { denoise };
+            p.references = 1;
+            let b = build(f, &files(), &p);
+            closed(&b.graph);
+            let k = node(&b, "KSampler");
+            let enc = node(&b, "TextEncodeQwenImage21");
+            assert_eq!(k["inputs"]["denoise"], json!(denoise));
+            assert_eq!(k["inputs"]["positive"], json!(["4", 0]));
+            assert_eq!(k["inputs"]["negative"], json!(["4", 1]));
+            assert_eq!(enc["inputs"]["resolution"], 0);
+            assert_eq!(b.slots, vec![Slot::Source, Slot::Reference(0)]);
+            if denoise == 1.0 {
+                // Official: encoder output 2 is EMPTY and follows reference 1's canvas.
+                assert_eq!(k["inputs"]["latent_image"], json!(["4", 2]));
+                assert!(!classes(&b).contains(&"VAEEncode".into()));
+            } else {
+                let vae = upstream(&b, k, "latent_image");
+                assert_eq!(vae["class_type"], "VAEEncode");
+                assert_eq!(vae["inputs"]["pixels"], enc["inputs"]["images.image_1"]);
+                let scale = upstream(&b, vae, "pixels");
+                assert_eq!(scale["class_type"], "ImageScale");
+                assert_eq!(scale["inputs"]["width"], 1344); // Comfy's ties-to-even, 32px grid
+                assert_eq!(scale["inputs"]["height"], 768);
+                assert_eq!(upstream(&b, scale, "image")["class_type"], "JoinImageWithAlpha");
+            }
+        }
+        assert_eq!(crate::catalog::refine_default_denoise(crate::ModelId::Qwen), 1.0);
+        assert!(required_nodes(f).contains(&"TextEncodeQwenImage21".into()));
     }
 
     #[test]

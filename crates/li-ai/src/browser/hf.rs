@@ -129,7 +129,7 @@ pub fn default_variant(item: &Item, blackwell: bool, vram: Option<u64>) -> Optio
 }
 
 /// Whether a file is a template's prompt enhancer (an LLM that rewrites the prompt: an
-/// "upsampler", a `_pe_` model), which is never installed unless asked for.
+/// "upsampler", Qwen Image 2.1's `_pe_` models), which is never installed unless asked for.
 pub fn is_prompt_enhancer(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("upsampler") || n.contains("enhancer") || n.split(['_', '-', '.']).any(|t| t == "pe")

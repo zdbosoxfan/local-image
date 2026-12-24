@@ -239,6 +239,32 @@ fn removal_plan_deduplicates_duplicate_specs_and_requires_full_install_for_shari
     assert_eq!(plan.bytes(), b"a".len() as u64);
 }
 
+/// Qwen Image 2.1's two precisions run with either text encoder, so removing one keeps the encoder
+/// the other has left.
+#[test]
+fn removing_one_precision_keeps_the_text_encoder_the_other_runs_with() {
+    let dir = TempDir::new("removal-precision");
+    let [int8, bf16] = ["int8", "bf16"].map(|variant| li_ai::catalog::preset(li_ai::ModelId::Qwen, variant).unwrap());
+    let write = |f: &FileSpec| {
+        std::fs::create_dir_all(dir.path().join(&f.folder)).unwrap();
+        std::fs::write(dir.path().join(&f.folder).join(&f.name), b"weights").unwrap();
+    };
+    // The INT8 model complete; the BF16 one without its own encoder.
+    int8.files.iter().for_each(write);
+    bf16.files.iter().filter(|f| f.role != Role::Clip).for_each(write);
+    let named = |files: &[FileSpec], role: Role| files.iter().find(|f| f.role == role).unwrap().name.clone();
+    let all = [int8.clone(), bf16.clone()];
+    let plan = removal_plan(dir.path(), int8, &all);
+    assert_eq!(plan.shared, [named(&int8.files, Role::Clip), named(&int8.files, Role::Vae)]);
+    assert_eq!(plan.remove.len(), 1, "{plan:?}");
+    assert!(plan.remove[0].0.ends_with(named(&int8.files, Role::Unet)));
+    // Once BF16 has its own encoder, the INT8 one goes too.
+    bf16.files.iter().for_each(write);
+    let plan = removal_plan(dir.path(), int8, &all);
+    assert_eq!(plan.shared, [named(&int8.files, Role::Vae)]);
+    assert_eq!(plan.remove.len(), 2, "{plan:?}");
+}
+
 #[test]
 fn listed_file_blocks_path_traversal_and_picks_first_folder() {
     let dir = TempDir::new("listed");

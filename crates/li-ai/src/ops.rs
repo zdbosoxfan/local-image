@@ -8,7 +8,7 @@ use li_raster::RgbFrame;
 use crate::builders::{self, Params, Slot, Task};
 use crate::catalog::{self, Availability, ModelId};
 use crate::comfy::{ComfyClient, JobControl, ObjectInfo, Stage};
-use crate::family::{Family, InpaintMethod, RefMethod, Role};
+use crate::family::{Encode, Family, InpaintMethod, RefMethod, Role};
 use crate::imaging::{self, Rect};
 use crate::workflows::{self, LoraUse};
 
@@ -298,7 +298,7 @@ impl Ai {
         Ok(a)
     }
 
-    fn inventory(&self) -> Result<ObjectInfo> {
+    pub fn inventory(&self) -> Result<ObjectInfo> {
         self.client
             .object_info()
             .map_err(|e| anyhow::anyhow!("Cannot reach ComfyUI at {}. Start the AI engine in Preferences › Local AI. ({e:#})", self.client.host()))
@@ -621,6 +621,9 @@ impl Ai {
         let loras = Self::validate_loras(info, &req.loras, f)?;
         let (prompt, negative) = prompt_rules(f, &req.prompt, &req.negative);
         let (source, refs) = req.source_and_refs();
+        if m.recipe.is_none() && f.pipeline.encode == Encode::QwenImage21 && matches!(req.mode, GenerateMode::Create | GenerateMode::Edit) {
+            return Ok(imaging::over_white(&self.qwen21_generate(req, a, &loras, info, ctl)?));
+        }
         let sampler = req.sampler.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
         let base = Params {
             task: Task::Create,
@@ -854,6 +857,76 @@ impl Ai {
             return self.upscale_refine(&src, 1.0, &Engine::Builder { family: profile, files }, info, p, ctl);
         }
         recipe.run(&self.client, &src, &p, ctl)
+    }
+
+    /// Qwen Image 2.1 create and edit, with the transparency the model returned. An edit follows
+    /// its first image and comes back at that image's size.
+    fn qwen21_generate(&self, req: &GenerateRequest, a: &Availability, loras: &[LoraUse], info: &ObjectInfo, ctl: &JobControl) -> Result<RgbaImage> {
+        let f = &req.model.info().resolved;
+        let (source, refs) = req.source_and_refs();
+        let edit = req.mode == GenerateMode::Edit;
+        if edit && source.is_none() {
+            bail!("Open an image to edit.");
+        }
+        let images: Vec<&RgbaImage> = source.into_iter().chain(refs).collect();
+        let (w, h) = if edit { images[0].dimensions() } else { imaging::snap_size(req.width, req.height, if images.is_empty() { 16 } else { 32 }) };
+        let prompt = if edit { req.prompt.clone() } else { format!("{}\nReturn a fully opaque image with a complete background.", req.prompt.trim()) };
+        let native = u64::from(f.sizes.native).pow(2);
+        let pngs = images
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                if i == 0 && !edit {
+                    return imaging::encode_png(&imaging::pad_to(r, w, h));
+                }
+                // The result takes the first image's size, and the model fails on thumbnails.
+                let small = i == 0 && u64::from(r.width()) * u64::from(r.height()) < native;
+                let (rw, rh) = if small {
+                    crate::inpaint::work_size(r.width(), r.height(), f.sizes.native, f.sizes.max, 32)
+                } else {
+                    imaging::qwen_canvas_size(r.width(), r.height())
+                };
+                imaging::encode_png(&li_raster::resize_rgba8(r, rw, rh, li_raster::Filter::Lanczos3))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (sampler_name, scheduler) =
+            req.sampler.as_ref().map_or((&f.pipeline.sampler_name, &f.pipeline.scheduler), |(sampler, scheduler)| (sampler, scheduler));
+        let built = workflows::qwen(
+            &a.files,
+            &workflows::QwenParams {
+                sampler_name,
+                scheduler,
+                prompt: &prompt,
+                negative: &req.negative,
+                width: w,
+                height: h,
+                seed: req.seed,
+                steps: req.steps,
+                cfg: req.guidance,
+                references: pngs.len(),
+                use_cache: info.has_node("QwenImage21Cache"),
+                loras,
+            },
+        );
+        let uploads: Vec<_> = built.image_nodes.iter().cloned().zip(pngs).collect();
+        let out = imaging::decode_rgba(&self.run(built.graph, &uploads, ctl)?)?;
+        Ok(if edit { resize_to(&out, w, h) } else { out })
+    }
+
+    /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size, and the
+    /// variant that made it. Callers put the matte over the original pixels, since the model
+    /// repaints the colours.
+    pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, &'static str)> {
+        ctl.check()?;
+        ctl.set_stage(Stage::Preparing);
+        let info = self.inventory()?;
+        let (preset, a) = catalog::ready_preset(ModelId::Qwen, &info)?;
+        let mut req = GenerateRequest::new(ModelId::Qwen, "Remove the background, and output a PNG image");
+        req.mode = GenerateMode::Edit;
+        req.variant = preset.variant.clone();
+        req.source = Some(image.clone());
+        req.seed = seed;
+        Ok((imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, ctl)?)?, &preset.variant))
     }
 
     /// Runs an imported custom workflow: its marked fields get `inputs`; `images` fills its

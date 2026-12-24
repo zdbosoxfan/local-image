@@ -98,7 +98,7 @@ notices kept in `licenses/`. Photopea is proprietary: behaviour only.
 | Feature | Source | Status |
 | --- | --- | --- |
 | Generate panel: Create, Edit, Fill, Refine, Upscale with any installed model; presets; LoRAs; Draft → Refine | Krita AI Diffusion (ported), Photoshop names | ✅ |
-| Family profiles as data (SD 1.5, SDXL, Pony, SD 3.5, FLUX.2, Klein, Qwen Image/Edit, ERNIE, HiDream) with live updates | Krita's per-architecture rules, ComfyUI templates | ✅ |
+| Family profiles as data (SD 1.5, SDXL, Pony, SD 3.5, FLUX.2, Klein, Qwen Image/Edit/2.1, ERNIE, HiDream) with live updates | Krita's per-architecture rules, ComfyUI templates | ✅ |
 | Installed-model detection from `/object_info` and safetensors/GGUF headers | Krita's and ComfyUI's model detection, safetensors spec | ✅ |
 | Inpaint geometry (grow, feather, context crop, blur pre-fill, green-fill instruction) | Krita AI Diffusion (ported) | ✅ |
 | Custom workflows (`li:` markers; editor or API format, subgraphs flattened) and official templates with basic controls | Krita's custom workflows, ComfyUI templates | ✅ |

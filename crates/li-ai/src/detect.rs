@@ -69,7 +69,7 @@ fn qwen_image_generation(n: &str) -> Gen {
             let tail = &rest[digits.len()..];
             let minor: String = tail.strip_prefix(['.', '_']).map(|t| t.chars().take_while(char::is_ascii_digit).collect()).unwrap_or_default();
             return match (digits.as_str(), minor.as_str()) {
-                ("2", "1") | ("21", "") => Gen::Unknown("Qwen Image 2.1".into()),
+                ("2", "1") | ("21", "") => Gen::Known("qwen-image-21"),
                 (d, _) if d.len() == 4 => Gen::Known("qwen-image"),
                 (d, "") => Gen::Unknown(format!("Qwen Image {d}")),
                 (d, m) => Gen::Unknown(format!("Qwen Image {d}.{m}")),
@@ -255,7 +255,7 @@ pub fn by_name(reg: &Registry, name: &str) -> Option<Match> {
     })
 }
 
-/// A variant the family's name rules give (MOSS SFT/Base, Krea-2 Turbo/Raw).
+/// A variant the family's name rules give (MOSS SFT/Base, Krea-2 Turbo/Raw, Qwen 2.1 Turbo).
 pub fn name_variant(reg: &Registry, id: &str, name: &str) -> Option<String> {
     let mut sources: Vec<&Detect> = reg.family(id).and_then(|f| f.detect.as_ref()).into_iter().collect();
     sources.extend(reg.families.iter().filter_map(|f| f.detect.as_ref()).filter(|d| d.refines.as_deref() == Some(id)));
