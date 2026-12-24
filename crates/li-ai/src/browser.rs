@@ -23,9 +23,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{self, ModelInfo, Preset};
+use crate::catalog::{self, ModelInfo};
 use crate::comfy::ObjectInfo;
-use crate::family::{Commercial, Family, Loader, Registry, Role};
+use crate::detect::Gen;
+use crate::family::{Commercial, Family, Loader, Registry};
 
 pub mod hf;
 
@@ -946,19 +947,27 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// The model whose own licence covers non-commercial use only, when this plan downloads it: a
-    /// model of `family`, or a file from where such a model is published. A text encoder there is
-    /// another model with its own licence.
+    /// The model whose own licence covers non-commercial use only, when this plan downloads a file
+    /// under it: a network for `family`, or a file that by its name or address is one of the
+    /// model's own. The text encoder it uses, and a VAE or LoRA from elsewhere, are not.
     pub fn non_commercial(&self, family: Option<&str>) -> Option<&'static ModelInfo> {
-        let publishes = |preset: &Preset, file: &PlannedFile| {
-            let repo = |url: &str| url.split_once("/resolve/").map(|(repo, _)| repo.to_owned());
-            preset.files.iter().any(|f| f.name == file.name || repo(&f.url).is_some_and(|r| repo(&file.url) == Some(r)))
+        let repo = |url: &str| url.split_once("/resolve/").map(|(repo, _)| repo.to_owned());
+        let under = |m: &'static ModelInfo, file: &PlannedFile| {
+            let folder = file.folder.as_str();
+            let named = || crate::detect::generation(&file.name) == Gen::Known(&m.family);
+            match folder {
+                "text_encoders" | "clip" => return false,
+                "vae" | "loras" => {}
+                _ if family == Some(m.family.as_str()) => return true,
+                _ => {}
+            }
+            folder != "loras" && named()
+                || catalog::presets_for(m.id)
+                    .filter(|p| !p.installed)
+                    .flat_map(|p| &p.files)
+                    .any(|own| own.name == file.name || repo(&own.url).is_some_and(|r| repo(&file.url) == Some(r)))
         };
-        let files = self.files.iter().filter(|f| f.folder != Role::Clip.folder());
-        catalog::catalog().models.iter().find(|m| {
-            m.resolved.commercial == Commercial::No
-                && (family == Some(m.family.as_str()) || catalog::presets_for(m.id).any(|p| !p.installed && files.clone().any(|f| publishes(p, f))))
-        })
+        catalog::catalog().models.iter().find(|m| m.resolved.commercial == Commercial::No && self.files.iter().any(|f| under(m, f)))
     }
 }
 

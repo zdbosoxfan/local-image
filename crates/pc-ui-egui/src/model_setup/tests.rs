@@ -192,23 +192,37 @@ fn fix_buttons_dispatch_their_setup_calls() {
 }
 
 /// A missing Qwen Image 2.1 file can be all a download holds (the VAE for an installed Turbo model):
-/// its name, licence and caveat still come before Download. Other downloads have no such note.
+/// its name, licence and caveat still come before Download. Files under another licence have no
+/// such note, also when Qwen Image 2.1 uses them.
 #[test]
 fn a_qwen_21_download_shows_its_licence_before_the_go_ahead() {
     let info = li_ai::ModelId::Qwen.info();
     let note = info.resolved.license_summary.clone().unwrap();
     let mut h = harness(fixture(), FLUX3, vec2(1100.0, 760.0));
-    let vae = li_ai::catalog::preset(li_ai::ModelId::Qwen, "bf16").unwrap().files.iter().find(|f| f.role == li_ai::catalog::Role::Vae).unwrap();
-    for (name, url, shown) in [
-        (vae.name.as_str(), vae.url.as_str(), true),
-        ("flux2-vae.safetensors", "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors", false),
+    let own = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main";
+    let other = "https://huggingface.co/someone/models/resolve/main";
+    for (name, folder, from, shown) in [
+        ("qwen_image_2.1_vae_bf16.safetensors", "vae", own, true),
+        ("qwen_image_2.1_vae_bf16.safetensors", "vae", other, true),
+        // Turbo is not offered, but its template asks for its files.
+        ("qwen_image_2.1_turbo_bf16.safetensors", "diffusion_models", own, true),
+        ("qwen_image_2.1_turbo_int8_convrot.safetensors", "diffusion_models", other, true),
+        // Apache-2.0 files.
+        ("qwen3vl_8b_bf16.safetensors", "text_encoders", own, false),
+        ("flux2-vae.safetensors", "vae", other, false),
     ] {
-        let file = li_ai::browser::PlannedFile { name: name.into(), folder: "vae".into(), url: url.into(), bytes: vae.bytes, sha256: vae.sha256.clone() };
+        let file = li_ai::browser::PlannedFile {
+            name: name.into(),
+            folder: folder.into(),
+            url: format!("{from}/{folder}/{name}"),
+            bytes: 1_000_000,
+            sha256: "0".repeat(64),
+        };
         with(|s| s.confirm_download = Some(li_ai::browser::Plan { files: vec![file], ..Default::default() }));
         h.run_steps(3);
         h.get_by_label("Download");
         for label in [&info.label, &info.license, &note] {
-            assert_eq!(h.query_by_label(label).is_some(), shown, "{name}: {label}");
+            assert_eq!(h.query_by_label(label).is_some(), shown, "{name} from {from}: {label}");
         }
         h.get_by_label("Cancel").click();
         h.run_steps(3);
