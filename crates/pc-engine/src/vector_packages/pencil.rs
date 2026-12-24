@@ -114,7 +114,14 @@ pub struct Capture {
 impl Capture {
     pub fn begin(session: &Session, operation: Operation, options: Options) -> Result<Self> {
         let st = session.active().ok_or(EngineError::NoDocument)?;
-        let capture = Self { document: st.doc.id, revision: st.revision, operation, new_layer: LayerId::fresh(), options, color: session.tools.foreground };
+        let capture = Self {
+            document: st.doc.id,
+            revision: st.revision,
+            operation,
+            new_layer: LayerId::fresh(),
+            options,
+            color: crate::linear_light::stored_color(&st.doc, session.tools.foreground),
+        };
         capture.validate(session)?;
         Ok(capture)
     }

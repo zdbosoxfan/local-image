@@ -194,9 +194,7 @@ pub(super) fn convert(doc: &mut Document, untagged: &Arc<Profile>, dst: &Profile
                 *s = convert_surface(s, from, to, &t);
             }
         });
-        for layer in layers.iter_mut() {
-            convert_layer_colors(layer, from, to_mode, &t);
-        }
+        convert_layer_colors(layers, from, to_mode, &t);
     }
     result?;
     doc.mode = to_mode;

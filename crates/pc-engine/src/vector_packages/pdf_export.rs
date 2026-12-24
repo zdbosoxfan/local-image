@@ -77,7 +77,10 @@ pub fn export_document(doc: &Document, r: &Request, cancelled: &dyn Fn() -> bool
         None => photocraft_pdf::export::FileInfo::default(),
     };
     let mut text = vector_export_job::font_snapshot(cancelled)?;
-    let (projected, warnings) = crate::vector_integration::project_for_export_with(doc, &mut text, cancelled)?;
+    let (mut projected, warnings) = crate::vector_integration::project_for_export_with(doc, &mut text, cancelled)?;
+    // PDF colours are encoded values.
+    let depth = projected.depth;
+    crate::linear_light::encode_document(&mut projected, depth);
     let mut cx = ExportContext { cancelled, projection: None, text: &mut text };
     let mut output = photocraft_pdf::export::export_with_info(&projected, &r.scope.exchange(), &r.options, &mut cx, &info)
         .map_err(|e| if cancelled() { EngineError::Cancelled } else { error(e.to_string()) })?;

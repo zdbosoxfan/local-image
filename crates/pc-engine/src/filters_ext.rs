@@ -397,14 +397,15 @@ fn uses_colours(id: &str) -> bool {
 }
 
 /// Fills in session state a filter reads (the current colours) as explicit params, so the
-/// recorded params (journal, smart filters) reproduce the result.
+/// recorded params (journal, smart filters) reproduce the result. They are the numbers the target
+/// stores.
 pub(crate) fn prepare(s: &Session, id: &str, p: &Value) -> Value {
     let mut out = if p.is_object() { p.clone() } else { json!({}) };
     if uses_colours(id)
         && let Value::Object(m) = &mut out
     {
-        m.entry("foreground").or_insert_with(|| json!(s.tools.foreground));
-        m.entry("background").or_insert_with(|| json!(s.tools.background));
+        m.entry("foreground").or_insert_with(|| json!(crate::linear_light::paint_color(s, p, s.tools.foreground)));
+        m.entry("background").or_insert_with(|| json!(crate::linear_light::paint_color(s, p, s.tools.background)));
     }
     out
 }

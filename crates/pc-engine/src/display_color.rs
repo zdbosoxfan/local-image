@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use li_color::space::OutputSpace;
+use photocraft_cms::linear::srgb_curve_twin;
 use photocraft_cms::{Builtin, ColorSpace, Curve, Intent, Pcs, Profile, Transform};
 use photocraft_compose::Buffer;
 use photocraft_doc::Document;
@@ -220,15 +221,6 @@ pub fn quantize_display(value: f32, x: usize, y: usize) -> u8 {
 /// Is `p` an RGB matrix/TRC profile with linear curves?
 pub(crate) fn is_linear_rgb(p: &Profile) -> bool {
     p.color_space == ColorSpace::Rgb && p.is_matrix_shaper() && p.trc.as_ref().is_some_and(|t| t.iter().all(Curve::is_identity))
-}
-
-/// The same primaries with the sRGB curve (what an sRGB-encoded texture of a linear composite is in).
-fn srgb_curve_twin(p: &Profile) -> Profile {
-    let c = photocraft_cms::curve::srgb_trc();
-    let mut q = p.clone();
-    q.trc = Some([c.clone(), c.clone(), c]);
-    q.description = format!("{} (sRGB-encoded)", p.description);
-    q.with_encoded_bytes()
 }
 
 /// Does `t` map every lattice point (the neutral axis only for gray documents) to itself

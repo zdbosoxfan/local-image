@@ -210,7 +210,7 @@ fn print_image(doc: &Document, p: &Value, cmd: &str) -> Result<(PrintImage, Valu
     // The composite (16 bytes a pixel) and the 8-bit print image (up to 4) over the whole canvas.
     crate::allocation::check_dense(doc.bounds(), 20, "printing")?;
     let projected = crate::vector_integration::project_for_output(doc)?;
-    let doc = &projected;
+    let doc = &crate::linear_light::encoded_for_output(projected)?;
     let mut t = Session::new();
     t.add_document(doc.clone(), None);
     let handling = p.get("colorHandling").and_then(Value::as_str).unwrap_or("printerManages");

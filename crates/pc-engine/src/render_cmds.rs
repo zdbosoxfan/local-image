@@ -74,7 +74,7 @@ fn flame_paths(s: &Session, p: &Value) -> Option<Vec<Vec<(f32, f32)>>> {
 }
 
 /// Draws `prims` onto the target layer as one undo step.
-fn draw(s: &mut Session, label: &str, p: &Value, prims: Vec<Prim>, extra: Value) -> Result<Value> {
+fn draw(s: &mut Session, label: &str, p: &Value, mut prims: Vec<Prim>, extra: Value) -> Result<Value> {
     let want_new = p.get("newLayer").and_then(Value::as_bool).unwrap_or(false);
     let target = p.get("layer").and_then(Value::as_u64).map(LayerId);
     let count = prims.len();
@@ -93,6 +93,11 @@ fn draw(s: &mut Session, label: &str, p: &Value, prims: Vec<Prim>, extra: Value)
         let mut clip = doc.bounds();
         if let Some(sel) = &selection {
             clip = clip.intersect(&sel.content_bounds());
+        }
+        let store = crate::linear_light::storing(doc);
+        for prim in &mut prims {
+            prim.c0 = crate::linear_light::through(&store, prim.c0);
+            prim.c1 = crate::linear_light::through(&store, prim.c1);
         }
         let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
         let LayerContent::Raster(surf) = &mut l.content else { return Err(EngineError::Other("not a pixel layer".into())) };
@@ -318,6 +323,21 @@ mod tests {
             let n = surf.channels();
             let drawn = surf.read_region(Rect::new(0, 0, 96, 96)).chunks_exact(n).filter(|p| p[n - 1] > 0.05).count();
             assert!(drawn > 50, "{mode}: drew {drawn} px on the new layer");
+        }
+    }
+
+    /// (133, 200, 40) in linear light is (0.2346, 0.5776, 0.0212).
+    #[test]
+    fn a_drawn_colour_is_stored_as_the_document_stores_colours() {
+        let picked = [133.0 / 255.0, 200.0 / 255.0, 40.0 / 255.0, 1.0];
+        for (depth, want) in [(16, picked), (32, [0.234_55, 0.577_58, 0.021_22, 1.0])] {
+            let mut s = Session::new();
+            s.execute("file.new", json!({"width": 32, "height": 32})).unwrap();
+            s.execute(&format!("image.mode.bits{depth}"), json!({})).unwrap();
+            let bar = Prim::capsule((0.0, 16.0), (32.0, 16.0), 10.0, 10.0, picked, picked);
+            draw(&mut s, "Bar", &json!({"newLayer": true}), vec![bar], json!({})).unwrap();
+            let got = s.active().unwrap().doc.layers[1].surface().unwrap().rgba(16, 16);
+            assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3), "{depth}: {got:?}");
         }
     }
 }

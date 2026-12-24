@@ -1,0 +1,327 @@
+//! Linear light in 32-bit documents.
+//!
+//! The document's profile says how its samples are stored: a profile with linear tone curves means
+//! linear light, any other profile (or none) means encoded values. Image › Mode › 32 Bits/Channel
+//! decodes RGB and Grayscale colour samples and tags the document with the linear variant of its
+//! profile; leaving 32 bits encodes them again and restores the profile they came from. Masks,
+//! alpha and alpha channels hold coverage and are never decoded.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub(crate) use photocraft_cms::linear::is_linear;
+use photocraft_cms::linear::{curves, encoded_profile, encoding_curves};
+use photocraft_cms::{Builtin, Intent, Profile};
+use photocraft_color::{Color, ColorMode, SampleType, read_sample, write_sample};
+use photocraft_doc::text_styles::StyleAttrs;
+use photocraft_doc::vector_design::{appearance::AppearanceItem, live::LiveGroup};
+use photocraft_doc::{Artboard, ArtboardBackground, Document, Layer, LayerContent, Pattern, TextStyles};
+use photocraft_raster::{Surface, Tile};
+use rayon::prelude::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::channel_cmds::{Target, target_of};
+use crate::color_cmds::{convert_document_from, document_profile, fill_colors, layer_colors, linear_variant};
+use crate::image_cmds::{for_each_layer, for_each_surface};
+use crate::{Result, Session};
+
+/// Whether `doc` stores linear light. Only a tag says so.
+pub fn holds_linear_light(doc: &Document) -> bool {
+    has_tone(doc.mode) && doc.icc_profile.is_some() && is_linear(&document_profile(doc))
+}
+
+fn has_tone(mode: ColorMode) -> bool {
+    matches!(mode, ColorMode::Rgb | ColorMode::Grayscale)
+}
+
+/// `profile` for linear samples: linear sRGB for sRGB, else its [`linear_variant`]. `None` when
+/// it has no tone curves to leave out, only lookup tables.
+pub(crate) fn linear_profile(profile: &Profile) -> Option<Profile> {
+    if profile.same_colors(Builtin::Srgb.profile()) {
+        return Some(Builtin::LinearSrgb.profile().clone());
+    }
+    profile.is_matrix_shaper().then(|| linear_variant(profile).ok())?
+}
+
+/// Decodes the colour samples of a 32-bit `doc`, whose samples are encoded in `profile`, and tags
+/// it with the linear variant of that profile. A profile that is linear already only becomes the
+/// tag of the samples it describes.
+pub(crate) fn decode_document(doc: &mut Document, profile: &Arc<Profile>) -> Result<()> {
+    if !has_tone(doc.mode) || is_linear(profile) {
+        return Ok(());
+    }
+    let Some(linear) = linear_profile(profile) else {
+        // Only lookup tables describe these colours, so there are no curves to take off.
+        let gray = doc.mode == ColorMode::Grayscale;
+        let linear = if gray { photocraft_cms::builtin::linear_gray() } else { Builtin::LinearSrgb.profile() };
+        return convert_document_from(doc, profile, linear, Intent::RelativeColorimetric, true);
+    };
+    // sRGB's many copies differ in their sampled curves, not in the colours they mean.
+    let encoded = if profile.same_colors(Builtin::Srgb.profile()) { Builtin::Srgb.profile() } else { profile };
+    let curves = curves(encoded);
+    map_document(doc, SampleType::F32, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+    doc.icc_profile = Some(linear.to_bytes());
+    Ok(())
+}
+
+/// Encodes the colour samples of a 32-bit `doc` that holds linear light, before they are narrowed
+/// to `depth`, and tags it with the encoded profile. A 32-bit document of encoded samples is left
+/// alone.
+pub(crate) fn encode_document(doc: &mut Document, depth: SampleType) {
+    if !holds_linear_light(doc) {
+        return;
+    }
+    let linear = document_profile(doc);
+    let curves = encoding_curves(&linear);
+    let inverse = curves.each_ref().map(|c| c.inverse64_many());
+    map_document(doc, depth, &|channel, v| inverse[channel](f64::from(v)) as f32);
+    doc.icc_profile = Some(encoded_profile(&linear).to_bytes());
+}
+
+/// `doc` flattened to one 32-bit layer in its own space, without a matte.
+pub(crate) fn flattened_float(doc: &Document) -> Result<Document> {
+    let mut flat = Document::new(&doc.name, doc.size, doc.mode, SampleType::F32);
+    flat.resolution_dpi = doc.resolution_dpi;
+    flat.icc_profile = doc.icc_profile.clone();
+    flat.metadata = doc.metadata.clone();
+    let mut layer = Layer::raster("Background", flat.pixel_format());
+    *crate::pixels_mut(&mut layer)? = crate::file_cmds::flattened_checked(doc, flat.pixel_format(), "flattening")?;
+    flat.layers.push(layer);
+    Ok(flat)
+}
+
+/// `doc` for an output that writes its numbers as they are (paper, a page of a PDF, a palette):
+/// linear light is flattened in its own space and encoded; encoded documents pass unchanged.
+pub(crate) fn encoded_for_output(doc: Document) -> Result<Document> {
+    if !holds_linear_light(&doc) {
+        return Ok(doc);
+    }
+    let mut flat = flattened_float(&doc)?;
+    encode_document(&mut flat, SampleType::F32);
+    Ok(flat)
+}
+
+/// `source` for pixels that go into `target` without a profile conversion: linear light or
+/// encoded, as `target` stores its own.
+pub(crate) fn toned_like(source: Document, target: &Document) -> Result<Document> {
+    toned(source, holds_linear_light(target))
+}
+
+/// `source`, flattened when it has to be decoded to linear light (`linear`) or encoded.
+pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
+    if !has_tone(source.mode) || holds_linear_light(&source) == linear {
+        return Ok(source);
+    }
+    let mut flat = flattened_float(&source)?;
+    if holds_linear_light(&flat) {
+        encode_document(&mut flat, SampleType::F32);
+    } else {
+        let profile = document_profile(&flat);
+        decode_document(&mut flat, &profile)?;
+    }
+    Ok(flat)
+}
+
+/// Turns colours picked on screen (a swatch, a picker or hex value: encoded) into the numbers
+/// `doc` stores, so painting with one shows that colour.
+pub fn storing(doc: &Document) -> impl Fn(&mut Color) + use<> {
+    let curves = holds_linear_light(doc).then(|| encoding_curves(&document_profile(doc)));
+    let gray = doc.mode == ColorMode::Grayscale;
+    move |c| {
+        if let Some(curves) = &curves {
+            map_color(c, gray, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+        }
+    }
+}
+
+/// Turns colours `doc` stores into what a picker shows: the inverse of [`storing`].
+pub fn picking(doc: &Document) -> impl Fn(&mut Color) + use<> {
+    let curves = holds_linear_light(doc).then(|| encoding_curves(&document_profile(doc)));
+    let gray = doc.mode == ColorMode::Grayscale;
+    move |c| {
+        if let Some(curves) = &curves {
+            map_color(c, gray, &|channel, v| curves[channel].eval_inverse64(f64::from(v)) as f32);
+        }
+    }
+}
+
+/// `map` ([`storing`] or [`picking`]) for one RGBA colour.
+pub fn through(map: impl Fn(&mut Color), [r, g, b, a]: [f32; 4]) -> [f32; 4] {
+    let mut c = Color::rgba(r, g, b, a);
+    map(&mut c);
+    let [r, g, b] = c.to_rgb();
+    [r, g, b, a]
+}
+
+/// [`storing`] for one RGBA colour.
+pub fn stored_color(doc: &Document, rgba: [f32; 4]) -> [f32; 4] {
+    through(storing(doc), rgba)
+}
+
+/// [`picking`] for one RGBA colour.
+pub fn picked_color(doc: &Document, rgba: [f32; 4]) -> [f32; 4] {
+    through(picking(doc), rgba)
+}
+
+/// A picked colour as the target of a paint command's `p` in the active document stores it. A
+/// mask, an alpha channel and the Quick Mask take its values as coverage.
+pub(crate) fn paint_color(s: &Session, p: &Value, rgba: [f32; 4]) -> [f32; 4] {
+    match s.active() {
+        Some(d) if target_of(p) == Target::Pixels => stored_color(&d.doc, rgba),
+        _ => rgba,
+    }
+}
+
+/// Applies `f` to every colour value of `doc`: pixels, caches and video frames, the colours of
+/// fills, type, shapes and effects, symbols, swatches and patterns. Frames and patterns keep their
+/// own depth in a document, so they are stored at `depth`.
+fn map_document(doc: &mut Document, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+    let gray = doc.mode == ColorMode::Grayscale;
+    for layers in std::iter::once(&mut doc.layers).chain(doc.symbols.iter_mut().map(|s| &mut s.layers)) {
+        for_each_surface(layers, false, &mut |surface, _| map_surface(surface, f));
+        for_each_layer(layers, &mut |layer| {
+            for frame in layer.video.iter_mut().flat_map(|v| &mut v.frames) {
+                map_surface(frame, f);
+                *frame = frame.convert(frame.format().with_sample(depth));
+            }
+            let mut mapped = false;
+            for_each_color(layer, &mut |c| {
+                map_color(c, gray, f);
+                mapped = true;
+            });
+            if mapped {
+                forget_psd_colors(layer);
+            }
+        });
+    }
+    for swatch in &mut doc.swatches.swatches {
+        fill_colors(&mut swatch.paint, &mut |c| map_color(c, gray, f));
+    }
+    text_style_colors(&mut doc.text_styles, &|c| map_color(c, gray, f));
+    for surface in doc.patterns.iter_mut().map(|p| &mut p.surface).filter(|s| has_tone(s.format().mode)) {
+        map_surface(surface, f);
+        *surface = surface.convert(surface.format().with_sample(depth));
+    }
+}
+
+/// Applies `f` to the colour of every named type style that sets one.
+pub(crate) fn text_style_colors(styles: &mut TextStyles, f: &impl Fn(&mut Color)) {
+    let TextStyles { character, paragraph, basic, .. } = styles;
+    let characters = character.iter_mut().map(|style| &mut style.attrs);
+    let paragraphs = paragraph.iter_mut().chain([basic]).map(|style| &mut style.char_attrs);
+    characters.chain(paragraphs).for_each(|attrs| attrs_color(attrs, f));
+}
+
+/// Applies `f` to the colour a set of character attributes holds, if it does.
+pub(crate) fn attrs_color(attrs: &mut StyleAttrs, f: &impl Fn(&mut Color)) {
+    if let Some(value) = attrs.get_mut("color")
+        && let Ok(mut color) = Color::deserialize(&*value)
+    {
+        f(&mut color);
+        *value = json!(color);
+    }
+}
+
+/// A library pattern (its pixels are encoded) as `doc` stores it.
+pub(crate) fn stored_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
+    if holds_linear_light(doc) && has_tone(pattern.surface.format().mode) {
+        let curves = encoding_curves(&document_profile(doc));
+        map_surface(&mut pattern.surface, &|channel, v| curves[channel].eval64(f64::from(v)) as f32);
+    }
+    pattern
+}
+
+/// Makes `surface` 32-bit float and applies `f` to its colour samples, not to its alpha.
+fn map_surface(surface: &mut Surface, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+    let format = surface.format().with_sample(SampleType::F32);
+    if surface.format() != format {
+        *surface = surface.convert(format);
+    }
+    let (channels, colors) = (format.channels(), format.mode.color_channels());
+    let map = |samples: &mut [u8]| {
+        for i in (0..samples.len() / 4).filter(|i| i % channels < colors) {
+            let v = read_sample(samples, SampleType::F32, i);
+            write_sample(samples, SampleType::F32, i, f(i % channels, v));
+        }
+    };
+    let mut default = surface.default_bytes().to_vec();
+    map(&mut default);
+    // Coordinates that share a tile (a solid fill) keep sharing its mapped one.
+    let unique: HashMap<*const Tile, &Arc<Tile>> = surface.tiles().map(|(_, t)| (Arc::as_ptr(t), t)).collect();
+    let mapped: Vec<Arc<Tile>> = unique
+        .values()
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|tile| {
+            let mut tile = Tile::clone(tile);
+            map(tile.bytes_mut());
+            Arc::new(tile)
+        })
+        .collect();
+    let mapped: HashMap<*const Tile, Arc<Tile>> = unique.keys().copied().zip(mapped).collect();
+    let tiles: Vec<_> = surface.tiles().map(|(at, t)| (*at, mapped[&Arc::as_ptr(t)].clone())).collect();
+    let mut out = Surface::with_default(format, &photocraft_raster::decode_pixel(&format, &default));
+    out.put_tiles(tiles);
+    *surface = out;
+}
+
+fn map_color(c: &mut Color, gray: bool, f: &impl Fn(usize, f32) -> f32) {
+    let rgb = c.to_rgb();
+    *c = if gray && c.mode == ColorMode::Grayscale {
+        Color { alpha: c.alpha, ..Color::gray(f(0, c.c[0])) }
+    } else if gray {
+        let v = f(0, li_color::convert::rgb_to_gray(rgb));
+        Color::rgba(v, v, v, c.alpha)
+    } else {
+        Color::rgba(f(0, rgb[0]), f(1, rgb[1]), f(2, rgb[2]), c.alpha)
+    };
+}
+
+/// Applies `f` to the colours of `layer` itself, not of a group's children.
+fn for_each_color(layer: &mut Layer, f: &mut impl FnMut(&mut Color)) {
+    layer_colors(layer, f);
+    if let LayerContent::Group(group) = &mut layer.content
+        && let Some(Artboard { background: ArtboardBackground::Custom(c), .. }) = &mut group.artboard
+    {
+        f(c);
+    }
+    for item in layer.vector.appearance.iter_mut().flat_map(|a| &mut a.items) {
+        match item {
+            AppearanceItem::Fill(fill) => fill_colors(&mut fill.paint, f),
+            AppearanceItem::Stroke(stroke) => fill_colors(&mut stroke.base.paint, f),
+            AppearanceItem::Mesh(mesh) => {
+                for rgba in mesh.paint.points.iter_mut().map(|p| &mut p.rgba) {
+                    let mut c = Color::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    f(&mut c);
+                    let [r, g, b] = c.to_rgb();
+                    *rgba = [r, g, b, c.alpha];
+                }
+            }
+        }
+    }
+    if let Some(LiveGroup::LivePaint(paint)) = &mut layer.vector.live {
+        paint.faces.iter_mut().filter_map(|face| face.paint.as_mut()).for_each(|p| fill_colors(p, f));
+        paint.edges.iter_mut().filter_map(|edge| edge.stroke.as_mut()).for_each(|s| fill_colors(&mut s.paint, f));
+    }
+}
+
+/// Drops the preserved PSD blocks that still describe `layer`'s colours as they were.
+fn forget_psd_colors(layer: &mut Layer) {
+    layer.effects.psd_raw = None;
+    match &mut layer.content {
+        LayerContent::Text(text) => text.psd_raw = None,
+        LayerContent::Shape(shape) => shape.psd_raw = None,
+        _ => {}
+    }
+    layer.psd_blocks.retain(|(key, _)| !matches!(key, b"SoCo" | b"GdFl" | b"vscg" | b"vstk"));
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod painting_tests;
+
+#[cfg(test)]
+mod output_tests;

@@ -114,6 +114,7 @@ fn rotate_arbitrary(s: &mut Session, p: &Value) -> Result<Value> {
 /// Rotation › Arbitrary). Returns the new size and the transform from old to new canvas
 /// coordinates. local-image: shared with the Crop tool's straighten.
 pub(crate) fn rotate_doc(doc: &mut Document, deg: f64, interp: Interp, bg: [f32; 4]) -> Result<(Size, Affine)> {
+    let bg = crate::linear_light::stored_color(doc, bg);
     let old = doc.size;
     let new = rotated_size(old, deg);
     let (sn, cs) = deg.to_radians().sin_cos();

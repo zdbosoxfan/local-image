@@ -291,9 +291,12 @@ impl ColorState {
                 let base = json!({"embedded": emb.description, "working": working.description, "mismatch": mismatch, "policy": policy.id()});
                 // Preserve the established automatic linear-HDR exception, even when
                 // the configured policy requests conversion to a nonlinear working space:
-                // linear sRGB, and what Assign Profile makes of the working space.
+                // linear sRGB, what Assign Profile makes of the working space, and what 32
+                // Bits/Channel makes of any profile.
                 let linear_hdr = doc.depth == SampleType::F32
-                    && (emb.same_colors(Builtin::LinearSrgb.profile()) || linear_variant(&working).is_ok_and(|v| emb.same_colors(&v)));
+                    && (emb.same_colors(Builtin::LinearSrgb.profile())
+                        || linear_variant(&working).is_ok_and(|v| emb.same_colors(&v))
+                        || photocraft_cms::linear::is_variant(&emb));
                 if !mismatch || linear_hdr {
                     return merge(base, json!({"action":"kept", "appliedAction":"kept", "requestedAction":"kept", "deferred":false}));
                 }
@@ -694,23 +697,22 @@ fn convert_color(c: &mut Color, from: ColorMode, to: ColorMode, t: &Transform) {
     c.c = nc;
 }
 
-fn convert_fill(f: &mut Fill, from: ColorMode, to: ColorMode, t: &Transform) {
-    match f {
-        Fill::Solid(c) => convert_color(c, from, to, t),
-        Fill::Gradient { stops, .. } => stops.iter_mut().for_each(|s| convert_color(&mut s.1, from, to, t)),
+/// Calls `f` for the colours of a fill. Pattern pixels are the pattern's own.
+pub fn fill_colors(fill: &mut Fill, f: &mut impl FnMut(&mut Color)) {
+    match fill {
+        Fill::Solid(c) => f(c),
+        Fill::Gradient { stops, .. } => stops.iter_mut().for_each(|s| f(&mut s.1)),
         Fill::Pattern { .. } => {}
     }
 }
 
-fn convert_layer_colors(l: &mut Layer, from: ColorMode, to: ColorMode, t: &Transform) {
-    let mut cc = |c: &mut Color| convert_color(c, from, to, t);
-    let mut touched_fx = false;
-    for e in &mut l.effects.items {
-        touched_fx = true;
+/// Calls `cc` for the colours of layer effects. Pattern pixels are the pattern's own.
+pub fn effect_colors(effects: &mut [Effect], cc: &mut impl FnMut(&mut Color)) {
+    for e in effects {
         match e {
             Effect::DropShadow(s) | Effect::InnerShadow(s) => cc(&mut s.color),
-            Effect::OuterGlow(g) | Effect::InnerGlow(g) => paint_colors(&mut g.paint, &mut cc),
-            Effect::Stroke(s) => paint_colors(&mut s.paint, &mut cc),
+            Effect::OuterGlow(g) | Effect::InnerGlow(g) => paint_colors(&mut g.paint, cc),
+            Effect::Stroke(s) => paint_colors(&mut s.paint, cc),
             Effect::ColorOverlay { color, .. } => cc(color),
             Effect::GradientOverlay { gradient, .. } => gradient.stops.iter_mut().for_each(|s| cc(&mut s.1)),
             Effect::Satin(s) => cc(&mut s.color),
@@ -721,9 +723,13 @@ fn convert_layer_colors(l: &mut Layer, from: ColorMode, to: ColorMode, t: &Trans
             Effect::PatternOverlay { .. } => {}
         }
     }
-    let _ = touched_fx;
+}
+
+/// Calls `cc` for the fill, text, shape and effect colours of `l`, not of a group's children.
+pub(crate) fn layer_colors(l: &mut Layer, cc: &mut impl FnMut(&mut Color)) {
+    effect_colors(&mut l.effects.items, cc);
     match &mut l.content {
-        LayerContent::Fill(f) => convert_fill(f, from, to, t),
+        LayerContent::Fill(f) => fill_colors(f, cc),
         LayerContent::Text(tx) => {
             cc(&mut tx.color);
             for r in &mut tx.runs {
@@ -732,19 +738,18 @@ fn convert_layer_colors(l: &mut Layer, from: ColorMode, to: ColorMode, t: &Trans
         }
         LayerContent::Shape(sh) => {
             if let Some(f) = &mut sh.fill {
-                convert_fill(f, from, to, t);
+                fill_colors(f, cc);
             }
             if let Some(s) = &mut sh.stroke {
-                convert_fill(&mut s.paint, from, to, t);
-            }
-        }
-        LayerContent::Group(g) => {
-            for c in &mut g.children {
-                convert_layer_colors(c, from, to, t);
+                fill_colors(&mut s.paint, cc);
             }
         }
         _ => {}
     }
+}
+
+fn convert_layer_colors(layers: &mut [Layer], from: ColorMode, to: ColorMode, t: &Transform) {
+    crate::image_cmds::for_each_layer(layers, &mut |l| layer_colors(l, &mut |c| convert_color(c, from, to, t)));
 }
 
 fn paint_colors(p: &mut FxPaint, cc: &mut impl FnMut(&mut Color)) {
@@ -776,18 +781,13 @@ pub fn convert_document_from(doc: &mut Document, untagged: &Arc<Profile>, dst: &
         let f = PixelFormat { alpha: surf.format().alpha, ..fmt };
         *surf = convert_surface(surf, from_mode, f, &t);
     });
-    for l in &mut doc.layers {
-        convert_layer_colors(l, from_mode, to_mode, &t);
-        // Preserved PSD blocks describing colours in the old mode no longer apply.
-    }
+    convert_layer_colors(&mut doc.layers, from_mode, to_mode, &t);
     for def in &mut doc.symbols {
         crate::image_cmds::for_each_surface(&mut def.layers, false, &mut |surf, _| {
             let f = PixelFormat { alpha: surf.format().alpha, ..fmt };
             *surf = convert_surface(surf, from_mode, f, &t);
         });
-        for l in &mut def.layers {
-            convert_layer_colors(l, from_mode, to_mode, &t);
-        }
+        convert_layer_colors(&mut def.layers, from_mode, to_mode, &t);
     }
     doc.mode = to_mode;
     doc.icc_profile = Some(dst.to_bytes());
@@ -843,6 +843,12 @@ pub fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value
     let intent = intent_or(p, s.color.settings.intent())?;
     let bpc = bool_param(p, "bpc", s.color.settings.bpc);
     let untagged = s.color.untagged_profile(doc);
+    // 32-bit samples of linear light stay it.
+    let to_linear = doc.depth == SampleType::F32 && matches!(mode, ColorMode::Rgb | ColorMode::Grayscale) && crate::linear_light::holds_linear_light(doc);
+    let dst = match crate::linear_light::linear_profile(&dst) {
+        Some(linear) if to_linear => Arc::new(linear),
+        _ => dst,
+    };
     s.edit("Mode Change", |doc, _| convert_document_from(doc, &untagged, &dst, intent, bpc))?;
     Ok(json!({ "profile": dst.description, "intent": intent.id(), "bpc": bpc }))
 }
@@ -898,9 +904,9 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
         if prof.color_space != mode_space(doc.mode) {
             return Err(EngineError::Other(format!("profile `{}` is {:?}; the document is {:?}", prof.description, prof.color_space, doc.mode)));
         }
-        // The tag tells whether 32-bit samples are linear: a new 32-bit document and
-        // `image.mode.bits32` hold encoded values, which take the profile as it is.
-        let linear = doc.depth == SampleType::F32 && crate::display_color::is_linear_rgb(&s.color.composite_profile(doc));
+        // The tag tells whether 32-bit samples are linear. A 32-bit document of encoded samples
+        // takes the profile as it is.
+        let linear = doc.depth == SampleType::F32 && crate::linear_light::is_linear(&s.color.composite_profile(doc));
         Some(if linear { linear_variant(&prof)?.to_bytes() } else { prof.to_bytes() })
     };
     let desc = match &bytes {
@@ -917,8 +923,9 @@ fn assign_profile(s: &mut Session, p: &Value) -> Result<Value> {
 /// `prof` for linear samples: the same primaries and white point with linear tone curves, named
 /// "<description> (Linear RGB Profile)" or "(Linear Grayscale Profile)". A profile that is already
 /// linear is returned as it is. One that can't convert by its curves alone (it has only lookup
-/// tables, or its matrix is singular) is refused.
-fn linear_variant(prof: &Profile) -> Result<Profile> {
+/// tables, or its matrix is singular) is refused. The variant remembers `prof`, which leaving 32
+/// bits restores.
+pub(crate) fn linear_variant(prof: &Profile) -> Result<Profile> {
     // Tables are made for the encoded values, and a conversion reads them before the curves.
     let mut linear = prof.clone();
     linear.a2b = Default::default();
@@ -937,7 +944,12 @@ fn linear_variant(prof: &Profile) -> Result<Profile> {
     linear.gray_trc = linear.gray_trc.map(|_| Curve::Identity);
     let kind = if prof.color_space == ColorSpace::Gray { "Grayscale" } else { "RGB" };
     linear.description = format!("{} (Linear {kind} Profile)", prof.description);
-    Ok(linear.with_encoded_bytes())
+    let linear = linear.with_encoded_bytes();
+    if !prof.is_matrix_shaper() {
+        return Ok(linear);
+    }
+    photocraft_cms::linear::remember_source(&linear, prof)
+        .ok_or_else(|| EngineError::Other(format!("profile `{}` is too large or damaged for a linear variant", prof.description)))
 }
 
 fn convert_to_profile(s: &mut Session, p: &Value) -> Result<Value> {

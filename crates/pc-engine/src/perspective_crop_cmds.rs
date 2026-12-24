@@ -124,7 +124,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     // Output rectangle → quad, inverted: the image's quad onto the new canvas.
     let to_quad = Homography::rect_to_quad([0.0, 0.0, f64::from(w), f64::from(h)], q).ok_or_else(|| bad("the corners don't make a usable shape"))?;
     let hm = to_quad.inverse().ok_or_else(|| bad("the corners don't make a usable shape"))?;
-    let bg = s.tools.background;
+    let bg = crate::linear_light::stored_color(doc, s.tools.background);
     s.edit("Perspective Crop", |doc, _| {
         // The canvas before the crop, whose edges the layers' edge pixels repeat.
         let old_canvas = doc.bounds();

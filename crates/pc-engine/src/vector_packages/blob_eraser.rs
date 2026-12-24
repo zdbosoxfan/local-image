@@ -111,7 +111,7 @@ fn mergeable(doc: &Document, layer: &Layer, color: [f32; 4], above: Option<Layer
 }
 impl Capture {
     pub fn begin(s: &Session, mode: Mode, options: Options) -> Result<Self> {
-        Self::begin_with_color(s, mode, options, s.tools.foreground)
+        Self::begin_with_color(s, mode, options, crate::linear_light::paint_color(s, &serde_json::Value::Null, s.tools.foreground))
     }
     /// The app passes its current stroke proxy colour here, before the gesture starts.
     pub fn begin_with_color(s: &Session, mode: Mode, options: Options, color: [f32; 4]) -> Result<Self> {

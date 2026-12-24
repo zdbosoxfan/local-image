@@ -15,6 +15,7 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, color_param, has_paintable, is_mask_target, paint_surface};
+use crate::linear_light::paint_color;
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -192,8 +193,8 @@ pub fn resolve_brush(s: &Session, p: &Value, cmd: &str) -> Result<BrushSettings>
     if let Some(v) = num(p, "smoothing") {
         b.smoothing.amount = v.clamp(0.0, 1.0);
     }
-    b.color = color_param(cmd, p, "color", s.tools.foreground)?;
-    b.background = color_param(cmd, p, "background", s.tools.background)?;
+    b.color = paint_color(s, p, color_param(cmd, p, "color", s.tools.foreground)?);
+    b.background = paint_color(s, p, color_param(cmd, p, "background", s.tools.background)?);
     // local-image: the Clear painting mode erases, with the Eraser's rules.
     b.erase = flag(p, "erase", false) || b.paint_mode == photocraft_paint::brush::PaintMode::Clear;
     b.seed = match p.get("seed").and_then(Value::as_u64) {
@@ -675,7 +676,7 @@ fn mixer_brush(s: &mut Session, p: &Value) -> Result<Value> {
     let (clean, load_after) = (flag(p, "cleanAfterStroke", true), flag(p, "loadAfterStroke", true));
     let mut state = s.tools.mixer.clone();
     if load_after || state.reservoir.is_none() {
-        state.load(color_param(cmd, p, "color", s.tools.foreground)?);
+        state.load(brush.color);
     }
     let id = if crate::channel_cmds::is_channel_target(p) { None } else { Some(layer_id(s, p)?) };
     let stroke = Stroke { brush, points: pts };
@@ -719,7 +720,7 @@ fn color_replacement(s: &mut Session, p: &Value) -> Result<Value> {
         tolerance: pct(p, "tolerance", 30.0),
         anti_alias: flag(p, "antiAlias", true),
         color: brush.color,
-        background: s.tools.background,
+        background: paint_color(s, &Value::Null, s.tools.background),
     };
     let id = layer_id(s, p)?;
     let stroke = Stroke { brush, points: pts };

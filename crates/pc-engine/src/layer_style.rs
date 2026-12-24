@@ -8,7 +8,9 @@ use photocraft_doc::{
 };
 use serde_json::{Value, json};
 
+use crate::color_cmds::effect_colors;
 use crate::commands::{CommandSpec, blend_from_str};
+use crate::linear_light::storing;
 use crate::presets::{always, bad};
 use crate::{EngineError, Result, Session};
 
@@ -548,6 +550,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
     let count = list.len();
     let label = if list.is_empty() { "Clear Layer Style" } else { "Edit Layer Style" };
     s.edit(label, |doc, _| {
+        effect_colors(&mut list, &mut storing(doc));
         for pat in &pats {
             crate::pattern_cmds::ensure_in_doc(doc, pat);
         }
@@ -564,7 +567,7 @@ fn replace_effects(s: &mut Session, p: &Value) -> Result<Value> {
 fn set_effect(s: &mut Session, p: &Value, kind: &str) -> Result<Value> {
     check_params(&format!("layer.layerStyle.{kind}"), p)?;
     let fx = effect_from_params(kind, p).ok_or_else(|| EngineError::Other(format!("unknown effect {kind}")))?;
-    let (fx, pattern) = crate::pattern_cmds::resolve_effect(s, fx)?;
+    let (mut fx, pattern) = crate::pattern_cmds::resolve_effect(s, fx)?;
     let label = format!("Layer Style: {}", fx.label());
     let add = b(p, "add", false);
     let id = match p.get("layer").and_then(Value::as_u64) {
@@ -572,6 +575,7 @@ fn set_effect(s: &mut Session, p: &Value, kind: &str) -> Result<Value> {
         None => s.active().and_then(|d| d.active_layer).ok_or(EngineError::Other("no active layer".into()))?,
     };
     s.edit(&label, |doc, _| {
+        effect_colors(std::slice::from_mut(&mut fx), &mut storing(doc));
         if let Some(pat) = &pattern {
             crate::pattern_cmds::ensure_in_doc(doc, pat);
         }
@@ -704,7 +708,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Edit Layer Style",
             menu: &[],
             shortcut: None,
-            params: r##"{"layer":id,"effects":[{"kind":"dropShadow|innerShadow|outerGlow|innerGlow|stroke|colorOverlay|gradientOverlay|patternOverlay|satin|bevelEmboss","params":{…layer.layerStyle.<kind> params…},"fx":<effect snapshot carried through the Layer Style dialog, optional>}]} (replaces the layer's whole effect list; an entry with `fx` edits that effect with the params present, one without builds from params)"##,
+            params: r##"{"layer":id,"effects":[{"kind":"dropShadow|innerShadow|outerGlow|innerGlow|stroke|colorOverlay|gradientOverlay|patternOverlay|satin|bevelEmboss","params":{…layer.layerStyle.<kind> params…},"fx":<effect snapshot carried through the Layer Style dialog, colours as picked, optional>}]} (replaces the layer's whole effect list; an entry with `fx` edits that effect with the params present, one without builds from params)"##,
             enabled: has_unlocked_layer,
             run: replace_effects,
             journal: true,

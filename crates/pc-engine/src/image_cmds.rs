@@ -411,7 +411,7 @@ fn canvas_size(s: &mut Session, p: &Value) -> Result<Value> {
     // An odd change on a centred axis drops the half pixel toward zero, as Photoshop does.
     let dx = ((nw as f64 - ow) * ax).trunc() as i32;
     let dy = ((nh as f64 - oh) * ay).trunc() as i32;
-    let ext = extension_color(s, p)?;
+    let ext = crate::linear_light::stored_color(&s.active().ok_or(EngineError::NoDocument)?.doc, extension_color(s, p)?);
     s.edit("Canvas Size", |doc, _| {
         translate_doc(doc, "image.canvasSize", dx, dy)?;
         // As in Photoshop, a Canvas Size that changes the size drops the selection.
@@ -607,12 +607,16 @@ fn convert_mode(s: &mut Session, mode: ColorMode, p: &Value) -> Result<Value> {
 
 /// Image → Mode → 8/16/32 Bits/Channel.
 fn convert_depth(s: &mut Session, depth: SampleType) -> Result<Value> {
-    let current = s.active().ok_or(EngineError::NoDocument)?.doc.depth;
-    if current == depth {
+    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+    if doc.depth == depth {
         // History::record clears redo even when an edit closure leaves the document unchanged.
         return Ok(Value::Null);
     }
+    let profile = s.color.document_profile(doc);
     s.edit("Bit Depth", |doc, _| {
+        if doc.depth == SampleType::F32 {
+            crate::linear_light::encode_document(doc, depth);
+        }
         convert_layers_depth(&mut doc.layers, depth);
         for def in &mut doc.symbols {
             convert_layers_depth(&mut def.layers, depth);
@@ -622,7 +626,7 @@ fn convert_depth(s: &mut Session, depth: SampleType) -> Result<Value> {
             ch.surface = ch.surface.convert(f);
         }
         doc.depth = depth;
-        Ok(())
+        if depth == SampleType::F32 { crate::linear_light::decode_document(doc, &profile) } else { Ok(()) }
     })?;
     Ok(Value::Null)
 }

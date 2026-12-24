@@ -296,9 +296,8 @@ fn dodge_burn_cmd(s: &mut Session, p: &Value, burn: bool) -> Result<Value> {
     let dmg = run_stroke(s, label, id, p, |doc, surf, sel, lock| {
         let fmt = surf.format();
         let float = fmt.sample == SampleType::F32;
-        // A 32-bit RGB document holds linear values only when its profile has linear curves:
-        // `image.mode.bits32` keeps the stored values and the profile, and a new 32-bit document
-        // takes the sRGB working profile, so those hold sRGB-encoded values. The reference's
+        // A 32-bit RGB document holds linear values only when its profile has linear curves, as
+        // `image.mode.bits32` gives it; others hold encoded values. The reference's
         // default Dodge and Burn tone linear values with their own curve. Encoded values,
         // Grayscale, the other ranges, Protect Tones off and the other exposures weren't measured
         // there and keep the gamma curve, without clipping light above white.
@@ -416,7 +415,7 @@ fn smudge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     stroke.brush.spacing = fine;
     stroke.brush.spacing_enabled = true;
     let finger = flag(p, "fingerPainting", false);
-    let fg = s.tools.foreground;
+    let fg = crate::linear_light::paint_color(s, p, s.tools.foreground);
     let all = sample_all_layers(p);
     let dmg = run_stroke(s, "Smudge Tool", id, p, |pre, surf, sel, lock| {
         let fmt = surf.format();

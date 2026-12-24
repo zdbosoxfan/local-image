@@ -9,6 +9,7 @@ use photocraft_geom::Rect;
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
+use crate::linear_light::paint_color;
 use crate::{EngineError, Result, Session};
 
 fn has_doc(s: &Session) -> std::result::Result<(), String> {
@@ -106,9 +107,10 @@ fn magic_wand(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "selected": selected }))
 }
 
-/// A Color Range sample colour (see [`crate::commands::parse_color`]); its alpha is not used.
-fn sample_color(c: &Value) -> Option<[f32; 3]> {
-    crate::commands::parse_color(c).map(|[r, g, b, _]| [r, g, b])
+/// A Color Range sample colour (see [`crate::commands::parse_color`]) as the document stores it;
+/// its alpha is not used.
+fn sample_color(s: &Session, c: &Value) -> Option<[f32; 3]> {
+    crate::commands::parse_color(c).map(|c| paint_color(s, &Value::Null, c)).map(|[r, g, b, _]| [r, g, b])
 }
 
 /// Eyedropper samples from `key` (`[[x, y], …]` in document pixels): the colour under each point
@@ -152,15 +154,15 @@ fn color_range(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(cs) = p.get("colors") {
                 let cs = cs.as_array().ok_or_else(|| bad("`colors` must be a list of colours".into()))?;
                 for c in cs {
-                    let color = sample_color(c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
+                    let color = sample_color(s, c).ok_or_else(|| bad(format!("bad colour in `colors`: {c}")))?;
                     samples.push(sel::RangeSample { color, at: None });
                 }
             }
             if let Some(c) = p.get("color") {
-                let color = sample_color(c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
+                let color = sample_color(s, c).ok_or_else(|| bad(format!("bad `color`: {c}")))?;
                 samples.push(sel::RangeSample { color, at: None });
             } else if samples.is_empty() {
-                let [r, g, b, _] = s.tools.foreground;
+                let [r, g, b, _] = paint_color(s, &Value::Null, s.tools.foreground);
                 samples.push(sel::RangeSample { color: [r, g, b], at: None });
             }
             // Localized Color Clusters: Range is a percentage of the canvas's longer side.

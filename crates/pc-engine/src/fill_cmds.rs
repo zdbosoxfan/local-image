@@ -172,6 +172,10 @@ pub fn fill(s: &mut Session, p: &Value) -> Result<Value> {
     if area.is_empty() {
         return Ok(out);
     }
+    let source = match source {
+        Source::Color(c) => Source::Color(crate::linear_light::paint_color(s, p, c)),
+        pixels => pixels,
+    };
     apply(s, id, p, area, &source, blend)?;
     Ok(out)
 }

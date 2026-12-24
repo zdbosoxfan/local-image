@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
 use crate::file_cmds::{file_name, flattened, import, list_images, read_file};
+use crate::linear_light::{holds_linear_light, toned};
 use crate::{EngineError, Result, Session};
 
 /// Wall-clock timer for the `ms` fields of results (always 0 on the web, where
@@ -71,6 +72,9 @@ struct Sources {
     out: Vec<Source>,
     fmt: Option<PixelFormat>,
     icc: Option<std::sync::Arc<Vec<u8>>>,
+    /// Whether the samples are linear light: `None` until the first source says so. Merge to HDR
+    /// Pro recovers a camera response, so it reads encoded ones.
+    linear: Option<bool>,
     /// `None` (Merge to HDR Pro) loads without a limit.
     budget: Option<u64>,
     /// Bytes of the flattened sources kept so far.
@@ -91,9 +95,6 @@ impl Sources {
                 source_fmt
             }
         });
-        if first && source_fmt.mode == fmt.mode {
-            self.icc = d.icc_profile.clone();
-        }
         let (w, h) = (d.size.width as usize, d.size.height as usize);
         let surface = (w as u64).saturating_mul(h as u64).saturating_mul(fmt.bytes_per_pixel() as u64);
         if let Some(budget) = self.budget {
@@ -113,7 +114,12 @@ impl Sources {
         }
         self.retained = self.retained.saturating_add(surface);
         let info = d.metadata.exif.as_ref().map(|e| exif::read(e)).unwrap_or_default();
-        self.out.push(Source { name, surf: flattened(d, fmt)?, w, h, exif: info });
+        let linear = *self.linear.get_or_insert_with(|| holds_linear_light(d));
+        let d = toned(d.clone(), linear)?;
+        if first && source_fmt.mode == fmt.mode {
+            self.icc = d.icc_profile.clone();
+        }
+        self.out.push(Source { name, surf: flattened(&d, fmt)?, w, h, exif: info });
         Ok(())
     }
 }
@@ -155,7 +161,7 @@ fn jpeg_set_bytes(paths: &[String]) -> Option<u64> {
 /// while the earlier sources are all that is held; an RGB JPEG set whose headers already pass it is
 /// refused before any file is decoded.
 fn load_sources(s: &Session, p: &Value, cmd: &str, budget: Option<u64>) -> Result<Loaded> {
-    let mut src = Sources { out: Vec::new(), fmt: None, icc: None, budget, retained: 0 };
+    let mut src = Sources { out: Vec::new(), fmt: None, icc: None, linear: budget.is_none().then_some(false), budget, retained: 0 };
     if uses_open_documents(p) {
         for d in s.documents() {
             src.add(d.doc.name.clone(), &d.doc, 0, cmd)?;

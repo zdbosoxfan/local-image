@@ -3,6 +3,7 @@
 use photocraft_algo::paint::{GradientShape, bucket_fill, bucket_fill_src, paint_gradient};
 use serde_json::{Value, json};
 
+use crate::channel_cmds::{Target, target_of};
 use crate::commands::{CommandSpec, blend_from_str, color_param, parse_color};
 use crate::presets::gradients;
 use crate::{EngineError, Result, Session};
@@ -31,7 +32,7 @@ fn point(p: &Value, k: &str) -> Option<(f32, f32)> {
 }
 
 fn bucket(s: &mut Session, p: &Value) -> Result<Value> {
-    let c = color_param("paint.bucket", p, "color", s.tools.foreground)?;
+    let c = crate::linear_light::paint_color(s, p, color_param("paint.bucket", p, "color", s.tools.foreground)?);
     let (x, y) = (f(p, "x", 0.0).floor() as i32, f(p, "y", 0.0).floor() as i32);
     let (tol, contiguous, aa, opacity) = (f(p, "tolerance", 32.0), b(p, "contiguous", true), b(p, "antiAlias", true), f(p, "opacity", 100.0) / 100.0);
     // Fill source: foreground colour (default) or a pattern (the Paint Bucket "Fill" dropdown).
@@ -72,9 +73,7 @@ const GRADIENT_INDEXED_ERROR: &str =
 
 fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
     // Only pixels are refused: a mask, alpha channel or Quick Mask takes the gradient.
-    if crate::channel_cmds::target_of(p) == crate::channel_cmds::Target::Pixels
-        && s.active().is_some_and(|st| st.doc.mode == photocraft_color::ColorMode::Indexed)
-    {
+    if target_of(p) == Target::Pixels && s.active().is_some_and(|st| st.doc.mode == photocraft_color::ColorMode::Indexed) {
         return Err(EngineError::Other(GRADIENT_INDEXED_ERROR.into()));
     }
     let method = crate::gradient_fill_cmds::method_param("paint.gradient", p)?.unwrap_or_default();
@@ -100,6 +99,7 @@ fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
                     Some(a) => spaced_colors("paint.gradient", a)?,
                     None => vec![(0.0, fg), (1.0, bg)],
                 };
+                let cs = cs.into_iter().map(|(t, c)| (t, crate::linear_light::paint_color(s, p, c))).collect();
                 gradients::apply_opacity(cs, &gradients::transparency_param(p, "paint.gradient")?.unwrap_or_default())
             }
         }
@@ -107,7 +107,10 @@ fn gradient(s: &mut Session, p: &Value) -> Result<Value> {
     let reverse = b(p, "reverse", false);
     let opacity = f(p, "opacity", 100.0) / 100.0;
     let blend = p.get("mode").and_then(Value::as_str).and_then(blend_from_str).unwrap_or(photocraft_color::BlendMode::Normal);
-    let dither = b(p, "dither", true); // Photoshop dithers gradients by default (reduces banding).
+    // Photoshop dithers gradients by default (reduces banding). In linear light an 8-bit step is
+    // visible grain in the shadows.
+    let linear = target_of(p) == Target::Pixels && s.active().is_some_and(|st| crate::linear_light::holds_linear_light(&st.doc));
+    let dither = b(p, "dither", true) && !linear;
     s.edit("Gradient", |doc, active| {
         let sel = doc.selection.clone();
         let area = sel.as_ref().map(|m| m.content_bounds()).filter(|r| !r.is_empty()).unwrap_or_else(|| doc.bounds()).intersect(&doc.bounds());
@@ -168,6 +171,7 @@ fn perceptual_stops(s: &Session, p: &Value) -> Result<Vec<(f32, [f32; 4])>> {
             opacity,
         )
     };
+    let stops: Vec<_> = stops.into_iter().map(|(t, c)| (t, crate::linear_light::paint_color(s, p, c))).collect();
     if stops.iter().any(|(t, c)| !t.is_finite() || c.iter().any(|v| !v.is_finite())) {
         return Err(bad("gradient positions and colours must be finite"));
     }

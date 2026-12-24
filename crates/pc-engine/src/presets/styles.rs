@@ -187,6 +187,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         for pat in &pats {
             crate::pattern_cmds::ensure_in_doc(doc, pat);
         }
+        crate::color_cmds::effect_colors(&mut effects, &mut crate::linear_light::storing(doc));
         for id in &ids {
             let l = doc.layer_mut(*id).ok_or(EngineError::NoLayer(*id))?;
             // Styles can't sit on the Background: Photoshop turns it into a normal layer first.
@@ -249,7 +250,9 @@ fn new_preset(s: &mut Session, p: &Value) -> Result<Value> {
             Some(fx) => fx,
             None => {
                 if with_fx {
-                    l.effects.items.clone()
+                    let mut effects = l.effects.items.clone();
+                    crate::color_cmds::effect_colors(&mut effects, &mut crate::linear_light::picking(&d.doc));
+                    effects
                 } else {
                     Vec::new()
                 }

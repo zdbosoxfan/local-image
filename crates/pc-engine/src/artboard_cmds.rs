@@ -93,9 +93,9 @@ fn preset_size(name: &str) -> Option<(u32, u32)> {
     PRESETS.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(name)).map(|(_, w, h)| (*w, *h))
 }
 
-fn background_param(p: &Value, cmd: &str) -> Result<Option<ArtboardBackground>> {
+fn background_param(s: &Session, p: &Value, cmd: &str) -> Result<Option<ArtboardBackground>> {
     let custom = if p.get("color").is_some() {
-        let c = color_param(cmd, p, "color", [1.0; 4])?;
+        let c = crate::linear_light::paint_color(s, p, color_param(cmd, p, "color", [1.0; 4])?);
         Some(ArtboardBackground::Custom(Color::rgba(c[0], c[1], c[2], c[3])))
     } else {
         None
@@ -185,7 +185,7 @@ fn new_artboard(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         rect_param(&json!({"x": p.get("x"), "y": p.get("y")}), base, cmd)?
     };
-    let background = background_param(p, cmd)?.unwrap_or_default();
+    let background = background_param(s, p, cmd)?.unwrap_or_default();
     let name = p.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string);
     let id = s.edit("New Artboard", |doc, active| {
         let mut g = Layer::group(name.unwrap_or_else(|| next_artboard_name(doc)), vec![]);
@@ -203,7 +203,7 @@ fn artboard_from_group(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let id = p.get("layer").and_then(Value::as_u64).map(LayerId).or(d.active_layer).ok_or(EngineError::Other("no active layer".into()))?;
     let canvas = d.doc.bounds();
-    let background = background_param(p, "layer.new.artboardFromGroup")?.unwrap_or_default();
+    let background = background_param(s, p, "layer.new.artboardFromGroup")?.unwrap_or_default();
     let rect = s.edit("Artboard from Group", |doc, active| {
         if !doc.layers.iter().any(|t| t.id == id && t.is_group() && t.artboard().is_none()) {
             return Err(EngineError::Other("artboards are made from a top-level layer group".into()));
@@ -234,7 +234,7 @@ fn artboard_from_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.active().ok_or(EngineError::NoDocument)?;
     let canvas = d.doc.bounds();
     let name = p.get("name").and_then(Value::as_str).map(str::to_string);
-    let background = background_param(p, "layer.new.artboardFromLayers")?.unwrap_or_default();
+    let background = background_param(s, p, "layer.new.artboardFromLayers")?.unwrap_or_default();
     let (gid, rect) = s.edit("Artboard from Layers", |doc, active| {
         let ids = crate::layer_multi_cmds::top_level(doc, &sel);
         if ids.is_empty() || ids.iter().any(|id| doc.artboard_of(*id).is_some()) {
@@ -274,7 +274,7 @@ fn set_props(s: &mut Session, p: &Value) -> Result<Value> {
         base = Rect::from_xywh(base.x0, base.y0, w, h);
     }
     let rect = rect_param(p, base, cmd)?;
-    let background = background_param(p, cmd)?;
+    let background = background_param(s, p, cmd)?;
     let name = p.get("name").and_then(Value::as_str).map(str::to_string);
     let move_contents = p.get("moveContents").and_then(Value::as_bool).unwrap_or(true);
     // V8 constraints are prepared before the existing single edit. Ordinary artboards
@@ -517,6 +517,7 @@ fn artboards_to_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     // `chosen_artboards` lists them top first, the order Artboards to Files keeps.
     for id in chosen_artboards(&doc, p).into_iter().rev() {
         let Some(one) = artboard_document(&doc, id) else { continue };
+        let one = crate::linear_light::encoded_for_output(one)?;
         let buf = photocraft_compose::flatten(&one).over_background([1.0, 1.0, 1.0]);
         let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::U8, true);
         let mut flat = Document::new(&one.name, one.size, ColorMode::Rgb, SampleType::U8);

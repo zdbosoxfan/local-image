@@ -115,14 +115,19 @@ fn has_pattern(s: &Session) -> std::result::Result<(), String> {
 pub fn resolve(s: &Session, key: &str) -> Option<Pattern> {
     if key.is_empty() {
         // The Patterns panel's selection, else the first library pattern.
-        return crate::presets::patterns::current(s).or(s.patterns.items.first()).cloned();
+        return crate::presets::patterns::current(s).or(s.patterns.items.first()).map(|p| from_library(s, p));
     }
     if let Some(d) = s.active()
         && let Some(p) = photocraft_doc::pattern::find(&d.doc.patterns, key, key)
     {
         return Some(p.clone());
     }
-    photocraft_doc::pattern::find(&s.patterns.items, key, key).cloned()
+    photocraft_doc::pattern::find(&s.patterns.items, key, key).map(|p| from_library(s, p))
+}
+
+/// A library pattern as the active document stores its pixels.
+fn from_library(s: &Session, pattern: &Pattern) -> Pattern {
+    s.active().map_or_else(|| pattern.clone(), |d| crate::linear_light::stored_pattern(&d.doc, pattern.clone()))
 }
 
 pub(crate) fn resolve_param(s: &Session, cmd: &str, p: &Value) -> Result<Pattern> {
@@ -149,8 +154,8 @@ pub(crate) fn of_effect(s: &Session, fx: &photocraft_doc::Effect) -> Option<Patt
         | Effect::InnerGlow(Glow { paint: FxPaint::Pattern { name, id, .. }, .. }) => (name, id),
         _ => return None,
     };
-    let find = |patterns: &[Pattern]| photocraft_doc::pattern::find(patterns, id, name).cloned();
-    s.active().and_then(|d| find(&d.doc.patterns)).or_else(|| find(&s.patterns.items))
+    let find = |patterns| photocraft_doc::pattern::find(patterns, id, name);
+    s.active().and_then(|d| find(&d.doc.patterns)).cloned().or_else(|| find(&s.patterns.items).map(|p| from_library(s, p)))
 }
 
 /// Resolves the pattern of a Pattern Overlay / pattern stroke built from params (its `name`
