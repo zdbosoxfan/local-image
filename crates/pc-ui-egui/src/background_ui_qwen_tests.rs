@@ -315,25 +315,79 @@ fn an_empty_layer_is_refused_before_comfyui_is_asked() {
     assert_eq!(comfy.runs(), 0);
 }
 
-/// A cutout that is still not clean after every run is kept, with a notice; a clean one has none.
+/// Three results that all keep half of the background, so that no run gives a clean cutout.
+fn queue_doubtful(comfy: &Comfy) {
+    let mut png = std::io::Cursor::new(Vec::new());
+    RgbaImage::from_fn(96, 64, |x, _| Rgba([9, 9, 9, [128, 255, 0][x as usize / 32]])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    comfy.server.queue_outputs(vec![png.into_inner(); 3]);
+}
+
+/// `subject` in the first tab and in view, with a second photo beside it.
+fn two_photos(background: bool) -> PhotocraftApp {
+    let mut app = subject(SampleType::U8);
+    app.background_jobs = background;
+    let mut other = doc(&subject(SampleType::U8));
+    other.name = "Other".into();
+    app.session.add_document(other, None);
+    app.session.set_active(0);
+    app
+}
+
+fn notice_titles(app: &PhotocraftApp) -> Vec<&str> {
+    app.ui.notices.iter().map(|n| n.title.as_str()).collect()
+}
+
+/// A cutout that is still not clean after every run is kept, with a notice that names its document,
+/// whichever one is in view by then; a clean one has none.
 #[test]
 fn a_doubtful_removal_lands_with_a_notice() {
     let comfy = Comfy::new(true);
     for background in [false, true] {
-        let mut app = subject(SampleType::U8);
-        app.background_jobs = background;
+        let mut app = two_photos(background);
         run(&mut app, None).unwrap();
         land(&mut app);
         assert!(app.ui.notices.is_empty());
         app.session.undo();
-        let mut png = std::io::Cursor::new(Vec::new());
-        RgbaImage::from_fn(96, 64, |x, _| Rgba([9, 9, 9, [128, 255, 0][x as usize / 32]])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        comfy.server.queue_outputs(vec![png.into_inner(); 3]);
+        queue_doubtful(&comfy);
         run(&mut app, None).unwrap();
+        app.session.set_active(1);
         land(&mut app);
-        assert!(doc(&app).layers[0].mask.is_some(), "background {background}");
-        let titles: Vec<_> = app.ui.notices.iter().map(|n| n.title.as_str()).collect();
-        assert_eq!(titles, ["This cutout may be incomplete."]);
+        assert_eq!(notice_titles(&app), ["The cutout in Photo may be incomplete."], "background {background}");
+        assert!(doc(&app).layers[0].mask.is_none());
+        app.session.set_active(0);
+        assert!(doc(&app).layers[0].mask.is_some());
     }
     assert_eq!(comfy.runs(), 2 * (1 + 3));
+}
+
+/// The next removal on a document takes away the notice about its earlier cutout, and no other.
+/// That holds for the on-device menu command too, which the notice suggests.
+#[test]
+fn another_removal_takes_the_documents_earlier_notice_away() {
+    let comfy = Comfy::new(true);
+    let half = photocraft_engine::seg::MockModel::new(None, |w, h| Some((0..w * h).map(|i| f32::from(i % w < w / 2)).collect()));
+    photocraft_engine::seg::mock_subject_model_on_thread(Some(half.clone()));
+    for (background, on_device) in [(false, false), (true, false), (false, true)] {
+        let mut app = two_photos(background);
+        for i in [0, 1] {
+            app.session.set_active(i);
+            queue_doubtful(&comfy);
+            run(&mut app, None).unwrap();
+            land(&mut app);
+        }
+        assert_eq!(app.ui.notices.len(), 2, "background {background}");
+        app.session.set_active(0);
+        if on_device {
+            app.ui.ai.cutout_model = DEVICE.into();
+            invoke(&mut app).unwrap();
+        } else {
+            run(&mut app, None).unwrap();
+        }
+        // In the background it goes when the removal starts.
+        assert_eq!(notice_titles(&app), ["The cutout in Other may be incomplete."], "background {background}, on device {on_device}");
+        land(&mut app);
+        assert_eq!(notice_titles(&app), ["The cutout in Other may be incomplete."], "background {background}, on device {on_device}");
+    }
+    photocraft_engine::seg::mock_subject_model_on_thread(None);
+    assert_eq!(half.calls(), 1);
 }

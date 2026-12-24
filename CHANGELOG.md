@@ -442,10 +442,11 @@ All notable changes to Local Image are recorded here. The format follows
   chooses between Automatic, On this computer and Qwen 2.1 on ComfyUI, and the choice is saved. The
   layer is sent to the ComfyUI server set in Local AI; only the outline comes back from it, so the
   photo's own pixels are kept. A cutout that comes back empty, largely see-through or with its
-  background runs again, up to three times; if none is clean, the best one is kept with a notice. If
-  a model you chose cannot run, the reason is shown and no other model runs instead. The menu command
-  keeps running smart objects on this computer under Automatic, and an action that recorded it always
-  runs on this computer.
+  background runs again, up to three times; if none is clean, the best one is kept with a notice that
+  names the document. The next Remove Background there takes that notice away. If a model you chose
+  cannot run, the reason is shown and no other model runs instead. The menu command keeps running
+  smart objects on this computer under Automatic, and an action that recorded it always runs on this
+  computer.
 
 - Qwen Image 2.1 runs 25 steps instead of 40, like ComfyUI's own workflow, and its INT8 and BF16
   files work in any mix. Its own licence covers non-commercial use only; the publisher has said

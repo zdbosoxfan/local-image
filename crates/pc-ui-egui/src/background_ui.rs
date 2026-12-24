@@ -3,7 +3,7 @@
 use egui::vec2;
 use li_ai::ModelId;
 use lightcraft_sysmem::JobCtl;
-use photocraft_doc::{Document, LayerContent, LayerId};
+use photocraft_doc::{DocId, Document, LayerContent, LayerId};
 use photocraft_engine::jobs::Started;
 use serde_json::{Value, json};
 
@@ -155,11 +155,25 @@ impl Removed {
     }
 }
 
-/// Says so when the result of a removal, inline or from a background job, may be incomplete.
-pub(crate) fn landed(app: &mut PhotocraftApp, command: &str, result: &Value) {
-    if command == JOB && result["mayBeIncomplete"] == true {
-        let detail = tl!("Check the edges and see-through parts. Run Remove Background again, or choose On this computer.");
-        crate::notices::post(app, tl!("This cutout may be incomplete."), vec![detail.into()], false, None);
+/// Says so when the result of a removal on `document`, inline or from a background job, may be
+/// incomplete.
+pub(crate) fn landed(app: &mut PhotocraftApp, command: &str, document: Option<DocId>, result: &Value) {
+    if command != JOB || result["mayBeIncomplete"] != true {
+        return;
+    }
+    let Some(state) = app.session.documents().iter().find(|st| Some(st.doc.id) == document) else { return };
+    let (id, name) = (state.doc.id, crate::file_open::document_name(state));
+    let title = li_i18n::fmt(tl!("The cutout in {name} may be incomplete."), &[("name", &name)]);
+    let detail = tl!("Check the edges and see-through parts. Run Remove Background again, or choose On this computer.");
+    let notice = crate::notices::post(app, title, vec![detail.into()], false, None);
+    app.jobs.cutout_notices.insert(id, notice);
+}
+
+/// Takes away the notice about an earlier cutout in the active document: another removal has
+/// started there, here or as the engine's own command.
+pub(crate) fn drop_notice(app: &mut PhotocraftApp) {
+    if let Some(id) = app.session.active().and_then(|st| app.jobs.cutout_notices.remove(&st.doc.id)) {
+        app.ui.notices.retain(|notice| notice.id != id);
     }
 }
 
@@ -216,7 +230,9 @@ fn submit(
         )
         .map_err(|e| e.to_string())?;
         record(&mut app.session);
-        landed(app, JOB, &result);
+        drop_notice(app);
+        let document = app.session.active().map(|st| st.doc.id);
+        landed(app, JOB, document, &result);
         return Ok(result);
     }
     let base = app.session.active().ok_or("No document open")?.doc.clone();
@@ -244,6 +260,7 @@ fn submit(
             },
         )
         .map_err(|e| e.to_string())?;
+    drop_notice(app);
     Ok(match started {
         Started::Done(value) => value,
         Started::Job(job) => {
