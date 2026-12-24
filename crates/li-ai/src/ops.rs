@@ -50,9 +50,8 @@ pub(crate) fn explain_with_recipe(e: anyhow::Error, recipe: Option<&crate::templ
 /// How often [`Ai::cutout`] asks the model before it settles for what it has.
 const CUTOUT_RUNS: u32 = 3;
 
-/// The half-transparent share of a cutout above which it runs again. In 29 measured cutouts, clean
-/// ones had at most 2.5% and see-through ones 31 to 90%.
-const CUTOUT_SOFT_PERCENT: usize = 15;
+/// The half-transparent share of a cutout's subject above which it runs again.
+const CUTOUT_SOFT_SHARE: f32 = 0.15;
 
 /// How [`Ai::cutout`] made its matte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -944,14 +943,16 @@ impl Ai {
         req.variant = preset.variant.clone();
         req.source = Some(image.clone());
         req.seed = seed;
-        let mut best: Option<(usize, GrayImage, CutoutRun)> = None;
+        let mut best: Option<(f32, GrayImage, CutoutRun)> = None;
         let mut runs = 1;
         loop {
             let last = runs == CUTOUT_RUNS;
             match imaging::finish_cutout(&self.qwen21_generate(&req, &a, &[], &info, imaging::QWEN_REFERENCE_AREA, ctl)?) {
                 Ok(matte) => {
-                    let soft = matte.pixels().filter(|p| (1..255).contains(&p[0])).count();
-                    let see_through = soft * 100 > matte.pixels().len() * CUTOUT_SOFT_PERCENT;
+                    let subject = matte.pixels().filter(|p| p[0] > 0);
+                    let (kept, soft) = subject.fold((0u32, 0u32), |(kept, soft), p| (kept + 1, soft + u32::from(p[0] < 255)));
+                    let soft = soft as f32 / kept as f32;
+                    let see_through = soft > CUTOUT_SOFT_SHARE;
                     if best.as_ref().is_none_or(|(least, ..)| soft < *least) {
                         best = Some((soft, matte, CutoutRun { variant: &preset.variant, seed: req.seed, see_through }));
                     }

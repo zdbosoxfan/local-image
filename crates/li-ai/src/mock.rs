@@ -967,7 +967,7 @@ mod tests {
         assert!(ai.cutout(&subject, 3, &ctl).unwrap_err().to_string().contains("no transparency"));
     }
 
-    /// A 100 x 80 cutout with `soft` percent of it half-transparent.
+    /// A 100 x 80 cutout whose subject is 60 columns wide, `soft` of them half-transparent.
     fn cut(soft: u32) -> Vec<u8> {
         png(&RgbaImage::from_fn(100, 80, |x, _| {
             Rgba([
@@ -1006,16 +1006,22 @@ mod tests {
         let ai = Ai::new(server.host());
         let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
 
-        server.queue_outputs([cut(16), cut(15)]);
+        server.queue_outputs([cut(40), cut(1)]);
         let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
-        assert_eq!((soft_pixels(&matte), run.see_through), (15 * 80, false), "the second result");
+        assert_eq!((soft_pixels(&matte), run.see_through), (80, false), "the second result");
         let used = seeds(&server);
         assert_eq!((used.len(), used[0], used[1]), (2, 7, run.seed));
         assert_ne!(run.seed, 7);
 
-        server.queue_outputs([cut(15)]);
+        server.queue_outputs([cut(1)]);
         assert_eq!(ai.cutout(&photo, run.seed, &ctl).unwrap().1.seed, run.seed);
         assert_eq!(seeds(&server)[2..], [run.seed], "a clean first result is used");
+
+        // A subject that covers little of the picture, all of it half-transparent.
+        let small = RgbaImage::from_fn(100, 80, |x, y| Rgba([9, 9, 9, if x < 10 && y < 10 { 128 } else { 0 }]));
+        server.queue_outputs([png(&small), cut(1)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.see_through, seeds(&server).len()), (80, false, 5));
     }
 
     #[test]
@@ -1025,7 +1031,7 @@ mod tests {
         let ai = Ai::new(server.host());
         let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
         for (outputs, soft, best) in
-            [([cut(40), cut(20), cut(30)], 20, 1), ([flat_cut(0), cut(50), flat_cut(255)], 50, 1), ([cut(16), cut(30), cut(17)], 16, 0)]
+            [([cut(50), cut(40), cut(45)], 40, 1), ([flat_cut(0), cut(50), flat_cut(255)], 50, 1), ([cut(40), cut(50), cut(45)], 40, 0)]
         {
             let before = seeds(&server).len();
             server.queue_outputs(outputs);
