@@ -436,6 +436,10 @@ pub(crate) fn apply_cutout(doc: &mut Document, id: LayerId, options: &AiOptions,
     layer.visible = true;
     layer.opacity = 1.0;
     let img = ai_cmds::selected_layer_rgba(doc, &layer, bounds)?;
+    // A subject model "finds" something even in an empty layer, so refuse before asking it.
+    if img.pixels().all(|p| p[3] == 0) {
+        return Err(EngineError::Other("no subject found: the layer is empty".into()));
+    }
     let dir = li_ai::AiSettings::cached_model_dir();
     let mut alpha = ai_cmds::bridged(ctx, |ctl| match options.cutout_model.as_str() {
         QWEN => li_ai::service().cutout(&img, li_ai::ops::new_seed(), ctl).map(|(matte, _)| matte),

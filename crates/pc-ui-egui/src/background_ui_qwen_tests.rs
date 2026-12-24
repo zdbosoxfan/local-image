@@ -300,3 +300,17 @@ fn a_recorded_menu_removal_replays_on_this_computer() {
     }
     photocraft_engine::seg::mock_subject_model_on_thread(None);
 }
+
+/// A subject model finds something in an empty layer too, so ComfyUI is not asked.
+#[test]
+fn an_empty_layer_is_refused_before_comfyui_is_asked() {
+    let comfy = Comfy::new(true);
+    let mut app = subject(SampleType::U8);
+    app.run("layer.new.layer", json!({})).unwrap();
+    let before = doc(&app);
+    for error in [invoke(&mut app).unwrap_err(), run(&mut app, None).unwrap_err()] {
+        assert!(error.contains("the layer is empty"), "{error}");
+    }
+    assert_eq!(doc(&app), before);
+    assert_eq!(comfy.runs(), 0);
+}
