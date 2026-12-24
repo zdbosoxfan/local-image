@@ -189,3 +189,32 @@ fn the_background_eraser_erases_as_much() {
         same_at_both_depths(&format!("Background Eraser, {sampling}, protect {protect}"), run, alpha);
     }
 }
+
+#[test]
+fn trim_cuts_the_same_edge() {
+    let width = |s: &Session| vec![s.active().unwrap().doc.size.width as f32, 0.0];
+    same_at_both_depths("Trim", |s| drop(s.execute("image.trim", json!({"basedOn": "topLeft"})).unwrap()), width);
+}
+
+#[test]
+fn the_pencil_erases_from_the_same_pixels() {
+    let run = |s: &mut Session| {
+        s.execute("tools.setColors", json!({"foreground": "#000000", "background": "#ffffff"})).unwrap();
+        s.execute("paint.pencil", json!({"points": [[1.5, 6]], "size": 8, "autoErase": true})).unwrap();
+    };
+    let black = |s: &Session| photocraft_compose::flatten(&s.active().unwrap().doc).px.iter().map(|p| f32::from(p[0] < 1e-4)).collect();
+    same_at_both_depths("Auto Erase", run, black);
+}
+
+#[test]
+fn a_brush_defined_from_a_selection_paints_as_much() {
+    let tip = |s: &Session| match &s.tools.brush.tip {
+        photocraft_paint::TipShape::Sampled(tip) => tip.to_f32(),
+        other => panic!("not a sampled tip: {other:?}"),
+    };
+    let run = |s: &mut Session| {
+        s.execute("select.rect", json!({"x": 0, "y": 0, "width": 40, "height": 20, "antiAlias": false})).unwrap();
+        s.execute("brush.defineFromSelection", json!({"name": "Ramp"})).unwrap();
+    };
+    same_at_both_depths("Define Brush", run, tip);
+}

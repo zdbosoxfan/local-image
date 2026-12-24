@@ -15,7 +15,7 @@ use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, color_param, has_paintable, is_mask_target, paint_surface};
-use crate::linear_light::{Tones, paint_color, with_tone};
+use crate::linear_light::{Tones, paint_color, picked_pixels, with_tone};
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -250,6 +250,7 @@ fn stroke_with(s: &mut Session, cmd: &str, p: &Value, label: &str, brush: BrushS
     }
     let (dmg, cut_short) = s.edit(label, |doc, _| {
         let sel = doc.selection.clone();
+        let tones = Tones::picked_target(doc, p);
         let (surf, lock) = crate::channel_cmds::target_surface(doc, id, p)?;
         if let Some((done, damage, cut_short)) = live {
             *surf = done;
@@ -258,7 +259,7 @@ fn stroke_with(s: &mut Session, cmd: &str, p: &Value, label: &str, brush: BrushS
         let mut brush = brush;
         erase_locked(&mut brush, lock, bg);
         if auto_erase {
-            apply_auto_erase(&mut brush, surf, pts.first(), fg, bg);
+            apply_auto_erase(&mut brush, surf, pts.first(), tones.as_ref(), fg, bg);
         }
         let fmt = surf.format();
         let render = |pts: &[StrokePoint]| {
@@ -300,10 +301,11 @@ fn stroke_renderer(brush: &BrushSettings, fmt: photocraft_color::PixelFormat, zo
 }
 
 /// Pencil Auto Erase: a stroke that starts on a pixel of the foreground colour paints the
-/// background colour instead (Photoshop).
-fn apply_auto_erase(brush: &mut BrushSettings, surf: &Surface, start: Option<&StrokePoint>, fg: [f32; 4], bg: [f32; 4]) {
+/// background colour instead (Photoshop). `tones` turn the stored colours into picked ones.
+fn apply_auto_erase(brush: &mut BrushSettings, surf: &Surface, start: Option<&StrokePoint>, tones: Option<&Tones>, fg: [f32; 4], bg: [f32; 4]) {
     let Some(p0) = start else { return };
-    let c = surf.rgba(p0.x.floor() as i32, p0.y.floor() as i32);
+    let start = [surf.rgba(p0.x.floor() as i32, p0.y.floor() as i32), fg];
+    let [c, fg] = *picked_pixels(tones, &start) else { return };
     if c[3] > 0.0 && (0..3).all(|i| (c[i] - fg[i]).abs() < 1.5 / 255.0) {
         brush.color = bg;
     }
@@ -531,12 +533,13 @@ impl LiveStroke {
         let (base, revision, symmetry) = (std::sync::Arc::downgrade(&st.doc), st.revision, st.symmetry_path.clone());
         let mut doc = (*st.doc).clone();
         let sel = doc.selection.clone();
+        let tones = Tones::picked_target(&doc, p);
         let (surf, lock) = crate::channel_cmds::target_surface(&mut doc, layer, p)?;
         let brush_background = brush.background;
         erase_locked(&mut brush, lock, brush_background);
         let auto_erase = pencil && flag(p, "autoErase", false);
         if auto_erase {
-            apply_auto_erase(&mut brush, surf, pts.first(), fg, brush_background);
+            apply_auto_erase(&mut brush, surf, pts.first(), tones.as_ref(), fg, brush_background);
         }
         let renderer = stroke_renderer(&brush, surf.format(), zoom);
         let mirror = symmetry.clone().map(|axis| (axis, stroke_renderer(&brush, surf.format(), zoom)));
@@ -823,9 +826,10 @@ fn define_from_selection(s: &mut Session, p: &Value) -> Result<Value> {
     let mut v = crate::allocation::filled(len, 0.0, "defining a brush from the selection")?;
     let sc = sel.channels();
     let sv = crate::allocation::read_region(sel, area, "defining a brush from the selection")?;
+    let tones = Tones::picked(&d.doc);
     for y in 0..h {
-        for x in 0..w {
-            let c = surf.rgba(area.x0 + x as i32, area.y0 + y as i32);
+        let row: Vec<_> = (0..w).map(|x| surf.rgba(area.x0 + x as i32, area.y0 + y as i32)).collect();
+        for (x, c) in picked_pixels(tones.as_ref(), &row).iter().enumerate() {
             let l = photocraft_color::blend::lum([c[0], c[1], c[2]]);
             v[y * w + x] = ((1.0 - l) * c[3] * sv[(y * w + x) * sc]).clamp(0.0, 1.0);
         }

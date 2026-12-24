@@ -568,11 +568,12 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     let canvas = d.doc.bounds();
     check_render_limit(&d.doc, "trim")?;
     let buf = photocraft_compose::flatten(&d.doc);
+    let px = crate::linear_light::picked_pixels(crate::linear_light::Tones::picked(&d.doc).as_ref(), &buf.px);
     let based = p.get("basedOn").and_then(Value::as_str).unwrap_or("transparent");
     let w = canvas.width() as usize;
     let reference = match based {
-        "topLeft" => Some(buf.px[0]),
-        "bottomRight" => buf.px.last().copied(),
+        "topLeft" => Some(px[0]),
+        "bottomRight" => px.last().copied(),
         _ => None,
     };
     // Transparency is judged on the image as stored at its depth: alpha under half a step rounds to 0.
@@ -586,7 +587,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         Some(r) => (0..4).any(|c| (q[c] * q[3] - r[c] * r[3]).abs() > 0.5 / 255.0 || (c == 3 && (q[3] - r[3]).abs() > 0.5 / 255.0)),
     };
     let mut b = Rect::EMPTY;
-    for (i, q) in buf.px.iter().enumerate() {
+    for (i, q) in px.iter().enumerate() {
         if differs(*q) {
             let (x, y) = ((i % w) as i32, (i / w) as i32);
             b = if b.is_empty() { Rect::new(x, y, x + 1, y + 1) } else { b.union(&Rect::new(x, y, x + 1, y + 1)) };
