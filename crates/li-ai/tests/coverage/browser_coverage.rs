@@ -120,8 +120,10 @@ fn family_for_label_variants_and_unknown() {
     assert_eq!(family_for_label(reg, "flux.2 klein"), Some("flux2-klein".to_string()));
     assert_eq!(family_for_label(reg, "qwen-image"), Some("qwen-image".to_string()));
     assert_eq!(family_for_label(reg, "qwen 2"), Some("qwen-image-21".to_string()));
+    assert_eq!(family_for_label(reg, "Qwen 2.1 Turbo"), Some("qwen-image-21".to_string()));
 
     // Unknown label
+    assert_eq!(family_for_label(reg, "Qwen 2.5 VL"), None);
     assert_eq!(family_for_label(reg, "totally-unknown"), None);
     assert_eq!(family_for_label(reg, "flux.1"), None);
 
