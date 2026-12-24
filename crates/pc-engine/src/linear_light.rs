@@ -6,12 +6,13 @@
 //! profile; leaving 32 bits encodes them again and restores the profile they came from. Masks,
 //! alpha and alpha channels hold coverage and are never decoded.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use photocraft_algo::selection::rgba8_image;
 pub(crate) use photocraft_cms::linear::is_linear;
-use photocraft_cms::linear::{curves, encode_samples, encoded_profile, encoding_curves};
+use photocraft_cms::linear::{curves, encoded_profile, encoding_curves};
 use photocraft_cms::{Builtin, ColorSpace, Curve, Intent, Profile};
 use photocraft_color::{Color, ColorMode, SampleType, read_sample, write_sample};
 use photocraft_doc::text_styles::StyleAttrs;
@@ -43,10 +44,10 @@ fn linear_tag(doc: &Document) -> Option<Arc<Profile>> {
 }
 
 /// What a sample of a colour channel becomes.
-type Tone<'a> = &'a (dyn Fn(usize, f32) -> f32 + Sync);
+pub(crate) type Tone<'a> = &'a (dyn Fn(usize, f32) -> f32 + Sync);
 
 /// The way from one kind of colour samples, linear light or encoded, to the other.
-struct Tones {
+pub(crate) struct Tones {
     curves: [Curve; 3],
     decode: bool,
 }
@@ -62,13 +63,44 @@ impl Tones {
         }
     }
 
+    /// From what `doc` stores to what a picker shows, which every comparison of colours is made for.
+    pub(crate) fn picked(doc: &Document) -> Option<Tones> {
+        Tones::between(linear_tag(doc).as_deref(), None)
+    }
+
+    /// [`picked`](Self::picked) for the target of a paint command's `p`: a mask, an alpha channel
+    /// and the Quick Mask hold coverage.
+    pub(crate) fn picked_target(doc: &Document, p: &Value) -> Option<Tones> {
+        Tones::picked(doc).filter(|_| target_of(p) == Target::Pixels)
+    }
+
     /// Runs `f` with the function for the samples, made once for all of them.
-    fn with<R>(&self, f: impl FnOnce(Tone) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(Tone) -> R) -> R {
         if self.decode {
             return f(&|channel, v| self.curves[channel].eval64(f64::from(v)) as f32);
         }
         let inverse = self.curves.each_ref().map(|c| c.inverse64_many());
         f(&|channel, v| inverse[channel](f64::from(v)) as f32)
+    }
+
+    /// Turns interleaved samples in place, the first `colors` of every `channels` a colour.
+    fn map(&self, samples: &mut [f32], channels: usize, colors: usize) {
+        self.with(|f| {
+            samples.par_chunks_exact_mut(channels).for_each(|pixel| {
+                for (channel, v) in pixel[..colors].iter_mut().enumerate() {
+                    // The numbers of a fourth ink are read like the third's.
+                    *v = f(channel.min(2), *v);
+                }
+            });
+        });
+    }
+}
+
+/// Runs `f` with the function of `tones`, if there is one.
+pub(crate) fn with_tone<R>(tones: Option<&Tones>, f: impl FnOnce(Option<Tone>) -> R) -> R {
+    match tones {
+        Some(tones) => tones.with(|tone| f(Some(tone))),
+        None => f(None),
     }
 }
 
@@ -152,20 +184,33 @@ pub(crate) fn merge_encoded(doc: &mut Document, active: &mut Option<LayerId>) ->
 /// 8-bit RGBA of `area` of `surface`, a layer of `doc` (`None`: of the composite), in the values a
 /// picker shows. Selection tolerances and the models are made for those.
 pub(crate) fn picked_rgba8(doc: &Document, surface: Option<&Surface>, area: Rect) -> Vec<[u8; 4]> {
-    let linear = holds_linear_light(doc);
-    let mut px = match surface {
-        Some(surface) if !linear => return rgba8_image(surface, area),
-        Some(surface) => {
-            let mut px = vec![[0.0; 4]; area.width() as usize * area.height() as usize];
-            surface.read_rgba_into(area, &mut px);
-            px
-        }
-        None => photocraft_compose::render(doc, area).px,
-    };
-    if linear {
-        encode_samples(&document_profile(doc), px.as_flattened_mut(), 4);
+    let tones = Tones::picked(doc);
+    match surface {
+        Some(surface) => picked_surface(tones.as_ref(), surface, area),
+        None => bytes(&picked_pixels(tones.as_ref(), &photocraft_compose::render(doc, area).px)),
     }
+}
+
+/// [`picked_rgba8`] of a surface whose samples go through `tones`.
+pub(crate) fn picked_surface(tones: Option<&Tones>, surface: &Surface, area: Rect) -> Vec<[u8; 4]> {
+    if tones.is_none() {
+        return rgba8_image(surface, area);
+    }
+    let mut px = vec![[0.0; 4]; area.width() as usize * area.height() as usize];
+    surface.read_rgba_into(area, &mut px);
+    bytes(&picked_pixels(tones, &px))
+}
+
+fn bytes(px: &[[f32; 4]]) -> Vec<[u8; 4]> {
     px.iter().map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect()
+}
+
+/// RGBA pixels with their colours through `tones`.
+pub(crate) fn picked_pixels<'a>(tones: Option<&Tones>, px: &'a [[f32; 4]]) -> Cow<'a, [[f32; 4]]> {
+    let Some(tones) = tones else { return Cow::Borrowed(px) };
+    let mut px = px.to_vec();
+    tones.map(px.as_flattened_mut(), 4, 3);
+    Cow::Owned(px)
 }
 
 /// `source` for pixels that go into `target` without a profile conversion: linear light or
@@ -194,15 +239,9 @@ pub(crate) fn toned(source: Document, linear: bool) -> Result<Document> {
 /// what `like` stores for them, or into encoded values (`None`).
 pub(crate) fn store_like(doc: &Document, like: Option<&Document>, samples: &mut [f32], channels: usize, colors: usize) {
     let to = like.and_then(linear_tag);
-    let Some(tones) = Tones::between(linear_tag(doc).as_deref(), to.as_deref()) else { return };
-    tones.with(|f| {
-        samples.par_chunks_exact_mut(channels).for_each(|pixel| {
-            for (channel, v) in pixel[..colors].iter_mut().enumerate() {
-                // The numbers of a fourth ink are read like the third's.
-                *v = f(channel.min(2), *v);
-            }
-        });
-    });
+    if let Some(tones) = Tones::between(linear_tag(doc).as_deref(), to.as_deref()) {
+        tones.map(samples, channels, colors);
+    }
 }
 
 /// The profile of a grayscale document that takes the samples of colour channel `channel` of `doc`
@@ -482,3 +521,6 @@ mod pattern_tests;
 
 #[cfg(test)]
 mod transfer_tests;
+
+#[cfg(test)]
+mod comparing_tests;

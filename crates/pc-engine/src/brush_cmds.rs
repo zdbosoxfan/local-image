@@ -9,13 +9,13 @@
 use photocraft_doc::LayerContent;
 use photocraft_geom::Rect;
 use photocraft_paint::mixer::{MixerSettings, apply_mixer_stroke};
-use photocraft_paint::replace::{Limits, ReplaceMode, ReplaceSettings, Sampling, apply_color_replacement};
+use photocraft_paint::replace::{Limits, ReplaceMode, ReplaceSettings, Sampling, apply_color_replacement_by};
 use photocraft_paint::{BrushPreset, BrushSettings, GrayTile, Stroke, StrokePoint, StrokeRenderer, TipShape};
 use photocraft_raster::Surface;
 use serde_json::{Value, json};
 
 use crate::commands::{CommandSpec, color_param, has_paintable, is_mask_target, paint_surface};
-use crate::linear_light::paint_color;
+use crate::linear_light::{Tones, paint_color, with_tone};
 use crate::{EngineError, Result, Session};
 
 fn bad(cmd: &str, msg: impl Into<String>) -> EngineError {
@@ -727,8 +727,9 @@ fn color_replacement(s: &mut Session, p: &Value) -> Result<Value> {
     let dmg = s.edit("Color Replacement", |doc, _| {
         let sel = doc.selection.clone();
         let lock = doc.effective_locks(id).transparency;
+        let tones = Tones::picked(doc);
         let surf = paint_surface(doc, id, &json!({}))?;
-        apply_color_replacement(surf, &stroke, &rs, sel.as_ref(), lock).map_err(|e| bad(cmd, e.to_string()))
+        with_tone(tones.as_ref(), |compare| apply_color_replacement_by(surf, &stroke, &rs, compare, sel.as_ref(), lock)).map_err(|e| bad(cmd, e.to_string()))
     })?;
     Ok(damage_json(s, dmg))
 }

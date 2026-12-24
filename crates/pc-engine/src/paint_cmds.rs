@@ -1,10 +1,11 @@
 //! Paint helpers: Paint Bucket and Gradient tool.
 
-use photocraft_algo::paint::{GradientShape, bucket_fill, bucket_fill_src, paint_gradient};
+use photocraft_algo::paint::{GradientShape, bucket_fill_src, paint_gradient};
 use serde_json::{Value, json};
 
 use crate::channel_cmds::{Target, target_of};
 use crate::commands::{CommandSpec, blend_from_str, color_param, parse_color};
+use crate::linear_light::{Tones, picked_surface};
 use crate::presets::gradients;
 use crate::{EngineError, Result, Session};
 
@@ -49,17 +50,19 @@ fn bucket(s: &mut Session, p: &Value) -> Result<Value> {
     let filled = s.edit("Paint Bucket", |doc, active| {
         let area = doc.bounds();
         let sel = doc.selection.clone();
+        let tones = Tones::picked_target(doc, p);
         let (surf, _) = crate::channel_cmds::target_surface(doc, *active, p)?;
+        let img = picked_surface(tones.as_ref(), surf, area);
         let ok = if let Some((tile, scale, angle, phase)) = &pattern {
             // Render the pattern over the canvas once, then sample it at each filled pixel.
             let place = photocraft_compose::pattern::Placement::new(photocraft_geom::Rect::EMPTY, false, *phase, *scale, *angle);
             let rendered = photocraft_compose::pattern::render(tile, &place, area);
             let w = area.width() as usize;
-            bucket_fill_src(surf, area, (x, y), tol, contiguous, aa, opacity, sel.as_ref(), |px, py| {
+            bucket_fill_src(surf, img, area, (x, y), tol, contiguous, aa, opacity, sel.as_ref(), |px, py| {
                 rendered[(py - area.y0) as usize * w + (px - area.x0) as usize]
             })
         } else {
-            bucket_fill(surf, area, (x, y), tol, contiguous, aa, c, opacity, sel.as_ref())
+            bucket_fill_src(surf, img, area, (x, y), tol, contiguous, aa, opacity, sel.as_ref(), |_, _| c)
         };
         surf.prune();
         Ok(ok)

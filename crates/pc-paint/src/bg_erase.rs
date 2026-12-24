@@ -12,7 +12,7 @@ use photocraft_raster::{Surface, from_rgba};
 use serde::{Deserialize, Serialize};
 
 use crate::Stroke;
-use crate::replace::{Limits, Sampling};
+use crate::replace::{Compare, Limits, Sampling};
 use crate::retouch::{Region, StrokeTooLarge, alpha_index, apply_dab_stroke};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,13 +104,32 @@ fn at_sample_precision(sample: SampleType, v: f32) -> f32 {
 /// the selection limits the effect. Returns the damaged rectangle; empty when the surface has no
 /// alpha channel.
 pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEraseSettings, selection: Option<&Surface>) -> Result<Rect, StrokeTooLarge> {
+    apply_background_eraser_by(target, stroke, bs, None, selection)
+}
+
+/// [`apply_background_eraser`] with the colours, those of the settings included, compared through
+/// `compare`.
+pub fn apply_background_eraser_by(
+    target: &mut Surface,
+    stroke: &Stroke,
+    bs: &BgEraseSettings,
+    compare: Compare,
+    selection: Option<&Surface>,
+) -> Result<Rect, StrokeTooLarge> {
     let fmt = target.format();
     let Some(a) = alpha_index(&fmt) else { return Ok(Rect::EMPTY) };
     let nc = a;
     let tol = if bs.tolerance.is_finite() { bs.tolerance.clamp(0.0, 1.0) } else { 0.0 };
     let native = |c: [f32; 4]| -> Vec<f32> { from_rgba(&fmt, [c[0], c[1], c[2], 1.0])[..nc].to_vec() };
     let swatch = native(bs.background);
-    let fg: Vec<f32> = native(bs.foreground).into_iter().map(|v| at_sample_precision(fmt.sample, v)).collect();
+    let mut fg: Vec<f32> = native(bs.foreground).into_iter().map(|v| at_sample_precision(fmt.sample, v)).collect();
+    // Turns the samples of one colour into the values to compare.
+    let read = |c: &mut [f32]| {
+        if let Some(f) = compare {
+            c.iter_mut().enumerate().for_each(|(channel, v)| *v = f(channel, *v));
+        }
+    };
+    read(&mut fg);
     let float = fmt.sample == SampleType::F32;
     let mut once: Option<Option<(Vec<f32>, f32)>> = None;
     let match_w = |d: f32| -> f32 { graded_weight(d, tol) };
@@ -140,6 +159,8 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
             Sampling::BackgroundSwatch => Some((swatch.clone(), 1.0)),
         };
         let Some((sampled, sampled_alpha)) = sampled else { return };
+        let mut wanted = sampled.clone();
+        read(&mut wanted);
         // The alpha comparison was measured in 8 and 16 bit without Protect Foreground Color only;
         // elsewhere the sample counts as opaque, which leaves the colour distance alone.
         let sampled_alpha = if bs.protect_foreground || float { 1.0 } else { sampled_alpha };
@@ -152,6 +173,7 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
         // colour, so later dabs erase it again only while it is still within the Tolerance.
         let mut weight = vec![0.0f32; w * h];
         let protected = |c: &[f32]| bs.protect_foreground && max_channel_dist(c, &fg) <= tol;
+        let (mut before, mut now) = (vec![0.0f32; nc], vec![0.0f32; nc]);
         for y in r.y0..r.y1 {
             for x in r.x0..r.x1 {
                 if fp.at(x, y) <= 0.0 {
@@ -162,12 +184,16 @@ pub fn apply_background_eraser(target: &mut Surface, stroke: &Stroke, bs: &BgEra
                     continue;
                 }
                 let i = (y - r.y0) as usize * w + (x - r.x0) as usize;
-                if !protected(&o[..nc]) {
-                    reach[i] = match_w(match_dist(&o[..nc], o[a], &sampled, sampled_alpha));
+                before.copy_from_slice(&o[..nc]);
+                read(&mut before);
+                if !protected(&before) {
+                    reach[i] = match_w(match_dist(&before, o[a], &wanted, sampled_alpha));
                 }
                 let c = work.px(x, y);
-                if c[a] > 0.0 && !protected(&c[..nc]) {
-                    weight[i] = match_w(match_dist(&c[..nc], c[a], &sampled, sampled_alpha));
+                now.copy_from_slice(&c[..nc]);
+                read(&mut now);
+                if c[a] > 0.0 && !protected(&now) {
+                    weight[i] = match_w(match_dist(&now, c[a], &wanted, sampled_alpha));
                 }
             }
         }

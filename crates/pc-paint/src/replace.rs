@@ -77,6 +77,10 @@ fn dist(a: &[f32; 4], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max((a[2] - b[2]).abs())
 }
 
+/// How a tool that looks for similar colours reads the samples of a surface to compare them: the
+/// value of a colour channel's sample. `None` compares them as stored.
+pub type Compare<'a> = Option<&'a (dyn Fn(usize, f32) -> f32 + Sync)>;
+
 /// Replace colours along a stroke. Returns the damaged rectangle.
 pub fn apply_color_replacement(
     target: &mut Surface,
@@ -85,6 +89,23 @@ pub fn apply_color_replacement(
     selection: Option<&Surface>,
     lock_transparency: bool,
 ) -> Result<Rect, StrokeTooLarge> {
+    apply_color_replacement_by(target, stroke, rs, None, selection, lock_transparency)
+}
+
+/// [`apply_color_replacement`] with the colours, the background swatch included, compared through
+/// `compare`.
+pub fn apply_color_replacement_by(
+    target: &mut Surface,
+    stroke: &Stroke,
+    rs: &ReplaceSettings,
+    compare: Compare,
+    selection: Option<&Surface>,
+    lock_transparency: bool,
+) -> Result<Rect, StrokeTooLarge> {
+    let read = |c: [f32; 4]| match compare {
+        Some(f) => [f(0, c[0]), f(1, c[1]), f(2, c[2]), c[3]],
+        None => c,
+    };
     let fmt = target.format();
     let n = fmt.channels();
     let pre = target.clone();
@@ -120,14 +141,17 @@ pub fn apply_color_replacement(
         let (cx, cy) = (fp.dab.center.x.floor() as i32, fp.dab.center.y.floor() as i32);
         let sampled = match rs.sampling {
             Sampling::Continuous => {
-                let c = pre.rgba(cx, cy);
+                let c = read(pre.rgba(cx, cy));
                 [c[0], c[1], c[2]]
             }
             Sampling::Once => *once.get_or_insert_with(|| {
-                let c = pre.rgba(cx, cy);
+                let c = read(pre.rgba(cx, cy));
                 [c[0], c[1], c[2]]
             }),
-            Sampling::BackgroundSwatch => [rs.background[0], rs.background[1], rs.background[2]],
+            Sampling::BackgroundSwatch => {
+                let c = read(rs.background);
+                [c[0], c[1], c[2]]
+            }
         };
         let r = fp.rect.intersect(&work.rect);
         if r.is_empty() {
@@ -147,7 +171,7 @@ pub fn apply_color_replacement(
                 if c[3] <= 0.0 {
                     continue;
                 }
-                weight[(y - r.y0) as usize * w + (x - r.x0) as usize] = match_w(dist(&c, sampled));
+                weight[(y - r.y0) as usize * w + (x - r.x0) as usize] = match_w(dist(&read(c), sampled));
             }
         }
         if rs.limits != Limits::Discontiguous {
