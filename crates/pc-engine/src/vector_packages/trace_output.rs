@@ -1,5 +1,7 @@
 //! Captured trace requests and fully prepared, atomic output.
 //! T1 tracing stays in pc-trace. No preview changes document/history/journal state.
+use crate::color_cmds::fill_colors;
+use crate::linear_light::storing;
 use crate::{EngineError, Result, Session, commands::CommandSpec};
 use lightcraft_sysmem::JobCtl;
 pub use pc_trace::cutout::Layering;
@@ -177,7 +179,8 @@ fn trace_impl(doc: &Document, request: &Capture, params: &Params, output: &Outpu
     let rendered = if let LayerContent::Smart(sm) = &layer.content { crate::smart_cmds::render(doc, sm)? } else { None };
     let surface = rendered.as_ref().or_else(|| layer.surface()).ok_or_else(|| error("smart object has no renderable pixels"))?;
     let fmt = surface.format();
-    let pixels = surface.read_region(bounds);
+    let mut pixels = surface.read_region(bounds);
+    crate::linear_light::store_like(doc, None, &mut pixels, fmt.channels(), fmt.mode.color_channels());
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     let mut source_rgba = render_pixels.then(|| Vec::with_capacity(width as usize * height as usize * 4));
     for (i, pixel) in pixels.chunks_exact(fmt.channels()).enumerate() {
@@ -360,6 +363,7 @@ pub fn prepare(doc: &Document, preview: &Preview, output: &Output, ctx: &JobCtl)
     }
     let mut children = Vec::new();
     let mut work = Path::default();
+    let mut store = storing(doc);
     let [x, y, _, _] = preview.bounds;
     let affine = Affine::translate(f64::from(x), f64::from(y)).mul(&Affine { m: [1. / preview.scale_xy[0], 0., 0., 1. / preview.scale_xy[1], 0., 0.] });
     for colorpath in &preview.trace.layers {
@@ -382,9 +386,11 @@ pub fn prepare(doc: &Document, preview: &Preview, output: &Output, ctx: &JobCtl)
             vec![path]
         };
         let [r, g, b, _] = colorpath.color;
+        let mut fill = shape(&Path::default(), colorpath.color).fill;
+        fill.iter_mut().for_each(|fill| fill_colors(fill, &mut store));
         for (index, path) in paths.into_iter().enumerate() {
             ctx.check()?;
-            let mut sh = shape(&path, colorpath.color);
+            let mut sh = ShapeLayer { path, fill: fill.clone(), ..Default::default() };
             crate::vector_cmds::refresh_shape(doc, &mut sh);
             let name = if output.expand { format!("#{r:02X}{g:02X}{b:02X} – {}", index + 1) } else { format!("#{r:02X}{g:02X}{b:02X}") };
             children.push(Layer::new(name, LayerContent::Shape(sh)));
@@ -454,12 +460,14 @@ fn stroke_layers(doc: &Document, trace: &Trace, affine: Affine, ctx: &JobCtl) ->
     let factor = (affine.m[0].hypot(affine.m[1]) + affine.m[2].hypot(affine.m[3])) / 2.;
     let mut out = Vec::new();
     let mut bytes = 0u128;
+    let mut store = storing(doc);
     for source in &trace.strokes {
         ctx.check()?;
         let path = source.path.transform(&affine);
         crate::vector_api::validate_path(&path)?;
         let mut base = source.stroke.clone();
         base.width *= factor as f32;
+        fill_colors(&mut base.paint, &mut store);
         let mut profile = source.profile.clone();
         if let Some(profile) = &mut profile {
             for p in &mut profile.points {

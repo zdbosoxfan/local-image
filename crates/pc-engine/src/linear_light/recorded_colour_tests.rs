@@ -180,6 +180,16 @@ fn a_displacement_map_of_linear_light_moves_pixels_as_the_encoded_one() {
 }
 
 #[test]
+fn an_image_trace_gives_the_colours_on_the_canvas() {
+    let mut s = session("rgb", PICKED);
+    s.execute("layer.vectorize", json!({"params": {"preset": "logo"}})).unwrap();
+    // Only the traced shapes.
+    let bottom = s.active().unwrap().doc.layers[0].id.0;
+    s.execute("layer.setProps", json!({"layer": bottom, "visible": false})).unwrap();
+    assert_shows(&s, 16, 16, BYTES, "traced");
+}
+
+#[test]
 fn the_default_colour_of_a_filter_looks_as_at_8_bits() {
     let glow = |depth: &str, smart: bool| {
         let mut s = session("rgb", "#808080");
