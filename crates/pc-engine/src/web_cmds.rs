@@ -285,11 +285,11 @@ pub fn preset_settings(name: &str) -> Option<WebSettings> {
 /// by `"width"`/`"height"`/`"percent"`. At the original size, documents that
 /// `flattens_before_srgb` accepts are flattened before the conversion; every other export
 /// converts layer by layer, before any resize. Documents of linear light stay as they are but for
-/// the resize: [`web_image`] converts them. Returns the document and the scale factors.
+/// the resize: [`web_image`] encodes them. Returns the document and the scale factors.
 pub fn web_document(doc: &Document, p: &Value, st: &WebSettings) -> Result<(Document, f64, f64)> {
     let mut tmp = Session::new();
     tmp.add_document(crate::vector_integration::project_for_output(doc)?, None);
-    let linear = linear::converts(doc, st);
+    let linear = crate::linear_light::holds_linear_light(doc);
     let mode = doc.mode;
     if mode != photocraft_color::ColorMode::Rgb && !linear {
         tmp.execute("image.mode.rgb", json!({}))?;

@@ -8,16 +8,11 @@ use super::{WebFormat, WebSettings};
 use crate::linear_light::{encode_document, flattened_float, holds_linear_light, stored_color};
 use crate::{EngineError, Result, Session, pixels_mut};
 
-/// Whether an export of `doc` turns linear light into sRGB.
-pub(super) fn converts(doc: &Document, st: &WebSettings) -> bool {
-    st.convert_to_srgb && holds_linear_light(doc)
-}
-
 /// The image of a [`web_document`](super::web_document) for the file. Linear light is flattened
-/// before anything else, for JPEG onto the matte, and becomes sRGB. Any other document passes
-/// unchanged.
+/// before anything else, for JPEG onto the matte, and encoded: in sRGB, or with Convert to sRGB off
+/// in the document's own encoded profile. Any other document passes unchanged.
 pub fn web_image(doc: Document, st: &WebSettings) -> Result<Document> {
-    if !converts(&doc, st) {
+    if !holds_linear_light(&doc) {
         return Ok(doc);
     }
     let mut flat = flattened_float(&doc)?;
@@ -36,6 +31,8 @@ pub fn web_image(doc: Document, st: &WebSettings) -> Result<Document> {
     if doc.mode != ColorMode::Rgb {
         tmp.execute("image.mode.rgb", json!({}))?;
     }
-    tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
+    if st.convert_to_srgb {
+        tmp.execute("edit.convertToProfile", json!({"profile": "srgb", "intent": "perceptual"}))?;
+    }
     Ok((*tmp.active().ok_or(EngineError::NoDocument)?.doc).clone())
 }

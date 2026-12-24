@@ -54,7 +54,7 @@ All notable changes to Local Image are recorded here. The format follows
   colours. Picked colours, hex values and the Eyedropper keep meaning the colour you see. 32-bit
   documents saved before, and new documents made at 32 bits, keep their values and their look. A PNG,
   TIFF or OpenEXR copy of a converted document holds the linear values with the linear profile; JPEG
-  and WebP copies, and every web export with Convert to sRGB, hold ordinary encoded colours.
+  and WebP copies and every web export hold ordinary encoded colours.
 - Remove Background, from Properties, the options bar and the task bar, no longer freezes the window
   while the model works: it runs in the background with progress in the status bar, Stop or Esc
   cancels it, and it is still one undo step.

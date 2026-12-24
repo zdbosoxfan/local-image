@@ -64,16 +64,16 @@ fn png_encodes_linear_samples_only_at_32_bits() {
 }
 
 #[test]
-fn png_keeps_alpha_and_the_conversion_preference() {
+fn png_keeps_alpha_and_is_encoded_whatever_the_conversion_preference() {
     let mut s = document(32, "transparent");
     cover(&mut s, [200, 30, 0], 0.5);
     assert_eq!(middle(export(&mut s, "q32-png-keeps", "png", true)), [229, 96, 0, 128]);
-    assert_eq!(middle(export(&mut s, "q32-png-keeps", "png", false)), [200, 30, 0, 128]);
+    assert_eq!(middle(export(&mut s, "q32-png-keeps", "png", false)), [229, 96, 0, 128]);
 }
 
 #[test]
-fn jpeg_encodes_32_bit_samples_when_conversion_is_on() {
-    for (depth, convert, want) in [(32, true, 96), (32, false, 30), (16, true, 30), (8, true, 30)] {
+fn jpeg_encodes_32_bit_samples_whatever_the_conversion_preference() {
+    for (depth, convert, want) in [(32, true, 96), (32, false, 96), (16, true, 30), (8, true, 30)] {
         let mut s = document(depth, "white");
         cover(&mut s, [30; 3], 1.0);
         assert_near(middle(export(&mut s, "q32-jpeg-encodes", "jpg", convert)), [want, want, want, 255], &format!("{depth} bits, convert {convert}"));
@@ -82,7 +82,7 @@ fn jpeg_encodes_32_bit_samples_when_conversion_is_on() {
 
 #[test]
 fn jpeg_applies_the_matte_and_blends_layers_in_linear_light() {
-    for (background, convert, want) in [("transparent", true, 188), ("white", true, 188), ("transparent", false, 128)] {
+    for (background, convert, want) in [("transparent", true, 188), ("white", true, 188), ("transparent", false, 188)] {
         let mut s = document(32, background);
         cover(&mut s, [0; 3], 0.5);
         assert_near(middle(export(&mut s, "q32-jpeg-applies", "jpg", convert)), [want, want, want, 255], &format!("{background}, convert {convert}"));
@@ -105,12 +105,24 @@ fn a_32_bit_document_of_encoded_samples_exports_what_the_canvas_shows() {
 #[test]
 fn every_format_exports_a_converted_document_as_it_was_at_8_bits() {
     for format in ["png", "jpg", "gif", "webp"] {
-        for mode in ["rgb", "gray"] {
+        for (mode, convert) in [("rgb", true), ("gray", true), ("rgb", false), ("gray", false)] {
             let mut s = Session::new();
             s.execute("file.new", json!({"width": 16, "height": 16, "mode": mode, "background": "#969696"})).unwrap();
-            let want = middle(export(&mut s, "q32-every-format", format, true));
+            let want = middle(export(&mut s, "q32-every-format", format, convert));
             s.execute("image.mode.bits32", json!({})).unwrap();
-            assert_near(middle(export(&mut s, "q32-every-format", format, true)), want, &format!("{format}, {mode}"));
+            assert_near(middle(export(&mut s, "q32-every-format", format, convert)), want, &format!("{format}, {mode}, convert {convert}"));
         }
+    }
+}
+
+/// With Convert to sRGB off, the numbers of the document's own encoded profile.
+#[test]
+fn a_wide_gamut_document_keeps_its_own_numbers_with_conversion_off() {
+    for format in ["png", "jpg", "webp"] {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 16, "height": 16, "background": "#c86432"})).unwrap();
+        tag(&mut s, Some(Builtin::AdobeRgbCompat));
+        s.execute("image.mode.bits32", json!({})).unwrap();
+        assert_near(middle(export(&mut s, "q32-wide-gamut", format, false)), [200, 100, 50, 255], format);
     }
 }
