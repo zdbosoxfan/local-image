@@ -162,6 +162,24 @@ fn every_colour_a_filter_records_is_converted() {
 }
 
 #[test]
+fn a_displacement_map_of_linear_light_moves_pixels_as_the_encoded_one() {
+    let displaced = |linear: bool| {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 32, "height": 32, "background": "#c04080"})).unwrap();
+        if linear {
+            s.execute("image.mode.bits32", json!({})).unwrap();
+        }
+        s.execute("file.new", json!({"width": 32, "height": 32, "background": "white"})).unwrap();
+        s.execute("paint.gradient", json!({"from": [0, 0], "to": [32, 0], "colors": ["#000000", "#ffffff"], "dither": false})).unwrap();
+        s.execute("filter.distort.displace", json!({"mapDocument": 0, "horizontal": 20, "vertical": 0})).unwrap();
+        photocraft_compose::flatten(&s.active().unwrap().doc).px
+    };
+    let (want, got) = (displaced(false), displaced(true));
+    let off = want.iter().zip(&got).map(|(w, g)| (w[0] - g[0]).abs()).fold(0.0, f32::max);
+    assert!(off < 0.02, "off by {off}");
+}
+
+#[test]
 fn the_default_colour_of_a_filter_looks_as_at_8_bits() {
     let glow = |depth: &str, smart: bool| {
         let mut s = session("rgb", "#808080");

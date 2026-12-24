@@ -409,7 +409,8 @@ pub(crate) fn prepare(s: &Session, id: &str, p: &Value) -> Value {
     out
 }
 
-/// A flattened document (or one of its layers) as an RGBA map image, and whether it is 8-bit.
+/// A flattened document (or one of its layers) as an RGBA map image, and whether it is 8-bit. Its
+/// values are offsets around middle gray, so linear light is read encoded, as a map file is.
 fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<(algo::Image, bool)> {
     let layer = layer.and_then(|l| doc.layer(photocraft_doc::LayerId(l)));
     let buf = match layer {
@@ -419,7 +420,9 @@ fn map_from_document(doc: &Document, layer: Option<u64>) -> Option<(algo::Image,
     if buf.rect.is_empty() {
         return None;
     }
-    let img = algo::Image { rect: buf.rect, ch: 4, data: buf.px.iter().flatten().copied().collect() };
+    let mut data = buf.px;
+    crate::linear_light::store_like(doc, None, data.as_flattened_mut(), 4, 3);
+    let img = algo::Image { rect: buf.rect, ch: 4, data: data.into_flattened() };
     Some((img, doc.depth == photocraft_doc::SampleType::U8))
 }
 
