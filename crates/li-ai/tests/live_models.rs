@@ -262,6 +262,6 @@ fn live_qwen_21_cuts_out_a_photo() -> Result<()> {
     let path = out.join("qwen-21-cutout.png");
     picture.save(&path)?;
     println!("CUTOUT {run:?} {:.1} s: {}", started.elapsed().as_secs_f32(), path.display());
-    ensure!(!run.see_through, "every run left much of the picture half-transparent");
+    ensure!(!run.incomplete, "no run gave a clean cutout");
     Ok(())
 }

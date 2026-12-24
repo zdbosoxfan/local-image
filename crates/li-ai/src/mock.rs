@@ -990,6 +990,11 @@ mod tests {
         png(&RgbaImage::from_pixel(100, 80, Rgba([9, 9, 9, alpha])))
     }
 
+    /// The whole picture kept but for a strip, in colours far from the photo's black.
+    fn kept_background() -> Vec<u8> {
+        png(&RgbaImage::from_fn(100, 80, |x, _| Rgba([40, 40, 40, if x < 90 { 255 } else { 0 }])))
+    }
+
     fn soft_pixels(matte: &GrayImage) -> usize {
         matte.pixels().filter(|p| (1..255).contains(&p[0])).count()
     }
@@ -1008,7 +1013,7 @@ mod tests {
 
         server.queue_outputs([cut(40), cut(1)]);
         let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
-        assert_eq!((soft_pixels(&matte), run.see_through), (80, false), "the second result");
+        assert_eq!((soft_pixels(&matte), run.incomplete), (80, false), "the second result");
         let used = seeds(&server);
         assert_eq!((used.len(), used[0], used[1]), (2, 7, run.seed));
         assert_ne!(run.seed, 7);
@@ -1021,7 +1026,25 @@ mod tests {
         let small = RgbaImage::from_fn(100, 80, |x, y| Rgba([9, 9, 9, if x < 10 && y < 10 { 128 } else { 0 }]));
         server.queue_outputs([png(&small), cut(1)]);
         let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
-        assert_eq!((soft_pixels(&matte), run.see_through, seeds(&server).len()), (80, false, 5));
+        assert_eq!((soft_pixels(&matte), run.incomplete, seeds(&server).len()), (80, false, 5));
+    }
+
+    #[test]
+    fn a_cutout_that_kept_the_background_in_wrong_colours_runs_again() {
+        let server = MockComfy::start().unwrap();
+        server.delay_ms.store(1, Ordering::SeqCst);
+        let ai = Ai::new(server.host());
+        let (photo, ctl) = (RgbaImage::new(100, 80), JobControl::new());
+        // The clean cutout's colours are a little off the photo's too.
+        server.queue_outputs([kept_background(), cut(1)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete), (80, false));
+        assert_eq!(seeds(&server), [7, run.seed]);
+
+        server.queue_outputs([kept_background(), cut(50), cut(40)]);
+        let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
+        assert_eq!((soft_pixels(&matte), run.incomplete), (40 * 80, true), "a see-through subject before a kept background");
+        assert_eq!(seeds(&server)[4], run.seed);
     }
 
     #[test]
@@ -1036,7 +1059,7 @@ mod tests {
             let before = seeds(&server).len();
             server.queue_outputs(outputs);
             let (matte, run) = ai.cutout(&photo, 7, &ctl).unwrap();
-            assert_eq!((soft_pixels(&matte), run.see_through), (soft * 80, true));
+            assert_eq!((soft_pixels(&matte), run.incomplete), (soft * 80, true));
             let used = seeds(&server).split_off(before);
             assert_eq!((used.len(), used[best]), (3, run.seed));
         }
@@ -1065,7 +1088,7 @@ mod tests {
         // The first job is under way, so this fails the second.
         server.fail_next_with("6", "KSampler", "CUDA out of memory");
         let (matte, run) = job.join().unwrap().unwrap();
-        assert_eq!((soft_pixels(&matte), run.see_through, run.seed), (40 * 80, true, 7));
+        assert_eq!((soft_pixels(&matte), run.incomplete, run.seed), (40 * 80, true, 7));
         assert_eq!(server.prompts().len(), 2);
     }
 

@@ -51,8 +51,13 @@ pub(crate) fn explain_with_recipe(e: anyhow::Error, recipe: Option<&crate::templ
 /// How often [`Ai::cutout`] asks the model before it settles for what it has.
 const CUTOUT_RUNS: u32 = 3;
 
+// Measured on 45 cutouts. The 36 good ones had at most 18.4% of the subject half-transparent and
+// colours within 1.8 to 6.4 of the photo's. The see-through ones started at 35%, and those that
+// kept the background were 34 and 42 off.
 /// The half-transparent share of a cutout's subject above which it runs again.
-const CUTOUT_SOFT_SHARE: f32 = 0.15;
+const CUTOUT_SOFT_SHARE: f32 = 0.25;
+/// The colour difference from the photo above which a cutout kept the background and runs again.
+const CUTOUT_COLOUR_DIFFERENCE: f32 = 15.0;
 
 /// How [`Ai::cutout`] made its matte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,9 +65,8 @@ pub struct CutoutRun {
     pub variant: &'static str,
     /// The seed of the run that made the matte; starting from it makes the same one again.
     pub seed: u64,
-    /// Every run left much of the picture half-transparent. That is right for glass, smoke or a
-    /// veil, and a failure for anything else.
-    pub see_through: bool,
+    /// No run gave a clean cutout. A half-transparent one is right for glass, smoke or a veil.
+    pub incomplete: bool,
 }
 
 /// A random 48-bit seed (what 0.7 used, so seeds stay interchangeable).
@@ -640,7 +644,11 @@ impl Ai {
         let (prompt, negative) = prompt_rules(f, &req.prompt, &req.negative);
         let (source, refs) = req.source_and_refs();
         if m.recipe.is_none() && f.pipeline.encode == Encode::QwenImage21 && matches!(req.mode, GenerateMode::Create | GenerateMode::Edit) {
-            return Ok(imaging::over_white(&self.qwen21_generate(req, a, &loras, info, imaging::QWEN_EDIT_AREA, ctl)?));
+            let out = self.qwen21_generate(req, a, &loras, info, imaging::QWEN_EDIT_AREA, ctl)?;
+            return Ok(imaging::over_white(&match source {
+                Some(source) if req.mode == GenerateMode::Edit => resize_to(&out, source.width(), source.height()),
+                _ => out,
+            }));
         }
         let sampler = req.sampler.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
         let base = Params {
@@ -878,7 +886,7 @@ impl Ai {
     }
 
     /// Qwen Image 2.1 create and edit, with the transparency the model returned. An edit follows
-    /// its first image, sent with at most `area` pixels, and comes back at that image's size.
+    /// its first image, sent with at most `area` pixels, and comes back at the size it was sent.
     fn qwen21_generate(&self, req: &GenerateRequest, a: &Availability, loras: &[LoraUse], info: &ObjectInfo, area: u32, ctl: &JobControl) -> Result<RgbaImage> {
         let f = &req.model.info().resolved;
         let (source, refs) = req.source_and_refs();
@@ -926,14 +934,14 @@ impl Ai {
             },
         );
         let uploads: Vec<_> = built.image_nodes.iter().cloned().zip(pngs).collect();
-        let out = imaging::decode_rgba(&self.run(built.graph, &uploads, ctl)?)?;
-        Ok(if edit { resize_to(&out, w, h) } else { out })
+        imaging::decode_rgba(&self.run(built.graph, &uploads, ctl)?)
     }
 
     /// Background removal with Qwen Image 2.1: the matte of `image`'s subject, at its size, and the
     /// run that made it. Callers put the matte over the original pixels, since the model repaints
-    /// the colours. A result that is empty, opaque or largely half-transparent is run again with
-    /// another seed, since a seed that fails keeps failing whatever the steps, guidance or prompt.
+    /// the colours. A result that is empty, opaque, largely half-transparent or still has its
+    /// background is run again with another seed, since a seed that fails keeps failing whatever
+    /// the steps, guidance or prompt.
     pub fn cutout(&self, image: &RgbaImage, seed: u64, ctl: &JobControl) -> Result<(GrayImage, CutoutRun)> {
         ctl.check()?;
         ctl.set_stage(Stage::Preparing);
@@ -944,7 +952,7 @@ impl Ai {
         req.variant = preset.variant.clone();
         req.source = Some(image.clone());
         req.seed = seed;
-        let mut best: Option<(f32, GrayImage, CutoutRun)> = None;
+        let mut best: Option<((bool, f32), GrayImage, CutoutRun)> = None;
         let mut runs = 1;
         loop {
             let last = runs == CUTOUT_RUNS;
@@ -956,20 +964,20 @@ impl Ai {
                     return Ok((matte, run));
                 }
             };
-            match imaging::finish_cutout(&picture) {
+            let sent = resize_to(image, picture.width(), picture.height());
+            match imaging::finish_cutout(&resize_to(&picture, image.width(), image.height())) {
                 Ok(matte) => {
-                    let subject = matte.pixels().filter(|p| p[0] > 0);
-                    let (kept, soft) = subject.fold((0u32, 0u32), |(kept, soft), p| (kept + 1, soft + u32::from(p[0] < 255)));
-                    let soft = soft as f32 / kept as f32;
-                    let see_through = soft > CUTOUT_SOFT_SHARE;
-                    if best.as_ref().is_none_or(|(least, ..)| soft < *least) {
-                        best = Some((soft, matte, CutoutRun { variant: &preset.variant, seed: req.seed, see_through }));
+                    let (soft, colours) = imaging::cutout_flaws(&sent, &picture);
+                    let flaws = (colours > CUTOUT_COLOUR_DIFFERENCE, soft);
+                    let incomplete = flaws.0 || soft > CUTOUT_SOFT_SHARE;
+                    if best.as_ref().is_none_or(|(least, ..)| flaws < *least) {
+                        best = Some((flaws, matte, CutoutRun { variant: &preset.variant, seed: req.seed, incomplete }));
                     }
                 }
                 Err(error) if last && best.is_none() => return Err(error),
                 Err(_) => {}
             }
-            if let Some((_, matte, run)) = best.take_if(|(.., run)| last || !run.see_through) {
+            if let Some((_, matte, run)) = best.take_if(|(.., run)| last || !run.incomplete) {
                 return Ok((matte, run));
             }
             runs += 1;

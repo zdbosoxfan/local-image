@@ -346,6 +346,21 @@ pub(crate) const QWEN_EDIT_AREA: u32 = 1536 * 1536;
 /// The most pixels of a photo it cuts out: the matte is as good at this size as at a larger one.
 pub(crate) const QWEN_CUTOUT_AREA: u32 = 1024 * 1024;
 
+/// The share of a cutout's subject that is half-transparent, and how far the colours of its solid
+/// parts are from `photo`'s, which has the same size (mean absolute difference per channel, of 255).
+pub(crate) fn cutout_flaws(photo: &RgbaImage, cut: &RgbaImage) -> (f32, f32) {
+    let (mut kept, mut soft, mut solid, mut difference) = (0u32, 0u32, 0u32, 0u64);
+    for (from, to) in photo.pixels().zip(cut.pixels()).filter(|(_, to)| to[3] > 1) {
+        kept += 1;
+        soft += u32::from(to[3] < 254);
+        if to[3] >= 200 {
+            solid += 1;
+            difference += (0..3).map(|c| u64::from(from[c].abs_diff(to[c]))).sum::<u64>();
+        }
+    }
+    (soft as f32 / kept.max(1) as f32, difference as f32 / (3 * solid.max(1)) as f32)
+}
+
 /// The most pixels of each of `count` further references: 1024 x 1024, or an equal share of five
 /// times that. An edit at the largest size takes 35 s with one such reference and 53 s with five,
 /// and is not done after 150 s with nine.
