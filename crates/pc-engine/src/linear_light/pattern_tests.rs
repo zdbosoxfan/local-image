@@ -66,3 +66,64 @@ fn a_style_thumbnail_shows_its_pattern_alike_whatever_document_is_open() {
     };
     assert_eq!(thumbnail(true), thumbnail(false));
 }
+
+/// A document whose layer shows a Pattern Overlay of a pattern of [`PICKED`].
+fn with_overlay(depth: u32) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", json!({"width": 32, "height": 32, "background": PICKED})).unwrap();
+    let id = define(&mut s);
+    s.execute("edit.fill", json!({"contents": "white"})).unwrap();
+    if depth == 32 {
+        s.execute("image.mode.bits32", json!({})).unwrap();
+    }
+    s.execute("layer.new.layer", json!({})).unwrap();
+    s.execute("edit.fill", json!({"contents": "white"})).unwrap();
+    s.execute("layer.layerStyle.patternOverlay", json!({"pattern": id})).unwrap();
+    // The document has to bring its own copy.
+    s.patterns.items.clear();
+    s
+}
+
+fn add_target(s: &mut Session, depth: u32) {
+    s.execute("file.new", json!({"width": 32, "height": 32, "background": "white"})).unwrap();
+    if depth == 32 {
+        s.execute("image.mode.bits32", json!({})).unwrap();
+    }
+}
+
+#[test]
+fn a_pasted_layer_style_keeps_the_look_of_its_pattern() {
+    for (from, to) in [(8, 32), (32, 8), (32, 32), (8, 8)] {
+        let mut s = with_overlay(from);
+        assert_shows(&s, 8, 8, BYTES, "the source");
+        s.execute("layer.layerStyle.copyLayerStyle", json!({})).unwrap();
+        add_target(&mut s, to);
+        s.execute("layer.new.layer", json!({})).unwrap();
+        s.execute("edit.fill", json!({"contents": "white"})).unwrap();
+        s.execute("layer.layerStyle.pasteLayerStyle", json!({})).unwrap();
+        assert_shows(&s, 8, 8, BYTES, &format!("pasted from {from} into {to} bits"));
+    }
+}
+
+#[test]
+fn a_layer_copied_to_another_document_keeps_the_look_of_its_pattern() {
+    for (from, to) in [(8, 32), (32, 8), (32, 32), (8, 8)] {
+        let mut s = with_overlay(from);
+        add_target(&mut s, to);
+        s.execute("document.activate", json!({"document": 0})).unwrap();
+        s.execute("layer.copyToDocument", json!({"document": 1})).unwrap();
+        assert_eq!(s.active_index(), Some(1));
+        assert_shows(&s, 8, 8, BYTES, &format!("copied from {from} into {to} bits"));
+    }
+}
+
+#[test]
+fn converting_between_a_linear_and_an_encoded_profile_keeps_the_look_of_patterns() {
+    let mut s = with_overlay(32);
+    s.execute("edit.convertToProfile", json!({"profile": "srgb"})).unwrap();
+    assert!(!holds_linear_light(&s.active().unwrap().doc));
+    assert_shows(&s, 8, 8, BYTES, "to sRGB");
+    s.execute("edit.convertToProfile", json!({"profile": "linear-srgb"})).unwrap();
+    assert!(holds_linear_light(&s.active().unwrap().doc));
+    assert_shows(&s, 8, 8, BYTES, "back to linear sRGB");
+}

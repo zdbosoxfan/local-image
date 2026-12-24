@@ -789,6 +789,7 @@ pub fn convert_document_from(doc: &mut Document, untagged: &Arc<Profile>, dst: &
         });
         convert_layer_colors(&mut def.layers, from_mode, to_mode, &t);
     }
+    crate::linear_light::carry_tones(doc, dst);
     doc.mode = to_mode;
     doc.icc_profile = Some(dst.to_bytes());
     // Leaving Indexed / Duotone: the palette and inks no longer apply.

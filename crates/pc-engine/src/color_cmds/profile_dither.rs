@@ -197,6 +197,7 @@ pub(super) fn convert(doc: &mut Document, untagged: &Arc<Profile>, dst: &Profile
         convert_layer_colors(layers, from, to_mode, &t);
     }
     result?;
+    crate::linear_light::carry_tones(doc, dst);
     doc.mode = to_mode;
     doc.icc_profile = Some(dst.to_bytes());
     // Leaving Indexed: the palette no longer applies.

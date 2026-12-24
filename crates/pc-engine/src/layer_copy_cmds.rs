@@ -219,6 +219,7 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     crate::vector_packages::symbols::transfer_definitions(&sdoc, &ddoc, &mut copies)?;
     // Smart objects imported from a PSD re-render from the files in these blocks.
     copies.metadata.psd_global_blocks = sdoc.metadata.psd_global_blocks.clone();
+    copies.patterns = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
     // A shape without a cache has no bounds to place it by: render it in the source's space.
     prepare_shapes(&mut copies.layers, &sdoc, false);
     let centred = p.get("center").and_then(Value::as_bool).unwrap_or(false);
@@ -279,12 +280,11 @@ fn copy_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     if !copies.symbols.is_empty() {
         crate::vector_packages::symbols::validation::document(&copies).map_err(|e| EngineError::Other(e.to_string()))?;
     }
-    let patterns: Vec<_> = sdoc.patterns.iter().filter(|pat| !ddoc.patterns.iter().any(|d| d.id == pat.id)).cloned().collect();
     let linked = linked_files_to_land(&mut copies, &ddoc);
     s.set_active(dest);
     let label = if ids.len() == 1 { "Duplicate Layer" } else { "Duplicate Layers" };
     let edited = s.edit(label, |doc, active| {
-        doc.patterns.extend(patterns);
+        doc.patterns.extend(copies.patterns);
         doc.symbols.extend(copies.symbols);
         doc.metadata.psd_global_blocks.extend(linked);
         let mut above = *active;

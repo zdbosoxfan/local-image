@@ -12,7 +12,7 @@ use std::sync::Arc;
 use photocraft_algo::selection::rgba8_image;
 pub(crate) use photocraft_cms::linear::is_linear;
 use photocraft_cms::linear::{curves, encode_samples, encoded_profile, encoding_curves};
-use photocraft_cms::{Builtin, Intent, Profile};
+use photocraft_cms::{Builtin, ColorSpace, Intent, Profile};
 use photocraft_color::{Color, ColorMode, SampleType, read_sample, write_sample};
 use photocraft_doc::text_styles::StyleAttrs;
 use photocraft_doc::vector_design::{appearance::AppearanceItem, live::LiveGroup};
@@ -225,20 +225,54 @@ pub(crate) fn paint_color(s: &Session, p: &Value, rgba: [f32; 4]) -> [f32; 4] {
     }
 }
 
-/// Applies `f` to every colour value of `doc`: pixels, caches and video frames, the colours of
-/// fills, type, shapes and effects, symbols, swatches and patterns. Frames and patterns keep their
-/// own depth in a document, so they are stored at `depth`.
+/// Applies `f` to every colour value of `doc`: pixels and caches, the colours of fills, type,
+/// shapes and effects, and what [`map_unprofiled`] covers.
 fn map_document(doc: &mut Document, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
     let gray = doc.mode == ColorMode::Grayscale;
-    for layers in std::iter::once(&mut doc.layers).chain(doc.symbols.iter_mut().map(|s| &mut s.layers)) {
+    for layers in layer_trees(doc) {
         for_each_surface(layers, false, &mut |surface, _| map_surface(surface, f));
         for_each_layer(layers, &mut |layer| {
+            let mut mapped = false;
+            layer_colors(layer, &mut |c| {
+                map_color(c, gray, f);
+                mapped = true;
+            });
+            if mapped {
+                forget_psd_colors(layer);
+            }
+        });
+    }
+    map_unprofiled(doc, depth, gray, f);
+}
+
+/// The document's layers and those of every symbol master.
+fn layer_trees(doc: &mut Document) -> impl Iterator<Item = &mut Vec<Layer>> {
+    std::iter::once(&mut doc.layers).chain(doc.symbols.iter_mut().map(|s| &mut s.layers))
+}
+
+/// Before `doc` becomes a document of `profile`: carries the colours that a profile conversion
+/// leaves as they are from linear light to encoded values or back.
+pub(crate) fn carry_tones(doc: &mut Document, profile: &Profile) {
+    let from = linear_tag(doc);
+    let to = is_linear(profile).then_some(profile);
+    if let Some(f) = between(from.as_deref(), to) {
+        let linear = from.as_deref().or(to);
+        let gray = linear.is_some_and(|p| p.color_space == ColorSpace::Gray);
+        map_unprofiled(doc, if to.is_some() { SampleType::F32 } else { doc.depth }, gray, &f);
+    }
+}
+
+/// Applies `f` to the colour values of `doc` that a profile conversion does not reach: video
+/// frames, the colours of [`unprofiled_colors`], swatches, type styles and patterns. Frames and
+/// patterns keep their own depth in a document, so they are stored at `depth`.
+fn map_unprofiled(doc: &mut Document, depth: SampleType, gray: bool, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
+    for layers in layer_trees(doc) {
+        for_each_layer(layers, &mut |layer| {
             for frame in layer.video.iter_mut().flat_map(|v| &mut v.frames) {
-                map_surface(frame, f);
-                *frame = frame.convert(frame.format().with_sample(depth));
+                map_own_surface(frame, depth, f);
             }
             let mut mapped = false;
-            for_each_color(layer, &mut |c| {
+            unprofiled_colors(layer, &mut |c| {
                 map_color(c, gray, f);
                 mapped = true;
             });
@@ -251,7 +285,7 @@ fn map_document(doc: &mut Document, depth: SampleType, f: &(impl Fn(usize, f32) 
         fill_colors(&mut swatch.paint, &mut |c| map_color(c, gray, f));
     }
     text_style_colors(&mut doc.text_styles, &|c| map_color(c, gray, f));
-    doc.patterns.iter_mut().for_each(|p| map_pattern(p, depth, f));
+    doc.patterns.iter_mut().for_each(|p| map_own_surface(&mut p.surface, depth, f));
 }
 
 /// Applies `f` to the colour of every named type style that sets one.
@@ -275,7 +309,7 @@ pub(crate) fn attrs_color(attrs: &mut StyleAttrs, f: &impl Fn(&mut Color)) {
 /// A library pattern (its pixels are encoded) as `doc` stores it.
 pub(crate) fn stored_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
     if let Some(f) = between(None, linear_tag(doc).as_deref()) {
-        map_pattern(&mut pattern, SampleType::F32, &f);
+        map_own_surface(&mut pattern.surface, SampleType::F32, &f);
     }
     pattern
 }
@@ -283,15 +317,14 @@ pub(crate) fn stored_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
 /// A pattern as `doc` stores it, the way the library keeps one: the inverse of [`stored_pattern`].
 pub(crate) fn picked_pattern(doc: &Document, mut pattern: Pattern) -> Pattern {
     if let Some(f) = between(linear_tag(doc).as_deref(), None) {
-        map_pattern(&mut pattern, SampleType::F32, &f);
+        map_own_surface(&mut pattern.surface, SampleType::F32, &f);
     }
     pattern
 }
 
-/// Applies `f` to the colours of `pattern` and stores it at `depth`. Its ink and palette modes have
-/// no tone curve.
-fn map_pattern(pattern: &mut Pattern, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
-    let surface = &mut pattern.surface;
+/// Applies `f` to the colours of a surface that keeps its own format in a document, and stores it
+/// at `depth`. Ink and palette modes have no tone curve.
+fn map_own_surface(surface: &mut Surface, depth: SampleType, f: &(impl Fn(usize, f32) -> f32 + Sync)) {
     if has_tone(surface.format().mode) {
         map_surface(surface, f);
         *surface = surface.convert(surface.format().with_sample(depth));
@@ -344,9 +377,9 @@ fn map_color(c: &mut Color, gray: bool, f: &impl Fn(usize, f32) -> f32) {
     };
 }
 
-/// Applies `f` to the colours of `layer` itself, not of a group's children.
-fn for_each_color(layer: &mut Layer, f: &mut impl FnMut(&mut Color)) {
-    layer_colors(layer, f);
+/// Applies `f` to the colours of `layer` itself, not of a group's children, that are not among its
+/// [`layer_colors`].
+fn unprofiled_colors(layer: &mut Layer, f: &mut impl FnMut(&mut Color)) {
     if let LayerContent::Group(group) = &mut layer.content
         && let Some(Artboard { background: ArtboardBackground::Custom(c), .. }) = &mut group.artboard
     {

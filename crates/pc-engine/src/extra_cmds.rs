@@ -705,7 +705,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 blend_if: l.blend_if.clone(),
                 excluded_channels: l.excluded_channels,
                 mode: d.doc.mode,
-                patterns: l.effects.items.iter().filter_map(|fx| crate::pattern_cmds::of_effect(s, fx)).collect(),
+                patterns: (l.effects.items.iter().filter_map(|fx| crate::pattern_cmds::of_effect(s, fx)))
+                    .map(|pattern| crate::linear_light::picked_pattern(&d.doc, pattern))
+                    .collect(),
             };
             s.style_clipboard = Some(style);
             Ok(Value::Null)
@@ -728,8 +730,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     let same_mode = doc.mode == style.mode;
                     let mut blend_if = photocraft_doc::BlendIf::default();
                     blend_if.set(0, style.blend_if.get(0));
-                    for pat in &style.patterns {
-                        crate::pattern_cmds::ensure_in_doc(doc, pat);
+                    for pattern in std::mem::take(&mut style.patterns) {
+                        crate::pattern_cmds::ensure_in_doc(doc, &crate::linear_light::stored_pattern(doc, pattern));
                     }
                     let l = doc.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
                     l.effects = style.effects;
